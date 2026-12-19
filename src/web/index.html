@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>superdesk · 待办面板</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1a1a1a; --mut:#666; --line:#e5e5e5; --card:#fafafa; --warn:#b45309; --ok:#15803d; --run:#2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161616; --fg:#ededed; --mut:#999; --line:#333; --card:#1e1e1e; --warn:#fbbf24; --ok:#4ade80; --run:#60a5fa; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:16px 24px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:12px; }
+  header h1 { font-size:16px; font-weight:600; margin:0; }
+  header .badge { font-size:12px; color:var(--mut); border:1px solid var(--line); border-radius:999px; padding:2px 10px; }
+  main { max-width:900px; margin:0 auto; padding:24px; }
+  .stats { display:flex; gap:12px; margin-bottom:24px; }
+  .stat { flex:1; border:1px solid var(--line); border-radius:12px; padding:14px 16px; background:var(--card); }
+  .stat .n { font-size:24px; font-weight:600; }
+  .stat .l { font-size:12px; color:var(--mut); }
+  h2 { font-size:13px; font-weight:600; color:var(--mut); text-transform:uppercase; letter-spacing:.05em; margin:24px 0 10px; }
+  .task { border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:8px; background:var(--card); }
+  .task .top { display:flex; align-items:center; gap:8px; }
+  .task .id { font-family:ui-monospace,monospace; font-size:12px; color:var(--mut); }
+  .task .text { margin:4px 0; }
+  .status { font-size:11px; border-radius:999px; padding:2px 8px; border:1px solid var(--line); }
+  .s-suspended { color:var(--warn); border-color:var(--warn); }
+  .s-succeeded { color:var(--ok); border-color:var(--ok); }
+  .s-running, .s-queued { color:var(--run); border-color:var(--run); }
+  .s-failed { color:#dc2626; border-color:#dc2626; }
+  .pending { margin-top:8px; font-size:13px; }
+  .pending code { background:var(--line); border-radius:4px; padding:1px 5px; font-size:12px; }
+  .actions { margin-top:10px; display:flex; gap:8px; }
+  button { font:inherit; font-size:13px; padding:6px 14px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; }
+  button.primary { background:var(--fg); color:var(--bg); }
+  .empty { color:var(--mut); font-size:13px; padding:12px 0; }
+  a { color:var(--run); }
+</style>
+</head>
+<body>
+<header>
+  <h1>superdesk</h1>
+  <span class="badge" id="mode">统一入口 · 待办面板</span>
+  <span class="badge" id="poll">每 5 秒刷新</span>
+</header>
+<main>
+  <div class="stats">
+    <div class="stat"><div class="n" id="s-need">0</div><div class="l">需要你处理</div></div>
+    <div class="stat"><div class="n" id="s-fly">0</div><div class="l">进行中</div></div>
+    <div class="stat"><div class="n" id="s-total">0</div><div class="l">总任务</div></div>
+  </div>
+
+  <h2>需要你处理</h2>
+  <div id="need"><div class="empty">暂无待办</div></div>
+
+  <h2>最近任务</h2>
+  <div id="recent"><div class="empty">还没有任务，用 Mac 快捷入口或手机派一个</div></div>
+</main>
+<script>
+const apiKey = new URLSearchParams(location.search).get('key') || '';
+const headers = apiKey ? { 'x-api-key': apiKey } : {};
+
+async function load() {
+  try {
+    const r = await fetch('/board', { headers });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || '请求失败');
+    document.getElementById('s-need').textContent = d.summary.needsAction;
+    document.getElementById('s-fly').textContent = d.summary.inFlight;
+    document.getElementById('s-total').textContent = d.summary.total;
+
+    const need = document.getElementById('need');
+    need.innerHTML = d.needsAction.length ? '' : '<div class="empty">暂无待办</div>';
+    for (const t of d.needsAction) need.appendChild(card(t, true));
+
+    const recent = document.getElementById('recent');
+    recent.innerHTML = d.recent.length ? '' : '<div class="empty">还没有任务，用 Mac 快捷入口或手机派一个</div>';
+    for (const t of d.recent) recent.appendChild(card(t, false));
+  } catch (e) {
+    document.getElementById('poll').textContent = '连接失败：' + e.message;
+  }
+}
+
+function card(t, actionable) {
+  const el = document.createElement('div');
+  el.className = 'task';
+  const pending = t.pendingApprovals || t.pending || [];
+  const status = (t.status || '').replace(/^s-/, '');
+  el.innerHTML = '
+    <div class="top"><span class="status s-' + status + '">' + status + '</span><span class="id">' + t.taskId + '</span></div>
+    <div class="text">' + esc(t.input || t.task || '（无描述）') + '</div>
+    ' + (pending.length ? '<div class="pending">待批准：<code>' + pending.map(esc).join('</code> <code>') + '</code></div>' : '') +
+    (t.finalText ? '<div class="pending">' + esc(t.finalText) + '</div>' : '');
+  if (actionable && pending.length) {
+    const acts = document.createElement('div');
+    acts.className = 'actions';
+    for (const id of pending) {
+      const approve = document.createElement('button');
+      approve.className = 'primary';
+      approve.textContent = '批准 ' + id;
+      approve.onclick = () => decide(t.taskId, id, true);
+      acts.appendChild(approve);
+      const deny = document.createElement('button');
+      deny.textContent = '拒绝';
+      deny.onclick = () => decide(t.taskId, id, false);
+      acts.appendChild(deny);
+    }
+    el.appendChild(acts);
+  }
+  return el;
+}
+
+async function decide(taskId, id, allow) {
+  await fetch('/tasks/' + encodeURIComponent(taskId) + '/approve', {
+    method: 'POST', headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify({ decisions: { [id]: allow }, decidedBy: 'panel' })
+  });
+  load();
+}
+
+function esc(s) { return String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+load();
+setInterval(load, 5000);
+</script>
+</body>
+</html>

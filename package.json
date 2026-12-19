@@ -1,0 +1,25 @@
+{
+  "name": "superdesk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "统一入口的 super-agent 工作台：一个入口派活，Router 分派，Worker 隔离执行，待办面板 + 手机远程",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "dev": "tsx src/main.ts",
+    "verify": "tsx test/verify.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@migor/agentia": "file:/Users/migor/Documents/development/ai/agentia"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
