@@ -68,8 +68,10 @@ Mac 快捷入口：
 | `POST /dispatch` | 统一派活：`{task, source?, contextId?, idempotencyKey?}` → `{taskId, status}` |
 | `GET /tasks/:id` | 查状态、结果、待审批、trace；`?full=1` 保留完整 trace |
 | `POST /tasks/:id/approve` | `{decisions:{工具id:true/false}, decidedBy}` 续跑 |
+| `GET /bots` | bot 名单：内置 `research / writer / ops` + 用户新建的纯文本专员 |
+| `POST /bots` | 新建纯文本专员 `{name, role?, brief, hue?}` → 写 `.superdesk/bots.json` 并重建 Router（自建 `kind:"ops"` 返回 400） |
 | `GET /board` | 待办视图：`summary` + `needsAction` + `recent` |
-| `GET /healthz` | 活着 + 在飞/挂起读数（免鉴权） |
+| `GET /healthz` | 活着 + 在飞/挂起读数 + `bots` 数（免鉴权） |
 | `GET /` | 待办面板 HTML |
 
 所有非 `/healthz` 端点：设了 `API_KEY` 时要带 `x-api-key`。
@@ -94,6 +96,14 @@ Router 派活、Worker 内部工具调用是同一次 run 里的多次模型调�
 
 JSONL 追加写，重启 `resumePending()` 续跑未完成任务。这是相对上一版 `duo-agent`（内存 Map，重启丢）的实质改进。生产换 PostgreSQL 只需替换 store。
 
+### 4. 新建 bot 是数据，不是代码
+
+`src/bots.ts`：内置三条（research / writer / ops）写死在 `SEED`，用户新建的存 `.superdesk/bots.json`（`SUPERDESK_BOTS` 可改路径），重启不丢。
+
+- 路由器名单是**装配期**从 `listBots()` 现拼进 Router system 的（`app.ts` 的 `ROUTER_SYSTEM()`），所以 `POST /bots` 写盘后要 `createApp` 重建一次 Router。
+- 自建专员统一走 `Workers.delegate({ botId, task })`：一个 `@SubAgent`，它的 `system` 是函数形态，调用时按 `task.botId` 从 `BotDef` 现拼角色与职责。加一个 bot 不用加装饰器。
+- 自建只允许 `kind:"text"`：`ops` 类要带 `approval:'required'` 的工具，而上一条约束决定了它不能跑在 `@SubAgent` 里。
+
 ## 与 DeepSeek super-agent 的对照
 
 | 模块 | 本文状态 |
@@ -116,12 +126,13 @@ JSONL 追加写，重启 `resumePending()` 续跑未完成任务。这是相对�
 
 ```
 src/
-├── app.ts              Router：只分派 + system
+├── app.ts              Router：只分派 + system（含动态拼的自定义助手名单）
+├── bots.ts             BotDef + .superdesk/bots.json + 种子/校验
 ├── registry.ts         显式装配
-├── main.ts             HTTP 服务 + AsyncRunner 持久化
+├── main.ts             HTTP 服务 + AsyncRunner 持久化 + /bots + 重建 Router
 ├── mock.ts             共享 mock client + 假 bridge
 ├── workers/
-│   ├── index.ts        纯文本 @SubAgent（researcher / writer）
+│   ├── index.ts        纯文本 @SubAgent（researcher / writer / delegate）
 │   └── tools.ts        本地操作 @Tool（带审批闸）
 └── web/index.html      待办面板
 scripts/dispatch.sh     Mac 快捷入口

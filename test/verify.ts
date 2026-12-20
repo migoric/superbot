@@ -33,6 +33,7 @@ const PORT = await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const TEMP_DIR = mkdtempSync(join(tmpdir(), 'superdesk-verify-'));
 const TASKS_FILE = join(TEMP_DIR, 'tasks.jsonl');
+const BOTS_FILE = join(TEMP_DIR, 'bots.json');
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -73,7 +74,7 @@ let proc: ChildProcess | undefined;
 function startServer(): ChildProcess {
   const child = spawn('npx', ['tsx', 'src/main.ts'], {
     cwd: new URL('..', import.meta.url).pathname,
-    env: { ...process.env, AGENTIA_MOCK: '1', PORT: String(PORT), SUPERDESK_TASKS: TASKS_FILE },
+    env: { ...process.env, AGENTIA_MOCK: '1', PORT: String(PORT), SUPERDESK_TASKS: TASKS_FILE, SUPERDESK_BOTS: BOTS_FILE },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout?.on('data', (d) => process.stdout.write(`[server] ${d}`));
@@ -117,13 +118,39 @@ async function main(): Promise<void> {
     checks.push(['批准后任务完成', done.status === 'succeeded']);
     checks.push(['有最终文本', typeof doneResult?.finalText === 'string' && doneResult.finalText.length > 0]);
 
-    // 5. 重启持久化
+    // 5. bot 定义：读名单 → 新建 → 持久化（重启后还在）→ 校验拒绝
+    const beforeBots = (await api('/bots')).bots as Array<Record<string, unknown>>;
+    checks.push(['GET /bots 列出 3 个内置 bot', beforeBots.length === 3 && beforeBots.every((b) => b.builtin === true)]);
+    const created = await api('/bots', {
+      method: 'POST',
+      body: JSON.stringify({ name: '小译', role: '翻译', brief: '把中英文材料互译，保留术语。', hue: 4 }),
+    });
+    const newBot = created.bot as Record<string, unknown>;
+    checks.push(['POST /bots 返回新 bot', typeof newBot?.id === 'string' && newBot.name === '小译' && newBot.kind === 'text']);
+    const afterCreate = (await api('/bots')).bots as Array<Record<string, unknown>>;
+    checks.push(['新 bot 进了 GET /bots 名单', afterCreate.some((b) => b.id === newBot.id)]);
+    const dup = await api('/bots', {
+      method: 'POST',
+      body: JSON.stringify({ name: '小译', brief: '重复的名字' }),
+    });
+    checks.push(['同名 bot 被拒绝', typeof dup.error === 'string' && dup.error.includes('小译')]);
+    const opsTry = await api('/bots', {
+      method: 'POST',
+      body: JSON.stringify({ name: '小刃', brief: '想自己点鼠标', kind: 'ops' }),
+    });
+    checks.push(['自建 ops bot 被拒绝（需审批闸的能力不能自建）', typeof opsTry.error === 'string']);
+    const health = await api('/healthz');
+    checks.push(['/healthz 带上 bot 数', health.bots === 4]);
+
+    // 6. 重启持久化（任务 + bot 定义）
     proc?.kill('SIGTERM');
     await sleep(500);
     proc = startServer();
     await waitForHealth();
     const afterRestart = await api(`/tasks/${taskId}`);
     checks.push(['重启后任务仍在', afterRestart.status === 'succeeded']);
+    const botsAfterRestart = (await api('/bots')).bots as Array<Record<string, unknown>>;
+    checks.push(['重启后新建的 bot 仍在', botsAfterRestart.some((b) => b.name === '小译')]);
   } finally {
     proc?.kill('SIGTERM');
     await sleep(200);

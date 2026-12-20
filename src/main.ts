@@ -5,6 +5,8 @@
  *   POST /dispatch          统一派活（一句话 → Router 决定派给谁）→ 返回 taskId
  *   GET  /tasks/:id         查任务状态 / 结果 / 待审批 / trace
  *   POST /tasks/:id/approve 批准或拒绝挂起的动作（手机/面板调用）
+ *   GET  /bots              全部 bot 定义（内置 + 新建）
+ *   POST /bots              新建一个纯文本专员，写盘并重建 Router 名单
  *   GET  /board             待办视图：所有任务 + 需要人处理的
  *   GET  /healthz           活着
  *   GET  /                  待办面板（静态 HTML）
@@ -22,6 +24,7 @@ import {
   type AppCallable,
 } from '@migor/agentia';
 import { buildRouter } from './app.js';
+import { createBot, listBots } from './bots.js';
 import { mockClient, mockBridge, resetMockScript } from './mock.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -34,7 +37,8 @@ const RUN_TIMEOUT_MS = Number(process.env.RUN_TIMEOUT_MS ?? 120_000);
 if (TASKS_FILE !== ':memory:') mkdirSync(dirname(TASKS_FILE), { recursive: true });
 
 async function boot() {
-  const app = await buildRouter();
+  // 装配期固定菜单：新建 bot 后要重新 createApp，Router 的 system 名单才会带上新助手
+  let app = await buildRouter();
 
   // client 注入：mock 用全局共享的单例 client；真实走框架默认（读 ANTHROPIC_API_KEY）
   // AppCallable 把 client 补进每次 run 的 opts（createApp 本身不接受 client）
@@ -97,7 +101,7 @@ async function boot() {
       const { pathname } = url;
 
       if (pathname === '/healthz') {
-        json(res, 200, { ok: true, mock: MOCK, inFlight: runner.inFlight, suspended: runner.suspendedSummary });
+        json(res, 200, { ok: true, mock: MOCK, inFlight: runner.inFlight, suspended: runner.suspendedSummary, bots: listBots().length });
         return;
       }
       if (!authorized(req)) {
@@ -153,9 +157,28 @@ async function boot() {
         return;
       }
 
+      // ---- bot 名单：读 ----
+      if (pathname === '/bots' && req.method === 'GET') {
+        json(res, 200, { bots: listBots() });
+        return;
+      }
+
+      // ---- bot 名单：新建（写盘 → 立刻重建 Router 让新助手进 system 名单）----
+      if (pathname === '/bots' && req.method === 'POST') {
+        const body = await readBody(req);
+        try {
+          const bot = createBot(body);
+          app = await buildRouter();
+          json(res, 201, { bot });
+        } catch (e) {
+          const status = (e as { statusCode?: number }).statusCode ?? 400;
+          json(res, status, { error: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
+
       // ---- 待办面板数据 ----
-      if (pathname === '/board' && req.method === 'GET') {
-        const records = await runner.list();
+      if (pathname === '/board' && req.method === 'GET') {        const records = await runner.list();
         const all = records.map((r) => stripTrace(r as unknown as Record<string, unknown>));
         const needsAction = all.filter((r) => r.status === 'suspended');
         json(res, 200, {
