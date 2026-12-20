@@ -5,8 +5,10 @@
  * 内置三条（小研 / 小墨 / 小操）写死在 SEED 里；用户新建的存在
  * .superdesk/bots.json（可用 SUPERDESK_BOTS 覆盖路径），升级代码不会冲掉。
  *
- * 只有 kind='text' 的 bot 能由 Workers.delegate 执行（纯文本专员，无副作用）。
+ * kind='text' 的 bot 由 Workers.delegate 执行（纯文本专员，无副作用）。
  * kind='ops'（小操）是带审批闸的本机操作工具组，写死在 LocalTools 里：
+ * kind='code'（小码）是 coding 专员，实际由 Router 顶层的 claude_code 工具
+ * 调用用户本机的 Claude Code 干活（见 workers/coding.ts / coders.ts）。
  * agentia 不会把 @SubAgent 内部的挂起冒泡到 run 层（见 workers/index.ts 注释），
  * 所以带 approval 的工具只能挂在 Router 顶层，暂不支持自建这类 bot。
  */
@@ -23,7 +25,7 @@ export interface BotDef {
   brief: string;
   /** 身份色 1–5，对应前端的 chart-1…chart-5 */
   hue: number;
-  kind: 'text' | 'ops';
+  kind: 'text' | 'ops' | 'code';
   /** 内置 bot 不能删除，列表里也不算「自定义」 */
   builtin?: boolean;
   createdAt?: number;
@@ -59,6 +61,15 @@ const SEED: BotDef[] = [
     kind: 'ops',
     builtin: true,
   },
+  {
+    id: 'coder',
+    name: '小码',
+    role: '写代码',
+    brief: '在项目里写代码、修 bug、重构、跑测试——交给用户本机的 Claude Code 干，动手前要用户批准。',
+    hue: 4,
+    kind: 'code',
+    builtin: true,
+  },
 ];
 
 let customs: BotDef[] | null = null;
@@ -75,7 +86,8 @@ function loadCustoms(): BotDef[] {
     customs = Array.isArray(list)
       ? list
           .filter((b): b is BotDef => Boolean(b && typeof b === 'object'))
-          .map((b) => ({ ...b, kind: b.kind === 'ops' ? 'ops' : 'text', builtin: false }))
+          // 自建文件里只可能是纯文本专员；带审批闸的 ops / code 写死在内置 SEED 里
+          .map((b) => ({ ...b, kind: 'text' as const, builtin: false }))
       : [];
   } catch {
     customs = [];
@@ -98,7 +110,7 @@ export function findBot(id: string): BotDef | undefined {
   return listBots().find((b) => b.id === id);
 }
 
-/** 用户新建的纯文本 bot（Router 的 system 名单只列这些，内置两位有固定方法） */
+/** 用户新建的纯文本 bot（Router 的 system 名单只列这些，内置的有固定工具/方法） */
 export function customBots(): BotDef[] {
   return loadCustoms().filter((b) => b.kind === 'text');
 }
@@ -131,8 +143,9 @@ export function createBot(input: CreateBotInput): BotDef {
   const brief = str(input.brief, 160);
   if (!name) fail('缺少名字');
   if (!brief) fail('写一句话说明它帮你做什么（brief）');
-  const kind = input.kind === 'ops' ? 'ops' : 'text';
+  const kind = input.kind === 'ops' || input.kind === 'code' ? input.kind : 'text';
   if (kind === 'ops') fail('自己新建的 bot 只能是纯文本专员：碰本机的操作要审批闸，目前只有内置的小操');
+  if (kind === 'code') fail('coding 专员固定是内置的小码（调你本机的 Claude Code）：要审批闸的能力不能进自建名单，自建 bot 目前只做纯文本');
 
   const all = listBots();
   if (all.some((b) => b.name === name)) fail(`已经有一个叫「${name}」的 bot`);

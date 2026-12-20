@@ -7,6 +7,7 @@
  *   POST /tasks/:id/approve 批准或拒绝挂起的动作（手机/面板调用）
  *   GET  /bots              全部 bot 定义（内置 + 新建）
  *   POST /bots              新建一个纯文本专员，写盘并重建 Router 名单
+ *   GET  /coders            本机 coding CLI 检测（Claude Code 是否装了 / 登录了）
  *   GET  /board             待办视图：所有任务 + 需要人处理的
  *   GET  /healthz           活着
  *   GET  /                  待办面板（静态 HTML）
@@ -25,14 +26,16 @@ import {
 } from '@migor/agentia';
 import { buildRouter } from './app.js';
 import { createBot, listBots } from './bots.js';
-import { mockClient, mockBridge, resetMockScript } from './mock.js';
+import { mockClient, mockBridge, mockContinue, resetMockScript } from './mock.js';
+import { detectCoders } from './coders.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8788);
 const TASKS_FILE = process.env.SUPERDESK_TASKS ?? '.superdesk/tasks.jsonl';
 const API_KEY = process.env.API_KEY;
 const MOCK = process.env.AGENTIA_MOCK === '1';
-const RUN_TIMEOUT_MS = Number(process.env.RUN_TIMEOUT_MS ?? 120_000);
+// coding 任务要调本机 Claude Code，可能跑几分钟；整条 run 的超时必须比它宽
+const RUN_TIMEOUT_MS = Number(process.env.RUN_TIMEOUT_MS ?? 900_000);
 
 if (TASKS_FILE !== ':memory:') mkdirSync(dirname(TASKS_FILE), { recursive: true });
 
@@ -115,7 +118,7 @@ async function boot() {
         const task = typeof body.task === 'string' ? body.task.trim() : '';
         if (!task) return json(res, 400, { error: '缺少 task' });
         const contextId = typeof body.contextId === 'string' ? body.contextId : undefined;
-        if (MOCK) resetMockScript(0);
+        if (MOCK) resetMockScript(0, task);
         const record = runner.submit(
           [{ role: 'user', content: task }],
           {
@@ -149,7 +152,7 @@ async function boot() {
         const raw = (body.decisions ?? {}) as Record<string, boolean>;
         const decisions: Record<string, { approved: boolean }> = {};
         for (const [id, allow] of Object.entries(raw)) decisions[id] = { approved: Boolean(allow) };
-        if (MOCK) resetMockScript(2); // 续跑直接给 end_turn（脚本第 3 项）
+        if (MOCK) mockContinue(); // 续跑直接给终局回复（脚本最后一项）
         const rec = await runner.approve(approveMatch[1], decisions, {
           decidedBy: typeof body.decidedBy === 'string' ? body.decidedBy : 'phone',
         });
@@ -174,6 +177,12 @@ async function boot() {
           const status = (e as { statusCode?: number }).statusCode ?? 400;
           json(res, status, { error: e instanceof Error ? e.message : String(e) });
         }
+        return;
+      }
+
+      // ---- 本机 coding CLI：装了没 / 登录了没 ----
+      if (pathname === '/coders' && req.method === 'GET') {
+        json(res, 200, { coders: await detectCoders() });
         return;
       }
 

@@ -15,6 +15,7 @@ Mac 快捷输入 / 手机 / 待办面板
             ▼
    Router（superdesk-router）
      ├─ 本地工具 screen_* ──→ 用户 Mac 界面（写操作请求批准）
+     ├─ 工具 claude_code ──→ 用户本机的 Claude Code（小码，改项目代码前请求批准）
      ├─ researcher 专员  ← @SubAgent，独立上下文
      └─ writer 专员      ← @SubAgent，独立上下文
             │
@@ -50,7 +51,7 @@ curl -s -X POST localhost:8788/tasks/<taskId>/approve \
 一键验证（自起服务、跑完整链路、断言、关掉）：
 
 ```bash
-npm run verify    # 8/8
+npm run verify    # 28/28（含用假 claude 脚本跑的 coding 审批链，不花真实额度）
 ```
 
 Mac 快捷入口：
@@ -68,8 +69,9 @@ Mac 快捷入口：
 | `POST /dispatch` | 统一派活：`{task, source?, contextId?, idempotencyKey?}` → `{taskId, status}` |
 | `GET /tasks/:id` | 查状态、结果、待审批、trace；`?full=1` 保留完整 trace |
 | `POST /tasks/:id/approve` | `{decisions:{工具id:true/false}, decidedBy}` 续跑 |
-| `GET /bots` | bot 名单：内置 `research / writer / ops` + 用户新建的纯文本专员 |
-| `POST /bots` | 新建纯文本专员 `{name, role?, brief, hue?}` → 写 `.superdesk/bots.json` 并重建 Router（自建 `kind:"ops"` 返回 400） |
+| `GET /bots` | bot 名单：内置 `research / writer / ops / coder` + 用户新建的纯文本专员 |
+| `POST /bots` | 新建纯文本专员 `{name, role?, brief, hue?}` → 写 `.superdesk/bots.json` 并重建 Router（自建 `kind:"ops"` / `kind:"code"` 返回 400） |
+| `GET /coders` | 本机 coding CLI 检测：`claude` 装了没（`available`/`version`）、登录了没（`ready`/`note`）；10 秒缓存 |
 | `GET /board` | 待办视图：`summary` + `needsAction` + `recent` |
 | `GET /healthz` | 活着 + 在飞/挂起读数 + `bots` 数（免鉴权） |
 | `GET /` | 待办面板 HTML |
@@ -98,11 +100,27 @@ JSONL 追加写，重启 `resumePending()` 续跑未完成任务。这是相对�
 
 ### 4. 新建 bot 是数据，不是代码
 
-`src/bots.ts`：内置三条（research / writer / ops）写死在 `SEED`，用户新建的存 `.superdesk/bots.json`（`SUPERDESK_BOTS` 可改路径），重启不丢。
+`src/bots.ts`：内置四条（research / writer / ops / coder）写死在 `SEED`，用户新建的存 `.superdesk/bots.json`（`SUPERDESK_BOTS` 可改路径），重启不丢。
 
 - 路由器名单是**装配期**从 `listBots()` 现拼进 Router system 的（`app.ts` 的 `ROUTER_SYSTEM()`），所以 `POST /bots` 写盘后要 `createApp` 重建一次 Router。
 - 自建专员统一走 `Workers.delegate({ botId, task })`：一个 `@SubAgent`，它的 `system` 是函数形态，调用时按 `task.botId` 从 `BotDef` 现拼角色与职责。加一个 bot 不用加装饰器。
 - 自建只允许 `kind:"text"`：`ops` 类要带 `approval:'required'` 的工具，而上一条约束决定了它不能跑在 `@SubAgent` 里。
+
+### 5. Coding 任务交给用户自己的 Claude Code（小码）
+
+coding 任务不经过 superdesk 自己的模型，而是调**用户本机装好的 Claude Code**（他的登录态/订阅）：模型习惯与费用不变，superdesk 只负责路由与审批。`src/coders.ts` 是适配层，`src/workers/coding.ts` 是 Router 顶层工具 `claude_code`（`approval:'required'`；和 `screen_*` 一样不能放进 `@SubAgent`）。
+
+- **审批在 superdesk 这层**：`claude_code({ cwd, task, mode })` 先挂起，用户在手机/工作台看到「用你的 Claude Code 改 botfloor」+ 任务 + 目录，批准后才 spawn。
+- **实际调用（v2.1.319 实测）**：
+  - `mode: "edit"` → `claude -p <prompt> --output-format json --dangerously-skip-permissions`（批准后允许它在 cwd 里改文件、跑命令）
+  - `mode: "plan"` → `claude -p <prompt> --output-format json --permission-mode plan`（只读分析）
+  - 解析 JSON 的 `result / is_error / num_turns / total_cost_usd / duration_ms`；把结果（含轮数、耗时、费用）交回 Router 写进 `finalText`。
+- **cwd 从哪来**：`listProjects()` 扫 `SUPERDESK_PROJECT_ROOTS`（默认 `~/Documents/development:~/WorkBuddy`）下带 `.git / package.json / nsh.json / Cargo.toml / pyproject.toml / go.mod` 的目录（两层），作为「可编码的项目」写进 Router system；Router 只能从表里选 cwd。收到 `~` 会展开，拒绝 `/`、家目录、不存在的路径。
+- **不花额度也测得到**：`SUPERDESK_CLAUDE_BIN` 可指向假脚本；`verify.ts` 用假 claude 断言 argv、cwd（sh 的 `pwd` 在 macOS 上是 `/private/var/...` 物理路径）、审批挂起与结果回传，并直接测 `plan` 参数和「未登录」提示（`is_error:true` + `Not logged in` → 提示去终端 `claude` → `/login`）。
+- **超时**：单次 Claude Code 调用 `SUPERDESK_CODING_TIMEOUT_MS`（默认 600s，SIGTERM 后 3s SIGKILL）；整条 run `RUN_TIMEOUT_MS` 默认改成 900s 给它留余量。
+- **mock 模式**：`resetMockScript(0, task)` 按任务选脚本——界面操作走原来的 `screen_*` 三步；coding 走 `claude_code` → 终局回复会把工具真实结果/报错念出来（`mockContinue()` 在批准后续跑）。`SUPERDESK_MOCK_CWD` 指定 mock 的 cwd。
+- **其它 CLI**：目前只适配并验证了 `claude`；`ADAPTERS` 是个表，加 `codex / gemini …` 只是注册一个「检测 + argv + 解析」的适配器。
+- **`.env.example` 新增**：`SUPERDESK_CLAUDE_BIN`、`SUPERDESK_CODING_TIMEOUT_MS`、`SUPERDESK_PROJECT_ROOTS`。
 
 ## 与 DeepSeek super-agent 的对照
 
@@ -117,6 +135,7 @@ JSONL 追加写，重启 `resumePending()` 续跑未完成任务。这是相对�
 ## 真实接入要改什么
 
 1. **模型**：去掉 `AGENTIA_MOCK=1`，设 `ANTHROPIC_API_KEY`（或 `OPENAI_BASE_URL` + `OPENAI_API_KEY` + `AGENTIA_MODEL` 指向 DeepSeek 等）。
+   **Coding**：本机 `claude` 要先登录（终端 `claude` → `/login`，或给 superdesk 进程配 `ANTHROPIC_API_KEY`）；`GET /coders` 会报 `available / version / ready`。
 2. **本地执行**：把 `mockBridge` 换成真 DuoRemote 客户端——它已经实现了 `snapshot()/press(id:)/setText(id:value:)`，协议是 JSON Lines + Ed25519 握手，agentia 作为 DuoRemote host 的一个新客户端接入，DuoRemote 一行代码不用改。
 3. **手机**：用 iOS Shortcuts 打 `/dispatch` 和 `/approve`，或做进 DuoRemote / AgentBox 的对话 tab。
 4. **鉴权**：设 `API_KEY`，手机和面板都带 `x-api-key`。
@@ -126,14 +145,16 @@ JSONL 追加写，重启 `resumePending()` 续跑未完成任务。这是相对�
 
 ```
 src/
-├── app.ts              Router：只分派 + system（含动态拼的自定义助手名单）
+├── app.ts              Router：只分派 + system（自定义助手名单 + 可编码的项目）
 ├── bots.ts             BotDef + .superdesk/bots.json + 种子/校验
+├── coders.ts           本机 coding CLI 适配（claude）：检测 / 项目扫描 / 执行与 JSON 解析
 ├── registry.ts         显式装配
-├── main.ts             HTTP 服务 + AsyncRunner 持久化 + /bots + 重建 Router
-├── mock.ts             共享 mock client + 假 bridge
+├── main.ts             HTTP 服务 + AsyncRunner 持久化 + /bots + /coders + 重建 Router
+├── mock.ts             共享 mock client（ops / coding 两套脚本）+ 假 bridge
 ├── workers/
 │   ├── index.ts        纯文本 @SubAgent（researcher / writer / delegate）
-│   └── tools.ts        本地操作 @Tool（带审批闸）
+│   ├── tools.ts        本地操作 @Tool（带审批闸）
+│   └── coding.ts       claude_code @Tool（带审批闸，调本机 Claude Code）
 └── web/index.html      待办面板
 scripts/dispatch.sh     Mac 快捷入口
 test/verify.ts          一键端到端验证
