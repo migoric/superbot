@@ -10,7 +10,10 @@
  *   coding   —— claude_code（挂起审批）→ 把 Claude Code 的结果/报错念给用户
  *   research —— researcher（@SubAgent，独立上下文）→ 把小研的回报交给用户
  *   writer   —— writer（@SubAgent）→ 把小墨的成稿交给用户
+ *   translate—— translator（@SubAgent）→ 把小翻的译文交给用户
+ *   delegate —— delegate({botId, task})（@SubAgent）→ 自建专员的回报
  *   multi    —— researcher → writer → 完成：一次派活里两位专员各开一段会话
+ *   swarm    —— 一次 turn 里并行派两路 researcher → 汇总：蜂群并行分工
  */
 import type { ModelClient } from '@migor/agentia';
 
@@ -133,6 +136,57 @@ function writerScript(task: string): Step[] {
 }
 
 /** 一次派活里两位专员：先 researcher 再 writer（各自独立上下文），最后 Router 汇总 */
+const TRANSLATED_DRAFT =
+  '（mock 译文）Good day — a quick update to keep you in the loop. This line was produced by 小翻 in an isolated context and returned to the main session.';
+const DELEGATE_DRAFT = '（mock 专员回报）已按交办要求完成，这里是成品内容；接上真模型后会由这位专员在独立上下文里真正产出。';
+
+function translateScript(task: string): Step[] {
+  return [
+    {
+      id: 'sd-mock-translate-1',
+      model: 'mock',
+      stop_reason: 'tool_use',
+      content: [{ type: 'tool_use', id: 'tu_translate', name: 'translator', input: { text: task } }],
+      usage: { input_tokens: 16, output_tokens: 10 },
+    },
+    endTurn(TRANSLATED_DRAFT),
+    endTurn(`已交给小翻翻译（mock 脚本回复）：\n\n${TRANSLATED_DRAFT}`),
+  ];
+}
+
+function delegateScript(task: string, botId: string): Step[] {
+  return [
+    {
+      id: 'sd-mock-delegate-1',
+      model: 'mock',
+      stop_reason: 'tool_use',
+      content: [{ type: 'tool_use', id: 'tu_delegate', name: 'delegate', input: { botId, task } }],
+      usage: { input_tokens: 16, output_tokens: 10 },
+    },
+    endTurn(DELEGATE_DRAFT),
+    endTurn(`已交给专员处理（mock 脚本回复）：\n\n${DELEGATE_DRAFT}`),
+  ];
+}
+
+/** 蜂群并行：一次 turn 里同时派两路 researcher（两个 tool_use 块），各自独立上下文，再汇总 */
+function swarmScript(task: string): Step[] {
+  return [
+    {
+      id: 'sd-mock-swarm-1',
+      model: 'mock',
+      stop_reason: 'tool_use',
+      content: [
+        { type: 'tool_use', id: 'tu_hive_a', name: 'researcher', input: { question: `方向 A：${task}` } },
+        { type: 'tool_use', id: 'tu_hive_b', name: 'researcher', input: { question: `方向 B：${task}` } },
+      ],
+      usage: { input_tokens: 22, output_tokens: 14 },
+    },
+    endTurn('方向 A 的调研回报（mock）：先列出事实，再给判断，最后给一句可执行建议。'),
+    endTurn('方向 B 的调研回报（mock）：与方向 A 交叉验证，指出差异与风险。'),
+    endTurn('两路调研并行跑完，合在一起看：方向 A 偏事实与现状，方向 B 偏差异与风险；建议先做 A 的最小验证，再用 B 的风险清单兜底。'),
+  ];
+}
+
 function multiScript(task: string): Step[] {
   return [
     {
@@ -162,27 +216,41 @@ function multiScript(task: string): Step[] {
   ];
 }
 
-export type MockFlow = 'ops' | 'coding' | 'research' | 'writer' | 'multi';
+export type MockFlow = 'ops' | 'coding' | 'research' | 'writer' | 'translate' | 'delegate' | 'multi' | 'swarm';
 
 let flow: MockFlow = 'ops';
 let cursor = 0;
 let script: Step[] = OPS_SCRIPT;
 
-function pickFlow(task: string): MockFlow {
+export function pickFlow(task: string): MockFlow {
   if (/打开|点击|点开|填写|发送|邮件|窗口|截图/.test(task)) return 'ops';
   if (/代码|bug|修复|报错|重构|脚本|函数|接口|组件|编译|测试|仓库|repo|coding/i.test(task)) return 'coding';
+  if (/翻译|译文|译成|译为|英译中|中译英|translate/i.test(task)) return 'translate';
   const research = /查|调研|分析|对比|研究|了解|搜/.test(task);
   const write = /写|整理|润色|起草|周报|摘要|稿|文案|总结/.test(task);
+  const parallel = /并行|同时|分别|两路|双线|一起/.test(task);
+  if (research && parallel) return 'swarm';
   if (research && write) return 'multi';
   if (research) return 'research';
   if (write) return 'writer';
   return 'ops';
 }
 
-/** 新任务开始时调用：传 task 则按任务选脚本并从第 at 步开始；不传只挪游标（保留当前脚本） */
-export function resetMockScript(at = 0, task?: string): void {
+/** 用户点名某位专员（/dispatch 的 botId）时直接走那位专员的脚本，不再按关键词猜 */
+export function flowForBot(botId: string): MockFlow | null {
+  if (botId === 'research') return 'research';
+  if (botId === 'writer') return 'writer';
+  if (botId === 'translator') return 'translate';
+  if (botId === 'ops') return 'ops';
+  if (botId === 'coder') return 'coding';
+  if (botId && botId !== 'assistant') return 'delegate';
+  return null;
+}
+
+/** 新任务开始时调用：传 task 则按任务选脚本并从第 at 步开始；force 可指定 flow（点名专员）；botId 给 delegate 脚本用 */
+export function resetMockScript(at = 0, task?: string, force?: MockFlow | null, botId?: string): void {
   if (task !== undefined) {
-    flow = pickFlow(task);
+    flow = force ?? pickFlow(task);
     script =
       flow === 'coding'
         ? codingScript()
@@ -190,9 +258,15 @@ export function resetMockScript(at = 0, task?: string): void {
           ? researchScript(task)
           : flow === 'writer'
             ? writerScript(task)
-            : flow === 'multi'
-              ? multiScript(task)
-              : OPS_SCRIPT;
+            : flow === 'translate'
+              ? translateScript(task)
+              : flow === 'delegate'
+                ? delegateScript(task, botId ?? 'assistant')
+                : flow === 'multi'
+                  ? multiScript(task)
+                  : flow === 'swarm'
+                    ? swarmScript(task)
+                    : OPS_SCRIPT;
   }
   cursor = at;
 }

@@ -16,8 +16,10 @@ Mac 快捷输入 / 手机 / 待办面板
    Router（superdesk-router）
      ├─ 本地工具 screen_* ──→ 用户 Mac 界面（写操作请求批准）
      ├─ 工具 claude_code ──→ 用户本机的 Claude Code（小码，改项目代码前请求批准）
-     ├─ researcher 专员  ← @SubAgent，独立上下文
-     └─ writer 专员      ← @SubAgent，独立上下文
+     ├─ researcher 专员  ← @SubAgent，独立上下文（小研）
+     ├─ writer 专员      ← @SubAgent，独立上下文（小墨）
+     ├─ translator 专员  ← @SubAgent，独立上下文（小翻）
+     └─ delegate 专员    ← @SubAgent，上下文按 botId 现拼（自建专员）
             │
             ▼
    AsyncRunner + FileTaskStore（JSONL 落盘，重启续跑）
@@ -51,7 +53,7 @@ curl -s -X POST localhost:8788/tasks/<taskId>/approve \
 一键验证（自起服务、跑完整链路、断言、关掉）：
 
 ```bash
-npm run verify    # 30/30（含用假 claude 脚本跑的 coding 审批链，以及多专员会话的 trace 断言；不花真实额度）
+npm run verify    # 46/46（含用假 claude 脚本跑的 coding 审批链、多专员会话的 trace 断言、/route 分工预判、/hive 蜂巢投影与 translator / 点名 / 并行调研链路；不花真实额度）
 ```
 
 Mac 快捷入口：
@@ -66,11 +68,14 @@ Mac 快捷入口：
 
 | 路径 | 用途 |
 |---|---|
-| `POST /dispatch` | 统一派活：`{task, source?, contextId?, idempotencyKey?}` → `{taskId, status}` |
+| `POST /dispatch` | 统一派活：`{task, source?, contextId?, idempotencyKey?, botId?}` → `{taskId, status}`；带 `botId` 是点名某位专员（绕过关键词预判），mock 下选对应的专员脚本，真模型加 `@名字` 前缀 |
 | `GET /tasks/:id` | 查状态、结果、待审批、trace；`?full=1` 保留完整 trace |
 | `POST /tasks/:id/approve` | `{decisions:{工具id:true/false}, decidedBy}` 续跑 |
-| `GET /bots` | bot 名单：内置 `research / writer / ops / coder` + 用户新建的纯文本专员 |
-| `POST /bots` | 新建纯文本专员 `{name, role?, brief, hue?}` → 写 `.superdesk/bots.json` 并重建 Router（自建 `kind:"ops"` / `kind:"code"` 返回 400） |
+| `GET /bots` | bot 名单：内置 `research / writer / ops / coder / translator` + 用户新建的纯文本专员（含 `skills`） |
+| `POST /bots` | 新建纯文本专员 `{name, role?, brief, hue?, skills?}` → 写 `.superdesk/bots.json` 并重建 Router（自建 `kind:"ops"` / `kind:"code"` 返回 400；`skills` 数组或逗号 / 顿号分隔，去重、≤6 个、每个 ≤8 字，缺省 `[role]`） |
+| `GET /hive` | 蜂巢投影：小助（router）+ 每位专员（`skills` / `tools` / `trust` / `status` / `currentTask` / `stats`）+ `summary`（在飞、待你拍板、在忙 / 空闲、tokens、成本）+ `recent` |
+| `POST /route` | 分工预判（不调模型）：`{task, botId?}` → `{task, intent, steps:[{botId,name,role,action,needsApproval}], approvals, summary, heuristic:true}` |
+| `GET /suggestions` | 快捷派活：`templates`（6 条起手式）+ `recent`（最近 4 条真实任务，按 createdAt 倒序） |
 | `GET /coders` | 本机 coding CLI 检测：`claude` 装了没（`available`/`version`）、登录了没（`ready`/`note`）；10 秒缓存 |
 | `GET /board` | 待办视图：`summary` + `needsAction` + `recent` |
 | `GET /healthz` | 活着 + 在飞/挂起读数 + `bots` 数（免鉴权） |
@@ -100,7 +105,7 @@ JSONL 追加写，重启 `resumePending()` 续跑未完成任务。这是相对�
 
 ### 4. 新建 bot 是数据，不是代码
 
-`src/bots.ts`：内置四条（research / writer / ops / coder）写死在 `SEED`，用户新建的存 `.superdesk/bots.json`（`SUPERDESK_BOTS` 可改路径），重启不丢。
+`src/bots.ts`：内置五条（research / writer / ops / coder / translator）写死在 `SEED`，每位带 `skills`（小研 检索 / 对比 / 分析 / 多步推理，小墨 起草 / 润色 / 摘要 / 邮件，小操 读界面 / 点击 / 填表 / 发消息，小码 改代码 / 修 bug / 重构 / 跑测试，小翻 中英互译 / 保留术语 / 地道表达），用户新建的存 `.superdesk/bots.json`（`SUPERDESK_BOTS` 可改路径），重启不丢。`toolsOf(bot)` 按 kind / id 推导工具列表（ops→screen_*，code→claude_code，research→researcher，writer→writer，translator→translator，其他→delegate），`/hive` 和 `/route` 共用。
 
 - 路由器名单是**装配期**从 `listBots()` 现拼进 Router system 的（`app.ts` 的 `ROUTER_SYSTEM()`），所以 `POST /bots` 写盘后要 `createApp` 重建一次 Router。
 - 自建专员统一走 `Workers.delegate({ botId, task })`：一个 `@SubAgent`，它的 `system` 是函数形态，调用时按 `task.botId` 从 `BotDef` 现拼角色与职责。加一个 bot 不用加装饰器。
@@ -122,7 +127,7 @@ coding 任务不经过 superdesk 自己的模型，而是调**用户本机装好
 
 ### 6. mock 脚本按任务内容选链路（ops / coding / research / writer / multi）
 
-`src/mock.ts` 的 `pickFlow(task)` 只读任务的用户文本挑一条脚本：
+`src/mock.ts` 的 `pickFlow(task)`（v16 起 `resetMockScript` 还接受 `force` 与 `botId`，点名时走 `flowForBot`）：
 
 | flow | 命中 | 脚本 |
 |---|---|---|
@@ -131,13 +136,29 @@ coding 任务不经过 superdesk 自己的模型，而是调**用户本机装好
 | `research` | `查 / 调研 / 分析 / 对比 / 研究 / 了解 / 搜` | `researcher({question})`（`tu_research`）→ 独立上下文跑一轮 → 报告回流 → 终局回复 |
 | `writer` | `写 / 整理 / 润色 / 起草 / 周报 / 摘要 / 稿 / 文案 / 总结` | `writer({brief})`（`tu_writer`）→ 草稿回流 → 终局回复 |
 | `multi` | 同时命中 research 与 writer（如「帮我调研 NSH 的动效写法，再整理成一份周报」） | `tu_research` 先跑 → `tu_writer` 带着调研报告当 brief 再跑 → 小助汇总成稿 |
+| `translate` | `翻译 / 译文 / 译成 / 译为 / 英译中 / 中译英 / translate` | `translator({text, target?})`（`tu_translate`）→ 小翻独立上下文给译文 → 终局回复 |
+| `delegate` | 点名了自建专员（`botId` 不在内置名单） | `delegate({botId, task})`（`tu_delegate`）→ 该专员的子上下文 → 终局回复 |
+| `swarm` | research 且带 `并行 / 同时 / 分别 / 两路 / 双线 / 一起` | 同一个 turn 发两条 `researcher` tool_use（`tu_hive_a` / `tu_hive_b`）并行 → 两段报告回报 → 小助汇总 |
 
-- 优先级：ops > coding > research/writer（两者都命中走 `multi`）> 兜底 ops。
+- 优先级：ops > coding > translate > 自建专员/点名 > swarm（research + 并行）> multi（research + writer）> research > writer > 兜底 research。
+- `flowForBot(botId)`：点名某位专员时选对应脚本（research / writer / translator / ops / coder，其他非 assistant 走 delegate）；`POST /route` 的 `planForBot` 对 `assistant` 视为不点名。
 - 专员脚本让 trace 里真的出现 `attributes.subagent: "researcher" / "writer"` 的能力 span 和各自独立的 `llm.turn` 子 span（不是 Router 假装），botfloor 的会话模式就是靠这份 trace 展开成多段会话的。
 - `test/verify.ts` 5.8 节派「帮我调研 NSH 的动效写法，再整理成一份周报」，断言能力 span 同时含 `researcher` 与 `writer`、trace / `finalText` 里出现 `tu_research`、`tu_writer`、`小墨`。
 - 真模型下不走这套脚本：Router 自己决定调 `researcher` 还是 `writer` 还是 `delegate`，trace 形状相同。
 - **其它 CLI**：目前只适配并验证了 `claude`；`ADAPTERS` 是个表，加 `codex / gemini …` 只是注册一个「检测 + argv + 解析」的适配器。
 - **`.env.example` 新增**：`SUPERDESK_CLAUDE_BIN`、`SUPERDESK_CODING_TIMEOUT_MS`、`SUPERDESK_PROJECT_ROOTS`。
+
+### 7. 蜂巢投影 + 分工预判（v16）
+
+v16 给工作台补了「用户先说一句话，系统先把分工摊开」的三块只读能力，全部**不调模型**：
+
+- **`src/routing.ts` · `planRoute(task, bots, targetBotId?)`**：和 `pickFlow` 同序的分工预判，产出 `RoutePlan`（`intent: ops | coding | research | writer | translate | multi | swarm | custom | direct`、`steps`、`approvals`、`summary`）。规则顺序：ops 关键词 → coding 关键词 → 自建专员被点名（名字 / 独有 role，且 role 不与五个内置角色重名）→ translate → 自建专员（brief 分词命中，且不是 research/write）→ swarm → multi → research → writer → custom → research；`botId` 给了就走 `planForBot` 单人计划（`intent:"direct"`）。`stepOf(bot, action?, needsApproval?)` 写清这一步做什么、要不要批准；`TEMPLATES` 是 6 条起手式（调研对比 / 调研成稿 / 并行调研 / 翻译润色 / 修个 bug / 本机操作）。
+- **`src/hive.ts` · `buildHive(records, bots, inFlight)`**：从任务记录反推每位专员此刻的状态再汇总给 UI：
+  - `workersOf(rec)`：`spec.messages` 的 tool_use 名 + trace 的 `attributes.subagent` + `tool.input` + `approval.requested` + `tool.output` 里的工具名 → worker 集合（`screen_*`→ops、`claude_code`→coder、`researcher`→research、`writer`→writer、`translator`→translator、`delegate` 取 `input.botId`→自建）；`executorOf(rec)`：单 worker → 那位专员，多 / 无 → `assistant`。
+  - 每位：`skills`（从 `BotDef`）、`tools`（`toolsOf`）、`trust`（ops/code=approval，router=router，其他=auto）、`status`（有 `needs_approval`→waiting，有 `running/queued`→working，否则 idle）、`currentTaskId/currentTitle`、`activeCount`、`stats{total,done,failed,tokens,cost}`（按 `executor` 归属）；小助的 stats 只算 `executor === assistant` 的任务，status / currentTask 看所有在飞任务。
+  - `summary`：`total / inFlight / needsAction / tokensTotal / costTotal / working / waiting / idle`（working/waiting/idle 不计小助）。
+- **`GET /suggestions`**：`TEMPLATES` + 最近 4 条记录（`{taskId, title, status}`，title 取 `spec.messages[0]` 用户原文）。
+- **verify**：5.9 节直接调 `planRoute` 断言 multi / ops+approvals / translate / swarm / direct 与 `/suggestions`；5.10 节走真实 `/dispatch`：翻译任务 trace 里有 `attributes.subagent:"translator"` + `tu_translate`、点名 translator 绕过关键词（「把这句话换个说法：今天心情很好」）、点名自建专员出 `tu_delegate`、并行调研出现两段 `researcher` 能力 span；5.11 节断言 `/hive` 首位是小助（router）、共 7 位（小助 + 5 位内置 + 1 位自建）、skills/tools/trust 与 stats（research ≥2、translator done ≥2、router total ≥1、summary tokens > 0）。
 
 ## 与 DeepSeek super-agent 的对照
 
@@ -166,10 +187,12 @@ src/
 ├── bots.ts             BotDef + .superdesk/bots.json + 种子/校验
 ├── coders.ts           本机 coding CLI 适配（claude）：检测 / 项目扫描 / 执行与 JSON 解析
 ├── registry.ts         显式装配
-├── main.ts             HTTP 服务 + AsyncRunner 持久化 + /bots + /coders + 重建 Router
-├── mock.ts             共享 mock client + pickFlow：ops / coding / research / writer / multi 脚本 + 假 bridge
+├── main.ts             HTTP 服务 + AsyncRunner 持久化 + /bots + /coders + /hive + /route + /suggestions + 重建 Router
+├── mock.ts             共享 mock client + pickFlow / flowForBot：ops / coding / translate / research / writer / multi / delegate / swarm 脚本 + 假 bridge
+├── routing.ts          planRoute / planForBot：不调模型的分工预判 + TEMPLATES
+├── hive.ts             buildHive：专员状态 / 技能 / 工具 / 统计 / summary 投影
 ├── workers/
-│   ├── index.ts        纯文本 @SubAgent（researcher / writer / delegate）
+│   ├── index.ts        纯文本 @SubAgent（researcher / writer / translator / delegate）
 │   ├── tools.ts        本地操作 @Tool（带审批闸）
 │   └── coding.ts       claude_code @Tool（带审批闸，调本机 Claude Code）
 └── web/index.html      待办面板

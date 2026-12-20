@@ -26,6 +26,8 @@ export interface BotDef {
   /** 身份色 1–5，对应前端的 chart-1…chart-5 */
   hue: number;
   kind: 'text' | 'ops' | 'code';
+  /** 擅长的事（2–6 个短标签）：Router 靠它 + brief 决定派不派，蜂巢里按它展示 */
+  skills: string[];
   /** 内置 bot 不能删除，列表里也不算「自定义」 */
   builtin?: boolean;
   createdAt?: number;
@@ -42,6 +44,7 @@ const SEED: BotDef[] = [
     hue: 2,
     kind: 'text',
     builtin: true,
+    skills: ['检索', '对比', '分析', '多步推理'],
   },
   {
     id: 'writer',
@@ -51,6 +54,7 @@ const SEED: BotDef[] = [
     hue: 1,
     kind: 'text',
     builtin: true,
+    skills: ['起草', '润色', '摘要', '邮件'],
   },
   {
     id: 'ops',
@@ -60,6 +64,7 @@ const SEED: BotDef[] = [
     hue: 3,
     kind: 'ops',
     builtin: true,
+    skills: ['读界面', '点击', '填表', '发消息'],
   },
   {
     id: 'coder',
@@ -69,8 +74,29 @@ const SEED: BotDef[] = [
     hue: 4,
     kind: 'code',
     builtin: true,
+    skills: ['改代码', '修 bug', '重构', '跑测试'],
+  },
+  {
+    id: 'translator',
+    name: '小翻',
+    role: '翻译',
+    brief: '中英互译、润色措辞、保留术语——把一段话变成另一种语言的地道表达。',
+    hue: 5,
+    kind: 'text',
+    builtin: true,
+    skills: ['中英互译', '保留术语', '地道表达'],
   },
 ];
+
+/** 每位 bot 带的工具（蜂巢档案里摊给人看）：纯文本专员是独立上下文的 delegate，小操是 screen_*，小码是 claude_code */
+export function toolsOf(bot: BotDef): string[] {
+  if (bot.kind === 'ops') return ['screen_snapshot', 'screen_click', 'screen_set_text'];
+  if (bot.kind === 'code') return ['claude_code'];
+  if (bot.id === 'research') return ['researcher'];
+  if (bot.id === 'writer') return ['writer'];
+  if (bot.id === 'translator') return ['translator'];
+  return ['delegate'];
+}
 
 let customs: BotDef[] | null = null;
 
@@ -87,7 +113,12 @@ function loadCustoms(): BotDef[] {
       ? list
           .filter((b): b is BotDef => Boolean(b && typeof b === 'object'))
           // 自建文件里只可能是纯文本专员；带审批闸的 ops / code 写死在内置 SEED 里
-          .map((b) => ({ ...b, kind: 'text' as const, builtin: false }))
+          .map((b) => ({
+            ...b,
+            kind: 'text' as const,
+            builtin: false,
+            skills: Array.isArray(b.skills) ? (b.skills as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 6) : [],
+          }))
       : [];
   } catch {
     customs = [];
@@ -131,6 +162,19 @@ export interface CreateBotInput {
   brief?: unknown;
   hue?: unknown;
   kind?: unknown;
+  skills?: unknown;
+}
+
+/** 擅长标签：接受数组或用逗号 / 顿号 / 斜杠分开的一串字；去重、裁到 6 个、每个最多 8 字 */
+export function parseSkills(raw: unknown): string[] {
+  const parts = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,，、/|]+/) : [];
+  const out: string[] = [];
+  for (const p of parts) {
+    const v = typeof p === 'string' ? p.trim().slice(0, 8) : '';
+    if (v && !out.includes(v)) out.push(v);
+    if (out.length >= 6) break;
+  }
+  return out;
 }
 
 /**
@@ -165,6 +209,7 @@ export function createBot(input: CreateBotInput): BotDef {
     if (!hue) hue = ((all.length % 5) + 1) as number;
   }
 
+  const skills = parseSkills(input.skills);
   const bot: BotDef = {
     id: `bot_${randomUUID().replace(/-/g, '').slice(0, 8)}`,
     name,
@@ -173,6 +218,7 @@ export function createBot(input: CreateBotInput): BotDef {
     hue,
     kind: 'text',
     builtin: false,
+    skills: skills.length > 0 ? skills : [role],
     createdAt: Date.now(),
   };
   saveCustoms([...loadCustoms(), bot]);

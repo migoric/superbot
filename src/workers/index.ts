@@ -98,4 +98,27 @@ export class Workers {
     system: (task) => delegateSystem(task),
   })
   delegate(_input: { botId: string; task: string }): void {}
+
+  /**
+   * 翻译：中英互译、润色措辞、保留术语。纯文本、零副作用，独立上下文。
+   * 和 researcher / writer 一样是内置专员（小翻），也可以由用户新建的 delegate 专员承担垂直领域翻译。
+   */
+  @SubAgent({
+    description:
+      '把给定文本翻译成目标语言（中英互译），保留术语、语气与格式，给地道表达。适合「把这段话翻译成英文」「把这封邮件译成中文」这类任务。',
+    schema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: '要翻译的原文' },
+        target: { type: 'string', description: '目标语言：zh（中文）或 en（英文）；未指定按原文反方向译' },
+      },
+      required: ['text'],
+      additionalProperties: false,
+    },
+    system:
+      '你是翻译专员。直接给出译文，不解释过程、不复述原文。\n' +
+      '保留术语、数字、专有名词与原文格式；语气贴合场景（邮件正式、聊天自然）。\n' +
+      '拿不准的专有名词保留原文并在译文后括号注明。',
+  })
+  translator(_input: { text: string; target?: string }): void {}
 }

@@ -9,6 +9,9 @@
  *   POST /bots              新建一个纯文本专员，写盘并重建 Router 名单
  *   GET  /coders            本机 coding CLI 检测（Claude Code 是否装了 / 登录了）
  *   GET  /board             待办视图：所有任务 + 需要人处理的
+ *   GET  /hive              蜂巢：每位专员的状态 / 技能 / 工具 / 此刻手上的活 / 历史统计
+ *   POST /route             派活预判：这句话大概走哪几位专员、要不要批准（不调模型）
+ *   GET  /suggestions       快捷派活的起手式（模板）+ 最近派过的活
  *   GET  /healthz           活着
  *   GET  /                  待办面板（静态 HTML）
  *
@@ -25,9 +28,11 @@ import {
   type AppCallable,
 } from '@migor/agentia';
 import { buildRouter } from './app.js';
-import { createBot, listBots } from './bots.js';
-import { mockClient, mockBridge, mockContinue, resetMockScript } from './mock.js';
+import { createBot, findBot, listBots } from './bots.js';
+import { mockClient, mockBridge, mockContinue, resetMockScript, flowForBot } from './mock.js';
 import { detectCoders } from './coders.js';
+import { planRoute, TEMPLATES } from './routing.js';
+import { buildHive, titleOfRecord } from './hive.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8788);
@@ -118,9 +123,21 @@ async function boot() {
         const task = typeof body.task === 'string' ? body.task.trim() : '';
         if (!task) return json(res, 400, { error: '缺少 task' });
         const contextId = typeof body.contextId === 'string' ? body.contextId : undefined;
-        if (MOCK) resetMockScript(0, task);
+        // 点名某位专员（快捷派活 / 派活卡的「指定」）：不用关键词猜，直接交给那位
+        const rawBot = typeof body.botId === 'string' ? body.botId.trim() : '';
+        const target = rawBot && rawBot !== 'assistant' ? findBot(rawBot) : undefined;
+        if (rawBot && rawBot !== 'assistant' && !target) return json(res, 400, { error: `没有叫「${rawBot}」的专员` });
+        if (MOCK) {
+          // mock 下按点名专员选脚本；文本保持原样（任务标题干净）
+          resetMockScript(0, task, target ? flowForBot(target.id) : null, target?.id);
+          if (target && flowForBot(target.id) === null) {
+            // 理论上 flowForBot 对任何非内置 id 都返回 'delegate'，兜底
+            resetMockScript(0, task, 'delegate', target.id);
+          }
+        }
         const record = runner.submit(
-          [{ role: 'user', content: task }],
+          // 真模型下用 @ 提示 Router 点名；mock 下文本保持原样（任务标题干净，脚本按 botId 选）
+          [{ role: 'user', content: target && !MOCK ? `@${target.name} ${task}` : task }],
           {
             source: typeof body.source === 'string' ? body.source : 'dispatch',
             idempotencyKey: typeof body.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
@@ -183,6 +200,34 @@ async function boot() {
       // ---- 本机 coding CLI：装了没 / 登录了没 ----
       if (pathname === '/coders' && req.method === 'GET') {
         json(res, 200, { coders: await detectCoders() });
+        return;
+      }
+
+      // ---- 蜂巢：每位专员此刻的状态 + 技能 / 工具 / 历史统计 ----
+      if (pathname === '/hive' && req.method === 'GET') {
+        const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
+        json(res, 200, buildHive(records, listBots(), runner.inFlight));
+        return;
+      }
+
+      // ---- 派活预判：这句话大概走谁、要不要批准（不调模型，瞬回） ----
+      if (pathname === '/route' && req.method === 'POST') {
+        const body = await readBody(req);
+        const task = typeof body.task === 'string' ? body.task.trim() : '';
+        if (!task) return json(res, 400, { error: '缺少 task' });
+        const botId = typeof body.botId === 'string' ? body.botId : undefined;
+        json(res, 200, planRoute(task, listBots(), botId));
+        return;
+      }
+
+      // ---- 快捷派活的起手式 + 最近派过的活 ----
+      if (pathname === '/suggestions' && req.method === 'GET') {
+        const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
+        const recent = [...records]
+          .sort((a, b) => Number(b.createdAt ?? 0) - Number(a.createdAt ?? 0))
+          .slice(0, 4)
+          .map((r) => ({ taskId: String(r.taskId ?? ''), title: titleOfRecord(r), status: String(r.status ?? '') }));
+        json(res, 200, { templates: TEMPLATES, recent });
         return;
       }
 

@@ -136,6 +136,10 @@ function startServer(): ChildProcess {
   return child;
 }
 
+function hbs(b: Record<string, unknown> | undefined): boolean {
+  return b !== undefined && Array.isArray(b.skills) && (b.skills as unknown[]).length > 0;
+}
+
 async function main(): Promise<void> {
   const checks: Array<[string, boolean]> = [];
   proc = startServer();
@@ -175,8 +179,11 @@ async function main(): Promise<void> {
     // 5. bot 定义：读名单 → 新建 → 持久化（重启后还在）→ 校验拒绝
     const beforeBots = (await api('/bots')).bots as Array<Record<string, unknown>>;
     checks.push([
-      'GET /bots 列出 4 个内置 bot（含小码）',
-      beforeBots.length === 4 && beforeBots.every((b) => b.builtin === true) && beforeBots.some((b) => b.id === 'coder' && b.kind === 'code'),
+      'GET /bots 列出 5 个内置 bot（小研/小墨/小翻/小操/小码）',
+      beforeBots.length === 5 &&
+        beforeBots.every((b) => b.builtin === true) &&
+        beforeBots.some((b) => b.id === 'coder' && b.kind === 'code') &&
+        beforeBots.some((b) => b.id === 'translator' && b.kind === 'text' && Array.isArray(b.skills)),
     ]);
     const created = await api('/bots', {
       method: 'POST',
@@ -202,7 +209,7 @@ async function main(): Promise<void> {
     });
     checks.push(['自建 code bot 被拒绝（固定是内置小码）', typeof codeTry.error === 'string' && codeTry.error.includes('小码')]);
     const health = await api('/healthz');
-    checks.push(['/healthz 带上 bot 数', health.bots === 5]);
+    checks.push(['/healthz 带上 bot 数', health.bots === 6]);
 
     // 5.5 本机 coding CLI 检测
     const coders = (await api('/coders')).coders as Array<Record<string, unknown>>;
@@ -299,6 +306,132 @@ async function main(): Promise<void> {
       multiTrace.includes('tu_research') &&
         multiTrace.includes('tu_writer') &&
         String((multiDone.result as Record<string, unknown>)?.finalText ?? '').includes('小墨'),
+    ]);
+
+    // 5.9 路由预判（/route，不调模型）+ 快捷起手式（/suggestions）
+    const routeMulti = await api('/route', {
+      method: 'POST',
+      body: JSON.stringify({ task: '帮我调研 NSH 的动效写法，再整理成一份周报' }),
+    });
+    const rmSteps = (routeMulti.steps ?? []) as Array<Record<string, unknown>>;
+    checks.push([
+      '/route 预判多专员：小研 → 小墨，0 次批准',
+      rmSteps.length === 2 && rmSteps[0].botId === 'research' && rmSteps[1].botId === 'writer' && routeMulti.approvals === 0 && routeMulti.intent === 'multi',
+    ]);
+    const routeOps = await api('/route', { method: 'POST', body: JSON.stringify({ task: '帮我打开邮件写一封测试邮件' }) });
+    const roSteps = (routeOps.steps ?? []) as Array<Record<string, unknown>>;
+    checks.push(['/route 预判小操并标明需要 1 次批准', roSteps[0]?.botId === 'ops' && routeOps.approvals === 1 && routeOps.intent === 'ops']);
+    const routeTrans = await api('/route', { method: 'POST', body: JSON.stringify({ task: '把这句话翻译成英文' }) });
+    checks.push([
+      '/route 预判翻译交给小翻',
+      routeTrans.intent === 'translate' && ((routeTrans.steps as Array<Record<string, unknown>>)[0]?.botId === 'translator'),
+    ]);
+    const routeSwarm = await api('/route', {
+      method: 'POST',
+      body: JSON.stringify({ task: '同时帮我查一下 MCP 和 A2A 两个方向，并行对比后给结论' }),
+    });
+    const rsSteps = (routeSwarm.steps ?? []) as Array<Record<string, unknown>>;
+    checks.push([
+      '/route 预判并行调研（两路小研）',
+      routeSwarm.intent === 'swarm' && rsSteps.length === 2 && rsSteps.every((s) => s.botId === 'research'),
+    ]);
+    const routeDirect = await api('/route', {
+      method: 'POST',
+      body: JSON.stringify({ task: '帮我把这段话说得正式一点', botId: 'writer' }),
+    });
+    checks.push([
+      '/route 点名专员时直接出单人计划',
+      routeDirect.intent === 'direct' && ((routeDirect.steps as Array<Record<string, unknown>>)[0]?.botId === 'writer'),
+    ]);
+    const sugg = await api('/suggestions');
+    const suggT = (sugg.templates ?? []) as Array<Record<string, unknown>>;
+    const suggR = (sugg.recent ?? []) as Array<Record<string, unknown>>;
+    checks.push([
+      '/suggestions 给出快捷起手式 + 最近派过的活',
+      suggT.length >= 5 && suggT.every((t) => typeof t.label === 'string' && typeof t.prompt === 'string') && suggR.some((r) => String(r.title).includes('周报')),
+    ]);
+
+    // 5.10 小翻（translator）+ 点名派活（botId 绕过关键词）+ 蜂群并行（一次 turn 两路 researcher）
+    const trDispatch = await api('/dispatch', {
+      method: 'POST',
+      body: JSON.stringify({ task: '把“今天天气不错”翻译成地道的英文', source: 'verify' }),
+    });
+    const trDone = await waitForStatus(trDispatch.taskId as string, 'succeeded');
+    const trFull = await api(`/tasks/${trDispatch.taskId}?full=1`);
+    checks.push([
+      '翻译任务由小翻（translator）在独立上下文执行',
+      JSON.stringify(trFull).includes('"subagent":"translator"') && JSON.stringify(trFull).includes('tu_translate'),
+    ]);
+    checks.push([
+      '译文回到 finalText',
+      String((trDone.result as Record<string, unknown>)?.finalText ?? '').includes('小翻翻译'),
+    ]);
+    const directDispatch = await api('/dispatch', {
+      method: 'POST',
+      body: JSON.stringify({ task: '把这句话换个说法：今天心情很好', botId: 'translator', source: 'verify' }),
+    });
+    const directDone = await waitForStatus(directDispatch.taskId as string, 'succeeded');
+    const directFull = await api(`/tasks/${directDispatch.taskId}?full=1`);
+    checks.push([
+      '点名 botId 绕过关键词，文本不含「翻译」也走小翻，标题保持原样',
+      JSON.stringify(directFull).includes('tu_translate') && JSON.stringify(directDone).includes('把这句话换个说法：今天心情很好'),
+    ]);
+    const delDispatch = await api('/dispatch', {
+      method: 'POST',
+      body: JSON.stringify({ task: '帮我把这段英文润一下色', botId: String(newBot.id), source: 'verify' }),
+    });
+    const delDone = await waitForStatus(delDispatch.taskId as string, 'succeeded');
+    checks.push(['点名自建专员经 delegate 在独立上下文执行', JSON.stringify(delDone).includes('tu_delegate')]);
+    const swarmDispatch = await api('/dispatch', {
+      method: 'POST',
+      body: JSON.stringify({ task: '同时帮我查一下 MCP 和 A2A 两个方向，并行对比后给结论', source: 'verify' }),
+    });
+    const swarmDone = await waitForStatus(swarmDispatch.taskId as string, 'succeeded', 12000);
+    const swarmFull = await api(`/tasks/${swarmDispatch.taskId}?full=1`);
+    const swarmSpans =
+      (((swarmFull.result as Record<string, unknown>)?.trace as { spans?: Array<Record<string, unknown>> })?.spans) ?? [];
+    const swarmSub = swarmSpans.filter(
+      (s) => s.kind === 'capability' && (s.attributes as Record<string, unknown>)?.subagent === 'researcher',
+    ).length;
+    checks.push(['蜂群：一次派活并行两路 researcher（两段 capability span）', swarmSub >= 2]);
+    checks.push([
+      '蜂群：两路回报后 Router 汇总',
+      String((swarmDone.result as Record<string, unknown>)?.finalText ?? '').includes('两路调研'),
+    ]);
+
+    // 5.11 蜂巢投影（/hive）
+    const hive = await api('/hive');
+    const hb = (hive.bots ?? []) as Array<Record<string, unknown>>;
+    const hs = (hive.summary ?? {}) as Record<string, unknown>;
+    const hResearch = hb.find((b) => b.id === 'research');
+    const hTrans = hb.find((b) => b.id === 'translator');
+    const hRouter = hb.find((b) => b.id === 'assistant');
+    checks.push([
+      '/hive 第一位是小助（调度台），带 5 位内置 + 自建专员',
+      hRouter?.kind === 'router' &&
+        hb.some((b) => b.id === 'translator') &&
+        hb.some((b) => b.id === newBot.id) &&
+        hb.length === 7,
+    ]);
+    checks.push([
+      '/hive 专员带技能、工具与信任级别',
+      Array.isArray(hResearch?.skills) &&
+        (hResearch?.skills as unknown[]).length > 0 &&
+        (hResearch?.tools as unknown[]).includes('researcher') &&
+        hResearch?.trust === 'auto' &&
+        hb.find((b) => b.id === 'ops')?.trust === 'approval' &&
+        (hb.find((b) => b.id === 'coder')?.tools as unknown[]).includes('claude_code') &&
+        hbs(hb.find((b) => b.id === newBot.id)),
+    ]);
+    checks.push([
+      '/hive 统计归到真正动手的专员（小研 / 小翻 / 小助）',
+      Number((hResearch?.stats as Record<string, unknown>)?.total) >= 2 &&
+        Number((hTrans?.stats as Record<string, unknown>)?.done) >= 2 &&
+        Number((hRouter?.stats as Record<string, unknown>)?.total) >= 1,
+    ]);
+    checks.push([
+      '/hive 汇总带任务总量、tokens 与成本',
+      Number(hs.total) >= 7 && Number(hs.tokensTotal) > 0 && typeof hs.costTotal === 'number' && hs.idle !== undefined,
     ]);
 
     // 6. 重启持久化（任务 + bot 定义）
