@@ -277,6 +277,30 @@ async function main(): Promise<void> {
     process.env.SUPERDESK_CLAUDE_BIN = FAKE_CLAUDE;
     checks.push(['未登录时给出可执行的提示（去 /login）', noauthMsg.includes('还没登录') && noauthMsg.includes('/login')]);
 
+    // 5.8 多 agent 会话：一次派活里 researcher → writer 各开一段独立会话
+    const multiDispatch = await api('/dispatch', {
+      method: 'POST',
+      body: JSON.stringify({ task: '帮我调研 NSH 的动效写法，再整理成一份周报', source: 'verify' }),
+    });
+    const multiDone = await waitForStatus(multiDispatch.taskId as string, 'succeeded');
+    const multiFull = await api(`/tasks/${multiDispatch.taskId}?full=1`);
+    const multiSpans =
+      (((multiFull.result as Record<string, unknown>)?.trace as { spans?: Array<Record<string, unknown>> })?.spans) ?? [];
+    const subagents = multiSpans
+      .filter((s) => s.kind === 'capability')
+      .map((s) => (s.attributes as Record<string, unknown>)?.subagent);
+    const multiTrace = JSON.stringify(multiSpans);
+    checks.push([
+      '多 agent：researcher 与 writer 各有一段独立上下文（capability span）',
+      subagents.includes('researcher') && subagents.includes('writer'),
+    ]);
+    checks.push([
+      '多 agent：两次交办与回报都进了 trace 与 finalText',
+      multiTrace.includes('tu_research') &&
+        multiTrace.includes('tu_writer') &&
+        String((multiDone.result as Record<string, unknown>)?.finalText ?? '').includes('小墨'),
+    ]);
+
     // 6. 重启持久化（任务 + bot 定义）
     proc?.kill('SIGTERM');
     await sleep(500);

@@ -6,8 +6,11 @@
  * 关键：mock 模式必须全局共享**一个** client 实例。Router 派 SubAgent、SubAgent 内部触发工具，
  * 都是同一次 run 里的多次模型调用，脚本计数器必须串起来。若在每个注入点 new 一个，各自从第 0 步开始，链路会错乱。
  * 用 resetMockScript(0, task) 在每个新任务开始时归零并按任务选一条脚本：
- *   ops    —— screen_snapshot → screen_click（挂起审批）→ 完成
- *   coding —— claude_code（挂起审批）→ 把 Claude Code 的结果/报错念给用户
+ *   ops      —— screen_snapshot → screen_click（挂起审批）→ 完成
+ *   coding   —— claude_code（挂起审批）→ 把 Claude Code 的结果/报错念给用户
+ *   research —— researcher（@SubAgent，独立上下文）→ 把小研的回报交给用户
+ *   writer   —— writer（@SubAgent）→ 把小墨的成稿交给用户
+ *   multi    —— researcher → writer → 完成：一次派活里两位专员各开一段会话
  */
 import type { ModelClient } from '@migor/agentia';
 
@@ -95,7 +98,71 @@ function codingScript(): Step[] {
   ];
 }
 
-export type MockFlow = 'ops' | 'coding';
+/** mock 下研究员/写手的回报与成稿：真模型接上后由各自 @SubAgent 现写，这里只保证链路可验证 */
+const RESEARCH_REPORT =
+  '关键事实：这是 AGENTIA_MOCK 下的脚本化回报，没有真实联网检索。\n判断：Router → 小研（独立上下文）→ 报告回流主会话这一步已经真跑过一遍。\n建议：接上真模型后，同一条链路会返回真实调研内容。';
+const WRITER_DRAFT =
+  '（mock 成稿）先给结论，再列两三条要点，最后落到下一步行动。\n这份文本由小墨在独立上下文里产出，只把成品交回主会话；接上真模型后会按素材真正写。';
+
+function researchScript(task: string): Step[] {
+  return [
+    {
+      id: 'sd-mock-research-1',
+      model: 'mock',
+      stop_reason: 'tool_use',
+      content: [{ type: 'tool_use', id: 'tu_research', name: 'researcher', input: { question: task } }],
+      usage: { input_tokens: 16, output_tokens: 10 },
+    },
+    endTurn(RESEARCH_REPORT),
+    endTurn(`已交给小研查清楚（mock 脚本回复）：\n\n${RESEARCH_REPORT}`),
+  ];
+}
+
+function writerScript(task: string): Step[] {
+  return [
+    {
+      id: 'sd-mock-writer-1',
+      model: 'mock',
+      stop_reason: 'tool_use',
+      content: [{ type: 'tool_use', id: 'tu_writer', name: 'writer', input: { brief: task } }],
+      usage: { input_tokens: 16, output_tokens: 10 },
+    },
+    endTurn(WRITER_DRAFT),
+    endTurn(`小墨已经写好（mock 脚本回复）：\n\n${WRITER_DRAFT}`),
+  ];
+}
+
+/** 一次派活里两位专员：先 researcher 再 writer（各自独立上下文），最后 Router 汇总 */
+function multiScript(task: string): Step[] {
+  return [
+    {
+      id: 'sd-mock-multi-1',
+      model: 'mock',
+      stop_reason: 'tool_use',
+      content: [{ type: 'tool_use', id: 'tu_research', name: 'researcher', input: { question: task } }],
+      usage: { input_tokens: 18, output_tokens: 10 },
+    },
+    endTurn(RESEARCH_REPORT),
+    {
+      id: 'sd-mock-multi-2',
+      model: 'mock',
+      stop_reason: 'tool_use',
+      content: [
+        {
+          type: 'tool_use',
+          id: 'tu_writer',
+          name: 'writer',
+          input: { brief: `把下面的调研整理成一份成品：\n\n${RESEARCH_REPORT}` },
+        },
+      ],
+      usage: { input_tokens: 22, output_tokens: 10 },
+    },
+    endTurn(WRITER_DRAFT),
+    endTurn(`先让小研查了一遍，又交给小墨整理成稿（mock 脚本回复）：\n\n${WRITER_DRAFT}`),
+  ];
+}
+
+export type MockFlow = 'ops' | 'coding' | 'research' | 'writer' | 'multi';
 
 let flow: MockFlow = 'ops';
 let cursor = 0;
@@ -104,6 +171,11 @@ let script: Step[] = OPS_SCRIPT;
 function pickFlow(task: string): MockFlow {
   if (/打开|点击|点开|填写|发送|邮件|窗口|截图/.test(task)) return 'ops';
   if (/代码|bug|修复|报错|重构|脚本|函数|接口|组件|编译|测试|仓库|repo|coding/i.test(task)) return 'coding';
+  const research = /查|调研|分析|对比|研究|了解|搜/.test(task);
+  const write = /写|整理|润色|起草|周报|摘要|稿|文案|总结/.test(task);
+  if (research && write) return 'multi';
+  if (research) return 'research';
+  if (write) return 'writer';
   return 'ops';
 }
 
@@ -111,7 +183,16 @@ function pickFlow(task: string): MockFlow {
 export function resetMockScript(at = 0, task?: string): void {
   if (task !== undefined) {
     flow = pickFlow(task);
-    script = flow === 'coding' ? codingScript() : OPS_SCRIPT;
+    script =
+      flow === 'coding'
+        ? codingScript()
+        : flow === 'research'
+          ? researchScript(task)
+          : flow === 'writer'
+            ? writerScript(task)
+            : flow === 'multi'
+              ? multiScript(task)
+              : OPS_SCRIPT;
   }
   cursor = at;
 }

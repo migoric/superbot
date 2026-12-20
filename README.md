@@ -51,7 +51,7 @@ curl -s -X POST localhost:8788/tasks/<taskId>/approve \
 一键验证（自起服务、跑完整链路、断言、关掉）：
 
 ```bash
-npm run verify    # 28/28（含用假 claude 脚本跑的 coding 审批链，不花真实额度）
+npm run verify    # 30/30（含用假 claude 脚本跑的 coding 审批链，以及多专员会话的 trace 断言；不花真实额度）
 ```
 
 Mac 快捷入口：
@@ -118,7 +118,24 @@ coding 任务不经过 superdesk 自己的模型，而是调**用户本机装好
 - **cwd 从哪来**：`listProjects()` 扫 `SUPERDESK_PROJECT_ROOTS`（默认 `~/Documents/development:~/WorkBuddy`）下带 `.git / package.json / nsh.json / Cargo.toml / pyproject.toml / go.mod` 的目录（两层），作为「可编码的项目」写进 Router system；Router 只能从表里选 cwd。收到 `~` 会展开，拒绝 `/`、家目录、不存在的路径。
 - **不花额度也测得到**：`SUPERDESK_CLAUDE_BIN` 可指向假脚本；`verify.ts` 用假 claude 断言 argv、cwd（sh 的 `pwd` 在 macOS 上是 `/private/var/...` 物理路径）、审批挂起与结果回传，并直接测 `plan` 参数和「未登录」提示（`is_error:true` + `Not logged in` → 提示去终端 `claude` → `/login`）。
 - **超时**：单次 Claude Code 调用 `SUPERDESK_CODING_TIMEOUT_MS`（默认 600s，SIGTERM 后 3s SIGKILL）；整条 run `RUN_TIMEOUT_MS` 默认改成 900s 给它留余量。
-- **mock 模式**：`resetMockScript(0, task)` 按任务选脚本——界面操作走原来的 `screen_*` 三步；coding 走 `claude_code` → 终局回复会把工具真实结果/报错念出来（`mockContinue()` 在批准后续跑）。`SUPERDESK_MOCK_CWD` 指定 mock 的 cwd。
+- **mock 模式**：`resetMockScript(0, task)` 按任务选脚本（见下节）——界面操作走原来的 `screen_*` 三步；coding 走 `claude_code` → 终局回复会把工具真实结果/报错念出来（`mockContinue()` 在批准后续跑）。`SUPERDESK_MOCK_CWD` 指定 mock 的 cwd。
+
+### 6. mock 脚本按任务内容选链路（ops / coding / research / writer / multi）
+
+`src/mock.ts` 的 `pickFlow(task)` 只读任务的用户文本挑一条脚本：
+
+| flow | 命中 | 脚本 |
+|---|---|---|
+| `ops` | `打开 / 点击 / 点开 / 填写 / 发送 / 邮件 / 窗口 / 截图` | `screen_*` 三步 + 点击挂起等批准 |
+| `coding` | 代码 / bug / 测试 / 接口 / 项目 … | `claude_code`（挂起）+ 终局回复 |
+| `research` | `查 / 调研 / 分析 / 对比 / 研究 / 了解 / 搜` | `researcher({question})`（`tu_research`）→ 独立上下文跑一轮 → 报告回流 → 终局回复 |
+| `writer` | `写 / 整理 / 润色 / 起草 / 周报 / 摘要 / 稿 / 文案 / 总结` | `writer({brief})`（`tu_writer`）→ 草稿回流 → 终局回复 |
+| `multi` | 同时命中 research 与 writer（如「帮我调研 NSH 的动效写法，再整理成一份周报」） | `tu_research` 先跑 → `tu_writer` 带着调研报告当 brief 再跑 → 小助汇总成稿 |
+
+- 优先级：ops > coding > research/writer（两者都命中走 `multi`）> 兜底 ops。
+- 专员脚本让 trace 里真的出现 `attributes.subagent: "researcher" / "writer"` 的能力 span 和各自独立的 `llm.turn` 子 span（不是 Router 假装），botfloor 的会话模式就是靠这份 trace 展开成多段会话的。
+- `test/verify.ts` 5.8 节派「帮我调研 NSH 的动效写法，再整理成一份周报」，断言能力 span 同时含 `researcher` 与 `writer`、trace / `finalText` 里出现 `tu_research`、`tu_writer`、`小墨`。
+- 真模型下不走这套脚本：Router 自己决定调 `researcher` 还是 `writer` 还是 `delegate`，trace 形状相同。
 - **其它 CLI**：目前只适配并验证了 `claude`；`ADAPTERS` 是个表，加 `codex / gemini …` 只是注册一个「检测 + argv + 解析」的适配器。
 - **`.env.example` 新增**：`SUPERDESK_CLAUDE_BIN`、`SUPERDESK_CODING_TIMEOUT_MS`、`SUPERDESK_PROJECT_ROOTS`。
 
@@ -150,7 +167,7 @@ src/
 ├── coders.ts           本机 coding CLI 适配（claude）：检测 / 项目扫描 / 执行与 JSON 解析
 ├── registry.ts         显式装配
 ├── main.ts             HTTP 服务 + AsyncRunner 持久化 + /bots + /coders + 重建 Router
-├── mock.ts             共享 mock client（ops / coding 两套脚本）+ 假 bridge
+├── mock.ts             共享 mock client + pickFlow：ops / coding / research / writer / multi 脚本 + 假 bridge
 ├── workers/
 │   ├── index.ts        纯文本 @SubAgent（researcher / writer / delegate）
 │   ├── tools.ts        本地操作 @Tool（带审批闸）
