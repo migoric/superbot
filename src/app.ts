@@ -22,6 +22,7 @@ import { customBots, listBots } from './bots.js';
 import { listProjects } from './coders.js';
 import { allRules } from './rules.js';
 import { listAutomations } from './automations.js';
+import { runtime } from './runtime/index.js';
 
 const BASE_RULES = [
   '你是用户的统一工作入口。用户用一句话派活，你判断怎么做，然后执行或派给专员。',
@@ -95,5 +96,7 @@ export async function buildRouter() {
     name: 'superdesk-router',
     providers,
     system: new SystemPrompt().add('role', ROUTER_SYSTEM(), true),
+    // 图 4/6 工具网关：L3 拒绝 + L0-L2 审计/幂等；挂起仍走框架 approval:'required'
+    middleware: [runtime().capabilityMiddleware()],
   });
 }

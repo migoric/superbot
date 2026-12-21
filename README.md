@@ -83,6 +83,10 @@ Mac 快捷入口：
 | `GET /suggestions` | 快捷派活：`templates`（8 条起手式，v17 加「记一条规矩」「定时自动化」）+ `recent`（最近 4 条真实任务，按 createdAt 倒序） |
 | `GET /coders` | 本机 coding CLI 检测：`claude` 装了没（`available`/`version`）、登录了没（`ready`/`note`）；10 秒缓存 |
 | `GET /board` | 待办视图：`summary` + `needsAction` + `recent` |
+| `GET /gateway/policy` | 六图策略层：L0–L3 工具网关分级说明 + 各工具等级 |
+| `GET /memory` · `POST /memory/recall` | 记忆系统：条目（tier/origin/source）/ 按 `{query}` 召回（注入 + 来源标注 + 查询改写） |
+| `GET /audit` | append-only 行为记录：`events` + 落盘条数 + 人可读 `record` |
+| `POST /proactive/channel` | 打扰决策 `{importance, urgency, quietHours}` → `{channel, score, why}` |
 | `GET /healthz` | 活着 + 在飞/挂起读数 + `bots` 数（免鉴权） |
 | `GET /` | 待办面板 HTML |
 
@@ -177,12 +181,39 @@ v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 
 - **`RoutePlan` 扩展**：`intent` 加 `"rule" | "automate"`，带 `rule?:{botId,name,text}`、`automation?:{human,task,schedule}`、`duplicateOf?`；`TEMPLATES` 加「记一条规矩」「定时自动化」共 8 条；`isWrite` 补 日报 / 汇总；`buildHive(records, bots, inFlight, rules)` 给每位带上设置与 `rules`，小助的 `canCall` 是所有专员 id。
 - **verify**：5.12 规矩（「以后……」→ 小翻、`@小墨` + 以后 → 小墨、泛泛的「记住拿不准的先问我」→ 小助、`POST/DELETE /bots/:id/rules`）；5.13 助手市场（初始未装 → 添加内容团 3 位 + 组长 `canCall` → 重复拒绝 → 单个会议纪要 → `PATCH` 设置 → `PATCH` 内置 400 → `installed`）；5.14 自动化（`POST /automations` 听出每天 09:00、听不出 400、`/dispatch` 每周一 10:30、列表、立即跑一次 → 小墨汇总 + `lastTaskId`、暂停、删除）；5.15 `/route` 认 rule / automate / `@点名`、`@小翻` 派活走 `tu_translate`、开工查重 `duplicateOf`、`/hive` 带规矩与设置；重启持久化加市场专员 / 规矩 / 自动化。
 
+## 常驻型个人 Agent：六图策略层（已落地）
+
+对照用户给的 6 张「常驻型个人 Agent 架构图」，superdesk 不只是编排骨架——框架原语（`AsyncRunner`/`resumePending`/`approval:'required'`/`MemoryStore`/`middleware`）之上，把图里那套**产品策略**做成了 `src/runtime/` 六个可断言模块。
+
+| 图 | 模块 | 落地方式（不改引擎、不动门禁） |
+|---|---|---|
+| 2/6 四层架构 | `index.ts` | `SuperdeskRuntime` 装配四层；审计落盘 `.superdesk/audit.jsonl`（跟随 tasks 目录），进程级单例 |
+| 3/6 记忆系统 | `memory.ts` | 写入（提炼→敏感过滤→旧值撤销）/ 召回（改写→时效衰减→预算裁剪）/ 分层晋升 working→episodic→semantic→profile；「以后……」规矩走 `writeFact` 直接写 profile 层（规矩是已提炼好的事实），与 `rules.json` 双写不改其契约 |
+| 4/6 工具网关 | `gateway.ts` | L0 只读放行 / L1 可撤销 / L2 一次性令牌+24h 超时 / L3 拒绝；幂等键；挂 `createApp({ middleware })` 缝——L3 真拒绝，L0-L2 审计+幂等，**挂起仍走框架 `approval:'required'`**，不重复实现状态机 |
+| 5/6 主动调度 | `proactive.ts` | 触发去重+租约+心跳静默；打扰决策 重要性×紧急度×免打扰 → push/wechat/email-digest/silent；automations 到点派活前过 `proactiveGate`（审计+日志，仍照常派活） |
+| 6/6 安全+恢复 | `trust.ts` / `checkpoint.ts` | 外部内容（邮件/web/转发）注入指令剥离 + 标 `origin=web`，**来源比自称可信**（传 `origin=user` 也不能冒充）；步骤级检查点回放不重调、非确定性边界回放报错；崩溃恢复已有 `resumePending()` + FileTaskStore |
+| 横切 | `audit.ts` | append-only 行为记录（trace_id / token / 成本 / 风险等级），用户可见「Agent 做过什么、为什么」 |
+
+**新增只读端点**（现有端点契约一行未动）：
+
+| 端点 | 返回 |
+|---|---|
+| `GET /gateway/policy` | L0–L3 说明 + 各工具分级 |
+| `GET /memory` | 记忆条目（tier / origin / source / 可撤销） |
+| `POST /memory/recall` `{ query }` | 召回注入 + 来源标注 + 查询改写 |
+| `GET /audit` | 行为记录 + 落盘条数 + 人可读 record |
+| `POST /proactive/channel` `{ importance, urgency, quietHours }` | 打扰决策（channel / score / why） |
+
+**接入点**（叠加，不替换）：`/dispatch` 入口挂信任边界（仅外部 source 生效，用户直接派活原样）；「以后……」分支写 profile 记忆 + 审计；`buildRouter` 挂 gateway middleware；automations 到点挂 `proactiveGate`。
+
+**验证**：`npm run verify` **74/74**（原门禁零回归）、`npm run verify:runtime` **37/37**（逐图断言）、`typecheck` 0 错、`build` ✓。两个真实适配缺口在移植时修掉：规矩文本不该再过领域提炼器（加 `writeFact`）；信任边界的「不可冒充」按 source 判定而非调用方自称。
+
 ## 与 DeepSeek super-agent 的对照
 
 | 模块 | 本文状态 |
 |---|---|
 | 双层 Router / Worker | 部分：Router 分派 + @SubAgent 隔离；带审批操作在 Router 顶层 |
-| 事件驱动 Trigger | 未做：目前只有被动 HTTP 入站；下一步接 GitHub review / CI 结果 |
+| 事件驱动 Trigger | 部分：automations 定时触发 + 去重/租约/打扰决策（`runtime/proactive.ts`）；被动 HTTP 入站照旧 |
 | 面向人的交互 | 已做：Mac 快捷入口 + 待办面板 + 手机可批准 |
 | 存算分离 / BYOM | 部分：AsyncRunner 持久化 + DuoRemote AX 执行端（mock 已验证） |
 | 外部 Watchdog | 未做：harness RSI 是离线判据，非常驻运行时 |
@@ -207,17 +238,27 @@ src/
 ├── market.ts           助手市场：TEAMS / SINGLES + listMarket / installMarket
 ├── coders.ts           本机 coding CLI 适配（claude）：检测 / 项目扫描 / 执行与 JSON 解析
 ├── registry.ts         显式装配
-├── main.ts             HTTP 服务 + AsyncRunner 持久化 + /bots(+PATCH/rules) + /coders + /hive + /route + /suggestions + /market + /automations + 自动化到点派活 + 重建 Router
+├── main.ts             HTTP 服务 + AsyncRunner 持久化 + /bots(+PATCH/rules) + /coders + /hive + /route + /suggestions + /market + /automations + 自动化到点派活 + 重建 Router；/dispatch 挂信任边界、规矩分支写记忆+审计；新增 /gateway/policy /memory /audit /proactive/channel
 ├── mock.ts             共享 mock client + pickFlow / flowForBot：rule / automation / ops / coding / translate / research / writer / multi / delegate / swarm 脚本 + 假 bridge
 ├── routing.ts          planRoute / planForBot：不调模型的分工预判（含 rule / automate / @点名 / 查重）+ TEMPLATES（8 条）
 ├── hive.ts             buildHive：专员状态 / 技能 / 工具 / 设置 / 规矩 / 统计 / summary 投影
+├── runtime/            六图策略层（叠加在 agentia 原语之上）
+│   ├── index.ts        SuperdeskRuntime 装配 + PersistentAuditLog（落盘）+ 单例/重置
+│   ├── types.ts        策略层公共类型（L0-L3 / 记忆分层 / 信任来源 / 检查点 / 审计）
+│   ├── audit.ts        append-only 审计 + 成本包装 + 行为记录渲染
+│   ├── gateway.ts      L0-L3 工具网关 + 一次性令牌 + 幂等 + middleware 缝
+│   ├── memory.ts       写入/召回/分层/撤销 + 敏感过滤 + writeFact（规矩直写）
+│   ├── proactive.ts    触发去重/租约/心跳静默 + 打扰决策四通道
+│   ├── trust.ts        注入剥离 + origin=web 不可冒充（按 source 判定）
+│   └── checkpoint.ts   步骤级检查点回放 + 非确定性边界报错
 ├── workers/
 │   ├── index.ts        纯文本 @SubAgent（researcher / writer / translator / delegate）
 │   ├── tools.ts        本地操作 @Tool（带审批闸）
 │   └── coding.ts       claude_code @Tool（带审批闸，调本机 Claude Code）
 └── web/index.html      待办面板
 scripts/dispatch.sh     Mac 快捷入口
-test/verify.ts          一键端到端验证
+test/verify.ts          一键端到端验证（74 条）
+test/verify-runtime.ts  六图策略层专项验证（37 条，零网络/零副作用）
 ```
 
 ## 许可

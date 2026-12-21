@@ -9,6 +9,7 @@
     "start": "node dist/main.js",
     "dev": "tsx src/main.ts",
     "verify": "tsx test/verify.ts",
+    "verify:runtime": "tsx test/verify-runtime.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

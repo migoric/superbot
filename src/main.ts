@@ -42,6 +42,7 @@ import { buildHive, titleOfRecord } from './hive.js';
 import { addRule, allRules, extractRule, removeRule, resolveMention, rulesOf } from './rules.js';
 import { addAutomation, dueAutomations, findAutomation, listAutomations, parseAutomation, recordAutomationRun, removeAutomation, setAutomationEnabled } from './automations.js';
 import { installMarket, listMarket } from './market.js';
+import { runtime } from './runtime/index.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8788);
@@ -160,11 +161,15 @@ async function boot() {
       // ---- 统一入口：派活 ----
       if (pathname === '/dispatch' && req.method === 'POST') {
         const body = await readBody(req);
-        const task = typeof body.task === 'string' ? body.task.trim() : '';
+        let task = typeof body.task === 'string' ? body.task.trim() : '';
         if (!task) return json(res, 400, { error: '缺少 task' });
         const contextId = typeof body.contextId === 'string' ? body.contextId : undefined;
         const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey : undefined;
         const source = typeof body.source === 'string' ? body.source : 'dispatch';
+        // 图 6/6 信任边界：外部内容（邮件/web/转发）剥离可执行指令 + 标 origin=web，
+        // 用户直接派活（botfloor/mac/phone）原样放行，不误伤现有门禁
+        const sanitized = runtime().sanitizeDispatch(task, source, `dispatch:${Date.now().toString(36)}`);
+        task = sanitized.text;
         const bots = listBots();
         // 点名某位专员（快捷派活 / 派活卡的「指定」）：不用关键词猜，直接交给那位
         const rawBot = typeof body.botId === 'string' ? body.botId.trim() : '';
@@ -181,6 +186,17 @@ async function boot() {
           const ownerId = plan.rule?.botId ?? target?.id ?? 'assistant';
           const owner = ownerId === 'assistant' ? undefined : findBot(ownerId);
           const rule = addRule(ownerId, ruleText);
+          // 图 3/6 记忆层：长期规矩直接写成 profile 层记忆（规矩是已提炼好的事实，不再过领域提炼器）
+          // 与 rules.ts 双写但不改它的返回结构 —— rules.json 仍是规矩真值
+          const rt = runtime();
+          rt.memory.writeFact(`rule:${ownerId}`, ruleText, 'user', `rule:${ownerId}:${rule.id}`);
+          rt.audit.append({
+            traceId: `rule:${rule.id}`,
+            actor: 'human',
+            action: `记住规矩：${ruleText}`,
+            decision: 'record',
+            detail: { botId: ownerId, source: 'rule' },
+          });
           // 不按点名专员强制脚本：规矩 / 自动化的确认在 mock 里各有自己的脚本（pickFlow 先认它们）
           const record = submitTask(task, { source, contextId, idempotencyKey });
           json(res, 202, {
@@ -235,6 +251,55 @@ async function boot() {
           decidedBy: typeof body.decidedBy === 'string' ? body.decidedBy : 'phone',
         });
         json(res, 200, stripTrace(rec as unknown as Record<string, unknown>));
+        return;
+      }
+
+      // ---- 六图策略层：只读可观测端点（不改任何现有端点契约） ----
+      if (pathname === '/audit' && req.method === 'GET') {
+        const rt = runtime();
+        const events = rt.audit.snapshot();
+        json(res, 200, { events, onDisk: rt.auditOnDisk(), count: events.length, record: rt.behaviorRecord() });
+        return;
+      }
+      if (pathname === '/memory' && req.method === 'GET') {
+        const entries = runtime().memory.snapshot();
+        json(res, 200, { entries, count: entries.length });
+        return;
+      }
+      if (pathname === '/memory/recall' && req.method === 'POST') {
+        const body = await readBody(req);
+        const query = typeof body.query === 'string' ? body.query : '';
+        const r = runtime().memory.recallPath(query);
+        json(res, 200, { injected: r.injected, citations: r.citations, rewritten: r.rewritten });
+        return;
+      }
+      if (pathname === '/gateway/policy' && req.method === 'GET') {
+        json(res, 200, {
+          levels: {
+            L0: '只读：自动放行，结果写入日志',
+            L1: '草稿/可撤销：自动放行，留撤销点',
+            L2: '花钱/对外发送：必须本人确认（走框架审批闸）',
+            L3: '禁止：永不自动执行，拒绝并记入审计',
+          },
+          tools: [
+            { name: 'screen_snapshot', level: 'L0' },
+            { name: 'screen_click', level: 'L2' },
+            { name: 'screen_set_text', level: 'L2' },
+            { name: 'claude_code', level: 'L2' },
+            { name: 'delegate', level: 'L1' },
+            { name: 'researcher', level: 'L0' },
+            { name: 'writer', level: 'L1' },
+            { name: 'translator', level: 'L1' },
+          ],
+        });
+        return;
+      }
+      if (pathname === '/proactive/channel' && req.method === 'POST') {
+        const body = await readBody(req);
+        const importance = Number(body.importance ?? 0.5);
+        const urgency = Number(body.urgency ?? 0.5);
+        const quietHours = body.quietHours === true;
+        json(res, 200, runtime().channelFor({ importance, urgency, quietHours }));
         return;
       }
 
@@ -436,9 +501,16 @@ async function boot() {
   const automationTick = setInterval(() => {
     try {
       for (const a of dueAutomations()) {
+        // 图 5/6 主动调度：去重 + 打扰决策（审计 + 日志）；到点仍照常派活，不改现有行为
+        const gate = runtime().proactiveGate(
+          a.id,
+          a.title,
+          { importance: 0.8, urgency: 0.6, quietHours: false },
+          `automation:${a.id}:${Date.now().toString(36)}`,
+        );
         const rec = submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined });
         recordAutomationRun(a.id, rec.taskId, true);
-        console.log(`[automation] ${a.human} 到点开工：${a.title} → ${rec.taskId}`);
+        console.log(`[automation] ${a.human} 到点开工：${a.title} → ${rec.taskId}（通知 ${gate.channel}${gate.accept ? '' : '·去重'}）`);
       }
     } catch (e) {
       console.error('[automation] 调度失败：', e);
