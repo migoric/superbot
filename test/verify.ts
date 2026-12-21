@@ -37,6 +37,8 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const TEMP_DIR = mkdtempSync(join(tmpdir(), 'superdesk-verify-'));
 const TASKS_FILE = join(TEMP_DIR, 'tasks.jsonl');
 const BOTS_FILE = join(TEMP_DIR, 'bots.json');
+const RULES_FILE = join(TEMP_DIR, 'rules.json');
+const AUTOMATIONS_FILE = join(TEMP_DIR, 'automations.json');
 
 // ---- coding 场景的假项目 + 假 claude（不花真实额度，只验参数、cwd、结果链路）----
 const PROJECTS_ROOT = join(TEMP_DIR, 'projects');
@@ -123,6 +125,8 @@ function startServer(): ChildProcess {
       PORT: String(PORT),
       SUPERDESK_TASKS: TASKS_FILE,
       SUPERDESK_BOTS: BOTS_FILE,
+      SUPERDESK_RULES: RULES_FILE,
+      SUPERDESK_AUTOMATIONS: AUTOMATIONS_FILE,
       SUPERDESK_CLAUDE_BIN: FAKE_CLAUDE,
       FAKE_CLAUDE_LOG: FAKE_LOG,
       SUPERDESK_MOCK_CWD: PROJECT_DIR,
@@ -434,7 +438,194 @@ async function main(): Promise<void> {
       Number(hs.total) >= 7 && Number(hs.tokensTotal) > 0 && typeof hs.costTotal === 'number' && hs.idle !== undefined,
     ]);
 
-    // 6. 重启持久化（任务 + bot 定义）
+    // 5.12 长期规矩（「以后……」自动沉淀；手动加 / 删；@ 点名；小助自己的规矩）
+    const ruleDisp = await api('/dispatch', {
+      method: 'POST',
+      body: JSON.stringify({ task: '以后翻译都保留术语，不要意译', source: 'verify' }),
+    });
+    const ruleInfo = (ruleDisp.rule ?? {}) as Record<string, unknown>;
+    const ruleDone = await waitForStatus(ruleDisp.taskId as string, 'succeeded');
+    checks.push([
+      '「以后……」被记成小翻的长期规矩，并回一句确认',
+      ruleInfo.botId === 'translator' &&
+        ruleInfo.text === '翻译都保留术语，不要意译' &&
+        String((ruleDone.result as Record<string, unknown>)?.finalText ?? '').includes('记下了'),
+    ]);
+    const ruleMention = await api('/dispatch', {
+      method: 'POST',
+      body: JSON.stringify({ task: '@小墨 以后周报都控制在 300 字以内', source: 'verify' }),
+    });
+    const ruleMentionInfo = (ruleMention.rule ?? {}) as Record<string, unknown>;
+    await waitForStatus(ruleMention.taskId as string, 'succeeded');
+    checks.push([
+      '@ 点名 + 「以后……」记到被点名的小墨名下',
+      ruleMentionInfo.botId === 'writer' && ruleMentionInfo.text === '周报都控制在 300 字以内',
+    ]);
+    const ruleAssistant = await api('/dispatch', {
+      method: 'POST',
+      body: JSON.stringify({ task: '记住拿不准的先问我', source: 'verify' }),
+    });
+    const ruleAssistantInfo = (ruleAssistant.rule ?? {}) as Record<string, unknown>;
+    await waitForStatus(ruleAssistant.taskId as string, 'succeeded');
+    checks.push(['泛泛的「记住……」算小助自己的规矩', ruleAssistantInfo.botId === 'assistant']);
+    const addedRule = await api('/bots/research/rules', {
+      method: 'POST',
+      body: JSON.stringify({ text: '引用数据要给出来源链接' }),
+    });
+    const addedRuleId = (addedRule.rule as Record<string, unknown>)?.id as string;
+    const botsWithRule = (await api('/bots')).bots as Array<Record<string, unknown>>;
+    const researchRuleTexts = ((botsWithRule.find((b) => b.id === 'research')?.rules ?? []) as Array<Record<string, unknown>>).map((r) => r.text);
+    checks.push(['POST /bots/:id/rules 给小研加一条规矩', typeof addedRuleId === 'string' && researchRuleTexts.includes('引用数据要给出来源链接')]);
+    const delRule = await api(`/bots/research/rules/${addedRuleId}`, { method: 'DELETE' });
+    const botsAfterDel = (await api('/bots')).bots as Array<Record<string, unknown>>;
+    const researchRuleTexts2 = ((botsAfterDel.find((b) => b.id === 'research')?.rules ?? []) as Array<Record<string, unknown>>).map((r) => r.text);
+    checks.push(['DELETE /bots/:id/rules/:ruleId 删掉规矩', delRule.ok === true && !researchRuleTexts2.includes('引用数据要给出来源链接')]);
+
+    // 5.13 助手市场（助手团 / 单个助手）+ 助手设置（PATCH）
+    const market = await api('/market');
+    const mTeams = (market.teams ?? []) as Array<Record<string, unknown>>;
+    const mSingles = (market.singles ?? []) as Array<Record<string, unknown>>;
+    checks.push([
+      '/market 给出助手团 + 单个助手，初始都未添加',
+      mTeams.some((t) => t.id === 'content' && t.installed === false && (t.bots as unknown[]).length === 3) &&
+        mSingles.some((s) => s.id === 'meeting' && s.installed === false),
+    ]);
+    const installTeam = await api('/market/install', { method: 'POST', body: JSON.stringify({ kind: 'team', id: 'content' }) });
+    const teamBots = (installTeam.bots ?? []) as Array<Record<string, unknown>>;
+    const lead = teamBots.find((b) => b.name === '小选');
+    const leadCalls = (lead?.canCall ?? []) as string[];
+    checks.push([
+      '添加内容团：一次建 3 位专员，组长小选的「可以调用」指向小核 / 小润',
+      teamBots.length === 3 &&
+        teamBots.map((b) => b.name).join(',') === '小选,小核,小润' &&
+        leadCalls.length === 2 &&
+        teamBots.some((b) => b.name === '小核' && leadCalls.includes(String(b.id))) &&
+        teamBots.some((b) => b.name === '小润' && leadCalls.includes(String(b.id))),
+    ]);
+    const installAgain = await api('/market/install', { method: 'POST', body: JSON.stringify({ kind: 'team', id: 'content' }) });
+    checks.push(['重复添加同一个助手团被拒绝', typeof installAgain.error === 'string' && installAgain.error.includes('已经在蜂巢里')]);
+    const installSingle = await api('/market/install', { method: 'POST', body: JSON.stringify({ kind: 'single', id: 'meeting' }) });
+    checks.push(['添加单个助手「会议纪要」', ((installSingle.bots ?? []) as Array<Record<string, unknown>>)[0]?.name === '会议纪要']);
+    const leadId = String(lead?.id ?? '');
+    const patched = await api(`/bots/${leadId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ effort: 'xhigh', workspace: '/Users/demo/content', brief: '找选题、定角度，把念头变成能开工的提纲。' }),
+    });
+    const patchedBot = (patched.bot ?? {}) as Record<string, unknown>;
+    checks.push([
+      'PATCH /bots/:id 改设置（推理强度 / 工作区 / 职责）',
+      patchedBot.effort === 'xhigh' && patchedBot.workspace === '/Users/demo/content' && String(patchedBot.brief).includes('能开工的提纲'),
+    ]);
+    const patchBuiltin = await api('/bots/research', { method: 'PATCH', body: JSON.stringify({ effort: 'low' }) });
+    checks.push(['内置专员的设置不允许改（400 说明原因）', typeof patchBuiltin.error === 'string' && patchBuiltin.error.includes('内置专员')]);
+    const marketAgain = await api('/market');
+    const contentTeam = ((marketAgain.teams ?? []) as Array<Record<string, unknown>>).find((t) => t.id === 'content');
+    checks.push(['添加过的助手团在 /market 里标成 installed', contentTeam?.installed === true]);
+
+    // 5.14 自动化（定时任务）：一句话建 / 列表 / 立即跑一次 / 暂停启用 / 删除
+    const autoCreate = await api('/automations', {
+      method: 'POST',
+      body: JSON.stringify({ text: '每天早上 9 点，把昨天这个工作区的改动汇总成几句话发给我' }),
+    });
+    const auto1 = (autoCreate.automation ?? {}) as Record<string, unknown>;
+    checks.push([
+      'POST /automations 听出「每天早上 9 点」并拆出要派的活',
+      auto1.human === '每天 09:00' &&
+        auto1.title === '把昨天这个工作区的改动汇总成几句话发给我' &&
+        auto1.enabled === true &&
+        Number(auto1.nextRunAt) > Date.now(),
+    ]);
+    const autoBad = await api('/automations', { method: 'POST', body: JSON.stringify({ text: '随便说点什么' }) });
+    checks.push(['听不出时间的句子被拒绝（400）', typeof autoBad.error === 'string' && autoBad.error.includes('没听出时间')]);
+    const autoDispatch = await api('/dispatch', {
+      method: 'POST',
+      body: JSON.stringify({ task: '每周一 10:30，帮我整理上周的待办', source: 'verify' }),
+    });
+    const auto2 = (autoDispatch.automation ?? {}) as Record<string, unknown>;
+    const autoSetupDone = await waitForStatus(autoDispatch.taskId as string, 'succeeded');
+    checks.push([
+      '/dispatch 说「每周一 10:30……」建出每周自动化，并回一句确认',
+      auto2.human === '每周一 10:30' &&
+        auto2.title === '帮我整理上周的待办' &&
+        String((autoSetupDone.result as Record<string, unknown>)?.finalText ?? '').includes('已建好自动化'),
+    ]);
+    const autoList = await api('/automations');
+    checks.push(['/automations 列出 2 条自动化', ((autoList.automations ?? []) as unknown[]).length === 2]);
+    const autoRun = await api(`/automations/${String(auto1.id)}/run`, { method: 'POST' });
+    const autoRunDone = await waitForStatus(autoRun.taskId as string, 'succeeded');
+    const autoAfterRun = (autoRun.automation ?? {}) as Record<string, unknown>;
+    checks.push([
+      '立即跑一次：按标题派活（小墨汇总），并记下 lastTaskId',
+      String((autoRunDone.result as Record<string, unknown>)?.finalText ?? '').includes('小墨') &&
+        autoAfterRun.lastTaskId === autoRun.taskId &&
+        Number(autoAfterRun.lastRunAt) > 0,
+    ]);
+    const autoToggle = await api(`/automations/${String(auto1.id)}/toggle`, { method: 'POST', body: JSON.stringify({ enabled: false }) });
+    checks.push(['暂停自动化', (autoToggle.automation as Record<string, unknown>)?.enabled === false]);
+    const autoDel = await api(`/automations/${String(auto2.id)}`, { method: 'DELETE' });
+    const autoList2 = await api('/automations');
+    checks.push(['删除自动化', autoDel.ok === true && ((autoList2.automations ?? []) as unknown[]).length === 1]);
+
+    // 5.15 /route 认规矩 / 自动化 / @ 点名 + 开工查重 + @ 点名派活绕过关键词
+    const routeRule = await api('/route', { method: 'POST', body: JSON.stringify({ task: '以后翻译都保留术语' }) });
+    checks.push([
+      '/route 认「以后……」：记成小翻的长期规矩',
+      routeRule.intent === 'rule' &&
+        (routeRule.rule as Record<string, unknown>)?.botId === 'translator' &&
+        String(routeRule.summary).includes('长期规矩'),
+    ]);
+    const routeAuto = await api('/route', {
+      method: 'POST',
+      body: JSON.stringify({ task: '每天早上 9 点，把昨天的工作区改动汇总成几句话发给我' }),
+    });
+    checks.push([
+      '/route 认「每天……点」：给出自动化的排期与要派的活',
+      routeAuto.intent === 'automate' &&
+        (routeAuto.automation as Record<string, unknown>)?.human === '每天 09:00' &&
+        (routeAuto.automation as Record<string, unknown>)?.task === '把昨天的工作区改动汇总成几句话发给我',
+    ]);
+    const routeAt = await api('/route', { method: 'POST', body: JSON.stringify({ task: '@小翻 把这句话换个说法：今天心情很好' }) });
+    checks.push([
+      '/route 认 @ 点名：直接出小翻的单人计划',
+      routeAt.intent === 'direct' && ((routeAt.steps ?? []) as Array<Record<string, unknown>>)[0]?.botId === 'translator',
+    ]);
+    const atDispatch = await api('/dispatch', {
+      method: 'POST',
+      body: JSON.stringify({ task: '@小翻 把这句话换个说法：今天心情很好', source: 'verify' }),
+    });
+    const atDone = await waitForStatus(atDispatch.taskId as string, 'succeeded');
+    const atFull = await api(`/tasks/${atDispatch.taskId}?full=1`);
+    checks.push(['文本里 @小翻 也能点名（不传 botId 也走小翻）', JSON.stringify(atFull).includes('tu_translate') && JSON.stringify(atDone).includes('把这句话换个说法')]);
+    // 开工查重：先挂起一条，再用很像的话问 /route
+    const dupDispatch = await api('/dispatch', {
+      method: 'POST',
+      body: JSON.stringify({ task: '帮我打开邮件写一封测试邮件', source: 'verify' }),
+    });
+    await waitForStatus(dupDispatch.taskId as string, 'suspended');
+    const routeDup = await api('/route', { method: 'POST', body: JSON.stringify({ task: '帮我打开邮件写一封测试邮件' }) });
+    const routeNoDup = await api('/route', { method: 'POST', body: JSON.stringify({ task: '帮我查一下 MCP 和 A2A 的差异' }) });
+    checks.push([
+      '开工查重：和在飞任务很像时给 duplicateOf，不像的没有',
+      (routeDup.duplicateOf as Record<string, unknown>)?.taskId === dupDispatch.taskId && routeNoDup.duplicateOf === undefined,
+    ]);
+    // 规矩 / 市场专员进了 /hive
+    const hive2 = await api('/hive');
+    const hb2 = (hive2.bots ?? []) as Array<Record<string, unknown>>;
+    const hLead = hb2.find((b) => b.id === leadId);
+    const hTrans2 = hb2.find((b) => b.id === 'translator');
+    const hRouter2 = hb2.find((b) => b.id === 'assistant');
+    checks.push([
+      '/hive 带上长期规矩与助手设置（小翻的规矩、小选的设置 / 可以调用、小助的规矩）',
+      ((hTrans2?.rules ?? []) as Array<Record<string, unknown>>).some((r) => r.text === '翻译都保留术语，不要意译') &&
+        ((hRouter2?.rules ?? []) as Array<Record<string, unknown>>).some((r) => r.text === '拿不准的先问我') &&
+        hLead?.effort === 'xhigh' &&
+        hLead?.workspace === '/Users/demo/content' &&
+        (hLead?.canCall as unknown[]).length === 2 &&
+        typeof hLead?.agent === 'string' &&
+        typeof hLead?.quota === 'string',
+    ]);
+
+    // 6. 重启持久化（任务 + bot 定义 + 规矩 + 自动化）
     proc?.kill('SIGTERM');
     await sleep(500);
     proc = startServer();
@@ -443,6 +634,14 @@ async function main(): Promise<void> {
     checks.push(['重启后任务仍在', afterRestart.status === 'succeeded']);
     const botsAfterRestart = (await api('/bots')).bots as Array<Record<string, unknown>>;
     checks.push(['重启后新建的 bot 仍在', botsAfterRestart.some((b) => b.name === '小译')]);
+    checks.push(['重启后助手市场添加的专员仍在', botsAfterRestart.some((b) => b.name === '小选') && botsAfterRestart.some((b) => b.name === '会议纪要')]);
+    const transAfterRestart = botsAfterRestart.find((b) => b.id === 'translator');
+    checks.push([
+      '重启后长期规矩仍在',
+      ((transAfterRestart?.rules ?? []) as Array<Record<string, unknown>>).some((r) => r.text === '翻译都保留术语，不要意译'),
+    ]);
+    const autosAfterRestart = await api('/automations');
+    checks.push(['重启后自动化仍在', ((autosAfterRestart.automations ?? []) as Array<Record<string, unknown>>).length === 1]);
   } finally {
     proc?.kill('SIGTERM');
     await sleep(200);

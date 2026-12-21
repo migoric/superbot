@@ -3,8 +3,16 @@
  *
  * 真到执行时仍是 Router 看 system 自己决定；这里只把「这句话大概会走哪几位专员、
  * 要不要你批准」提前说出来，让用户敲下回车前心里有数。规则与 mock 的 pickFlow 对齐。
+ *
+ * 除了普通分工，还认三种特殊句子（对照 Mira 的 bot）：
+ * - 「以后……」→ 记成某位专员的长期规矩（intent=rule）；
+ * - 「每天 / 每周X + 时间……」→ 建一条定时自动化（intent=automate）；
+ * - 「@某位专员 ……」→ 直接点名交给那位（intent=direct，和传 botId 一样）。
+ * 另外带上「开工查重」：和正在跑的任务很像时给 duplicateOf，提醒可能重复开工。
  */
 import type { BotDef } from './bots.js';
+import { extractRule, resolveMention, stripMention } from './rules.js';
+import { parseAutomation, type AutomationSchedule } from './automations.js';
 
 export interface RouteStep {
   botId: string;
@@ -16,10 +24,28 @@ export interface RouteStep {
   needsApproval: boolean;
 }
 
+export interface RouteRule {
+  botId: string;
+  name: string;
+  text: string;
+}
+
+export interface RouteAutomation {
+  human: string;
+  task: string;
+  schedule: AutomationSchedule;
+}
+
+export interface RouteDuplicate {
+  taskId: string;
+  title: string;
+  status: string;
+}
+
 export interface RoutePlan {
   task: string;
-  /** 预判的意图：本机操作 / coding / 调研 / 写稿 / 翻译 / 多步 / 并行 / 自建专员 / 点名 */
-  intent: 'ops' | 'coding' | 'research' | 'writer' | 'translate' | 'multi' | 'swarm' | 'custom' | 'direct';
+  /** 预判的意图：本机操作 / coding / 调研 / 写稿 / 翻译 / 多步 / 并行 / 自建专员 / 点名 / 长期规矩 / 自动化 */
+  intent: 'ops' | 'coding' | 'research' | 'writer' | 'translate' | 'multi' | 'swarm' | 'custom' | 'direct' | 'rule' | 'automate';
   steps: RouteStep[];
   /** 预计会停下来等你拍板的次数（小操 / 小码 各算 1） */
   approvals: number;
@@ -27,6 +53,12 @@ export interface RoutePlan {
   summary: string;
   /** 预判只是参考，实际由 Router 决定 */
   heuristic: true;
+  /** intent=rule：「以后……」会记成谁的规矩 */
+  rule?: RouteRule;
+  /** intent=automate：「每天 / 每周X + 时间」会建的自动化 */
+  automation?: RouteAutomation;
+  /** 开工查重：和正在跑 / 等批准的哪条任务很像 */
+  duplicateOf?: RouteDuplicate;
 }
 
 const ACTION: Record<string, string> = {
@@ -65,12 +97,56 @@ export function planForBot(task: string, bots: BotDef[], targetBotId: string): R
   return plan(task, [stepOf(bot, targetBotId === 'ops' || targetBotId === 'coder' ? undefined : `按你的要求直接交给${bot.name}`)], 'direct');
 }
 
-/** 按任务文本预判分工（与 Router 的判断顺序、mock 的 pickFlow 一致） */
-export function planRoute(task: string, bots: BotDef[], targetBotId?: string): RoutePlan {
-  const text = task.trim();
-  const forced = targetBotId ? planForBot(text, bots, targetBotId) : null;
-  if (forced) return forced;
+// ---------------------------------------------------------------- 开工查重
 
+function normalize(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[\s，,。.;；:：!！?？"'“”‘’()（）[\]【】]/g, '');
+}
+
+function bigrams(s: string): Map<string, number> {
+  const m = new Map<string, number>();
+  for (let i = 0; i < s.length - 1; i++) {
+    const g = s.slice(i, i + 2);
+    m.set(g, (m.get(g) ?? 0) + 1);
+  }
+  return m;
+}
+
+/** 两句中文的相似度（字符二元组 Dice 系数，0–1） */
+export function similarity(a: string, b: string): number {
+  const x = normalize(a);
+  const y = normalize(b);
+  if (x.length < 2 || y.length < 2) return 0;
+  const gx = bigrams(x);
+  const gy = bigrams(y);
+  let overlap = 0;
+  for (const [g, n] of gx) overlap += Math.min(n, gy.get(g) ?? 0);
+  return (2 * overlap) / (x.length - 1 + (y.length - 1));
+}
+
+/** 开工查重：在飞 / 等批准的任务里，找和这句话最像的一条（Dice ≥ 0.62 或一方包含另一方且够长） */
+export function findDuplicate(
+  text: string,
+  active: Array<{ taskId: string; title: string; status: string }>,
+): RouteDuplicate | null {
+  const q = normalize(text);
+  if (q.length < 4) return null;
+  for (const t of active) {
+    if (t.status !== 'queued' && t.status !== 'running' && t.status !== 'suspended') continue;
+    const n = normalize(t.title);
+    if (n.length < 4) continue;
+    const dice = similarity(text, t.title);
+    const contain = (q.includes(n) || n.includes(q)) && Math.min(q.length, n.length) >= 6;
+    if (dice >= 0.62 || contain) return { taskId: t.taskId, title: t.title, status: t.status };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- 普通分工
+
+function planCore(text: string, bots: BotDef[]): RoutePlan {
   const find = (id: string) => bots.find((b) => b.id === id);
   const research = find('research') ?? bots.find((b) => b.kind === 'text') ?? bots[0];
   if (!research) return plan(text, [], 'research');
@@ -96,7 +172,7 @@ export function planRoute(task: string, bots: BotDef[], targetBotId?: string): R
   }
 
   const isResearch = /查|调研|分析|对比|研究|了解|搜/.test(text);
-  const isWrite = /写|整理|润色|起草|周报|摘要|稿|文案|总结/.test(text);
+  const isWrite = /写|整理|润色|起草|周报|日报|摘要|稿|文案|总结|汇总/.test(text);
   const parallel = /并行|同时|分别|两路|双线|一起/.test(text);
 
   // 自建专员：草稿里出现它的名字、角色或职责里的词，就预判交给它（放在并行/多步之前，点名优先）
@@ -125,6 +201,82 @@ export function planRoute(task: string, bots: BotDef[], targetBotId?: string): R
   return plan(text, [], 'research');
 }
 
+/** 按任务文本预判分工（与 Router 的判断顺序、mock 的 pickFlow 一致） */
+export function planRoute(
+  task: string,
+  bots: BotDef[],
+  targetBotId?: string,
+  activeTasks?: Array<{ taskId: string; title: string; status: string }>,
+): RoutePlan {
+  const text = task.trim();
+  const mention = resolveMention(text, bots);
+  const explicit = targetBotId && targetBotId !== 'assistant' ? targetBotId : mention?.id;
+
+  // 「以后……」：记成长期规矩（owner：点名 > @ > 按普通预判落到唯一一位专员 > 小助）
+  const ruleText = extractRule(text);
+  if (ruleText) {
+    let owner = explicit ? bots.find((b) => b.id === explicit) : undefined;
+    if (!owner) {
+      // 没点名时按普通预判落到唯一一位专员；但兜底到小研的泛泛之谈（没命中任何关键词）算小助自己的规矩
+      const core = planCore(stripMention(text, mention), bots);
+      const kw = /查|调研|分析|对比|研究|了解|搜|翻译|译文|译成|译为|英译中|中译英|translate|写|整理|润色|起草|周报|日报|摘要|稿|文案|总结|汇总|打开|点击|填写|邮件|代码|bug|修复|报错|重构|脚本|函数|接口|组件|测试/i.test(text);
+      if (core.steps.length === 1 && core.steps[0].botId !== 'assistant' && (core.steps[0].botId !== 'research' || kw)) {
+        owner = bots.find((b) => b.id === core.steps[0].botId);
+      }
+    }
+    const rule: RouteRule = owner
+      ? { botId: owner.id, name: owner.name, text: ruleText }
+      : { botId: 'assistant', name: '小助', text: ruleText };
+    return {
+      task: text,
+      intent: 'rule',
+      steps: [
+        {
+          botId: rule.botId,
+          name: rule.name,
+          role: owner?.role ?? '统一入口',
+          action: '记成长期规矩，以后每次开工都带上',
+          needsApproval: false,
+        },
+      ],
+      approvals: 0,
+      summary: `记成 ${rule.name} 的长期规矩`,
+      heuristic: true,
+      rule,
+    };
+  }
+
+  // 「每天 / 每周X + 时间……」：建一条定时自动化
+  const auto = parseAutomation(text);
+  if (auto) {
+    return {
+      task: text,
+      intent: 'automate',
+      steps: [
+        {
+          botId: 'assistant',
+          name: '小助',
+          role: '自动化',
+          action: `${auto.human} 到点自动开工`,
+          needsApproval: false,
+        },
+      ],
+      approvals: 0,
+      summary: `${auto.human} 自动开工 · ${auto.title}`,
+      heuristic: true,
+      automation: { human: auto.human, task: auto.title, schedule: auto.schedule },
+    };
+  }
+
+  const forced = explicit ? planForBot(text, bots, explicit) : null;
+  const result = forced ?? planCore(text, bots);
+  if (activeTasks) {
+    const dup = findDuplicate(stripMention(text, mention), activeTasks);
+    if (dup) result.duplicateOf = dup;
+  }
+  return result;
+}
+
 export interface Template {
   id: string;
   /** 快捷入口上的短标签（2–4 字） */
@@ -142,4 +294,6 @@ export const TEMPLATES: Template[] = [
   { id: 'translate', label: '翻译润色', prompt: '把“今天天气不错，适合出去走走。”翻译成地道的英文', botIds: ['translator'] },
   { id: 'bug', label: '修个 bug', prompt: '在 botfloor 里修一个示例 bug', botIds: ['coder'] },
   { id: 'ops', label: '本机操作', prompt: '帮我打开邮件写一封测试邮件', botIds: ['ops'] },
+  { id: 'rule', label: '记一条规矩', prompt: '以后翻译都保留术语，不要意译', botIds: ['translator'] },
+  { id: 'automate', label: '定时自动化', prompt: '每天早上 9 点，把昨天的工作区改动汇总成几句话发给我', botIds: ['assistant'] },
 ];

@@ -5,11 +5,17 @@
  *   POST /dispatch          统一派活（一句话 → Router 决定派给谁）→ 返回 taskId
  *   GET  /tasks/:id         查任务状态 / 结果 / 待审批 / trace
  *   POST /tasks/:id/approve 批准或拒绝挂起的动作（手机/面板调用）
- *   GET  /bots              全部 bot 定义（内置 + 新建）
+ *   GET  /bots              全部 bot 定义（内置 + 新建，含设置与长期规矩）
  *   POST /bots              新建一个纯文本专员，写盘并重建 Router 名单
+ *   PATCH /bots/:id         改一位自建专员的设置（名字 / 职责 / 本事 / 智能体 / 推理强度 / 工作区 / 可以调用）
+ *   POST /bots/:id/rules    给某位专员加一条长期规矩；DELETE /bots/:id/rules/:ruleId 删一条
+ *   GET  /market            助手市场：助手团 + 单个助手（带 installed）
+ *   POST /market/install    添加一个助手团 / 单个助手（逐个建专员，组长带 canCall）
+ *   GET  /automations       定时自动化列表；POST /automations { text } 用一句话建
+ *   POST /automations/:id/run|toggle；DELETE /automations/:id
  *   GET  /coders            本机 coding CLI 检测（Claude Code 是否装了 / 登录了）
  *   GET  /board             待办视图：所有任务 + 需要人处理的
- *   GET  /hive              蜂巢：每位专员的状态 / 技能 / 工具 / 此刻手上的活 / 历史统计
+ *   GET  /hive              蜂巢：每位专员的状态 / 技能 / 工具 / 设置 / 规矩 / 此刻手上的活 / 历史统计
  *   POST /route             派活预判：这句话大概走哪几位专员、要不要批准（不调模型）
  *   GET  /suggestions       快捷派活的起手式（模板）+ 最近派过的活
  *   GET  /healthz           活着
@@ -28,11 +34,14 @@ import {
   type AppCallable,
 } from '@migor/agentia';
 import { buildRouter } from './app.js';
-import { createBot, findBot, listBots } from './bots.js';
+import { createBot, findBot, listBots, updateBot } from './bots.js';
 import { mockClient, mockBridge, mockContinue, resetMockScript, flowForBot } from './mock.js';
 import { detectCoders } from './coders.js';
 import { planRoute, TEMPLATES } from './routing.js';
 import { buildHive, titleOfRecord } from './hive.js';
+import { addRule, allRules, extractRule, removeRule, resolveMention, rulesOf } from './rules.js';
+import { addAutomation, dueAutomations, findAutomation, listAutomations, parseAutomation, recordAutomationRun, removeAutomation, setAutomationEnabled } from './automations.js';
+import { installMarket, listMarket } from './market.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8788);
@@ -96,6 +105,37 @@ async function boot() {
     return req.headers['x-api-key'] === API_KEY;
   }
 
+  /** bot 名单 + 各自的长期规矩（/bots 与 /hive 都从这里取） */
+  function botViews() {
+    return listBots().map((b) => ({ ...b, rules: rulesOf(b.id) }));
+  }
+
+  /**
+   * 派活的唯一提交口：/dispatch、手动跑自动化、到点自动跑都走这里。
+   * MOCK 下按点名专员选脚本（flowForBot），真模型下在内容前加 @名字 提示 Router 点名。
+   */
+  function submitTask(
+    task: string,
+    opts: { source: string; botId?: string; contextId?: string; idempotencyKey?: string },
+  ) {
+    const target = opts.botId && opts.botId !== 'assistant' ? findBot(opts.botId) : undefined;
+    if (MOCK) {
+      const forced = target ? flowForBot(target.id) ?? 'delegate' : null;
+      resetMockScript(0, task, forced, target?.id);
+    }
+    return runner.submit(
+      [{ role: 'user', content: target && !MOCK ? `@${target.name} ${task}` : task }],
+      {
+        source: opts.source,
+        idempotencyKey: opts.idempotencyKey,
+        options: {
+          ...(opts.contextId ? { sessionId: `ctx#${opts.contextId}` } : {}),
+          ...(MOCK ? { client: mockClient } : {}),
+        },
+      },
+    );
+  }
+
   function stripTrace(record: Record<string, unknown>): Record<string, unknown> {
     // 面板/手机只需摘要，trace 太大；?full=1 时保留
     const out = { ...record };
@@ -123,31 +163,52 @@ async function boot() {
         const task = typeof body.task === 'string' ? body.task.trim() : '';
         if (!task) return json(res, 400, { error: '缺少 task' });
         const contextId = typeof body.contextId === 'string' ? body.contextId : undefined;
+        const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey : undefined;
+        const source = typeof body.source === 'string' ? body.source : 'dispatch';
+        const bots = listBots();
         // 点名某位专员（快捷派活 / 派活卡的「指定」）：不用关键词猜，直接交给那位
         const rawBot = typeof body.botId === 'string' ? body.botId.trim() : '';
-        const target = rawBot && rawBot !== 'assistant' ? findBot(rawBot) : undefined;
-        if (rawBot && rawBot !== 'assistant' && !target) return json(res, 400, { error: `没有叫「${rawBot}」的专员` });
-        if (MOCK) {
-          // mock 下按点名专员选脚本；文本保持原样（任务标题干净）
-          resetMockScript(0, task, target ? flowForBot(target.id) : null, target?.id);
-          if (target && flowForBot(target.id) === null) {
-            // 理论上 flowForBot 对任何非内置 id 都返回 'delegate'，兜底
-            resetMockScript(0, task, 'delegate', target.id);
-          }
+        const explicit = rawBot && rawBot !== 'assistant' ? findBot(rawBot) : undefined;
+        if (rawBot && rawBot !== 'assistant' && !explicit) return json(res, 400, { error: `没有叫「${rawBot}」的专员` });
+        // 文本里 @ 了某位专员（「@小翻 把这句话……」）也算点名
+        const mention = resolveMention(task, bots);
+        const target = explicit ?? mention ?? undefined;
+
+        // 1) 「以后……」→ 记成长期规矩（对照 Mira：说「以后……」自动沉淀，不用改配置）
+        const ruleText = extractRule(task);
+        if (ruleText) {
+          const plan = planRoute(task, bots, target?.id);
+          const ownerId = plan.rule?.botId ?? target?.id ?? 'assistant';
+          const owner = ownerId === 'assistant' ? undefined : findBot(ownerId);
+          const rule = addRule(ownerId, ruleText);
+          // 不按点名专员强制脚本：规矩 / 自动化的确认在 mock 里各有自己的脚本（pickFlow 先认它们）
+          const record = submitTask(task, { source, contextId, idempotencyKey });
+          json(res, 202, {
+            taskId: record.taskId,
+            status: record.status,
+            accepted: true,
+            rule: { botId: ownerId, name: owner?.name ?? '小助', ...rule },
+          });
+          return;
         }
-        const record = runner.submit(
-          // 真模型下用 @ 提示 Router 点名；mock 下文本保持原样（任务标题干净，脚本按 botId 选）
-          [{ role: 'user', content: target && !MOCK ? `@${target.name} ${task}` : task }],
-          {
-            source: typeof body.source === 'string' ? body.source : 'dispatch',
-            idempotencyKey: typeof body.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
-            options: {
-              ...(contextId ? { sessionId: `ctx#${contextId}` } : {}),
-              ...(MOCK ? { client: mockClient } : {}),
-            },
-          },
-        );
-        json(res, 202, { taskId: record.taskId, status: record.status, accepted: true });
+
+        // 2) 「每天 / 每周X + 时间……」→ 建一条定时自动化（对照 Mira：说一句就建，到点自己开工）
+        const parsedAuto = parseAutomation(task);
+        if (parsedAuto) {
+          const automation = addAutomation({ title: parsedAuto.title, schedule: parsedAuto.schedule, botId: target?.id ?? null });
+          const record = submitTask(task, { source: 'automation-setup', contextId, idempotencyKey });
+          json(res, 202, { taskId: record.taskId, status: record.status, accepted: true, automation });
+          return;
+        }
+
+        // 3) 普通派活
+        const record = submitTask(task, { source, botId: target?.id, contextId, idempotencyKey });
+        json(res, 202, {
+          taskId: record.taskId,
+          status: record.status,
+          accepted: true,
+          ...(target ? { botId: target.id } : {}),
+        });
         return;
       }
 
@@ -177,9 +238,9 @@ async function boot() {
         return;
       }
 
-      // ---- bot 名单：读 ----
+      // ---- bot 名单：读（带各自的长期规矩） ----
       if (pathname === '/bots' && req.method === 'GET') {
-        json(res, 200, { bots: listBots() });
+        json(res, 200, { bots: botViews() });
         return;
       }
 
@@ -197,6 +258,100 @@ async function boot() {
         return;
       }
 
+      // ---- bot 设置：改一位自建专员（对照 Mira 的「助手设置」） ----
+      const botMatch = pathname.match(/^\/bots\/([^/]+)$/);
+      if (botMatch && req.method === 'PATCH') {
+        const body = await readBody(req);
+        try {
+          const bot = updateBot(decodeURIComponent(botMatch[1]), body);
+          app = await buildRouter();
+          json(res, 200, { bot: { ...bot, rules: rulesOf(bot.id) } });
+        } catch (e) {
+          const status = (e as { statusCode?: number }).statusCode ?? 400;
+          json(res, status, { error: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
+
+      // ---- 长期规矩：手动加一条 / 删一条 ----
+      const rulesMatch = pathname.match(/^\/bots\/([^/]+)\/rules$/);
+      if (rulesMatch && req.method === 'POST') {
+        const botId = decodeURIComponent(rulesMatch[1]);
+        if (!findBot(botId)) return json(res, 404, { error: '专员不存在' });
+        const body = await readBody(req);
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        if (text.length < 3) return json(res, 400, { error: '规矩太短了，写清楚以后要照做的那句' });
+        json(res, 201, { rule: addRule(botId, text) });
+        return;
+      }
+      const ruleDelMatch = pathname.match(/^\/bots\/([^/]+)\/rules\/([^/]+)$/);
+      if (ruleDelMatch && req.method === 'DELETE') {
+        const ok = removeRule(decodeURIComponent(ruleDelMatch[1]), decodeURIComponent(ruleDelMatch[2]));
+        if (!ok) return json(res, 404, { error: '没有这条规矩' });
+        json(res, 200, { ok: true });
+        return;
+      }
+
+      // ---- 助手市场：助手团 + 单个助手 ----
+      if (pathname === '/market' && req.method === 'GET') {
+        json(res, 200, listMarket());
+        return;
+      }
+      if (pathname === '/market/install' && req.method === 'POST') {
+        const body = await readBody(req);
+        try {
+          const res0 = installMarket(body.kind, body.id);
+          app = await buildRouter();
+          json(res, 201, { ...res0, bots: res0.bots.map((b) => ({ ...b, rules: rulesOf(b.id) })) });
+        } catch (e) {
+          const status = (e as { statusCode?: number }).statusCode ?? 400;
+          json(res, status, { error: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
+
+      // ---- 自动化（定时任务）：列表 / 一句话新建 / 立即跑一次 / 暂停启用 / 删除 ----
+      if (pathname === '/automations' && req.method === 'GET') {
+        json(res, 200, { automations: listAutomations() });
+        return;
+      }
+      if (pathname === '/automations' && req.method === 'POST') {
+        const body = await readBody(req);
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        const parsed = parseAutomation(text);
+        if (!parsed) {
+          return json(res, 400, { error: '没听出时间：试着说「每天早上 9 点，把昨天的工作区改动汇总成几句话发给我」' });
+        }
+        const rawBot = typeof body.botId === 'string' ? body.botId.trim() : '';
+        const target = rawBot && rawBot !== 'assistant' ? findBot(rawBot) : undefined;
+        if (rawBot && rawBot !== 'assistant' && !target) return json(res, 400, { error: `没有叫「${rawBot}」的专员` });
+        json(res, 201, { automation: addAutomation({ title: parsed.title, schedule: parsed.schedule, botId: target?.id ?? null }) });
+        return;
+      }
+      const autoRunMatch = pathname.match(/^\/automations\/([^/]+)\/run$/);
+      if (autoRunMatch && req.method === 'POST') {
+        const a = findAutomation(autoRunMatch[1]);
+        if (!a) return json(res, 404, { error: '自动化不存在' });
+        const record = submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined });
+        json(res, 202, { taskId: record.taskId, automation: recordAutomationRun(a.id, record.taskId, false) });
+        return;
+      }
+      const autoToggleMatch = pathname.match(/^\/automations\/([^/]+)\/toggle$/);
+      if (autoToggleMatch && req.method === 'POST') {
+        const a = findAutomation(autoToggleMatch[1]);
+        if (!a) return json(res, 404, { error: '自动化不存在' });
+        const body = await readBody(req);
+        const enabled = typeof body.enabled === 'boolean' ? body.enabled : !a.enabled;
+        json(res, 200, { automation: setAutomationEnabled(a.id, enabled) });
+        return;
+      }
+      const autoDelMatch = pathname.match(/^\/automations\/([^/]+)$/);
+      if (autoDelMatch && req.method === 'DELETE') {
+        if (!removeAutomation(autoDelMatch[1])) return json(res, 404, { error: '自动化不存在' });
+        json(res, 200, { ok: true });
+        return;
+      }
+
       // ---- 本机 coding CLI：装了没 / 登录了没 ----
       if (pathname === '/coders' && req.method === 'GET') {
         json(res, 200, { coders: await detectCoders() });
@@ -206,7 +361,7 @@ async function boot() {
       // ---- 蜂巢：每位专员此刻的状态 + 技能 / 工具 / 历史统计 ----
       if (pathname === '/hive' && req.method === 'GET') {
         const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
-        json(res, 200, buildHive(records, listBots(), runner.inFlight));
+        json(res, 200, buildHive(records, listBots(), runner.inFlight, allRules()));
         return;
       }
 
@@ -216,7 +371,12 @@ async function boot() {
         const task = typeof body.task === 'string' ? body.task.trim() : '';
         if (!task) return json(res, 400, { error: '缺少 task' });
         const botId = typeof body.botId === 'string' ? body.botId : undefined;
-        json(res, 200, planRoute(task, listBots(), botId));
+        // 带上在飞 / 等批准的任务，做「开工查重」（duplicateOf）
+        const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
+        const active = records
+          .filter((r) => r.status === 'queued' || r.status === 'running' || r.status === 'suspended')
+          .map((r) => ({ taskId: String(r.taskId ?? ''), title: titleOfRecord(r), status: String(r.status ?? '') }));
+        json(res, 200, planRoute(task, listBots(), botId, active));
         return;
       }
 
@@ -271,6 +431,20 @@ async function boot() {
       json(res, 500, { error: msg });
     }
   });
+
+  // 自动化调度：每 30 秒看一次谁到点了，到点就派活并推进 nextRunAt（unref：不拖住进程退出）
+  const automationTick = setInterval(() => {
+    try {
+      for (const a of dueAutomations()) {
+        const rec = submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined });
+        recordAutomationRun(a.id, rec.taskId, true);
+        console.log(`[automation] ${a.human} 到点开工：${a.title} → ${rec.taskId}`);
+      }
+    } catch (e) {
+      console.error('[automation] 调度失败：', e);
+    }
+  }, 30_000);
+  automationTick.unref?.();
 
   server.listen(PORT, () => {
     console.log(`[superdesk] 统一入口已启动 http://127.0.0.1:${PORT}  ${MOCK ? '(mock 模式)' : ''}`);

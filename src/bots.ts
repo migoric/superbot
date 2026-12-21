@@ -16,6 +16,23 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
+/** 它背后用哪个智能体干活（对照 Mira 的「模型、推理强度」） */
+export type BotAgent = 'agentia' | 'claude-code' | 'local' | 'default';
+export type BotEffort = 'low' | 'medium' | 'high' | 'xhigh';
+/** 额度来源：auto = 按提问的人选的来，space = 空间额度 */
+export type BotQuota = 'auto' | 'space';
+
+export const AGENT_LABEL: Record<BotAgent, string> = {
+  agentia: 'Agentia',
+  'claude-code': 'Claude Code',
+  local: '本机工具',
+  default: '跟随空间',
+};
+export const EFFORT_LABEL: Record<BotEffort, string> = { low: '低', medium: '中', high: '高', xhigh: '极高' };
+export const QUOTA_LABEL: Record<BotQuota, string> = { auto: '自动', space: '空间额度' };
+const AGENTS: BotAgent[] = ['agentia', 'claude-code', 'local', 'default'];
+const EFFORTS: BotEffort[] = ['low', 'medium', 'high', 'xhigh'];
+
 export interface BotDef {
   id: string;
   name: string;
@@ -28,6 +45,16 @@ export interface BotDef {
   kind: 'text' | 'ops' | 'code';
   /** 擅长的事（2–6 个短标签）：Router 靠它 + brief 决定派不派，蜂巢里按它展示 */
   skills: string[];
+  /** 智能体：agentia = 我们的纯文本专员，claude-code = 本机 Claude Code，local = 本机操作工具组 */
+  agent?: BotAgent;
+  /** 推理强度 */
+  effort?: BotEffort;
+  /** 额度来源 */
+  quota?: BotQuota;
+  /** 工作区：没指明位置的活在哪个文件夹里跑；空 = 跟随任务 */
+  workspace?: string;
+  /** 可以调用哪些其他助手（bot id）：协作转交关系（对照 Mira 的「可以调用」） */
+  canCall?: string[];
   /** 内置 bot 不能删除，列表里也不算「自定义」 */
   builtin?: boolean;
   createdAt?: number;
@@ -45,6 +72,9 @@ const SEED: BotDef[] = [
     kind: 'text',
     builtin: true,
     skills: ['检索', '对比', '分析', '多步推理'],
+    agent: 'agentia',
+    effort: 'high',
+    quota: 'space',
   },
   {
     id: 'writer',
@@ -55,6 +85,9 @@ const SEED: BotDef[] = [
     kind: 'text',
     builtin: true,
     skills: ['起草', '润色', '摘要', '邮件'],
+    agent: 'agentia',
+    effort: 'medium',
+    quota: 'space',
   },
   {
     id: 'ops',
@@ -65,6 +98,9 @@ const SEED: BotDef[] = [
     kind: 'ops',
     builtin: true,
     skills: ['读界面', '点击', '填表', '发消息'],
+    agent: 'local',
+    effort: 'medium',
+    quota: 'space',
   },
   {
     id: 'coder',
@@ -75,6 +111,9 @@ const SEED: BotDef[] = [
     kind: 'code',
     builtin: true,
     skills: ['改代码', '修 bug', '重构', '跑测试'],
+    agent: 'claude-code',
+    effort: 'high',
+    quota: 'space',
   },
   {
     id: 'translator',
@@ -85,6 +124,9 @@ const SEED: BotDef[] = [
     kind: 'text',
     builtin: true,
     skills: ['中英互译', '保留术语', '地道表达'],
+    agent: 'agentia',
+    effort: 'medium',
+    quota: 'space',
   },
 ];
 
@@ -118,6 +160,11 @@ function loadCustoms(): BotDef[] {
             kind: 'text' as const,
             builtin: false,
             skills: Array.isArray(b.skills) ? (b.skills as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 6) : [],
+            agent: AGENTS.includes(b.agent as BotAgent) ? (b.agent as BotAgent) : ('agentia' as const),
+            effort: EFFORTS.includes(b.effort as BotEffort) ? (b.effort as BotEffort) : ('medium' as const),
+            quota: b.quota === 'auto' ? ('auto' as const) : ('space' as const),
+            workspace: typeof b.workspace === 'string' ? b.workspace.slice(0, 120) : '',
+            canCall: Array.isArray(b.canCall) ? (b.canCall as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 8) : [],
           }))
       : [];
   } catch {
@@ -163,6 +210,22 @@ export interface CreateBotInput {
   hue?: unknown;
   kind?: unknown;
   skills?: unknown;
+  agent?: unknown;
+  effort?: unknown;
+  quota?: unknown;
+  workspace?: unknown;
+  canCall?: unknown;
+}
+
+function parseAgent(raw: unknown, fallback: BotAgent = 'agentia'): BotAgent {
+  return AGENTS.includes(raw as BotAgent) ? (raw as BotAgent) : fallback;
+}
+function parseEffort(raw: unknown, fallback: BotEffort = 'medium'): BotEffort {
+  return EFFORTS.includes(raw as BotEffort) ? (raw as BotEffort) : fallback;
+}
+function parseCanCall(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 8);
 }
 
 /** 擅长标签：接受数组或用逗号 / 顿号 / 斜杠分开的一串字；去重、裁到 6 个、每个最多 8 字 */
@@ -219,10 +282,74 @@ export function createBot(input: CreateBotInput): BotDef {
     kind: 'text',
     builtin: false,
     skills: skills.length > 0 ? skills : [role],
+    agent: parseAgent(input.agent),
+    effort: parseEffort(input.effort),
+    quota: input.quota === 'auto' ? 'auto' : 'space',
+    workspace: str(input.workspace, 120),
+    canCall: parseCanCall(input.canCall),
     createdAt: Date.now(),
   };
   saveCustoms([...loadCustoms(), bot]);
   return bot;
+}
+
+export interface UpdateBotInput {
+  name?: unknown;
+  role?: unknown;
+  brief?: unknown;
+  hue?: unknown;
+  skills?: unknown;
+  agent?: unknown;
+  effort?: unknown;
+  quota?: unknown;
+  workspace?: unknown;
+  canCall?: unknown;
+}
+
+/**
+ * 改一位自建专员的设置（对照 Mira 的「助手设置」：新建时的版式，建好后点开还能改）。
+ * 内置专员写死在 SEED 里，不允许改（400）；自建专员逐字段合并，缺省的保持原样。
+ */
+export function updateBot(id: string, input: UpdateBotInput): BotDef {
+  const list = loadCustoms();
+  const i = list.findIndex((b) => b.id === id);
+  if (i < 0) {
+    if (SEED.some((b) => b.id === id)) fail('内置专员的设置写死在代码里；新建的专员可以随时改');
+    const err = new Error('专员不存在') as Error & { statusCode?: number };
+    err.statusCode = 404;
+    throw err;
+  }
+  const cur = list[i];
+  const next: BotDef = { ...cur };
+  if (input.name !== undefined) {
+    const name = str(input.name, 12);
+    if (!name) fail('缺少名字');
+    if (listBots().some((b) => b.id !== id && (b.name === name || b.id === name))) fail(`已经有一个叫「${name}」的 bot`);
+    next.name = name;
+  }
+  if (input.role !== undefined) next.role = str(input.role, 8) || cur.role;
+  if (input.brief !== undefined) {
+    const brief = str(input.brief, 160);
+    if (!brief) fail('写一句话说明它帮你做什么（brief）');
+    next.brief = brief;
+  }
+  if (input.hue !== undefined) {
+    const hue = Number(input.hue);
+    if (Number.isInteger(hue) && hue >= 1 && hue <= 5) next.hue = hue;
+  }
+  if (input.skills !== undefined) {
+    const skills = parseSkills(input.skills);
+    next.skills = skills.length > 0 ? skills : [next.role];
+  }
+  if (input.agent !== undefined) next.agent = parseAgent(input.agent, cur.agent ?? 'agentia');
+  if (input.effort !== undefined) next.effort = parseEffort(input.effort, cur.effort ?? 'medium');
+  if (input.quota !== undefined) next.quota = input.quota === 'auto' ? 'auto' : 'space';
+  if (input.workspace !== undefined) next.workspace = str(input.workspace, 120);
+  if (input.canCall !== undefined) next.canCall = parseCanCall(input.canCall);
+  const out = [...list];
+  out[i] = next;
+  saveCustoms(out);
+  return next;
 }
 
 /** 测试用：丢掉内存缓存（下次从文件读） */

@@ -14,8 +14,12 @@
  *   delegate —— delegate({botId, task})（@SubAgent）→ 自建专员的回报
  *   multi    —— researcher → writer → 完成：一次派活里两位专员各开一段会话
  *   swarm    —— 一次 turn 里并行派两路 researcher → 汇总：蜂群并行分工
+ *   rule     —— 「以后……」被系统记成长期规矩 → 小助简短确认
+ *   automate —— 「每天 / 每周X + 时间……」被系统建成自动化 → 小助简短确认
  */
 import type { ModelClient } from '@migor/agentia';
+import { extractRule } from './rules.js';
+import { parseAutomation } from './automations.js';
 
 type Msg = { role?: string; content?: unknown };
 type StepObj = Record<string, unknown>;
@@ -216,18 +220,30 @@ function multiScript(task: string): Step[] {
   ];
 }
 
-export type MockFlow = 'ops' | 'coding' | 'research' | 'writer' | 'translate' | 'delegate' | 'multi' | 'swarm';
+function ruleScript(task: string): Step[] {
+  const rule = extractRule(task) ?? task;
+  return [endTurn(`记下了：${rule}。以后每次开工都会带上这条规矩。`)];
+}
+
+function automationScript(task: string): Step[] {
+  const auto = parseAutomation(task);
+  return [endTurn(`好，已建好自动化：${auto?.human ?? '定时'} —— ${auto?.title ?? task}。到点我会自己开工。`)];
+}
+
+export type MockFlow = 'ops' | 'coding' | 'research' | 'writer' | 'translate' | 'delegate' | 'multi' | 'swarm' | 'rule' | 'automation';
 
 let flow: MockFlow = 'ops';
 let cursor = 0;
 let script: Step[] = OPS_SCRIPT;
 
 export function pickFlow(task: string): MockFlow {
+  if (extractRule(task)) return 'rule';
+  if (parseAutomation(task)) return 'automation';
   if (/打开|点击|点开|填写|发送|邮件|窗口|截图/.test(task)) return 'ops';
   if (/代码|bug|修复|报错|重构|脚本|函数|接口|组件|编译|测试|仓库|repo|coding/i.test(task)) return 'coding';
   if (/翻译|译文|译成|译为|英译中|中译英|translate/i.test(task)) return 'translate';
   const research = /查|调研|分析|对比|研究|了解|搜/.test(task);
-  const write = /写|整理|润色|起草|周报|摘要|稿|文案|总结/.test(task);
+  const write = /写|整理|润色|起草|周报|日报|摘要|稿|文案|总结|汇总/.test(task);
   const parallel = /并行|同时|分别|两路|双线|一起/.test(task);
   if (research && parallel) return 'swarm';
   if (research && write) return 'multi';
@@ -266,7 +282,11 @@ export function resetMockScript(at = 0, task?: string, force?: MockFlow | null, 
                   ? multiScript(task)
                   : flow === 'swarm'
                     ? swarmScript(task)
-                    : OPS_SCRIPT;
+                    : flow === 'rule'
+                      ? ruleScript(task)
+                      : flow === 'automation'
+                        ? automationScript(task)
+                        : OPS_SCRIPT;
   }
   cursor = at;
 }

@@ -8,8 +8,9 @@
  * - 状态：suspended → waiting；queued/running → working；其余 idle——仅看「此刻」；
  * - 统计：归到该专员名下的历史任务数 / 完成 / 失败 / tokens / 成本。
  */
-import type { BotDef } from './bots.js';
+import type { BotAgent, BotDef, BotEffort, BotQuota } from './bots.js';
 import { toolsOf } from './bots.js';
+import type { Rule } from './rules.js';
 
 type Rec = Record<string, unknown>;
 type ToolUse = { name: string; input: Record<string, unknown> };
@@ -28,6 +29,15 @@ export interface HiveBot {
   tools: string[];
   /** 动手前要不要人批准：approval = 要，auto = 纯文本直接产出，router = 只调度不直接动手 */
   trust: 'approval' | 'auto' | 'router';
+  /** 智能体 / 推理强度 / 额度来源 / 工作区（对照 Mira 的助手设置） */
+  agent: BotAgent;
+  effort: BotEffort;
+  quota: BotQuota;
+  workspace: string;
+  /** 可以调用哪些其他助手（bot id） */
+  canCall: string[];
+  /** 长期规矩（用户说「以后……」沉淀下来的） */
+  rules: Rule[];
   status: HiveStatus;
   currentTaskId: string | null;
   currentTitle: string | null;
@@ -51,7 +61,7 @@ export interface HiveResponse {
   bots: HiveBot[];
 }
 
-const ROUTER: Omit<HiveBot, 'status' | 'currentTaskId' | 'currentTitle' | 'activeCount' | 'stats'> = {
+const ROUTER: Omit<HiveBot, 'status' | 'currentTaskId' | 'currentTitle' | 'activeCount' | 'stats' | 'canCall' | 'rules'> = {
   id: 'assistant',
   name: '小助',
   role: '统一入口',
@@ -62,6 +72,10 @@ const ROUTER: Omit<HiveBot, 'status' | 'currentTaskId' | 'currentTitle' | 'activ
   skills: ['听懂意图', '分工调度', '汇总成稿'],
   tools: ['researcher', 'writer', 'translator', 'delegate', 'screen_*', 'claude_code'],
   trust: 'router',
+  agent: 'agentia',
+  effort: 'high',
+  quota: 'space',
+  workspace: '',
 };
 
 function parseInput(raw: unknown): Record<string, unknown> {
@@ -166,9 +180,31 @@ function activeStatus(status: string): HiveStatus | null {
   return null;
 }
 
-export function buildHive(records: Rec[], bots: BotDef[], inFlight: number): HiveResponse {
-  const defs: Array<{ id: string; name: string; role: string; brief: string; hue: number; kind: HiveBot['kind']; builtin: boolean; skills: string[]; tools: string[]; trust: HiveBot['trust'] }> = [
-    ROUTER,
+export function buildHive(
+  records: Rec[],
+  bots: BotDef[],
+  inFlight: number,
+  rules: Record<string, Rule[]> = {},
+): HiveResponse {
+  const defs: Array<{
+    id: string;
+    name: string;
+    role: string;
+    brief: string;
+    hue: number;
+    kind: HiveBot['kind'];
+    builtin: boolean;
+    skills: string[];
+    tools: string[];
+    trust: HiveBot['trust'];
+    agent: BotAgent;
+    effort: BotEffort;
+    quota: BotQuota;
+    workspace: string;
+    canCall: string[];
+    rules: Rule[];
+  }> = [
+    { ...ROUTER, canCall: bots.map((b) => b.id), rules: rules.assistant ?? [] },
     ...bots.map((b) => ({
       id: b.id,
       name: b.name,
@@ -180,6 +216,12 @@ export function buildHive(records: Rec[], bots: BotDef[], inFlight: number): Hiv
       skills: b.skills ?? [],
       tools: toolsOf(b),
       trust: b.kind === 'ops' || b.kind === 'code' ? ('approval' as const) : ('auto' as const),
+      agent: b.agent ?? 'agentia',
+      effort: b.effort ?? 'medium',
+      quota: b.quota ?? 'space',
+      workspace: b.workspace ?? '',
+      canCall: b.canCall ?? [],
+      rules: rules[b.id] ?? [],
     })),
   ];
 

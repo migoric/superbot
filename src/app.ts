@@ -18,8 +18,10 @@
  */
 import { SystemPrompt, createApp } from '@migor/agentia';
 import { providers } from './registry.js';
-import { customBots } from './bots.js';
+import { customBots, listBots } from './bots.js';
 import { listProjects } from './coders.js';
+import { allRules } from './rules.js';
+import { listAutomations } from './automations.js';
 
 const BASE_RULES = [
   '你是用户的统一工作入口。用户用一句话派活，你判断怎么做，然后执行或派给专员。',
@@ -31,6 +33,8 @@ const BASE_RULES = [
   '- translator 专员：要翻译（中英互译、译成某种语言、润色成地道英文）。',
   '- delegate 专员：把纯文本活交给某个「用户新建的助手」（见下方名单），botId 必须来自名单。',
   '用户开头用 @ 点名了某位专员（如「@小墨」）时，优先把活交给那位专员。',
+  '用户的消息以「以后 / 记住 / 今后」开头时，这是一条长期规矩：系统已经把它记进下方「长期规矩」，你只需用一句话确认记下了，不要派活、不要调工具。',
+  '用户的消息在说「每天 / 每周X + 时间……」时，系统已经建好自动化（见下方「自动化」），你只需简短确认，不要派活。',
   '判断规则：',
   '1. 涉及「在电脑上操作/点开/填写/发送」→ 自己用 screen_* 工具，先 snapshot 再操作。',
   '2. 涉及「代码/实现功能/修 bug/重构/跑测试/写脚本」→ 自己调 claude_code 工具（不要派 researcher/writer）：cwd 从「可编码的项目」里挑最匹配的那个，task 写清目标、验收标准与相关线索，只是分析不改代码时 mode=plan，否则 mode=edit。',
@@ -57,9 +61,31 @@ function projectsSection(): string {
 export function ROUTER_SYSTEM(): string {
   const parts = [BASE_RULES, projectsSection()];
   const custom = customBots();
+  const all = listBots();
   if (custom.length > 0) {
-    const roster = custom.map((b) => `- ${b.name}（${b.role}）botId=${b.id}：${b.brief}`).join('\n');
+    const roster = custom
+      .map((b) => {
+        const calls = (b.canCall ?? [])
+          .map((id) => all.find((x) => x.id === id)?.name)
+          .filter((n): n is string => Boolean(n));
+        const extra = calls.length > 0 ? `；可以调用：${calls.join('、')}` : '';
+        return `- ${b.name}（${b.role}）botId=${b.id}：${b.brief}${extra}`;
+      })
+      .join('\n');
     parts.push(`用户新建的助手（纯文本、不碰本机）：\n${roster}`);
+  }
+  // 长期规矩：每位专员（和小助自己）的「以后……」
+  const rules = allRules();
+  const lines: string[] = [];
+  for (const [botId, list] of Object.entries(rules)) {
+    const name = botId === 'assistant' ? '小助' : all.find((b) => b.id === botId)?.name ?? botId;
+    for (const r of list) lines.push(`- ${name}：${r.text}`);
+  }
+  if (lines.length > 0) parts.push(`长期规矩（用户说「以后……」沉淀下来的，派活和汇总时都要遵守）：\n${lines.join('\n')}`);
+  // 自动化：到点由服务自己派活
+  const autos = listAutomations();
+  if (autos.length > 0) {
+    parts.push(`已建好的自动化（到点服务会自己派活，这里只是让你知道）：\n${autos.map((a) => `- ${a.human}：${a.title}`).join('\n')}`);
   }
   return parts.join('\n\n');
 }

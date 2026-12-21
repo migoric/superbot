@@ -53,7 +53,7 @@ curl -s -X POST localhost:8788/tasks/<taskId>/approve \
 一键验证（自起服务、跑完整链路、断言、关掉）：
 
 ```bash
-npm run verify    # 46/46（含用假 claude 脚本跑的 coding 审批链、多专员会话的 trace 断言、/route 分工预判、/hive 蜂巢投影与 translator / 点名 / 并行调研链路；不花真实额度）
+npm run verify    # 74/74（含用假 claude 脚本跑的 coding 审批链、多专员会话的 trace 断言、/route 分工预判、/hive 蜂巢投影、translator / 点名 / 并行调研链路，以及 v17 的长期规矩 / 助手市场 / 自动化 / 助手设置 / @点名 / 开工查重与重启持久化；不花真实额度）
 ```
 
 Mac 快捷入口：
@@ -68,14 +68,19 @@ Mac 快捷入口：
 
 | 路径 | 用途 |
 |---|---|
-| `POST /dispatch` | 统一派活：`{task, source?, contextId?, idempotencyKey?, botId?}` → `{taskId, status}`；带 `botId` 是点名某位专员（绕过关键词预判），mock 下选对应的专员脚本，真模型加 `@名字` 前缀 |
+| `POST /dispatch` | 统一派活：`{task, source?, contextId?, idempotencyKey?, botId?}` → `{taskId, status}`；带 `botId` 是点名某位专员（绕过关键词预判），mock 下选对应的专员脚本，真模型加 `@名字` 前缀；文本里 `@名字` 等同点名；**「以后 / 记住……」开头 → 记成长期规矩**（返回 `rule:{botId,name,id,text,createdAt}`）；**「每天 / 每周X + 时间……」→ 建定时自动化**（返回 `automation`） |
 | `GET /tasks/:id` | 查状态、结果、待审批、trace；`?full=1` 保留完整 trace |
 | `POST /tasks/:id/approve` | `{decisions:{工具id:true/false}, decidedBy}` 续跑 |
-| `GET /bots` | bot 名单：内置 `research / writer / ops / coder / translator` + 用户新建的纯文本专员（含 `skills`） |
-| `POST /bots` | 新建纯文本专员 `{name, role?, brief, hue?, skills?}` → 写 `.superdesk/bots.json` 并重建 Router（自建 `kind:"ops"` / `kind:"code"` 返回 400；`skills` 数组或逗号 / 顿号分隔，去重、≤6 个、每个 ≤8 字，缺省 `[role]`） |
-| `GET /hive` | 蜂巢投影：小助（router）+ 每位专员（`skills` / `tools` / `trust` / `status` / `currentTask` / `stats`）+ `summary`（在飞、待你拍板、在忙 / 空闲、tokens、成本）+ `recent` |
-| `POST /route` | 分工预判（不调模型）：`{task, botId?}` → `{task, intent, steps:[{botId,name,role,action,needsApproval}], approvals, summary, heuristic:true}` |
-| `GET /suggestions` | 快捷派活：`templates`（6 条起手式）+ `recent`（最近 4 条真实任务，按 createdAt 倒序） |
+| `GET /bots` | bot 名单：内置 `research / writer / ops / coder / translator` + 用户新建的纯文本专员；每位带 `skills` / `agent` / `effort` / `quota` / `workspace` / `canCall` / `rules` |
+| `POST /bots` | 新建纯文本专员 `{name, role?, brief, hue?, skills?, agent?, effort?, workspace?}` → 写 `.superdesk/bots.json` 并重建 Router（自建 `kind:"ops"` / `kind:"code"` 返回 400；`skills` 数组或逗号 / 顿号分隔，去重、≤6 个、每个 ≤8 字，缺省 `[role]`） |
+| `PATCH /bots/:id` | 改自建专员的设置（`name/role/brief/hue/skills/agent/effort/quota/workspace/canCall`，缺省字段保持原样）→ 写盘并重建 Router；内置专员 400「内置专员的设置写死在代码里；新建的专员可以随时改」，不存在 404 |
+| `POST /bots/:id/rules` · `DELETE /bots/:id/rules/:ruleId` | 给某位专员加 / 删一条长期规矩 `{text}`（同文本去重、每位最多 12 条）→ `.superdesk/rules.json` |
+| `GET /market` · `POST /market/install` | 助手市场：`{teams:[{id,name,tagline,bots,installed}], singles:[{id,name,role,tagline,brief,skills,installed}]}`；安装 `{kind:"team"\|"single", id}` → 逐个建进 `.superdesk/bots.json`（同名跳过，组长补 `canCall`；全已存在 400「「X」已经在蜂巢里了」） |
+| `GET /automations` · `POST /automations` | 定时自动化列表 / 一句话建 `{text, botId?}`（`parseAutomation` 认每天 / 每周X + 时间；听不出 400 带说明）→ `.superdesk/automations.json` |
+| `POST /automations/:id/run` · `POST /automations/:id/toggle` · `DELETE /automations/:id` | 立即跑一次（走同一条 `submitTask` 链路，返回 `taskId` 并记 `lastRunAt/lastTaskId`）/ 暂停或启用 `{enabled}` / 删除 |
+| `GET /hive` | 蜂巢投影：小助（router）+ 每位专员（`skills` / `tools` / `trust` / `status` / `currentTask` / `stats` / `agent` / `effort` / `quota` / `workspace` / `canCall` / `rules`）+ `summary`（在飞、待你拍板、在忙 / 空闲、tokens、成本）+ `recent` |
+| `POST /route` | 分工预判（不调模型）：`{task, botId?}` → `{task, intent, steps:[{botId,name,role,action,needsApproval}], approvals, summary, heuristic:true}`；v17 新增 `intent:"rule"`（带 `rule`）、`intent:"automate"`（带 `automation`）、文本 `@名字` 点名，以及和在飞任务很像时的 `duplicateOf:{taskId,title,status}` |
+| `GET /suggestions` | 快捷派活：`templates`（8 条起手式，v17 加「记一条规矩」「定时自动化」）+ `recent`（最近 4 条真实任务，按 createdAt 倒序） |
 | `GET /coders` | 本机 coding CLI 检测：`claude` 装了没（`available`/`version`）、登录了没（`ready`/`note`）；10 秒缓存 |
 | `GET /board` | 待办视图：`summary` + `needsAction` + `recent` |
 | `GET /healthz` | 活着 + 在飞/挂起读数 + `bots` 数（免鉴权） |
@@ -160,6 +165,18 @@ v16 给工作台补了「用户先说一句话，系统先把分工摊开」的�
 - **`GET /suggestions`**：`TEMPLATES` + 最近 4 条记录（`{taskId, title, status}`，title 取 `spec.messages[0]` 用户原文）。
 - **verify**：5.9 节直接调 `planRoute` 断言 multi / ops+approvals / translate / swarm / direct 与 `/suggestions`；5.10 节走真实 `/dispatch`：翻译任务 trace 里有 `attributes.subagent:"translator"` + `tu_translate`、点名 translator 绕过关键词（「把这句话换个说法：今天心情很好」）、点名自建专员出 `tu_delegate`、并行调研出现两段 `researcher` 能力 span；5.11 节断言 `/hive` 首位是小助（router）、共 7 位（小助 + 5 位内置 + 1 位自建）、skills/tools/trust 与 stats（research ≥2、translator done ≥2、router total ≥1、summary tokens > 0）。
 
+### 8. 深度参考 Mira 的 bot 能力（v17：规矩 / 自动化 / 助手市场 / 助手设置 / 点名 / 查重）
+
+v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 不调模型**的确定性逻辑，界面只负责把它们摆出来：
+
+- **长期规矩 `src/rules.ts`**：`.superdesk/rules.json`（`SUPERDESK_RULES` 可覆盖），按 `botId` 分组。`extractRule(text)` 认「以后 / 今后 / 从今往后 / 往后 / 记住 / 请记住 / 记一下」开头并剥出正文；`resolveMention` / `stripMention` 认文本里的 `@名字` / `@id`；`addRule`（同文本去重、每位最多 12 条）、`removeRule`、`rulesOf`、`allRules`。`/dispatch` 先判规矩：归属 = 点名（`@` / `botId`）> 关键词预判出的唯一专员（兜底小研的泛泛「记住……」算小助自己的）；记完照常落一条 succeeded 记录回「记下了：… 以后每次开工都会带上这条规矩。」（mock 的 `pickFlow` 也先认规矩，所以带不带 `botId` 都能回对脚本）。`delegateSystem` 与 `ROUTER_SYSTEM` 都拼上「长期规矩（用户明确要求以后都照做，必须遵守）」，真模型开工时会遵守。
+- **定时自动化 `src/automations.ts`**：`.superdesk/automations.json`（`SUPERDESK_AUTOMATIONS` 可覆盖）。`parseAutomation(text)` 认 `每天 / 每日 / 天天 / 每个?工作日 / 每周X / 星期X / 礼拜X` + 时间（`N点` / `N:MM`，支持 半 / 分 / 凌晨 / 早上 / 上午 / 中午 / 下午 / 晚上），拆出 `title` 与 `schedule{freq,hour,minute}`；`nextOccurrence`、`addAutomation`、`removeAutomation`、`setAutomationEnabled`、`recordAutomationRun`、`dueAutomations`。`main.ts` 里 `setInterval` 每 30 秒（`unref`）把到点的用 `submitTask(title, { source:"automation", botId })` 派活并推进排期——和 `/dispatch` 同一条链路，结果照常落进 `/board`。`/dispatch` 说「每天早上 9 点……」也会直接建一条并返回 `automation`。
+- **助手市场 `src/market.ts`**：`TEAMS` 三个助手团——内容团（小选组长 `canCall` 小核 / 小润、小核事实核查、小润文字润色）、产品团（小需组长 `canCall` 小测、小测验收测试）、本地化团（小审组长 `canCall` 小术、小术术语管理）——和 `SINGLES`（会议纪要 / 邮件助理 / 提纲助手 / 清单助手）；`listMarket()` 带 `installed`；`installMarket(kind, id)` 逐个 `createBot`、同名跳过、全已存在 400「「X」已经在蜂巢里了」、组长装完把 `canCall` 的名字映射成 id。
+- **助手设置 `src/bots.ts`**：`BotDef` 加 `agent: "agentia" | "claude-code" | "local" | "default"`、`effort: "low" | "medium" | "high" | "xhigh"`、`quota: "auto" | "space"`、`workspace: string`、`canCall: string[]`；内置五位各有默认（小研 agentia/high、小墨 agentia/medium、小操 local/medium、小码 claude-code/high、小翻 agentia/medium），旧 `bots.json` 读进来按默认补齐。`updateBot(id, input)` 逐字段合并（改名查重、brief 非空、hue 1–5、skills 解析、新字段校验），内置 400、不存在 404；`PATCH /bots/:id` 成功后重建 Router。
+- **@ 点名**：`/dispatch` 与 `/route` 都先 `resolveMention(task, bots)`（文本里的 `@名字` / `@id`，等同 `botId`；`stripMention` 留给正文）。`/route` 还会带当前活跃任务（queued / running / suspended）算查重：`similarity`（normalize + 字符二元组 Dice ≥ 0.62，或包含且较短 ≥ 6 字）→ `findDuplicate` → `RoutePlan.duplicateOf:{taskId,title,status}`（`rule` / `automate` 不做查重）。
+- **`RoutePlan` 扩展**：`intent` 加 `"rule" | "automate"`，带 `rule?:{botId,name,text}`、`automation?:{human,task,schedule}`、`duplicateOf?`；`TEMPLATES` 加「记一条规矩」「定时自动化」共 8 条；`isWrite` 补 日报 / 汇总；`buildHive(records, bots, inFlight, rules)` 给每位带上设置与 `rules`，小助的 `canCall` 是所有专员 id。
+- **verify**：5.12 规矩（「以后……」→ 小翻、`@小墨` + 以后 → 小墨、泛泛的「记住拿不准的先问我」→ 小助、`POST/DELETE /bots/:id/rules`）；5.13 助手市场（初始未装 → 添加内容团 3 位 + 组长 `canCall` → 重复拒绝 → 单个会议纪要 → `PATCH` 设置 → `PATCH` 内置 400 → `installed`）；5.14 自动化（`POST /automations` 听出每天 09:00、听不出 400、`/dispatch` 每周一 10:30、列表、立即跑一次 → 小墨汇总 + `lastTaskId`、暂停、删除）；5.15 `/route` 认 rule / automate / `@点名`、`@小翻` 派活走 `tu_translate`、开工查重 `duplicateOf`、`/hive` 带规矩与设置；重启持久化加市场专员 / 规矩 / 自动化。
+
 ## 与 DeepSeek super-agent 的对照
 
 | 模块 | 本文状态 |
@@ -183,14 +200,17 @@ v16 给工作台补了「用户先说一句话，系统先把分工摊开」的�
 
 ```
 src/
-├── app.ts              Router：只分派 + system（自定义助手名单 + 可编码的项目）
-├── bots.ts             BotDef + .superdesk/bots.json + 种子/校验
+├── app.ts              Router：只分派 + system（自定义助手名单 + 可编码的项目 + 长期规矩 / 已建自动化）
+├── bots.ts             BotDef（含 agent/effort/quota/workspace/canCall）+ .superdesk/bots.json + 种子/校验 + updateBot
+├── rules.ts            长期规矩：.superdesk/rules.json + extractRule / resolveMention / addRule / removeRule
+├── automations.ts      定时自动化：.superdesk/automations.json + parseAutomation / nextOccurrence / dueAutomations
+├── market.ts           助手市场：TEAMS / SINGLES + listMarket / installMarket
 ├── coders.ts           本机 coding CLI 适配（claude）：检测 / 项目扫描 / 执行与 JSON 解析
 ├── registry.ts         显式装配
-├── main.ts             HTTP 服务 + AsyncRunner 持久化 + /bots + /coders + /hive + /route + /suggestions + 重建 Router
-├── mock.ts             共享 mock client + pickFlow / flowForBot：ops / coding / translate / research / writer / multi / delegate / swarm 脚本 + 假 bridge
-├── routing.ts          planRoute / planForBot：不调模型的分工预判 + TEMPLATES
-├── hive.ts             buildHive：专员状态 / 技能 / 工具 / 统计 / summary 投影
+├── main.ts             HTTP 服务 + AsyncRunner 持久化 + /bots(+PATCH/rules) + /coders + /hive + /route + /suggestions + /market + /automations + 自动化到点派活 + 重建 Router
+├── mock.ts             共享 mock client + pickFlow / flowForBot：rule / automation / ops / coding / translate / research / writer / multi / delegate / swarm 脚本 + 假 bridge
+├── routing.ts          planRoute / planForBot：不调模型的分工预判（含 rule / automate / @点名 / 查重）+ TEMPLATES（8 条）
+├── hive.ts             buildHive：专员状态 / 技能 / 工具 / 设置 / 规矩 / 统计 / summary 投影
 ├── workers/
 │   ├── index.ts        纯文本 @SubAgent（researcher / writer / translator / delegate）
 │   ├── tools.ts        本地操作 @Tool（带审批闸）

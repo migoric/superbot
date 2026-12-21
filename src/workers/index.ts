@@ -14,6 +14,7 @@
  */
 import { SubAgent } from '@migor/agentia';
 import { findBot } from '../bots.js';
+import { rulesOf } from '../rules.js';
 
 /**
  * delegate 的子 agent system：按 task.botId 从 .superdesk/bots.json 现取定义拼。
@@ -25,13 +26,20 @@ function delegateSystem(task: Record<string, unknown>): string {
   if (!bot || bot.kind !== 'text') {
     return `找不到名为「${botId}」的纯文本专员（可能不存在，或者它是本机操作工具组）。直接说明找不到该助手，请主 agent 核对 system 里的助手名单。`;
   }
-  return [
+  const lines = [
     `你是${bot.name}（${bot.role}），这个工作台里的专员助手。`,
     `职责：${bot.brief}`,
     '你在独立上下文里执行交来的活：直接产出成品文本交回主 agent，不解释你的过程，也不要转述任务。',
     '中文默认简洁书面语；信息不足时明确说缺什么，不要编造事实。',
     '（运行提示：全部中间过程不外传；你的最终回复将作为报告原样交回主 agent。）',
-  ].join('\n');
+  ];
+  // 长期规矩（用户说「以后……」沉淀下来的）：每次开工都带上，和 Mira 的助手规矩一样
+  const rules = rulesOf(bot.id);
+  if (rules.length > 0) {
+    lines.push('长期规矩（用户明确要求以后都照做，必须遵守）：');
+    for (const r of rules) lines.push(`- ${r.text}`);
+  }
+  return lines.join('\n');
 }
 
 export class Workers {
