@@ -819,6 +819,35 @@ async function main(): Promise<void> {
       partialDef?.engine === 'kimi' && partialDef?.mode === 'edit' && partialDef?.cwd === PROJECT_DIR,
     ]);
 
+    // 5.10 系统通知偏好：与编程参数同文件合并存储、校验原子拒绝、重启恢复
+    const initSettings = (await api('/settings')) as Record<string, any>;
+    checks.push([
+      '通知偏好默认开启且范围为 all，且不覆盖已存编程参数',
+      initSettings.notifications?.enabled === true &&
+        initSettings.notifications?.scope === 'all' &&
+        initSettings.codeDefaults?.engine === 'kimi',
+    ]);
+    const badScopeRes = await fetch(`${BASE}/settings`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ notifications: { enabled: false, scope: 'loud' } }),
+    });
+    const afterBadScope = (await api('/settings')) as Record<string, any>;
+    checks.push([
+      '非法通知范围整次拒绝 400，同批 enabled 改动也不落盘',
+      badScopeRes.status === 400 && afterBadScope.notifications?.enabled === true,
+    ]);
+    const savedNotif = (await api('/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ notifications: { enabled: false, scope: 'attention' } }),
+    })) as Record<string, any>;
+    checks.push([
+      'PATCH /settings 保存通知偏好且不冲掉编程参数',
+      savedNotif.notifications?.enabled === false &&
+        savedNotif.notifications?.scope === 'attention' &&
+        savedNotif.codeDefaults?.engine === 'kimi',
+    ]);
+
     // 6. 重启持久化（任务 + bot 定义 + 规矩 + 自动化）
     proc?.kill('SIGTERM');
     await sleep(500);
@@ -840,6 +869,13 @@ async function main(): Promise<void> {
     checks.push([
       '重启后默认编程参数仍在',
       defAfterRestart?.engine === 'kimi' && defAfterRestart?.mode === 'edit' && defAfterRestart?.cwd === PROJECT_DIR,
+    ]);
+    const settingsAfterRestart = (await api('/settings')) as Record<string, any>;
+    checks.push([
+      '重启后通知偏好仍在，且与编程参数互不覆盖',
+      settingsAfterRestart.notifications?.enabled === false &&
+        settingsAfterRestart.notifications?.scope === 'attention' &&
+        settingsAfterRestart.codeDefaults?.engine === 'kimi',
     ]);
   } finally {
     proc?.kill('SIGTERM');
