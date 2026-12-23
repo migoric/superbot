@@ -35,6 +35,7 @@ import {
   type AppCallable,
 } from '@migor/agentia';
 import { buildRouter } from './app.js';
+import { MacBridge, localBridgeAvailable } from './bridge/mac.js';
 import { createBot, findBot, listBots, updateBot } from './bots.js';
 import { mockClient, mockBridge, mockContinue, resetMockScript, flowForBot } from './mock.js';
 import { detectCoders, listProjects, resetCoderCache } from './coders.js';
@@ -114,6 +115,7 @@ async function boot() {
     return (r.trace?.spans ?? []).every((s) => s.kind !== 'capability');
   };
 
+  const macBridge = new MacBridge();
   const callable: AppCallable = {
     name: app.name,
     run: async (messages, opts) => {
@@ -151,7 +153,7 @@ async function boot() {
             result,
           };
         }
-        const bridge = MOCK ? mockBridge : undefined;
+        const bridge = MOCK ? mockBridge : localBridgeAvailable() ? macBridge : undefined;
         const runOnce = () =>
           app.run(messages, {
             ...opts,
@@ -350,7 +352,14 @@ async function boot() {
       const { pathname } = url;
 
       if (pathname === '/healthz') {
-        json(res, 200, { ok: true, mock: MOCK, inFlight: runner.inFlight, suspended: runner.suspendedSummary, bots: listBots().length });
+        json(res, 200, {
+          ok: true,
+          mock: MOCK,
+          inFlight: runner.inFlight,
+          suspended: runner.suspendedSummary,
+          bots: listBots().length,
+          bridge: MOCK ? 'mock' : localBridgeAvailable() ? 'mac-ax' : 'none',
+        });
         return;
       }
       const auth = authorizeRequest(req, API_KEY);
@@ -379,9 +388,9 @@ async function boot() {
         // 文本里 @ 了某位专员（「@小翻 把这句话……」）也算点名
         const mention = resolveMention(task, bots);
         const target = explicit ?? mention ?? undefined;
-        if (target?.id === 'ops' && !MOCK) {
+        if (target?.id === 'ops' && !MOCK && !localBridgeAvailable()) {
           return json(res, 409, {
-            error: '小操的本机界面执行桥尚未接入：当前是纯后端真实模式（没有 Mac 宿主 bridge），无法点击或填写界面。可先交给小码改代码，或小研/小墨处理文本。',
+            error: '小操的本机界面执行桥当前不可用（非 macOS 或 SUPERDESK_AX_BRIDGE=0）。可先交给小码改代码，或小研/小墨处理文本。',
             code: 'OPS_BRIDGE_UNAVAILABLE',
           });
         }
@@ -867,7 +876,7 @@ async function boot() {
       if (autoRunMatch && req.method === 'POST') {
         const a = findAutomation(autoRunMatch[1]);
         if (!a) return json(res, 404, { error: '自动化不存在' });
-        if (a.botId === 'ops' && !MOCK) return json(res, 409, { error: '小操的本机界面执行桥尚未接入，无法运行该自动化' });
+        if (a.botId === 'ops' && !MOCK && !localBridgeAvailable()) return json(res, 409, { error: '小操的本机界面执行桥当前不可用，无法运行该自动化' });
         const record = await submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined, contextId: `auto-${a.id}` });
         runtime().audit.append({
           traceId: record.taskId,
@@ -1114,7 +1123,7 @@ async function boot() {
           });
           continue;
         }
-        if (a.botId === 'ops' && !MOCK) {
+        if (a.botId === 'ops' && !MOCK && !localBridgeAvailable()) {
           skipMissedAutomation(a.id, now);
           continue;
         }

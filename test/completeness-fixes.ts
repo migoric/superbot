@@ -248,15 +248,15 @@ async function call(base: string, path: string, method = 'GET', body?: unknown) 
     rmSync(s.dir, { recursive: true, force: true });
   }
 
-  // 非 mock 服务：小操点名直接 409 拦截（不发任何模型请求），监听地址绑定 127.0.0.1
-  const s2 = await runHttpServer(false);
+  // 非 mock 且显式关闭桥（SUPERDESK_AX_BRIDGE=0）：小操点名 409 拦截（不发任何模型请求），监听地址绑定 127.0.0.1
+  const s2 = await runHttpServer(false, { SUPERDESK_AX_BRIDGE: '0' });
   try {
     const r = await call(s2.base, '/dispatch', 'POST', { botId: 'ops', task: '帮我点开设置' });
     assert.equal(r.status, 409);
     assert.equal(r.body.code, 'OPS_BRIDGE_UNAVAILABLE');
     const netOut = (await import('node:child_process')).execSync(`lsof -nP -iTCP:${s2.port} -sTCP:LISTEN`, { encoding: 'utf8' });
     assert.ok(netOut.includes('127.0.0.1:') || netOut.includes('localhost:'), `必须只监听回环：${netOut}`);
-    console.log('✓ 非 mock 模式小操保护性拒绝，端口仅绑定 127.0.0.1');
+    console.log('✓ 非 mock 且桥关闭时小操保护性拒绝，端口仅绑定 127.0.0.1');
   } finally {
     await stopChild(s2.child);
     rmSync(s2.dir, { recursive: true, force: true });

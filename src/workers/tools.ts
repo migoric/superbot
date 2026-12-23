@@ -14,16 +14,19 @@ import { Tool, RunContext } from '@migor/agentia';
 export interface AxSnapshot {
   app: string;
   items: Array<{ id: string; role: string; title?: string; value?: string; enabled?: boolean }>;
+  texts?: string[];
+  rev?: number;
   truncated?: boolean;
 }
 
 export interface AxResult {
   ok: boolean;
   rev?: number;
+  error?: string;
 }
 
 export interface Bridge {
-  snapshot(): Promise<AxSnapshot>;
+  snapshot(app?: string): Promise<AxSnapshot>;
   click(id: string): Promise<AxResult>;
   setText(id: string, value: string): Promise<AxResult>;
 }
@@ -38,16 +41,32 @@ export class LocalTools {
   @Tool({
     name: 'screen_snapshot',
     description:
-      '读取 Mac 当前前台窗口的可交互元素清单（按钮、输入框、菜单等）。任何点击或输入前必须先调用本工具拿有效元素 id。',
-    schema: { type: 'object', properties: {}, additionalProperties: false },
+      '读取 Mac 应用窗口的可交互元素清单（按钮、输入框、菜单等）与可见文字。任何点击或输入前必须先调用本工具拿有效元素 id。可传 app 参数先切换到目标应用（如「计算器」「备忘录」），不传则读当前前台应用。',
+    schema: {
+      type: 'object',
+      properties: {
+        app: { type: 'string', description: '可选：目标应用名（中英文均可，如 Calculator / 计算器、Notes / 备忘录、Safari）。不传读当前前台应用' },
+      },
+      additionalProperties: false,
+    },
     strict: true,
   })
-  async screen_snapshot(): Promise<string> {
-    const s = await bridge().snapshot();
-    const lines = s.items.map(
-      (i) => `${i.id} | ${i.role.replace(/^AX/, '')} | ${i.title ?? i.value ?? '（无标题）'}${i.enabled === false ? ' [禁用]' : ''}`,
-    );
-    return [`前台应用：${s.app}${s.truncated ? '（已截断）' : ''}`, '可交互元素：', ...lines].join('\n');
+  async screen_snapshot(input?: { app?: string }): Promise<string> {
+    try {
+      const s = await bridge().snapshot(input?.app);
+      const lines = s.items.map((i) => {
+        const label =
+          i.title && i.value !== undefined
+            ? `${i.title}（当前：${i.value}）`
+            : (i.title ?? i.value ?? '（无标题）');
+        return `${i.id} | ${i.role.replace(/^AX/, '')} | ${label}${i.enabled === false ? ' [禁用]' : ''}`;
+      });
+      const out = [`前台应用：${s.app}${s.truncated ? '（已截断）' : ''}`, '可交互元素：', ...lines];
+      if (s.texts && s.texts.length > 0) out.push('可见文字：' + s.texts.slice(0, 24).join(' | ').slice(0, 1200));
+      return out.join('\n');
+    } catch (e) {
+      return `读取屏幕失败：${e instanceof Error ? e.message : String(e)}`;
+    }
   }
 
   @Tool({
@@ -67,7 +86,7 @@ export class LocalTools {
   })
   async screen_click(input: { id: string; why: string }): Promise<string> {
     const r = await bridge().click(input.id);
-    return r.ok ? `已点击 ${input.id}（界面版本 ${r.rev ?? '?'}）` : `点击失败：元素 ${input.id} 已失效，请重新 snapshot`;
+    return r.ok ? `已点击 ${input.id}（界面版本 ${r.rev ?? '?'}）` : `点击失败：${r.error ?? `元素 ${input.id} 已失效，请重新 snapshot`}`;
   }
 
   @Tool({
@@ -88,6 +107,6 @@ export class LocalTools {
   })
   async screen_set_text(input: { id: string; value: string; why: string }): Promise<string> {
     const r = await bridge().setText(input.id, input.value);
-    return r.ok ? `已写入 ${input.id}：${input.value}` : `写入失败：元素 ${input.id} 不是输入框或已失效`;
+    return r.ok ? `已写入 ${input.id}：${input.value}` : `写入失败：${r.error ?? `元素 ${input.id} 不是输入框或已失效`}`;
   }
 }

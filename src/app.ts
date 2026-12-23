@@ -26,10 +26,11 @@ import { allRules } from './rules.js';
 import { listAutomations } from './automations.js';
 import { liveStepMiddleware } from './live.js';
 import { runtime } from './runtime/index.js';
+import { localBridgeAvailable } from './bridge/mac.js';
 
 function baseRules(hasLocalBridge: boolean): string {
   const opsLine = hasLocalBridge
-    ? '- 本地工具 screen_snapshot / screen_click / screen_set_text：要在用户 Mac 上动手的操作（看窗口、点按钮、填表、发邮件）。写操作会请求用户批准。'
+    ? '- 本地工具 screen_snapshot / screen_click / screen_set_text（即小操的本机操作能力，直接作为顶层工具由你自己调用）：操作 Mac 应用界面（打开应用、看屏幕、点按钮、填表）。screen_snapshot 可带 app 参数激活目标应用；点击和写入会先请求用户批准。'
     : '- 本地界面操作桥当前未接入（真实模式缺少 Mac 宿主 bridge）：若用户要求点按/填写 Mac 界面，直接用一句话如实说明本机界面操作暂未开放，可改用编程或文本专员；不要调用 screen_*（它们没有执行桥，只会失败）。';
   return [
     '你是用户的统一工作入口。用户用一句话派活，你判断怎么做，然后执行或派给专员。',
@@ -40,12 +41,14 @@ function baseRules(hasLocalBridge: boolean): string {
     '- writer 专员：要写成成品文本（邮件、摘要、周报、润色；也能读本地素材文件）。',
     '- translator 专员：要翻译（中英互译、译成某种语言、润色成地道英文）。',
     '- delegate 专员：把纯文本活交给某个「用户新建的助手」（见下方名单），botId 必须来自名单。',
-    '用户开头用 @ 点名了某位专员（如「@小墨」）时，优先把活交给那位专员。',
+    hasLocalBridge
+      ? '用户开头用 @ 点名了某位专员（如「@小墨」）时，优先把活交给那位专员；如果点名 @小操 或小操（本机操作），它没有子代理工具，直接用 screen_snapshot / screen_click / screen_set_text 自己完成界面操作。'
+      : '用户开头用 @ 点名了某位专员（如「@小墨」）时，优先把活交给那位专员。',
     '用户的消息以「以后 / 记住 / 今后」开头时，这是一条长期规矩：系统已经把它记进下方「长期规矩」，你只需用一句话确认记下了，不要派活、不要调工具。',
     '用户的消息在说「每天 / 每周X + 时间……」时，系统已经建好自动化（见下方「自动化」），你只需简短确认，不要派活。',
     '判断规则：',
     hasLocalBridge
-      ? '1. 涉及「在电脑上操作/点开/填写/发送」→ 自己用 screen_* 工具，先 snapshot 再操作。'
+      ? '1. 涉及「在电脑上操作/打开应用/点开/填写/在屏幕上输入」→ 直接自己调 screen_* 工具，先 screen_snapshot（需要换应用时带 app 参数）拿到真实元素 id，再调 screen_click / screen_set_text（写操作会挂起等用户批准，批准后会自动继续）；不要派给 researcher/writer，不要假装点过。做完后用一句话如实汇报点到了什么、界面结果是什么。'
       : '1. 涉及「在电脑上点界面/填窗口」→ 如实告知本机界面桥未接入，不要反复重试失败工具。',
     '2. 涉及「代码/实现功能/修 bug/重构/跑测试/写脚本」→ 自己调 code_agent 工具（不要派 researcher/writer）：cwd 从「可编码的项目」里挑最匹配的那个，task 写清目标、验收标准与相关线索，只是分析不改代码时 mode=plan，否则 mode=edit；engine 默认 auto，用户点名引擎时填对应值。',
     '3. 涉及「查清楚/分析/对比/工作区改动汇总/git 改动总结」→ 派 researcher，并在 question 里写清相关项目目录绝对路径（可从下方可编码项目匹配用户提到的项目名）。',
@@ -69,7 +72,7 @@ function projectsSection(): string {
 }
 
 /** 按当前 bot 名单与本机项目拼 Router 的 system prompt（纯函数，便于测试） */
-export function ROUTER_SYSTEM(hasLocalBridge: boolean = process.env.AGENTIA_MOCK === '1'): string {
+export function ROUTER_SYSTEM(hasLocalBridge: boolean = localBridgeAvailable() || process.env.AGENTIA_MOCK === '1'): string {
   const parts = [baseRules(hasLocalBridge), projectsSection()];
   const custom = customBots();
   const all = listBots();
