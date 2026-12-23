@@ -81,8 +81,49 @@ function verifyBoardViewProjection(): void {
   ok('原始记录对象未被投影原地篡改', (rec.result as Record<string, unknown>).suspendedMessages !== undefined);
 }
 
+function verifyMigrationTopology(): void {
+  const serviceScript = readFileSync(join(process.cwd(), 'scripts/service.sh'), 'utf8');
+  ok('run-service.sh 不再导出 SUPERDESK_DATA_DIR（避免抑制首次自动迁移）', !serviceScript.includes('export SUPERDESK_DATA_DIR='));
+
+  const tRoot = mkdtempSync(join(tmpdir(), 'sb-mig-topo-'));
+  try {
+    const fakeRepo = join(tRoot, 'repo');
+    const legacyDir = join(fakeRepo, '.superdesk');
+    const distDir = join(fakeRepo, 'dist');
+    const outsideCwd = join(tRoot, 'home-svc');
+    const fakeHome = join(tRoot, 'fakehome');
+    mkdirSync(legacyDir, { recursive: true });
+    mkdirSync(distDir, { recursive: true });
+    mkdirSync(outsideCwd, { recursive: true });
+    mkdirSync(fakeHome, { recursive: true });
+    writeFileSync(join(distDir, 'paths.js'), readFileSync(join(process.cwd(), 'dist/paths.js')));
+    writeFileSync(join(legacyDir, 'tasks.jsonl'), '{"taskId":"task_topo_1"}\n');
+    writeFileSync(join(legacyDir, 'settings.json'), '{"notificationPrefs":{"enabled":true}}\n');
+    const modUrl = 'file://' + join(distDir, 'paths.js');
+    const code = `import { migrateLegacyDataDir } from ${JSON.stringify(modUrl)}; console.log(JSON.stringify(migrateLegacyDataDir()));`;
+    const env = { ...process.env, HOME: fakeHome };
+    delete env.SUPERDESK_DATA_DIR;
+    delete env.SUPERDESK_TASKS;
+    const r1 = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: outsideCwd, env, encoding: 'utf8' });
+    if (r1.status !== 0) throw new Error(`迁移子进程失败：${r1.stderr}`);
+    const res1 = JSON.parse(r1.stdout.trim()) as { targetDir: string; copied: string[] };
+    const expectTarget = join(fakeHome, '.superdesk', 'data');
+    ok('cwd 在仓库外且用默认 HOME 目录时，迁移目标落在 ~/.superdesk/data', res1.targetDir === expectTarget);
+    ok('cwd 在仓库外仍能通过模块位置找到旧仓库 .superdesk 并搬运数据',
+      res1.copied.includes('tasks.jsonl') && res1.copied.includes('settings.json') && existsSync(join(expectTarget, 'tasks.jsonl')));
+
+    writeFileSync(join(expectTarget, 'settings.json'), '{"keep":1}');
+    const r2 = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: outsideCwd, env, encoding: 'utf8' });
+    if (r2.status !== 0) throw new Error(`二次迁移子进程失败：${r2.stderr}`);
+    ok('迁移重复执行不覆盖新目录已有配置', readFileSync(join(expectTarget, 'settings.json'), 'utf8') === '{"keep":1}');
+  } finally {
+    rmSync(tRoot, { recursive: true, force: true });
+  }
+}
+
 async function main(): Promise<void> {
   verifyBoardViewProjection();
+  verifyMigrationTopology();
   // 1) 纯函数：候选模型与副作用护栏
   const savedFallback = process.env.SUPERDESK_FALLBACK_MODELS;
   process.env.SUPERDESK_FALLBACK_MODELS = 'model-b, model-a, model-b';

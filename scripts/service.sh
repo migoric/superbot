@@ -88,7 +88,7 @@ export AGENTIA_MOCK="\${AGENTIA_MOCK:-0}"
 export PORT="\${PORT:-8788}"
 export SUPERDESK_HOST="\${SUPERDESK_HOST:-127.0.0.1}"
 export AGENTIA_MODEL="\${AGENTIA_MODEL:-kimi-k2.5}"
-export SUPERDESK_DATA_DIR="\${SUPERDESK_DATA_DIR:-$SVC_DIR/data}"
+# 不导出 SUPERDESK_DATA_DIR：paths.ts 默认使用 ~/.superdesk/data 并在首次启动自动迁移旧仓库数据（显式设置会跳过迁移）
 # 工作目录放在 ~/.superdesk（避开 macOS TCC 保护的 ~/Documents，消除 launchd getcwd Operation not permitted）
 cd "$SVC_DIR"
 exec "$NODE_BIN" "$PROJECT_DIR/dist/main.js"
