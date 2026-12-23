@@ -2,7 +2,7 @@
  * 蜂巢（Hive）视图的数据：把落盘的任务记录投影到每位专员身上。
  *
  * - 谁碰过这个任务（workersOf）：trace 的 capability span（attributes.subagent）、
- *   spec.messages / trace 的 tool_use（screen_* → 小操、claude_code → 小码、
+ *   spec.messages / trace 的 tool_use（screen_* → 小操、code_agent → 小码、
  *   researcher / writer / translator → 对应专员、delegate → input.botId）；
  * - 归属（executorOf）：只有一位 worker → 归他；多位或没有 → 归小助（统一入口）；
  * - 状态：suspended → waiting；queued/running → working；其余 idle——仅看「此刻」；
@@ -70,7 +70,7 @@ const ROUTER: Omit<HiveBot, 'status' | 'currentTaskId' | 'currentTitle' | 'activ
   kind: 'router',
   builtin: true,
   skills: ['听懂意图', '分工调度', '汇总成稿'],
-  tools: ['researcher', 'writer', 'translator', 'delegate', 'screen_*', 'claude_code'],
+  tools: ['researcher', 'writer', 'translator', 'delegate', 'screen_*', 'code_agent'],
   trust: 'router',
   agent: 'agentia',
   effort: 'high',
@@ -93,7 +93,7 @@ function parseInput(raw: unknown): Record<string, unknown> {
 /** 把工具名 + 入参映射到实际动手的专员 id；不认识 → null */
 function workerOfTool(tool: string, input: Record<string, unknown>): string | null {
   if (tool.startsWith('screen_')) return 'ops';
-  if (tool === 'claude_code') return 'coder';
+  if (tool === 'code_agent' || tool === 'claude_code') return 'coder'; // 兼容历史 trace 里的 claude_code
   if (tool === 'researcher') return 'research';
   if (tool === 'writer') return 'writer';
   if (tool === 'translator') return 'translator';

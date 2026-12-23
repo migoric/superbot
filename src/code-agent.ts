@@ -1,0 +1,489 @@
+/**
+ * 内置 API 编程 Agent —— 不依赖外部 CLI，直接用模型 API（Kimi / DeepSeek 等）驱动
+ * agentia `runAgent` 工具循环，在项目目录内读代码、改代码、跑测试。
+ *
+ * 安全护栏：
+ * - 所有文件路径强制限制在真实项目根（realpath）内：`..` 越界、符号链接逃逸一律拒绝；
+ * - write_file / edit_file 额外拒绝改 `.git/` 内部文件；
+ * - plan 模式只给只读工具（list_files / read_file / search_text），模型想写文件会直接报「工具不存在」；
+ * - edit 模式的 run_command 强制在项目 cwd 下执行、单条限时（1–120s）并响应整体 AbortSignal；
+ * - 外层统一由 superdesk 的 `code_agent` @Tool（approval:'required'）审批闸把关。
+ */
+import { spawn } from 'node:child_process';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import {
+  createAnthropicClient,
+  createOpenAIClient,
+  runAgent,
+  type AgentTool,
+  type ModelClient,
+} from '@migor/agentia';
+import type { CodingMode } from './coders.js';
+
+export type ApiCoderId = 'kimi' | 'deepseek';
+
+export interface ApiCoderSpec {
+  id: ApiCoderId;
+  label: string;
+  model: string;
+  apiKey: string;
+  baseURL: string;
+  /** anthropic = Anthropic Messages 协议；openai = OpenAI chat.completions 兼容协议 */
+  protocol: 'anthropic' | 'openai';
+  /** 未就绪时的具体原因（缺 key 等）；就绪为 undefined */
+  note?: string;
+}
+
+function nonEmpty(...vals: Array<string | undefined>): string {
+  for (const v of vals) {
+    if (typeof v === 'string' && v.trim()) return v.trim();
+  }
+  return '';
+}
+
+/** 解析 Kimi / DeepSeek 的内置 API 编程通道配置（只读环境变量，不发请求） */
+export function apiCoderSpec(id: ApiCoderId): ApiCoderSpec {
+  if (id === 'kimi') {
+    const apiKey = nonEmpty(process.env.SUPERDESK_KIMI_API_KEY, process.env.KIMI_API_KEY, process.env.MOONSHOT_API_KEY);
+    const baseURL = nonEmpty(process.env.KIMI_CODE_BASE_URL, process.env.KIMI_BASE_URL, 'https://api.moonshot.cn/anthropic');
+    const model = nonEmpty(process.env.KIMI_CODE_MODEL, 'kimi-k2.5');
+    return {
+      id,
+      label: 'Kimi Code',
+      model,
+      apiKey,
+      baseURL,
+      protocol: 'anthropic',
+      ...(apiKey ? {} : { note: '未配置 KIMI_API_KEY（或 MOONSHOT_API_KEY）：配好密钥后 Kimi 编程 Agent 直接可用，无需安装 CLI' }),
+    };
+  }
+  const apiKey = nonEmpty(process.env.DEEPSEEK_API_KEY);
+  const baseURL = nonEmpty(process.env.DEEPSEEK_BASE_URL, 'https://api.deepseek.com');
+  const model = nonEmpty(process.env.DEEPSEEK_MODEL, 'deepseek-chat');
+  return {
+    id,
+    label: 'DeepSeek',
+    model,
+    apiKey,
+    baseURL,
+    protocol: 'openai',
+    ...(apiKey ? {} : { note: '未配置 DEEPSEEK_API_KEY：在 superdesk 环境变量里配上 DeepSeek 密钥即可启用，无需安装 CLI' }),
+  };
+}
+
+export function createApiClient(spec: ApiCoderSpec): ModelClient {
+  if (spec.protocol === 'anthropic') {
+    return createAnthropicClient({ apiKey: spec.apiKey, baseURL: spec.baseURL });
+  }
+  // 部分 OpenAI 兼容网关不认 stream_options.include_usage；默认非流式最稳，可用 DEEPSEEK_STREAM=1 打开流式
+  const stream = nonEmpty(process.env.DEEPSEEK_STREAM) === '1';
+  return createOpenAIClient({ apiKey: spec.apiKey, baseURL: spec.baseURL, stream });
+}
+
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '.nsh', '.superdesk', '__pycache__', '.next', 'target', 'out']);
+const MAX_READ_BYTES = 512 * 1024;
+
+/** 解析并校验目标路径必须落在真实项目根内（含符号链接父目录检查） */
+export function resolveInsideCwd(cwd: string, inputPath: string, write = false): { root: string; abs: string; rel: string } {
+  const root = realpathSync(cwd);
+  if (typeof inputPath !== 'string' || !inputPath.trim()) throw new Error('path 不能为空');
+  // 相对路径以项目根为基准；绝对路径也必须在项目根内
+  const abs = isAbsolute(inputPath.trim()) ? resolve(inputPath.trim()) : resolve(root, inputPath.trim());
+  if (abs !== root && !abs.startsWith(root + sep)) {
+    throw new Error(`路径越界：${inputPath} 不在项目目录 ${root} 内（禁止访问项目外的文件）`);
+  }
+  // 符号链接检查：已存在路径看 realpath；不存在的新文件看最近一层已存在的祖先目录 realpath
+  let cursor = abs;
+  while (!existsSync(cursor)) {
+    const parent = dirname(cursor);
+    if (parent === cursor) break;
+    cursor = parent;
+  }
+  const realBase = realpathSync(cursor);
+  if (realBase !== root && !realBase.startsWith(root + sep)) {
+    throw new Error(`路径越界（符号链接指向项目外）：${inputPath} 实际解析到 ${realBase}`);
+  }
+  const rel = relative(root, abs) || '.';
+  if (write && (rel === '.git' || rel.startsWith(`.git${sep}`))) {
+    throw new Error('不允许直接修改 .git 内部文件；如需 git 操作请通过 run_command 执行');
+  }
+  return { root, abs, rel };
+}
+
+function isProbablyBinary(buf: Buffer): boolean {
+  const n = Math.min(buf.length, 8192);
+  for (let i = 0; i < n; i++) if (buf[i] === 0) return true;
+  return false;
+}
+
+function walkFiles(root: string, subDir: string, maxDepth: number, limit: number): string[] {
+  const out: string[] = [];
+  const visit = (dir: string, depth: number): void => {
+    if (out.length >= limit) return;
+    let names: string[] = [];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return;
+    }
+    names.sort();
+    for (const name of names) {
+      if (name.startsWith('.') && name !== '.env.example') {
+        // 隐藏文件默认跳过（.git、.DS_Store 等），但允许显式 read_file 读取
+        if (name !== '.gitignore' && name !== '.npmrc') continue;
+      }
+      if (SKIP_DIRS.has(name)) continue;
+      const full = join(dir, name);
+      let st;
+      try {
+        if (lstatSync(full).isSymbolicLink()) continue; // 遍历时跳过软链，防误入外部大目录
+        st = statSync(full);
+      } catch {
+        continue;
+      }
+      if (st.isDirectory()) {
+        if (depth < maxDepth) visit(full, depth + 1);
+      } else if (st.isFile()) {
+        out.push(relative(root, full));
+        if (out.length >= limit) return;
+      }
+    }
+  };
+  visit(subDir, 0);
+  return out;
+}
+
+function runShell(cwd: string, command: string, timeoutSeconds: number, signal?: AbortSignal): Promise<{ code: number | null; output: string; timedOut: boolean }> {
+  return new Promise((resolvePromise) => {
+    let output = '';
+    let settled = false;
+    let timedOut = false;
+    const timeoutMs = Math.min(120, Math.max(1, timeoutSeconds || 60)) * 1000;
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${process.env.PATH ?? ''}:/opt/homebrew/bin:/usr/local/bin`,
+      CI: '1',
+    };
+    const child = spawn('/bin/sh', ['-c', command], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const append = (chunk: Buffer): void => {
+      if (output.length < 80_000) output += chunk.toString('utf8');
+    };
+    child.stdout?.on('data', append);
+    child.stderr?.on('data', append);
+
+    const finish = (code: number | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      resolvePromise({ code, output: output.slice(-50_000), timedOut });
+    };
+    const killChild = (): void => {
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        /* ignore */
+      }
+      setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          /* ignore */
+        }
+      }, 2000).unref();
+    };
+    const onAbort = (): void => killChild();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killChild();
+    }, timeoutMs);
+    timer.unref();
+    child.on('error', (err) => {
+      output += `\n[spawn error] ${err.message}`;
+      finish(null);
+    });
+    child.on('close', (code) => finish(code));
+  });
+}
+
+/** 构建限定在项目目录内的编程工具集（plan 模式仅只读工具） */
+export function buildCodingTools(cwd: string, mode: CodingMode): AgentTool[] {
+  const tools: AgentTool[] = [
+    {
+      name: 'list_files',
+      description: '列出项目目录下的文件相对路径（自动跳过 node_modules/.git 等）。可选 dir 子目录与 max_depth（默认 3）。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          dir: { type: 'string', description: '相对项目根的子目录，默认 .' },
+          max_depth: { type: 'number', description: '最大递归深度，默认 3' },
+        },
+        additionalProperties: false,
+      },
+      run: async (raw: unknown) => {
+        const input = (raw ?? {}) as { dir?: string; max_depth?: number };
+        const { root, abs } = resolveInsideCwd(cwd, input.dir || '.');
+        if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new Error(`目录不存在：${input.dir ?? '.'}`);
+        const maxDepth = typeof input.max_depth === 'number' ? Math.min(6, Math.max(1, Math.floor(input.max_depth))) : 3;
+        const files = walkFiles(root, abs, maxDepth, 400);
+        return files.length > 0 ? files.join('\n') : '（目录为空）';
+      },
+    },
+    {
+      name: 'read_file',
+      description: '读取项目内文件的文本内容（带行号）。可用 offset（起始行，1 起）和 limit（行数，默认 400）分页读大文件。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '相对项目根的文件路径（或项目内绝对路径）' },
+          offset: { type: 'number', description: '起始行号（从 1 开始，默认 1）' },
+          limit: { type: 'number', description: '读取行数（默认 400，最多 1000）' },
+        },
+        required: ['path'],
+        additionalProperties: false,
+      },
+      run: async (raw: unknown) => {
+        const input = raw as { path: string; offset?: number; limit?: number };
+        const { abs, rel } = resolveInsideCwd(cwd, input.path);
+        if (!existsSync(abs) || !statSync(abs).isFile()) throw new Error(`文件不存在：${input.path}`);
+        if (statSync(abs).size > MAX_READ_BYTES * 2) throw new Error(`文件过大（>1MB）：${rel}，请用 search_text 定位后分段读取`);
+        const buf = readFileSync(abs);
+        if (isProbablyBinary(buf)) throw new Error(`二进制文件不能按文本读取：${rel}`);
+        const lines = buf.toString('utf8').split('\n');
+        const offset = Math.max(1, Math.floor(input.offset ?? 1));
+        const limit = Math.min(1000, Math.max(1, Math.floor(input.limit ?? 400)));
+        const slice = lines.slice(offset - 1, offset - 1 + limit);
+        const body = slice.map((l, i) => `${offset + i}\t${l}`).join('\n');
+        return `# ${rel}（共 ${lines.length} 行，显示 ${offset}-${Math.min(lines.length, offset - 1 + slice.length)}）\n${body.slice(0, 40_000)}`;
+      },
+    },
+    {
+      name: 'search_text',
+      description: '在项目文件中搜索文本子串（区分大小写），返回 文件:行号: 行内容。用于快速定位函数/报错位置。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          pattern: { type: 'string', description: '要查找的文本子串（非正则）' },
+          path: { type: 'string', description: '搜索起始子目录或文件，默认 .' },
+          max_results: { type: 'number', description: '最多返回条数，默认 60' },
+        },
+        required: ['pattern'],
+        additionalProperties: false,
+      },
+      run: async (raw: unknown) => {
+        const input = raw as { pattern: string; path?: string; max_results?: number };
+        if (!input.pattern || !input.pattern.trim()) throw new Error('pattern 不能为空');
+        const maxResults = Math.min(200, Math.max(1, Math.floor(input.max_results ?? 60)));
+        const { root, abs, rel } = resolveInsideCwd(cwd, input.path || '.');
+        const targets: string[] = [];
+        if (existsSync(abs)) {
+          if (statSync(abs).isFile()) targets.push(rel);
+          else for (const f of walkFiles(root, abs, 8, 3000)) targets.push(f);
+        }
+        const hits: string[] = [];
+        const needle = input.pattern;
+        for (const fileRel of targets) {
+          if (hits.length >= maxResults) break;
+          const full = join(root, fileRel);
+          try {
+            if (statSync(full).size > 1024 * 1024) continue;
+            const buf = readFileSync(full);
+            if (isProbablyBinary(buf)) continue;
+            const lines = buf.toString('utf8').split('\n');
+            for (let i = 0; i < lines.length && hits.length < maxResults; i++) {
+              const line = lines[i] ?? '';
+              if (line.includes(needle)) hits.push(`${fileRel}:${i + 1}: ${line.trim().slice(0, 200)}`);
+            }
+          } catch {
+            /* 无权限/已删除则跳过 */
+          }
+        }
+        return hits.length > 0 ? hits.join('\n') : `没找到包含「${needle}」的内容`;
+      },
+    },
+  ];
+
+  if (mode === 'edit') {
+    tools.push(
+      {
+        name: 'write_file',
+        description: '写入（新建或整体覆盖）项目内文件。父目录不存在会自动创建。局部修改优先用 edit_file。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: '相对项目根的文件路径' },
+            content: { type: 'string', description: '完整文件内容' },
+          },
+          required: ['path', 'content'],
+          additionalProperties: false,
+        },
+        run: async (raw: unknown) => {
+          const input = raw as { path: string; content: string };
+          const { abs, rel } = resolveInsideCwd(cwd, input.path, true);
+          const content = typeof input.content === 'string' ? input.content : '';
+          if (Buffer.byteLength(content, 'utf8') > MAX_READ_BYTES) throw new Error('单次写入内容超过 512KB 上限，请分步或局部修改');
+          mkdirSync(dirname(abs), { recursive: true });
+          writeFileSync(abs, content, 'utf8');
+          return `已写入 ${rel}（${Buffer.byteLength(content, 'utf8')} 字节）`;
+        },
+      },
+      {
+        name: 'edit_file',
+        description: '对项目内文件做精确字符串替换：old_string 必须在文件里恰好出现一次，否则报错（需补充上下文使其唯一）。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: '相对项目根的文件路径' },
+            old_string: { type: 'string', description: '要被替换的原文（须唯一）' },
+            new_string: { type: 'string', description: '替换后的新文本' },
+          },
+          required: ['path', 'old_string', 'new_string'],
+          additionalProperties: false,
+        },
+        run: async (raw: unknown) => {
+          const input = raw as { path: string; old_string: string; new_string: string };
+          const { abs, rel } = resolveInsideCwd(cwd, input.path, true);
+          if (!existsSync(abs) || !statSync(abs).isFile()) throw new Error(`文件不存在：${rel}（新建文件请用 write_file）`);
+          if (!input.old_string) throw new Error('old_string 不能为空（新建/全量重写请用 write_file）');
+          const text = readFileSync(abs, 'utf8');
+          const first = text.indexOf(input.old_string);
+          if (first < 0) throw new Error(`${rel} 中没找到 old_string 原文，请先 read_file 核对最新内容`);
+          if (text.indexOf(input.old_string, first + input.old_string.length) >= 0) {
+            throw new Error(`${rel} 中 old_string 出现了多次，请扩大上下文使其唯一后再替换`);
+          }
+          const next = text.slice(0, first) + input.new_string + text.slice(first + input.old_string.length);
+          writeFileSync(abs, next, 'utf8');
+          return `已修改 ${rel}（替换 ${input.old_string.length} → ${input.new_string.length} 字符）`;
+        },
+      },
+      {
+        name: 'run_command',
+        description: '在项目根目录（cwd）下执行 shell 命令（如 npm test、pytest、git diff）。返回退出码与输出。单条命令超时上限 120 秒。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            command: { type: 'string', description: '要执行的 shell 命令' },
+            timeout_seconds: { type: 'number', description: '超时秒数（1–120，默认 60）' },
+          },
+          required: ['command'],
+          additionalProperties: false,
+        },
+        run: async (raw: unknown, ctx?: { signal?: AbortSignal }) => {
+          const input = raw as { command: string; timeout_seconds?: number };
+          if (!input.command || !input.command.trim()) throw new Error('command 不能为空');
+          const r = await runShell(cwd, input.command, input.timeout_seconds ?? 60, ctx?.signal);
+          const status = r.timedOut ? '超时已中止' : `退出码 ${r.code}`;
+          return `$ ${input.command}\n[${status}]\n${r.output.trim() || '（无输出）'}`;
+        },
+      },
+    );
+  }
+  return tools;
+}
+
+export interface ApiCodingRunResult {
+  text: string;
+  turns: number;
+  durationMs: number;
+  tokensUsed: number | null;
+  model: string;
+}
+
+function extractTokens(trace: unknown): number | null {
+  try {
+    const spans = (trace as { spans?: Array<{ attributes?: Record<string, unknown> }> })?.spans ?? [];
+    let total = 0;
+    let found = false;
+    for (const s of spans) {
+      const a = s.attributes ?? {};
+      for (const [ik, ok] of [['input_tokens', 'output_tokens'], ['usage.input_tokens', 'usage.output_tokens']]) {
+        const i = Number(a[ik]);
+        const o = Number(a[ok]);
+        if (Number.isFinite(i) || Number.isFinite(o)) {
+          total += (Number.isFinite(i) ? i : 0) + (Number.isFinite(o) ? o : 0);
+          found = true;
+        }
+      }
+    }
+    return found && total > 0 ? total : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 用内置 API 编程 Agent 在 cwd 中执行一项任务（外层已完成审批闸） */
+export async function runApiCodingAgent(
+  spec: ApiCoderSpec,
+  input: { cwd: string; task: string; mode: CodingMode; timeoutMs: number },
+  opts: { client?: ModelClient } = {},
+): Promise<ApiCodingRunResult> {
+  if (!spec.apiKey && !opts.client) {
+    throw new Error(spec.note || `${spec.label} 未配置 API Key，无法启动`);
+  }
+  const task = input.task.trim();
+  if (!task) throw new Error('task 不能为空：写清要它在项目里做什么、做到什么算完');
+
+  const client = opts.client ?? createApiClient(spec);
+  const timeoutMs = input.timeoutMs;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  timer.unref();
+
+  const startedAt = Date.now();
+  const modeLabel = input.mode === 'plan' ? '只读分析（严禁修改任何文件）' : '直接修改（可改文件并跑验证命令）';
+  const system = [
+    `你是一名严谨的高级软件工程师，通过 superdesk 工作台接手 coding 任务（引擎：${spec.label} · ${spec.model}）。`,
+    `工作方式：${modeLabel}。`,
+    `你的所有文件操作都被限制在项目根目录 ${input.cwd} 内，越界访问会被工具直接拒绝。`,
+    '纪律：',
+    '1. 先 list_files / search_text / read_file 看清相关代码与项目脚本（package.json 等），再动手；不要凭猜测改代码。',
+    '2. edit 模式下，改完代码后主动用 run_command 运行最相关的测试/构建/语法检查验证结果；没跑成或失败了必须如实说明，绝不谎称测试通过。',
+    '3. plan 模式下你只有只读工具，给出具体文件/行号与可执行方案，不要尝试写文件。',
+    '4. 不要操作项目目录之外的文件，不要 git push、不要删库、不要做不可逆的外部写入。',
+    '5. 完成后用中文分 3–6 行简洁汇报：改了哪些文件、跑过什么验证（附真实结果）、还有什么没做或有风险。',
+  ].join('\n');
+
+  try {
+    const result = await runAgent({
+      model: spec.model,
+      client,
+      system,
+      messages: [{ role: 'user', content: task }],
+      tools: buildCodingTools(input.cwd, input.mode),
+      maxTokens: 8192,
+      maxIterations: Number(process.env.SUPERDESK_CODE_AGENT_MAX_ITERS) || 40,
+      signal: controller.signal,
+      retry: { maxAttempts: 2 },
+      onUnpricedModel: () => undefined,
+    });
+
+    if (timedOut || result.stopReason === 'aborted') {
+      throw new Error(`${spec.label} 超过 ${Math.round(timeoutMs / 1000)}s 还没做完，已中止。可以拆小任务再派一次。`);
+    }
+    const finalText = (result.finalText ?? '').trim();
+    if (result.stopReason === 'error' || result.error) {
+      const msg = result.error?.message ?? result.error?.type ?? '模型接口报错';
+      throw new Error(`${spec.label}（${spec.model}）调用失败：${msg}${finalText ? `\n已产出部分说明：${finalText.slice(0, 500)}` : ''}`);
+    }
+    if (!finalText) throw new Error(`${spec.label} 没有返回总结文字（stopReason=${result.stopReason}，共 ${result.iterations} 轮）`);
+
+    const durationMs = Date.now() - startedAt;
+    const tokens = extractTokens(result.trace);
+    const tokenLabel = tokens !== null ? ` · ${tokens.toLocaleString()} tokens` : '';
+    return {
+      text: `${spec.label}（${spec.model} · 内置编程 Agent）完成了（${result.iterations} 轮 · ${(durationMs / 1000).toFixed(1)}s${tokenLabel}）：\n${finalText.slice(0, 8000)}`,
+      turns: result.iterations,
+      durationMs,
+      tokensUsed: tokens,
+      model: spec.model,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}

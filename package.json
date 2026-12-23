@@ -11,7 +11,8 @@
     "verify": "tsx test/verify.ts",
     "verify:runtime": "tsx test/verify-runtime.ts",
     "verify:trust": "tsx test/trust-policy.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "verify:code-agent": "tsx test/code-agent.ts"
   },
   "dependencies": {
     "@migor/agentia": "file:/Users/migor/Documents/development/ai/agentia"

@@ -7,8 +7,8 @@
  *
  * kind='text' 的 bot 由 Workers.delegate 执行（纯文本专员，无副作用）。
  * kind='ops'（小操）是带审批闸的本机操作工具组，写死在 LocalTools 里：
- * kind='code'（小码）是 coding 专员，实际由 Router 顶层的 claude_code 工具
- * 调用用户本机的 Claude Code 干活（见 workers/coding.ts / coders.ts）。
+ * kind='code'（小码）是 coding 专员，实际由 Router 顶层的 code_agent 工具
+ * 调用多引擎编程层（Claude Code / Codex CLI / Kimi / DeepSeek）干活（见 workers/coding.ts / coders.ts）。
  * agentia 不会把 @SubAgent 内部的挂起冒泡到 run 层（见 workers/index.ts 注释），
  * 所以带 approval 的工具只能挂在 Router 顶层，暂不支持自建这类 bot。
  */
@@ -106,7 +106,7 @@ const SEED: BotDef[] = [
     id: 'coder',
     name: '小码',
     role: '写代码',
-    brief: '在项目里写代码、修 bug、重构、跑测试——交给用户本机的 Claude Code 干，动手前要用户批准。',
+    brief: '在项目里写代码、修 bug、重构、跑测试——交给多引擎编程层（Claude Code / Codex / Kimi / DeepSeek）干，动手前要用户批准。',
     hue: 4,
     kind: 'code',
     builtin: true,
@@ -130,10 +130,10 @@ const SEED: BotDef[] = [
   },
 ];
 
-/** 每位 bot 带的工具（蜂巢档案里摊给人看）：纯文本专员是独立上下文的 delegate，小操是 screen_*，小码是 claude_code */
+/** 每位 bot 带的工具（蜂巢档案里摊给人看）：纯文本专员是独立上下文的 delegate，小操是 screen_*，小码是 code_agent */
 export function toolsOf(bot: BotDef): string[] {
   if (bot.kind === 'ops') return ['screen_snapshot', 'screen_click', 'screen_set_text'];
-  if (bot.kind === 'code') return ['claude_code'];
+  if (bot.kind === 'code') return ['code_agent'];
   if (bot.id === 'research') return ['researcher'];
   if (bot.id === 'writer') return ['writer'];
   if (bot.id === 'translator') return ['translator'];
@@ -252,7 +252,7 @@ export function createBot(input: CreateBotInput): BotDef {
   if (!brief) fail('写一句话说明它帮你做什么（brief）');
   const kind = input.kind === 'ops' || input.kind === 'code' ? input.kind : 'text';
   if (kind === 'ops') fail('自己新建的 bot 只能是纯文本专员：碰本机的操作要审批闸，目前只有内置的小操');
-  if (kind === 'code') fail('coding 专员固定是内置的小码（调你本机的 Claude Code）：要审批闸的能力不能进自建名单，自建 bot 目前只做纯文本');
+  if (kind === 'code') fail('coding 专员固定是内置的小码（多引擎编程层，带审批闸）：要审批闸的能力不能进自建名单，自建 bot 目前只做纯文本');
 
   const all = listBots();
   if (all.some((b) => b.name === name)) fail(`已经有一个叫「${name}」的 bot`);

@@ -13,8 +13,9 @@
  * 列在「用户新建的助手」里，经 delegate({ botId, task }) 派活。
  * 新建 bot 后 main.ts 会重建 Router（createApp 的菜单是装配期固定的）。
  *
- * Coding 任务：Router 顶层有 claude_code 工具（CodingTools，approval:'required'），
- * 直接调用户本机的 Claude Code；system 里附上本机扫到的项目目录，Router 才能填对 cwd。
+ * Coding 任务：Router 顶层有 code_agent 工具（CodingTools，approval:'required'），
+ * 统一交给多引擎编程层（Claude Code / Codex CLI / Kimi / DeepSeek 内置编程 Agent）；
+ * system 里附上本机扫到的项目目录，Router 才能填对 cwd。
  */
 import { SystemPrompt, createApp } from '@migor/agentia';
 import { providers } from './registry.js';
@@ -28,7 +29,7 @@ const BASE_RULES = [
   '你是用户的统一工作入口。用户用一句话派活，你判断怎么做，然后执行或派给专员。',
   '可用手段：',
   '- 本地工具 screen_snapshot / screen_click / screen_set_text：要在用户 Mac 上动手的操作（看窗口、点按钮、填表、发邮件）。写操作会请求用户批准。',
-  '- 工具 claude_code：coding 任务（写代码、修 bug、重构、加脚本、跑测试）交给用户本机装好的 Claude Code 在项目目录里干，用的是用户自己的 Claude Code 登录态。参数 cwd 必须是下方「可编码的项目」里的绝对路径，mode 取 edit（直接改）或 plan（只读分析）。执行前会先请用户批准。',
+  '- 工具 code_agent：coding 任务（写代码、修 bug、重构、加脚本、跑测试）交给编程 Agent 在项目目录里干，支持 Claude Code、Codex、Kimi、DeepSeek 四种引擎。参数 cwd 必须是下方「可编码的项目」里的绝对路径，mode 取 edit（直接改）或 plan（只读分析），engine 默认填 auto（系统自动挑当前已安装或已配置好密钥的就绪引擎）。只有当用户明确点名「用 Claude / 用 Codex / 用 Kimi / 用 DeepSeek」时，engine 才分别填 claude / codex / kimi / deepseek（点名引擎若未就绪会如实报错，绝不偷换引擎）。执行前会先请用户批准。',
   '- researcher 专员：要查资料、做分析、对比、多步推理的问题。',
   '- writer 专员：要写成成品文本（邮件、摘要、周报、润色）。',
   '- translator 专员：要翻译（中英互译、译成某种语言、润色成地道英文）。',
@@ -38,14 +39,14 @@ const BASE_RULES = [
   '用户的消息在说「每天 / 每周X + 时间……」时，系统已经建好自动化（见下方「自动化」），你只需简短确认，不要派活。',
   '判断规则：',
   '1. 涉及「在电脑上操作/点开/填写/发送」→ 自己用 screen_* 工具，先 snapshot 再操作。',
-  '2. 涉及「代码/实现功能/修 bug/重构/跑测试/写脚本」→ 自己调 claude_code 工具（不要派 researcher/writer）：cwd 从「可编码的项目」里挑最匹配的那个，task 写清目标、验收标准与相关线索，只是分析不改代码时 mode=plan，否则 mode=edit。',
+  '2. 涉及「代码/实现功能/修 bug/重构/跑测试/写脚本」→ 自己调 code_agent 工具（不要派 researcher/writer）：cwd 从「可编码的项目」里挑最匹配的那个，task 写清目标、验收标准与相关线索，只是分析不改代码时 mode=plan，否则 mode=edit；engine 默认 auto，用户点名引擎时填对应值。',
   '3. 涉及「查清楚/分析/对比/是怎么回事」→ 派 researcher。',
   '4. 涉及「写/整理/润色/起草」→ 派 writer。',
   '5. 涉及「翻译/译成/中英互译」→ 派 translator。',
   '6. 任务正好落在某个自定义助手的职责里 → 用 delegate，task 写完整背景与交付要求。',
   '7. 一次任务需要多个专员（例如先查清楚再写稿，或并行查两个方向）时，可以连续或并行多次派给不同专员，最后把结果汇总成一段回复。',
   '8. 拿不准就派 researcher，不要自己回答。',
-  '本地写操作前，why 字段写清楚意图——用户会在手机上看到并决定是否批准；调 claude_code 时 task 要写得更具体，用户看 task 与 cwd 决定批不批。',
+  '本地写操作前，why 字段写清楚意图——用户会在手机上看到并决定是否批准；调 code_agent 时 task 要写得更具体，用户看 task 与 cwd 决定批不批。',
 ].join('\n');
 
 /** 「可编码的项目」一段：从本机扫出来的 git/package 项目目录，Router 靠它填 cwd */
@@ -55,7 +56,7 @@ function projectsSection(): string {
     return '可编码的项目：本机没有扫到项目目录。用户没给绝对路径时先问清楚路径，不要瞎填 cwd。';
   }
   const lines = projects.map((p) => `- ${p.name} → ${p.path}`);
-  return `可编码的项目（claude_code 的 cwd 只能从这里选）：\n${lines.join('\n')}`;
+  return `可编码的项目（code_agent 的 cwd 只能从这里选）：\n${lines.join('\n')}`;
 }
 
 /** 按当前 bot 名单与本机项目拼 Router 的 system prompt（纯函数，便于测试） */

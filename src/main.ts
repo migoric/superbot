@@ -13,7 +13,7 @@
  *   POST /market/install    添加一个助手团 / 单个助手（逐个建专员，组长带 canCall）
  *   GET  /automations       定时自动化列表；POST /automations { text } 用一句话建
  *   POST /automations/:id/run|toggle；DELETE /automations/:id
- *   GET  /coders            本机 coding CLI 检测（Claude Code 是否装了 / 登录了）
+ *   GET  /coders            多引擎编程状态检测（Claude Code / Codex CLI 是否装了并登录、Kimi / DeepSeek 密钥是否已配）
  *   GET  /board             待办视图：所有任务 + 需要人处理的
  *   GET  /hive              蜂巢：每位专员的状态 / 技能 / 工具 / 设置 / 规矩 / 此刻手上的活 / 历史统计
  *   POST /route             派活预判：这句话大概走哪几位专员、要不要批准（不调模型）
@@ -59,7 +59,7 @@ const PORT = Number(process.env.PORT ?? 8788);
 const TASKS_FILE = process.env.SUPERDESK_TASKS ?? '.superdesk/tasks.jsonl';
 const API_KEY = process.env.API_KEY;
 const MOCK = process.env.AGENTIA_MOCK === '1';
-// coding 任务要调本机 Claude Code，可能跑几分钟；整条 run 的超时必须比它宽
+// coding 任务要跑编程引擎（CLI 或 API Agent 循环），可能跑几分钟；整条 run 的超时必须比它宽
 const RUN_TIMEOUT_MS = Number(process.env.RUN_TIMEOUT_MS ?? 900_000);
 
 if (TASKS_FILE !== ':memory:') mkdirSync(dirname(TASKS_FILE), { recursive: true });
@@ -473,7 +473,7 @@ async function boot() {
         json(res, 200, gatewayPolicyView(projectRefs()));
         return;
       }
-      // 按工具逐项显式放权（claude_code 按项目目录 cwd 精确放权）：开启前由前端二次确认；收回立即生效
+      // 按工具逐项显式放权（code_agent 按项目目录 cwd 精确放权）：开启前由前端二次确认；收回立即生效
       if (pathname === '/gateway/trust' && req.method === 'POST') {
         const body = await readBody(req);
         const tool = typeof body.tool === 'string' ? body.tool.trim() : '';
@@ -483,13 +483,13 @@ async function boot() {
         }
         try {
           const before =
-            tool === 'claude_code'
+            tool === 'code_agent'
               ? cwd !== undefined && runtime().trustPolicy.isAutoApproved(tool, { cwd })
               : runtime().trustPolicy.isAutoApproved(tool);
           runtime().trustPolicy.setAutoApprove(tool, body.enabled, cwd);
           if (before !== body.enabled) {
             const baseLabel = gatewayPolicyView().trust.candidates.find((c) => c.name === tool)?.label ?? tool;
-            const label = tool === 'claude_code' && cwd ? `${baseLabel} · 目录 ${resolve(cwd)}` : baseLabel;
+            const label = tool === 'code_agent' && cwd ? `${baseLabel} · 目录 ${resolve(cwd)}` : baseLabel;
             runtime().audit.append({
               traceId: cwd ? `trust:${tool}:${resolve(cwd)}` : `trust:${tool}`,
               actor: 'human',
@@ -498,12 +498,12 @@ async function boot() {
               level: 'L2',
               detail: {
                 reason: body.enabled
-                  ? tool === 'claude_code'
-                    ? '你显式确认对该目录开启免审批，仅精确匹配此目录的 Claude Code 调用自动批准，其他目录仍需你批准'
+                  ? tool === 'code_agent'
+                    ? '你显式确认对该目录开启免审批，仅精确匹配此目录的编程任务（任意编程引擎）自动批准，其他目录仍需你批准'
                     : '你显式确认开启，之后该工具调用将按规则自动批准；每次自动批准仍会单独记入审计'
                   : '已恢复每次调用都需你亲自批准',
                 tool,
-                ...(tool === 'claude_code' && cwd ? { cwd: resolve(cwd) } : {}),
+                ...(tool === 'code_agent' && cwd ? { cwd: resolve(cwd) } : {}),
                 autoApprove: body.enabled,
               },
             });

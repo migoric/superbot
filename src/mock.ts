@@ -7,7 +7,7 @@
  * 都是同一次 run 里的多次模型调用，脚本计数器必须串起来。若在每个注入点 new 一个，各自从第 0 步开始，链路会错乱。
  * 用 resetMockScript(0, task) 在每个新任务开始时归零并按任务选一条脚本：
  *   ops      —— screen_snapshot → screen_click（挂起审批）→ 完成
- *   coding   —— claude_code（挂起审批）→ 把 Claude Code 的结果/报错念给用户
+ *   coding   —— code_agent（挂起审批，engine=auto）→ 把编程引擎的结果/报错念给用户
  *   research —— researcher（@SubAgent，独立上下文）→ 把小研的回报交给用户
  *   writer   —— writer（@SubAgent）→ 把小墨的成稿交给用户
  *   translate—— translator（@SubAgent）→ 把小翻的译文交给用户
@@ -88,19 +88,19 @@ function codingScript(): Step[] {
         {
           type: 'tool_use',
           id: 'tu_code',
-          name: 'claude_code',
-          input: { cwd, task: '在这个项目里把用户提的问题修好，并跑一遍相关测试。', mode: 'edit' },
+          name: 'code_agent',
+          input: { cwd, task: '在这个项目里把用户提的问题修好，并跑一遍相关测试。', mode: 'edit', engine: 'auto' },
         },
       ],
       usage: { input_tokens: 20, output_tokens: 12 },
     },
     (messages) => {
       const tr = lastToolResult(messages);
-      if (!tr) return endTurn('Claude Code 已返回，但没有拿到结果。');
+      if (!tr) return endTurn('编程引擎已返回，但没有拿到结果。');
       // 引擎把工具抛错包成「error(unknown): …」交给模型；mock 直接在界面上给人看，去掉这层前缀
       const cleaned = tr.text.replace(/^error(?:\([^)]*\))?:\s*/i, '');
       const firstLine = cleaned.split('\n').filter((l) => l.trim()).slice(0, 8).join('\n');
-      return tr.isError ? endTurn(`Claude Code 没有完成：\n${firstLine}`) : endTurn(firstLine || 'Claude Code 已完成。');
+      return tr.isError ? endTurn(`编程引擎没有完成：\n${firstLine}`) : endTurn(firstLine || '编程任务已完成。');
     },
   ];
 }

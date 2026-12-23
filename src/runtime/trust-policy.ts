@@ -4,7 +4,7 @@
  * 纪律：
  *   ① 默认空集：未显式开启的任何工具（包括未知工具、L3 禁止工具）一律照常挂起等人批；
  *   ② 只允许目录里的三类真实 `approval: 'required'` 工具被放权，L3 与拼错的工具名直接拒写；
- *   ③ `claude_code` 必须按项目目录（绝对路径 cwd）逐项放权，精确匹配目录本身，子目录与其他目录不连带；
+ *   ③ `code_agent`（多引擎编程工具）必须按项目目录（绝对路径 cwd）逐项放权，精确匹配目录本身，子目录与其他目录不连带；
  *   ④ 放权配置落盘（跟随 tasks 目录，可用 SUPERDESK_TRUST 覆盖），重启不丢；
  *   ⑤ 自动批准走 agentia 原生 `AsyncRunner.approve`（decidedBy = 'trust-policy'），
  *      部分挂起只批已放权的项，未放权项继续挂起等人工；
@@ -40,10 +40,10 @@ export const APPROVAL_TOOL_CATALOG: readonly ApprovalToolCandidate[] = [
     level: 'L2',
   },
   {
-    name: 'claude_code',
-    label: 'Claude Code 改代码跑命令',
-    description: '按项目目录放权：只对勾选目录里的 Claude Code 自动批准',
-    warning: '开启后，该目录下的 edit 任务会直接修改文件并运行 shell 命令，不再逐次等你点头。',
+    name: 'code_agent',
+    label: '编程 Agent 改代码跑命令',
+    description: '按项目目录放权：对勾选目录里的编程任务（Claude Code / Codex / Kimi / DeepSeek 等引擎）自动批准',
+    warning: '开启后，该目录下的 edit 编程任务会直接修改文件并运行 shell 命令（不区分具体编程引擎），不再逐次等你点头。',
     level: 'L2',
   },
 ];
@@ -57,6 +57,8 @@ export function normalizeCwd(p: string): string {
 
 export interface TrustPolicySnapshot {
   autoApprove: string[];
+  codeCwds: string[];
+  /** 兼容旧版前端的字段别名（与 codeCwds 同值） */
   claudeCodeCwds: string[];
   updatedAt: number;
 }
@@ -70,8 +72,8 @@ export class TrustPolicyStore {
   private readonly now: () => number;
   /** 非目录维度的全局放权工具（screen_click / screen_set_text） */
   private readonly enabled = new Set<string>();
-  /** Claude Code 放权的绝对项目目录集合（精确匹配 cwd） */
-  private readonly claudeCwds = new Set<string>();
+  /** code_agent 编程放权的绝对项目目录集合（精确匹配 cwd） */
+  private readonly codeCwds = new Set<string>();
   private updatedAt = 0;
 
   constructor(opts: { file?: string; now?: () => number } = {}) {
@@ -86,11 +88,13 @@ export class TrustPolicyStore {
       try {
         const parsed = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<TrustPolicySnapshot>;
         for (const name of Array.isArray(parsed.autoApprove) ? parsed.autoApprove : []) {
-          // 历史若有裸 claude_code 布尔放权也不迁移成全目录放行（宁可回到人工确认）
-          if (typeof name === 'string' && CATALOG_NAMES.has(name) && name !== 'claude_code') this.enabled.add(name);
+          // 编程工具（含历史裸 claude_code / code_agent 布尔放权）不迁移成全目录放行，宁可回到人工确认
+          if (typeof name === 'string' && CATALOG_NAMES.has(name) && name !== 'code_agent') this.enabled.add(name);
         }
-        for (const cwd of Array.isArray(parsed.claudeCodeCwds) ? parsed.claudeCodeCwds : []) {
-          if (typeof cwd === 'string' && isAbsolute(cwd.trim())) this.claudeCwds.add(normalizeCwd(cwd));
+        // 目录集合优先读新字段 codeCwds，回退读旧字段 claudeCodeCwds，老配置无损迁移
+        const rawCwds = Array.isArray(parsed.codeCwds) ? parsed.codeCwds : Array.isArray(parsed.claudeCodeCwds) ? parsed.claudeCodeCwds : [];
+        for (const cwd of rawCwds) {
+          if (typeof cwd === 'string' && isAbsolute(cwd.trim())) this.codeCwds.add(normalizeCwd(cwd));
         }
         this.updatedAt = typeof parsed.updatedAt === 'number' ? parsed.updatedAt : this.now();
       } catch {
@@ -99,22 +103,22 @@ export class TrustPolicyStore {
     }
   }
 
-  /** 当前至少有一条生效放权规则的工具名（claude_code 仅在放了 ≥1 个目录时出现） */
+  /** 当前至少有一条生效放权规则的工具名（code_agent 仅在放了 ≥1 个目录时出现） */
   list(): string[] {
     return APPROVAL_TOOL_CATALOG.filter((t) =>
-      t.name === 'claude_code' ? this.claudeCwds.size > 0 : this.enabled.has(t.name),
+      t.name === 'code_agent' ? this.codeCwds.size > 0 : this.enabled.has(t.name),
     ).map((t) => t.name);
   }
 
-  claudeCodeDirs(): string[] {
-    return Array.from(this.claudeCwds).sort((a, b) => a.localeCompare(b));
+  codeDirs(): string[] {
+    return Array.from(this.codeCwds).sort((a, b) => a.localeCompare(b));
   }
 
   isAutoApproved(toolName: string, input?: Record<string, unknown>): boolean {
-    if (toolName === 'claude_code') {
+    if (toolName === 'code_agent') {
       const raw = input?.cwd;
       if (typeof raw !== 'string' || !isAbsolute(raw.trim())) return false;
-      return this.claudeCwds.has(normalizeCwd(raw));
+      return this.codeCwds.has(normalizeCwd(raw));
     }
     return CATALOG_NAMES.has(toolName) && this.enabled.has(toolName);
   }
@@ -123,13 +127,13 @@ export class TrustPolicyStore {
     if (typeof tool !== 'string' || !CATALOG_NAMES.has(tool)) {
       throw new Error(`工具「${String(tool)}」不在可放权清单里（只支持三类需审批的 L2 工具）`);
     }
-    if (tool === 'claude_code') {
+    if (tool === 'code_agent') {
       if (typeof cwd !== 'string' || !isAbsolute(cwd.trim())) {
-        throw new Error('Claude Code 放权必须指定项目目录的绝对路径 cwd（不支持全目录一刀切放权）');
+        throw new Error('编程任务放权必须指定项目目录的绝对路径 cwd（不支持全目录一刀切放权）');
       }
       const norm = normalizeCwd(cwd);
-      if (enabled) this.claudeCwds.add(norm);
-      else this.claudeCwds.delete(norm);
+      if (enabled) this.codeCwds.add(norm);
+      else this.codeCwds.delete(norm);
     } else if (enabled) {
       this.enabled.add(tool);
     } else {
@@ -141,19 +145,21 @@ export class TrustPolicyStore {
   }
 
   snapshot(): TrustPolicySnapshot {
-    return { autoApprove: this.list(), claudeCodeCwds: this.claudeCodeDirs(), updatedAt: this.updatedAt };
+    const dirs = this.codeDirs();
+    return { autoApprove: this.list(), codeCwds: dirs, claudeCodeCwds: dirs, updatedAt: this.updatedAt };
   }
 
   policyPayload(extra: TrustProjectsInput = {}) {
-    const dirs = this.claudeCodeDirs();
+    const dirs = this.codeDirs();
     return {
       autoApprove: this.list(),
+      codeCwds: dirs,
       claudeCodeCwds: dirs,
       projects: extra.projects ?? [],
       candidates: APPROVAL_TOOL_CATALOG.map((c) => ({
         ...c,
-        autoApprove: c.name === 'claude_code' ? dirs.length > 0 : this.enabled.has(c.name),
-        ...(c.name === 'claude_code' ? { cwds: dirs } : {}),
+        autoApprove: c.name === 'code_agent' ? dirs.length > 0 : this.enabled.has(c.name),
+        ...(c.name === 'code_agent' ? { cwds: dirs } : {}),
       })),
     };
   }
@@ -182,7 +188,7 @@ interface ToolUseBlock {
 
 /**
  * 纯函数：从挂起记录的 spec.messages 里定位待决 tool_use，挑出「已放权且尚未决定」的项。
- * 判定函数拿到工具名与入参（Claude Code 据此比对 cwd 是否在放权目录内）；
+ * 判定函数拿到工具名与入参（code_agent 据此比对 cwd 是否在放权目录内）；
  * 任何找不到工具名 / 未在放权清单里的调用一律不碰（留给人工）。
  */
 export function planAutoApprovals(
@@ -228,8 +234,8 @@ export function planAutoApprovals(
       existing.requestedAt !== rec.suspendedSince;
     if (existing !== undefined && !stale) continue;
     const reason =
-      info.name === 'claude_code' && typeof info.input.cwd === 'string'
-        ? `命中你的免审批放权：claude_code（限定目录 ${normalizeCwd(info.input.cwd)}）`
+      info.name === 'code_agent' && typeof info.input.cwd === 'string'
+        ? `命中你的免审批放权：code_agent（限定目录 ${normalizeCwd(info.input.cwd)}）`
         : `命中你的免审批放权：${info.name}`;
     decisions[id] = { approved: true, reason };
     calls.push({ id, name: info.name, input: info.input });

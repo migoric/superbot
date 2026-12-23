@@ -94,7 +94,7 @@ export const TOOL_RULES: Record<string, RiskLevel> = {
   screen_snapshot: 'L0',
   screen_click: 'L2',
   screen_set_text: 'L2',
-  claude_code: 'L2',
+  code_agent: 'L2',
   delegate: 'L1',
   researcher: 'L0',
   writer: 'L1',

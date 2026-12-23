@@ -13,10 +13,10 @@
  */
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { TrustPolicyStore, planAutoApprovals } from '../src/runtime/trust-policy.js';
 
 // ---------- 1. 纯函数：TrustPolicyStore 与部分挂起判定 ----------
@@ -45,7 +45,7 @@ import { TrustPolicyStore, planAutoApprovals } from '../src/runtime/trust-policy
           role: 'assistant',
           content: [
             { type: 'tool_use', id: 'tu_a', name: 'screen_click', input: { id: 'e02', why: '点写邮件' } },
-            { type: 'tool_use', id: 'tu_b', name: 'claude_code', input: { cwd: '/tmp/x', task: '改代码', mode: 'edit' } },
+            { type: 'tool_use', id: 'tu_b', name: 'code_agent', input: { cwd: '/tmp/x', task: '改代码', mode: 'edit', engine: 'auto' } },
           ],
         },
       ],
@@ -61,19 +61,19 @@ import { TrustPolicyStore, planAutoApprovals } from '../src/runtime/trust-policy
   assert.equal(Object.keys(planAutoApprovals({ ...rec, status: 'running' }, () => true).decisions).length, 0);
   assert.equal(Object.keys(planAutoApprovals({ ...rec, suspendedReason: 'timer' }, () => true).decisions).length, 0);
 
-  // Claude Code 目录范围放权：拒绝无 cwd 全局开启与相对路径
-  assert.throws(() => store.setAutoApprove('claude_code', true), /绝对路径/);
-  assert.throws(() => store.setAutoApprove('claude_code', true, 'relative/proj'), /绝对路径/);
-  store.setAutoApprove('claude_code', true, '/Users/test/projA/');
-  assert.equal(store.isAutoApproved('claude_code', { cwd: '/Users/test/projA' }), true);
-  assert.equal(store.isAutoApproved('claude_code', { cwd: '/Users/test/projA/' }), true, '尾斜杠归一后视为同一目录');
-  assert.equal(store.isAutoApproved('claude_code', { cwd: '/Users/test/projA/sub' }), false, '子目录不连带');
-  assert.equal(store.isAutoApproved('claude_code', { cwd: '/Users/test/projA/../projB' }), false, '.. 越界到其他目录不放行');
-  assert.equal(store.isAutoApproved('claude_code', { cwd: 'projA' }), false, '相对路径入参不放行');
-  assert.equal(store.isAutoApproved('claude_code', {}), false);
-  assert.ok(store.list().includes('claude_code'));
+  // code_agent 目录范围放权：拒绝无 cwd 全局开启与相对路径
+  assert.throws(() => store.setAutoApprove('code_agent', true), /绝对路径/);
+  assert.throws(() => store.setAutoApprove('code_agent', true, 'relative/proj'), /绝对路径/);
+  store.setAutoApprove('code_agent', true, '/Users/test/projA/');
+  assert.equal(store.isAutoApproved('code_agent', { cwd: '/Users/test/projA' }), true);
+  assert.equal(store.isAutoApproved('code_agent', { cwd: '/Users/test/projA/' }), true, '尾斜杠归一后视为同一目录');
+  assert.equal(store.isAutoApproved('code_agent', { cwd: '/Users/test/projA/sub' }), false, '子目录不连带');
+  assert.equal(store.isAutoApproved('code_agent', { cwd: '/Users/test/projA/../projB' }), false, '.. 越界到其他目录不放行');
+  assert.equal(store.isAutoApproved('code_agent', { cwd: 'projA' }), false, '相对路径入参不放行');
+  assert.equal(store.isAutoApproved('code_agent', {}), false);
+  assert.ok(store.list().includes('code_agent'));
 
-  // 同一回合两次 claude_code：只批落在已放权目录的那一次
+  // 同一回合两次 code_agent：只批落在已放权目录的那一次
   const twoCodeRec = {
     status: 'suspended',
     suspendedReason: 'approval',
@@ -83,8 +83,8 @@ import { TrustPolicyStore, planAutoApprovals } from '../src/runtime/trust-policy
         {
           role: 'assistant',
           content: [
-            { type: 'tool_use', id: 'code_ok', name: 'claude_code', input: { cwd: '/Users/test/projA', task: 'A', mode: 'edit' } },
-            { type: 'tool_use', id: 'code_no', name: 'claude_code', input: { cwd: '/Users/test/projB', task: 'B', mode: 'edit' } },
+            { type: 'tool_use', id: 'code_ok', name: 'code_agent', input: { cwd: '/Users/test/projA', task: 'A', mode: 'edit' } },
+            { type: 'tool_use', id: 'code_no', name: 'code_agent', input: { cwd: '/Users/test/projB', task: 'B', mode: 'edit' } },
           ],
         },
       ],
@@ -94,9 +94,22 @@ import { TrustPolicyStore, planAutoApprovals } from '../src/runtime/trust-policy
   assert.deepEqual(Object.keys(twoPlan.decisions), ['code_ok']);
   assert.match(twoPlan.decisions.code_ok.reason ?? '', /限定目录 \/Users\/test\/projA/);
 
-  store.setAutoApprove('claude_code', false, '/Users/test/projA');
-  assert.ok(!store.list().includes('claude_code'), '最后一个放权目录收回后 claude_code 不再是已放权工具');
-  console.log('✓ 纯函数：默认空集、非法工具拒写、混合挂起只批已放权项、Claude Code 目录精确匹配');
+  store.setAutoApprove('code_agent', false, '/Users/test/projA');
+  assert.ok(!store.list().includes('code_agent'), '最后一个放权目录收回后 code_agent 不再是已放权工具');
+  // 旧版 trust-policy.json 无损迁移：claudeCodeCwds 目录保留，但旧裸 claude_code / code_agent 布尔放权不迁移
+  const legacyDir = join(mkdtempSync(join(tmpdir(), 'trust-legacy-')), 'trust-policy.json');
+  writeFileSync(legacyDir, JSON.stringify({ autoApprove: ['claude_code', 'code_agent', 'screen_click'], claudeCodeCwds: ['/Users/test/legacy-proj'], updatedAt: 123 }), 'utf8');
+  const migrated = new TrustPolicyStore({ file: legacyDir });
+  assert.deepEqual(migrated.list(), ['screen_click', 'code_agent']);
+  assert.equal(migrated.isAutoApproved('code_agent', { cwd: '/Users/test/legacy-proj' }), true);
+  assert.equal(migrated.isAutoApproved('code_agent', { cwd: '/Users/test/legacy-proj/sub' }), false);
+  assert.equal(JSON.parse(readFileSync(legacyDir, 'utf8')).autoApprove.includes('claude_code'), true, '未写盘前原文件不动');
+  migrated.setAutoApprove('code_agent', false, '/Users/test/legacy-proj');
+  const rewritten = JSON.parse(readFileSync(legacyDir, 'utf8')) as { codeCwds: string[]; autoApprove: string[] };
+  assert.deepEqual(rewritten.codeCwds, []);
+  assert.deepEqual(rewritten.autoApprove, ['screen_click']);
+  rmSync(dirname(legacyDir), { recursive: true, force: true });
+  console.log('✓ 纯函数：默认空集、非法工具拒写、混合挂起只批已放权项、code_agent 目录精确匹配');
 }
 
 // ---------- 2. HTTP 端到端（含进程重启与挂起中开启） ----------
@@ -190,9 +203,9 @@ try {
   // 非法入参一律 400，不改配置
   assert.equal((await req('/gateway/trust', 'POST', { tool: 'danger_delete', enabled: true })).status, 400);
   assert.equal((await req('/gateway/trust', 'POST', { tool: 'screen_click', enabled: 'yes' })).status, 400);
-  // Claude Code 不支持不带目录的全局开启
-  assert.equal((await req('/gateway/trust', 'POST', { tool: 'claude_code', enabled: true })).status, 400);
-  assert.equal((await req('/gateway/trust', 'POST', { tool: 'claude_code', enabled: true, cwd: 'not-abs' })).status, 400);
+  // 编程工具不支持不带目录的全局开启
+  assert.equal((await req('/gateway/trust', 'POST', { tool: 'code_agent', enabled: true })).status, 400);
+  assert.equal((await req('/gateway/trust', 'POST', { tool: 'code_agent', enabled: true, cwd: 'not-abs' })).status, 400);
 
   // 默认未放权：派活挂起后多等几拍也不自动批
   const d1 = await req('/dispatch', 'POST', { task: '帮我在电脑上点开邮件', source: 'trust-test' });
@@ -220,25 +233,27 @@ try {
   assert.ok(autoEv && autoEv.detail?.autoApproved === true);
   console.log('✓ 审计如实记录放权开启与每次自动批准');
 
-  // Claude Code 按目录放权：只加目录进白名单，接口 200 且返回 projects 列表
+  // code_agent 按目录放权：只加目录进白名单，接口 200 且返回 projects 列表
   const dirA = join(TEMP_DIR, 'proj-a');
-  const enCwd = await req('/gateway/trust', 'POST', { tool: 'claude_code', enabled: true, cwd: dirA });
+  const enCwd = await req('/gateway/trust', 'POST', { tool: 'code_agent', enabled: true, cwd: dirA });
   assert.equal(enCwd.status, 200);
-  const enTrust = enCwd.body.trust as { autoApprove: string[]; claudeCodeCwds: string[]; projects: unknown[]; candidates: Array<{ name: string; cwds?: string[] }> };
+  const enTrust = enCwd.body.trust as { autoApprove: string[]; codeCwds: string[]; claudeCodeCwds: string[]; projects: unknown[]; candidates: Array<{ name: string; cwds?: string[] }> };
+  assert.deepEqual(enTrust.codeCwds, [dirA]);
   assert.deepEqual(enTrust.claudeCodeCwds, [dirA]);
-  assert.ok(enTrust.autoApprove.includes('claude_code'));
+  assert.ok(enTrust.autoApprove.includes('code_agent'));
   assert.ok(Array.isArray(enTrust.projects));
-  assert.deepEqual(enTrust.candidates.find((c) => c.name === 'claude_code')?.cwds, [dirA]);
+  assert.deepEqual(enTrust.candidates.find((c) => c.name === 'code_agent')?.cwds, [dirA]);
 
   // 重启服务：放权持久化且继续生效
   await stopServer();
   await startServer();
   const pol2 = await req('/gateway/policy');
-  assert.deepEqual((pol2.body.trust as { autoApprove: string[] }).autoApprove, ['screen_click', 'claude_code']);
+  assert.deepEqual((pol2.body.trust as { autoApprove: string[] }).autoApprove, ['screen_click', 'code_agent']);
+  assert.deepEqual((pol2.body.trust as { codeCwds: string[] }).codeCwds, [dirA]);
   assert.deepEqual((pol2.body.trust as { claudeCodeCwds: string[] }).claudeCodeCwds, [dirA]);
-  // 收回 Claude Code 目录放权，保持其余用例的 autoApprove 断言清晰
-  const disCwd = await req('/gateway/trust', 'POST', { tool: 'claude_code', enabled: false, cwd: dirA });
-  assert.deepEqual((disCwd.body.trust as { claudeCodeCwds: string[] }).claudeCodeCwds, []);
+  // 收回 code_agent 目录放权，保持其余用例的 autoApprove 断言清晰
+  const disCwd = await req('/gateway/trust', 'POST', { tool: 'code_agent', enabled: false, cwd: dirA });
+  assert.deepEqual((disCwd.body.trust as { codeCwds: string[] }).codeCwds, []);
   assert.deepEqual((disCwd.body.trust as { autoApprove: string[] }).autoApprove, ['screen_click']);
   const d2 = await req('/dispatch', 'POST', { task: '再帮我点一下写邮件', source: 'trust-test' });
   const t2 = String(d2.body.taskId);

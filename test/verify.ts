@@ -9,7 +9,7 @@
  * 3. 待办面板列出该任务
  * 4. 批准 → 任务完成，finalText 非空
  * 5. bot 定义：名单 / 新建 / 校验 / 重启持久化
- * 6. coding：claude_code 审批 → 调本机 Claude Code（这里用假脚本，不花用户的额度）
+ * 6. coding：code_agent 审批 → 调本机编程引擎（这里用假 CLI 脚本，不花用户的额度）
  * 7. 重启后任务仍在（FileTaskStore 持久化）
  */
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -17,7 +17,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { detectCoders, resetCoderCache, runClaudeCode } from '../src/coders.js';
+import { detectCoders, resetCoderCache, runClaudeCode, runCodingTask } from '../src/coders.js';
 
 /** 拿一个真正空闲的端口，避免和机器上别的服务冲突 */
 function freePort(): Promise<number> {
@@ -80,6 +80,31 @@ exit 1
 );
 chmodSync(NOAUTH_CLAUDE, 0o755);
 
+const FAKE_CODEX_LOG = join(TEMP_DIR, 'fake-codex.log');
+const FAKE_CODEX = join(TEMP_DIR, 'fake-codex.sh');
+writeFileSync(
+  FAKE_CODEX,
+  `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 0.42.0"; exit 0; fi
+if [ "$1" = "login" ] && [ "$2" = "status" ]; then echo "Logged in using ChatGPT"; exit 0; fi
+{
+  echo "cwd=$(pwd)"
+  for a in "$@"; do printf 'arg=%s\\n' "$a"; done
+} >> "$FAKE_CODEX_LOG"
+LAST=""
+PREV=""
+for a in "$@"; do
+  if [ "$PREV" = "-o" ]; then LAST="$a"; fi
+  PREV="$a"
+done
+if [ -n "$LAST" ]; then echo "已用 Codex 修好 calc.js 并跑过检查（模拟）。" > "$LAST"; fi
+echo "working..."
+exit 0
+`,
+);
+chmodSync(FAKE_CODEX, 0o755);
+
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function api(path: string, opts?: RequestInit): Promise<Record<string, unknown>> {
@@ -129,6 +154,11 @@ function startServer(): ChildProcess {
       SUPERDESK_AUTOMATIONS: AUTOMATIONS_FILE,
       SUPERDESK_CLAUDE_BIN: FAKE_CLAUDE,
       FAKE_CLAUDE_LOG: FAKE_LOG,
+      SUPERDESK_CODEX_BIN: FAKE_CODEX,
+      FAKE_CODEX_LOG: FAKE_CODEX_LOG,
+      KIMI_API_KEY: '',
+      MOONSHOT_API_KEY: '',
+      DEEPSEEK_API_KEY: '',
       SUPERDESK_MOCK_CWD: PROJECT_DIR,
       SUPERDESK_PROJECT_ROOTS: PROJECTS_ROOT,
       SUPERDESK_CODING_TIMEOUT_MS: '15000',
@@ -223,7 +253,7 @@ async function main(): Promise<void> {
       claude?.available === true && claude?.ready === true && claude?.version === '9.9.9 (Claude Code)',
     ]);
 
-    // 5.6 coding 任务：派活 → claude_code 挂起审批 → 批准 → 调 Claude Code → 结果回到 finalText
+    // 5.6 coding 任务：派活 → code_agent 挂起审批 → 批准 → 调编程引擎 → 结果回到 finalText
     const codeDispatch = await api('/dispatch', {
       method: 'POST',
       body: JSON.stringify({ task: '在 demo-app 里修复 calc 的 bug', source: 'verify' }),
@@ -231,7 +261,7 @@ async function main(): Promise<void> {
     const codeTaskId = codeDispatch.taskId as string;
     const codeSuspended = await waitForStatus(codeTaskId, 'suspended');
     const codePending = (codeSuspended.result as Record<string, unknown>)?.pendingApprovals as string[] | undefined;
-    checks.push(['coding 任务挂在 claude_code 的审批上', Array.isArray(codePending) && codePending.includes('tu_code')]);
+    checks.push(['coding 任务挂在 code_agent 的审批上', Array.isArray(codePending) && codePending.includes('tu_code')]);
     const codeBoard = await api('/board');
     checks.push([
       'coding 任务出现在待办 needsAction',
@@ -260,7 +290,7 @@ async function main(): Promise<void> {
       fakeLog.includes('把用户提的问题修好') && fakeLog.includes('superdesk 统一工作台派给你的 coding 任务'),
     ]);
     const full = await api(`/tasks/${codeTaskId}?full=1`);
-    checks.push(['trace 里能归因到 claude_code', JSON.stringify(full).includes('claude_code')]);
+    checks.push(['trace 里能归因到 code_agent', JSON.stringify(full).includes('code_agent')]);
 
     // 5.7 直接调适配器：plan 模式的参数、未登录时的提示（本进程里把 bin 指到假脚本）
     process.env.SUPERDESK_CLAUDE_BIN = FAKE_CLAUDE;
@@ -287,6 +317,55 @@ async function main(): Promise<void> {
     ]);
     process.env.SUPERDESK_CLAUDE_BIN = FAKE_CLAUDE;
     checks.push(['未登录时给出可执行的提示（去 /login）', noauthMsg.includes('还没登录') && noauthMsg.includes('/login')]);
+
+    // 5.7b 多引擎：/coders 四引擎状态、Codex CLI 沙箱参数、指定未就绪引擎不偷换、auto 选择优先级
+    process.env.SUPERDESK_CODEX_BIN = FAKE_CODEX;
+    process.env.FAKE_CODEX_LOG = FAKE_CODEX_LOG;
+    process.env.KIMI_API_KEY = '';
+    process.env.MOONSHOT_API_KEY = '';
+    process.env.DEEPSEEK_API_KEY = '';
+    delete process.env.SUPERDESK_CODE_ENGINES;
+    resetCoderCache();
+    const allCoders = await detectCoders(true);
+    const codexInfo = allCoders.find((c) => c.id === 'codex');
+    const kimiInfo = allCoders.find((c) => c.id === 'kimi');
+    const dsInfo = allCoders.find((c) => c.id === 'deepseek');
+    checks.push([
+      '/coders 返回 Claude / Codex / Kimi / DeepSeek 四引擎且区分 CLI 与内置 API',
+      allCoders.length === 4 && codexInfo?.kind === 'cli' && codexInfo?.ready === true && kimiInfo?.kind === 'api' && kimiInfo?.ready === false && dsInfo?.ready === false,
+    ]);
+    const codexEdit = await runCodingTask({ engine: 'codex', cwd: PROJECT_DIR, task: '修复 calc', mode: 'edit' });
+    const codexEditLog = readFileSync(FAKE_CODEX_LOG, 'utf8');
+    checks.push([
+      'Codex edit 走 codex exec --sandbox workspace-write --full-auto 并读取 -o 最终回复',
+      codexEdit.engine === 'codex' && codexEdit.text.includes('已用 Codex 修好 calc.js') &&
+        codexEditLog.includes('arg=exec') && codexEditLog.includes('arg=workspace-write') && codexEditLog.includes('arg=--full-auto'),
+    ]);
+    writeFileSync(FAKE_CODEX_LOG, '');
+    const codexPlan = await runCodingTask({ engine: 'codex', cwd: PROJECT_DIR, task: '只分析 calc', mode: 'plan' });
+    const codexPlanLog = readFileSync(FAKE_CODEX_LOG, 'utf8');
+    checks.push([
+      'Codex plan 用 read-only 沙箱且不带 --full-auto',
+      codexPlan.engine === 'codex' && codexPlanLog.includes('arg=read-only') && !codexPlanLog.includes('arg=--full-auto'),
+    ]);
+    let dsErr = '';
+    const beforeClaudeSize = readFileSync(FAKE_LOG, 'utf8').length;
+    try {
+      await runCodingTask({ engine: 'deepseek', cwd: PROJECT_DIR, task: '改点东西', mode: 'edit' });
+    } catch (e) {
+      dsErr = e instanceof Error ? e.message : String(e);
+    }
+    checks.push([
+      '显式指定未就绪的 DeepSeek 直接报配置提示，绝不偷换 Claude 执行',
+      dsErr.includes('DEEPSEEK_API_KEY') && readFileSync(FAKE_LOG, 'utf8').length === beforeClaudeSize,
+    ]);
+    const autoCodeRun = await runCodingTask({ engine: 'auto', cwd: PROJECT_DIR, task: 'auto 修复', mode: 'plan' });
+    checks.push(['auto 在 Claude 与 Codex CLI 都就绪时优先选 Claude Code', autoCodeRun.engine === 'claude']);
+    process.env.SUPERDESK_CODE_ENGINES = 'codex';
+    const onlyCodexAuto = await runCodingTask({ engine: 'auto', cwd: PROJECT_DIR, task: 'auto 修复', mode: 'plan' });
+    checks.push(['SUPERDESK_CODE_ENGINES 限定后 auto 只挑被启用且就绪的引擎', onlyCodexAuto.engine === 'codex']);
+    delete process.env.SUPERDESK_CODE_ENGINES;
+    resetCoderCache();
 
     // 5.8 多 agent 会话：一次派活里 researcher → writer 各开一段独立会话
     const multiDispatch = await api('/dispatch', {
@@ -424,7 +503,7 @@ async function main(): Promise<void> {
         (hResearch?.tools as unknown[]).includes('researcher') &&
         hResearch?.trust === 'auto' &&
         hb.find((b) => b.id === 'ops')?.trust === 'approval' &&
-        (hb.find((b) => b.id === 'coder')?.tools as unknown[]).includes('claude_code') &&
+        (hb.find((b) => b.id === 'coder')?.tools as unknown[]).includes('code_agent') &&
         hbs(hb.find((b) => b.id === newBot.id)),
     ]);
     checks.push([

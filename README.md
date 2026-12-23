@@ -15,7 +15,7 @@ Mac 快捷输入 / 手机 / 待办面板
             ▼
    Router（superdesk-router）
      ├─ 本地工具 screen_* ──→ 用户 Mac 界面（写操作请求批准）
-     ├─ 工具 claude_code ──→ 用户本机的 Claude Code（小码，改项目代码前请求批准）
+     ├─ 工具 code_agent ──→ 编程引擎（Claude Code / Codex CLI 或内置 Kimi / DeepSeek Agent；改代码前请求批准）
      ├─ researcher 专员  ← @SubAgent，独立上下文（小研）
      ├─ writer 专员      ← @SubAgent，独立上下文（小墨）
      ├─ translator 专员  ← @SubAgent，独立上下文（小翻）
@@ -74,7 +74,9 @@ curl -s -X POST localhost:8788/tasks/<taskId>/approve \
 一键验证（自起服务、跑完整链路、断言、关掉）：
 
 ```bash
-npm run verify    # 74/74（含用假 claude 脚本跑的 coding 审批链、多专员会话的 trace 断言、/route 分工预判、/hive 蜂巢投影、translator / 点名 / 并行调研链路，以及 v17 的长期规矩 / 助手市场 / 自动化 / 助手设置 / @点名 / 开工查重与重启持久化；不花真实额度）
+npm run verify    # 80/80（含用假 claude/codex 脚本跑的 code_agent 多引擎审批链与 auto/不偷换断言、多专员会话 trace、/route、/hive、translator、规矩 / 市场 / 自动化 / 查重与重启持久化；不花真实额度）
+npm run verify:code-agent   # 内置 API 编程 Agent 离线验证（写文件 / 跑命令 / plan 只读 / 路径沙箱，假 ModelClient 零网络）
+npm run verify:trust        # 信任梯度与按目录放权专项（含旧 claudeCodeCwds 迁移）
 ```
 
 Mac 快捷入口：
@@ -102,10 +104,10 @@ Mac 快捷入口：
 | `GET /hive` | 蜂巢投影：小助（router）+ 每位专员（`skills` / `tools` / `trust` / `status` / `currentTask` / `stats` / `agent` / `effort` / `quota` / `workspace` / `canCall` / `rules`）+ `summary`（在飞、待你拍板、在忙 / 空闲、tokens、成本）+ `recent` |
 | `POST /route` | 分工预判（不调模型）：`{task, botId?}` → `{task, intent, steps:[{botId,name,role,action,needsApproval}], approvals, summary, heuristic:true}`；v17 新增 `intent:"rule"`（带 `rule`）、`intent:"automate"`（带 `automation`）、文本 `@名字` 点名，以及和在飞任务很像时的 `duplicateOf:{taskId,title,status}` |
 | `GET /suggestions` | 快捷派活：`templates`（8 条起手式，v17 加「记一条规矩」「定时自动化」）+ `recent`（最近 4 条真实任务，按 createdAt 倒序） |
-| `GET /coders` | 本机 coding CLI 检测：`claude` 装了没（`available`/`version`）、登录了没（`ready`/`note`）；10 秒缓存 |
+| `GET /coders` | 四个编程引擎就绪状态（10 秒缓存）：`claude`（CLI）、`codex`（CLI）、`kimi`（内置 API Agent，默认模型 `kimi-k2.5`）、`deepseek`（内置 API Agent，默认模型 `deepseek-chat`）；每项带 `id / label / kind("cli"\|"api") / model? / available / version / ready / note`，未就绪的 `note` 写明具体原因（没装 CLI、未登录或缺哪个 Key） |
 | `GET /board` | 待办视图：`summary` + `needsAction` + `recent`（`?limit=` 默认 30 上限 100、`?offset=`，`recent` 按 `createdAt` **从新到旧**切页并附 `hasMore`；列表项剥离 `result.trace` 减负，另附 `contextId` 与 `source`；`deliberation` 保留） |
-| `GET /gateway/policy` | 六图策略层：`levels` 直接取真实 `LEVEL_WHY`，`tools` 由真实 `TOOL_RULES` 动态生成（带 `level` 与 `why`），`trust` 返回按工具放权清单（`autoApprove` + `claudeCodeCwds` + `projects` + `candidates`，其中 `claude_code` 候选带 `cwds`） |
-| `POST /gateway/trust` | 按工具逐项显式放权 / 收回：`{ tool, enabled, cwd? }` → 只允许三类真实 `approval: 'required'` 的 L2 工具（`screen_click` / `screen_set_text` / `claude_code`），其余工具与非法 `enabled` 一律 400；`claude_code` 必须带绝对路径 `cwd`（精确目录放权，不带 `cwd` 一律 400），其他工具不带 `cwd`；开启与收回都落审计（带 `cwd`），开启后立即扫一轮当前挂起任务 |
+| `GET /gateway/policy` | 六图策略层：`levels` 直接取真实 `LEVEL_WHY`，`tools` 由真实 `TOOL_RULES` 动态生成（带 `level` 与 `why`），`trust` 返回按工具放权清单（`autoApprove` + `codeCwds`（兼容别名 `claudeCodeCwds`）+ `projects` + `candidates`，其中 `code_agent` 候选带 `cwds`） |
+| `POST /gateway/trust` | 按工具逐项显式放权 / 收回：`{ tool, enabled, cwd? }` → 只允许三类真实 `approval: 'required'` 的 L2 工具（`screen_click` / `screen_set_text` / `code_agent`），其余工具与非法 `enabled` 一律 400；`code_agent` 必须带绝对路径 `cwd`（精确目录放权，不带 `cwd` 一律 400，且对该目录下所有编程引擎一视同仁），其他工具不带 `cwd`；开启与收回都落审计（带 `cwd`），开启后立即扫一轮当前挂起任务 |
 | `GET /memory` · `POST /memory/recall` · `POST /memory/revoke` | 记忆系统：条目（tier/origin/source）/ 按 `{query}` 召回 / `{key}` 撤销一条记忆（若是 `rule:{botId}:{ruleId}` 规矩记忆，同步删除 `rules.json` 真值并记审计） |
 | `GET /audit` | append-only 行为记录：`events` + 落盘条数 + 人可读 `record` |
 | `POST /proactive/channel` | 打扰决策 `{importance, urgency, quietHours}` → `{channel, score, why}` |
@@ -136,25 +138,33 @@ JSONL 追加写，重启 `resumePending()` 续跑未完成任务。这是相对�
 
 ### 4. 新建 bot 是数据，不是代码
 
-`src/bots.ts`：内置五条（research / writer / ops / coder / translator）写死在 `SEED`，每位带 `skills`（小研 检索 / 对比 / 分析 / 多步推理，小墨 起草 / 润色 / 摘要 / 邮件，小操 读界面 / 点击 / 填表 / 发消息，小码 改代码 / 修 bug / 重构 / 跑测试，小翻 中英互译 / 保留术语 / 地道表达），用户新建的存 `.superdesk/bots.json`（`SUPERDESK_BOTS` 可改路径），重启不丢。`toolsOf(bot)` 按 kind / id 推导工具列表（ops→screen_*，code→claude_code，research→researcher，writer→writer，translator→translator，其他→delegate），`/hive` 和 `/route` 共用。
+`src/bots.ts`：内置五条（research / writer / ops / coder / translator）写死在 `SEED`，每位带 `skills`（小研 检索 / 对比 / 分析 / 多步推理，小墨 起草 / 润色 / 摘要 / 邮件，小操 读界面 / 点击 / 填表 / 发消息，小码 改代码 / 修 bug / 重构 / 跑测试，小翻 中英互译 / 保留术语 / 地道表达），用户新建的存 `.superdesk/bots.json`（`SUPERDESK_BOTS` 可改路径），重启不丢。`toolsOf(bot)` 按 kind / id 推导工具列表（ops→screen_*，code→code_agent，research→researcher，writer→writer，translator→translator，其他→delegate），`/hive` 和 `/route` 共用。
 
 - 路由器名单是**装配期**从 `listBots()` 现拼进 Router system 的（`app.ts` 的 `ROUTER_SYSTEM()`），所以 `POST /bots` 写盘后要 `createApp` 重建一次 Router。
 - 自建专员统一走 `Workers.delegate({ botId, task })`：一个 `@SubAgent`，它的 `system` 是函数形态，调用时按 `task.botId` 从 `BotDef` 现拼角色与职责。加一个 bot 不用加装饰器。
 - 自建只允许 `kind:"text"`：`ops` 类要带 `approval:'required'` 的工具，而上一条约束决定了它不能跑在 `@SubAgent` 里。
 
-### 5. Coding 任务交给用户自己的 Claude Code（小码）
+### 5. Coding 任务：四引擎编程层（Claude Code / Codex / Kimi / DeepSeek，统一走 `code_agent`）
 
-coding 任务不经过 superdesk 自己的模型，而是调**用户本机装好的 Claude Code**（他的登录态/订阅）：模型习惯与费用不变，superdesk 只负责路由与审批。`src/coders.ts` 是适配层，`src/workers/coding.ts` 是 Router 顶层工具 `claude_code`（`approval:'required'`；和 `screen_*` 一样不能放进 `@SubAgent`）。
+编程任务统一由 Router 顶层工具 **`code_agent`**（`src/workers/coding.ts`，`approval:'required'`，`strict:true`；和 `screen_*` 一样不能放进 `@SubAgent`）承接，不再绑死某一个 CLI。适配层在 `src/coders.ts`（CLI 适配）+ `src/code-agent.ts`（内置 API 编程 Agent）。
 
-- **审批在 superdesk 这层**：`claude_code({ cwd, task, mode })` 先挂起，用户在手机/工作台看到「用你的 Claude Code 改 botfloor」+ 任务 + 目录，批准后才 spawn。
-- **实际调用（v2.1.319 实测）**：
-  - `mode: "edit"` → `claude -p <prompt> --output-format json --dangerously-skip-permissions`（批准后允许它在 cwd 里改文件、跑命令）
-  - `mode: "plan"` → `claude -p <prompt> --output-format json --permission-mode plan`（只读分析）
-  - 解析 JSON 的 `result / is_error / num_turns / total_cost_usd / duration_ms`；把结果（含轮数、耗时、费用）交回 Router 写进 `finalText`。
-- **cwd 从哪来**：`listProjects()` 扫 `SUPERDESK_PROJECT_ROOTS`（默认 `~/Documents/development:~/WorkBuddy`）下带 `.git / package.json / nsh.json / Cargo.toml / pyproject.toml / go.mod` 的目录（两层），作为「可编码的项目」写进 Router system；Router 只能从表里选 cwd。收到 `~` 会展开，拒绝 `/`、家目录、不存在的路径。
-- **不花额度也测得到**：`SUPERDESK_CLAUDE_BIN` 可指向假脚本；`verify.ts` 用假 claude 断言 argv、cwd（sh 的 `pwd` 在 macOS 上是 `/private/var/...` 物理路径）、审批挂起与结果回传，并直接测 `plan` 参数和「未登录」提示（`is_error:true` + `Not logged in` → 提示去终端 `claude` → `/login`）。
-- **超时**：单次 Claude Code 调用 `SUPERDESK_CODING_TIMEOUT_MS`（默认 600s，SIGTERM 后 3s SIGKILL）；整条 run `RUN_TIMEOUT_MS` 默认改成 900s 给它留余量。
-- **mock 模式**：`resetMockScript(0, task)` 按任务选脚本（见下节）——界面操作走原来的 `screen_*` 三步；coding 走 `claude_code` → 终局回复会把工具真实结果/报错念出来（`mockContinue()` 在批准后续跑）。`SUPERDESK_MOCK_CWD` 指定 mock 的 cwd。
+入参：`{ cwd, task, mode: "edit"|"plan", engine: "auto"|"claude"|"codex"|"kimi"|"deepseek" }`（四个都 required；Router system 要求**只有用户点名引擎时才填具体值，否则一律 `auto`**）。
+
+| 引擎 | `kind` | 实际执行方式 | 就绪条件（`ready`） |
+|---|---|---|---|
+| `claude`（Claude Code） | `cli` | 本机 `claude` CLI：edit 用 `-p <prompt> --output-format json --dangerously-skip-permissions`，plan 用 `--permission-mode plan`，解析 JSON `result / is_error / num_turns / total_cost_usd` | `claude` 在 PATH（或 `SUPERDESK_CLAUDE_BIN`）里且 `probe` 已登录 |
+| `codex`（Codex） | `cli` | 本机 `codex` CLI：`codex exec --cd <cwd> --skip-git-repo-check --color never -o <临时结果文件>`，plan 加 `--sandbox read-only`，edit 加 `--sandbox workspace-write --full-auto`，读 `-o` 文件里的最终回复 | `codex` 在 PATH（或 `SUPERDESK_CODEX_BIN`）里且 `login status` 已登录 |
+| `kimi`（Kimi Code） | `api` | **内置 API 编程 Agent**（`runApiCodingAgent`，基于 agentia `runAgent`，Anthropic 协议，无需装任何 CLI） | 有 Key：`SUPERDESK_KIMI_API_KEY` → `KIMI_API_KEY` → `MOONSHOT_API_KEY`；baseURL 取 `KIMI_CODE_BASE_URL` / `KIMI_BASE_URL` / 默认 `https://api.moonshot.cn/anthropic`；模型 `KIMI_CODE_MODEL`（默认 `kimi-k2.5`） |
+| `deepseek`（DeepSeek） | `api` | **内置 API 编程 Agent**（OpenAI 兼容协议，默认非流式，`DEEPSEEK_STREAM=1` 可开流式，无需装 CLI） | 有 `DEEPSEEK_API_KEY`；baseURL 取 `DEEPSEEK_BASE_URL`（默认 `https://api.deepseek.com`）；模型 `DEEPSEEK_MODEL`（默认 `deepseek-chat`） |
+
+- **选引擎规则（绝不偷换）**：`engine: "auto"` 按 `claude → codex → kimi → deepseek` 顺序挑第一个 `ready` 的（本机订阅优先，API 兜底）；显式指定未就绪引擎直接报错并返回该引擎未就绪的具体原因（例如缺 `DEEPSEEK_API_KEY` 或未登录），**绝不悄悄换成别的引擎跑**。全部未就绪时报错里列出四个引擎各自的原因。`SUPERDESK_CODE_ENGINES`（逗号分隔，如 `kimi,deepseek`）可限定只启用哪几个引擎。
+- **内置 API 编程 Agent（`src/code-agent.ts`）**：
+  - 工具集：`list_files`、`read_file`、`search_text`（plan 与 edit 都有）；`write_file`、`edit_file`、`run_command` **只在 `mode: "edit"` 提供**，plan 模式从工具表里彻底移除，只读可验证。
+  - 路径沙箱：`resolveInsideCwd` 用 `realpathSync` 与最近存在祖先目录做真实路径校验，拒绝 `..` 越界、符号链接逃逸与 `.git` 写入；`run_command` 在 cwd 下 `/bin/sh -c` 执行（超时 1–120s、默认 60s、输出保留尾部 50KB）。
+- **审批与诚实标注**：`code_agent({ cwd, task, mode, engine })` 先挂起，前端审批卡如实标出目标引擎（auto 显示「自动选引擎」，具体引擎显示对应名字）；CLI 引擎给真实命令预览，API 引擎不伪造 `$` 命令。执行结果首句自带真实引擎与模型（如 `Kimi Code（kimi-k2.5 · 内置编程 Agent）完成了…`）。
+- **cwd 从哪来**：`listProjects()` 扫 `SUPERDESK_PROJECT_ROOTS`（默认 `~/Documents/development:~/WorkBuddy`）下带 `.git / package.json / nsh.json / Cargo.toml / pyproject.toml / go.mod` 的目录（两层）作为候选，收到 `~` 会展开，拒绝 `/`、家目录、不存在的路径；同时 `code-agent.ts` 内部再做一次 cwd 真实目录校验。
+- **不花额度也测得到**：`SUPERDESK_CLAUDE_BIN` / `SUPERDESK_CODEX_BIN` 可指向假脚本；`test/verify.ts` 用假 CLI 断言 argv、cwd、审批挂起与结果回传，并在离线子进程清空所有 API Key 验证 auto 顺序与显式未就绪不偷换。`npm run verify:code-agent`（`test/code-agent.ts`）注入假 `ModelClient` 离线覆盖内置 Agent 的写文件、跑命令、plan 只读、路径越界与符号链接拒绝。
+- **超时与 mock**：单次执行 `SUPERDESK_CODING_TIMEOUT_MS`（默认 600s，`AbortController` + CLI SIGTERM 后 3s SIGKILL）；整条 run `RUN_TIMEOUT_MS` 默认 900s。mock 模式 coding 走 `code_agent`（input 带 `engine: "auto"`）挂起 → `mockContinue()` 批准后续跑，`SUPERDESK_MOCK_CWD` 指定 mock 的 cwd。
 
 ### 6. mock 脚本按任务内容选链路（ops / coding / research / writer / multi）
 
@@ -163,7 +173,7 @@ coding 任务不经过 superdesk 自己的模型，而是调**用户本机装好
 | flow | 命中 | 脚本 |
 |---|---|---|
 | `ops` | `打开 / 点击 / 点开 / 填写 / 发送 / 邮件 / 窗口 / 截图` | `screen_*` 三步 + 点击挂起等批准 |
-| `coding` | 代码 / bug / 测试 / 接口 / 项目 … | `claude_code`（挂起）+ 终局回复 |
+| `coding` | 代码 / bug / 测试 / 接口 / 项目 … | `code_agent`（挂起，`engine: "auto"`）+ 终局回复 |
 | `research` | `查 / 调研 / 分析 / 对比 / 研究 / 了解 / 搜` | `researcher({question})`（`tu_research`）→ 独立上下文跑一轮 → 报告回流 → 终局回复 |
 | `writer` | `写 / 整理 / 润色 / 起草 / 周报 / 摘要 / 稿 / 文案 / 总结` | `writer({brief})`（`tu_writer`）→ 草稿回流 → 终局回复 |
 | `multi` | 同时命中 research 与 writer（如「帮我调研 NSH 的动效写法，再整理成一份周报」） | `tu_research` 先跑 → `tu_writer` 带着调研报告当 brief 再跑 → 小助汇总成稿 |
@@ -176,7 +186,7 @@ coding 任务不经过 superdesk 自己的模型，而是调**用户本机装好
 - 专员脚本让 trace 里真的出现 `attributes.subagent: "researcher" / "writer"` 的能力 span 和各自独立的 `llm.turn` 子 span（不是 Router 假装），botfloor 的会话模式就是靠这份 trace 展开成多段会话的。
 - `test/verify.ts` 5.8 节派「帮我调研 NSH 的动效写法，再整理成一份周报」，断言能力 span 同时含 `researcher` 与 `writer`、trace / `finalText` 里出现 `tu_research`、`tu_writer`、`小墨`。
 - 真模型下不走这套脚本：Router 自己决定调 `researcher` 还是 `writer` 还是 `delegate`，trace 形状相同。
-- **其它 CLI**：目前只适配并验证了 `claude`；`ADAPTERS` 是个表，加 `codex / gemini …` 只是注册一个「检测 + argv + 解析」的适配器。
+- **多引擎扩展**：`CODER_IDS` 表驱动 `claude / codex / kimi / deepseek` 四个引擎的检测与执行；要继续接其它 CLI，只需在 `src/coders.ts` 注册对应的探测与 argv 构造函数。
 - **`.env.example` 新增**：`SUPERDESK_CLAUDE_BIN`、`SUPERDESK_CODING_TIMEOUT_MS`、`SUPERDESK_PROJECT_ROOTS`。
 
 ### 7. 蜂巢投影 + 分工预判（v16）
@@ -185,7 +195,7 @@ v16 给工作台补了「用户先说一句话，系统先把分工摊开」的�
 
 - **`src/routing.ts` · `planRoute(task, bots, targetBotId?)`**：和 `pickFlow` 同序的分工预判，产出 `RoutePlan`（`intent: ops | coding | research | writer | translate | multi | swarm | custom | direct`、`steps`、`approvals`、`summary`）。规则顺序：ops 关键词 → coding 关键词 → 自建专员被点名（名字 / 独有 role，且 role 不与五个内置角色重名）→ translate → 自建专员（brief 分词命中，且不是 research/write）→ swarm → multi → research → writer → custom → research；`botId` 给了就走 `planForBot` 单人计划（`intent:"direct"`）。`stepOf(bot, action?, needsApproval?)` 写清这一步做什么、要不要批准；`TEMPLATES` 是 6 条起手式（调研对比 / 调研成稿 / 并行调研 / 翻译润色 / 修个 bug / 本机操作）。
 - **`src/hive.ts` · `buildHive(records, bots, inFlight)`**：从任务记录反推每位专员此刻的状态再汇总给 UI：
-  - `workersOf(rec)`：`spec.messages` 的 tool_use 名 + trace 的 `attributes.subagent` + `tool.input` + `approval.requested` + `tool.output` 里的工具名 → worker 集合（`screen_*`→ops、`claude_code`→coder、`researcher`→research、`writer`→writer、`translator`→translator、`delegate` 取 `input.botId`→自建）；`executorOf(rec)`：单 worker → 那位专员，多 / 无 → `assistant`。
+  - `workersOf(rec)`：`spec.messages` 的 tool_use 名 + trace 的 `attributes.subagent` + `tool.input` + `approval.requested` + `tool.output` 里的工具名 → worker 集合（`screen_*`→ops、`code_agent`（兼容旧 `claude_code`）→coder、`researcher`→research、`writer`→writer、`translator`→translator、`delegate` 取 `input.botId`→自建）；`executorOf(rec)`：单 worker → 那位专员，多 / 无 → `assistant`。
   - 每位：`skills`（从 `BotDef`）、`tools`（`toolsOf`）、`trust`（ops/code=approval，router=router，其他=auto）、`status`（有 `needs_approval`→waiting，有 `running/queued`→working，否则 idle）、`currentTaskId/currentTitle`、`activeCount`、`stats{total,done,failed,tokens,cost}`（按 `executor` 归属）；小助的 stats 只算 `executor === assistant` 的任务，status / currentTask 看所有在飞任务。
   - `summary`：`total / inFlight / needsAction / tokensTotal / costTotal / working / waiting / idle`（working/waiting/idle 不计小助）。
 - **`GET /suggestions`**：`TEMPLATES` + 最近 4 条记录（`{taskId, title, status}`，title 取 `spec.messages[0]` 用户原文）。
@@ -241,18 +251,18 @@ v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 
 
 不做「开启越多就整体放开」的黑盒信任分，而是**按工具类型逐项显式放权**——只有你亲手开启并确认过的工具，才允许免审批自动批准；未开启的工具一律照常挂起等你批。
 
-- **默认空集与可放权白名单**：`TrustPolicyStore`（`src/runtime/trust-policy.ts`）默认 `autoApprove = []`。只有三类在代码里声明了 `approval: 'required'` 的 L2 工具在可放权目录里：`screen_click`、`screen_set_text`、`claude_code`。未知工具名、L3 禁止工具或拼错的工具名一律 400 拒写，绝不会因为配置一个名字就改变它的网关风险等级。
+- **默认空集与可放权白名单**：`TrustPolicyStore`（`src/runtime/trust-policy.ts`）默认 `autoApprove = []`。只有三类在代码里声明了 `approval: 'required'` 的 L2 工具在可放权目录里：`screen_click`、`screen_set_text`、`code_agent`。未知工具名、L3 禁止工具或拼错的工具名一律 400 拒写，绝不会因为配置一个名字就改变它的网关风险等级。
 - **落盘持久化与收回无摩擦**：放权清单保存在 `trust-policy.json`（默认与 `tasks.jsonl` 同目录，可用 `SUPERDESK_TRUST` 覆盖；`TASKS_FILE === ':memory:'` 或测试 `auditFile: ':memory:'` 时自动走内存不落盘）。写盘采用 tmp + rename 原子替换。开启需要前端二次确认；收回立即生效。
 - **原生 approve 通道自动放行，身份可区分**：`TrustAutoApprover` 每 1.2s 扫一次 `store.list()` 中 `suspended` 且 `suspendedReason === 'approval'` 的任务，`/tasks/:id` 与 `/gateway/policy` 读取时也会轻推（500ms 节流）触发即时扫描，开启放权后立刻扫一轮。单任务在飞锁防并发重复批准。
   - **只批已放权的子集**：同一回合混有已放权与未放权工具时（agentia 审批是回合级全有或全无），利用 `AsyncRunner.approve` 支持部分决定的特性，只把已放权的 `tool_use_id` 以 `{ approved: true, reason: "命中你的免审批放权：<tool>" }` 传入，`decidedBy` 固定为 `'trust-policy'`；未放权项继续留在 `pendingApprovals` 里等人工。
   - **绝不代批陌生项**：找不到对应 `tool_use` 名称的 id 一律不碰。
 - **审计诚实可追溯**：放权开启、收回、以及每一次自动批准（**仅在 `runner.approve` 成功返回后**，与人工并发批准冲突时不记假账）都会写入 append-only 审计。任务详情 trace 的 `approval.decided` 事件携带 `decidedBy: "trust-policy"` 与原因，前端会话步骤显示「已批准 · 放权自动批准」，而不是冒充「你」。
-- **验证**：`npm run verify:trust`（`test/trust-policy.ts`）覆盖纯函数白名单校验与混合挂起只批放权子集、默认未放权挂起不偷跑、挂起中开启立即放行并落 `trust-policy`、审计记录、重启后放权持久化、收回后恢复人工；`npm run verify` **74/74**、`npm run verify:runtime` **37/37** 保持全过。
-- **v38 收紧：`claude_code` 升级为按项目目录精确放权**：
-  - `TrustPolicyStore` 除 `autoApprove`（`screen_click` / `screen_set_text`）外单独维护 `claudeCodeCwds`（`resolve()` 归一化绝对路径集合），落盘字段 `claudeCodeCwds`。`setAutoApprove('claude_code', true, cwd)` 缺 `cwd` 或非绝对路径直接抛错（接口 400），不支持不带目录的全局裸开；加载旧文件时裸 `claude_code` 不迁移。
-  - `isAutoApproved('claude_code', input)` 仅当 `input.cwd` 为绝对路径且 `resolve(cwd)` 精确命中白名单才放行：子目录不连带、`..` 越界不命中、尾斜杠归一。`planAutoApprovals` 的谓词改为 `(toolName, input)` 传入工具入参，命中目录时 reason 为 `命中你的免审批放权：claude_code（限定目录 <path>）`。
-  - `policyPayload({ projects })` 额外返回 `claudeCodeCwds` 与 `projects`（`main.ts` 传入 `listProjects()` 的真实本机项目），`candidates` 中 `claude_code` 带 `cwds` 数组、`autoApprove = claudeCodeCwds.length > 0`。审计 detail 记录 `cwd`。
-  - `test/trust-policy.ts` 补齐无 cwd / 相对路径抛错、子目录不连带、`..` 不越界、同回合只批已放权目录那条、HTTP 无 cwd 400、按目录开启与收回及重启持久化用例；`npm run verify:trust`、`npm run verify`（74/74）、`npm run verify:runtime`（37/37）、`npm run typecheck` 全过。
+- **验证**：`npm run verify:trust`（`test/trust-policy.ts`）覆盖纯函数白名单校验与混合挂起只批放权子集、默认未放权挂起不偷跑、挂起中开启立即放行并落 `trust-policy`、审计记录、重启后放权持久化、收回后恢复人工与旧字段迁移；`npm run verify` **80/80**、`npm run verify:runtime` **37/37** 全过。
+- **按项目目录精确放权（原 v38 `claude_code` → 现 v39 `code_agent`）**：
+  - `TrustPolicyStore` 除 `autoApprove`（`screen_click` / `screen_set_text`）外单独维护目录集合，落盘字段为 `codeCwds`（接口同时返回兼容别名 `claudeCodeCwds`，加载时优先读 `codeCwds` 回退读 `claudeCodeCwds`，老用户的目录放权无损迁移；旧文件里的裸 `claude_code` 布尔放权不迁移成全目录放行）。`setAutoApprove('code_agent', true, cwd)` 缺 `cwd` 或非绝对路径直接抛错（接口 400）。
+  - `isAutoApproved('code_agent', input)` 仅当 `input.cwd` 为绝对路径且 `resolve(cwd)` 精确命中白名单才放行：子目录不连带、`..` 越界不命中、尾斜杠归一。**目录放权对 `code_agent` 下所有编程引擎生效**（Claude Code / Codex / Kimi / DeepSeek 同权，工具入参里显式点名的引擎也不会绕过目录校验）。
+  - `policyPayload({ projects })` 返回 `codeCwds` 与 `projects`（`listProjects()` 真实本机项目），`candidates` 中 `code_agent` 带 `cwds` 数组；审计 detail 记录 `cwd`。
+- **v39 多引擎实测与离线验证**：`npm run typecheck` 0 错、`npm run verify` **80/80**（原 74 + 新增 6 条多引擎用例：假 Codex argv/plan 沙箱参数、auto 优先 Claude 回退 Codex、显式未就绪 DeepSeek/Codex 报错不偷换、全未就绪列出全部原因）、`npm run verify:runtime` **37/37**、`npm run verify:trust` 与 `npm run verify:code-agent`（5 组内置 Agent 沙箱/只读用例）全过。真机 E2E 实测：临时项目目录开启 `code_agent` 放权后派「用 Kimi 新建 hello-superbot.txt 并 cat 验证」，Router 调 `code_agent`（`engine:"kimi"`）由 `trust-policy` 自动批准，约 25s 完成且磁盘文件内容精确一致；验收后已收回放权并删除临时目录，线上恢复 `autoApprove: []`、`codeCwds: []`。
 
 ## 与 DeepSeek super-agent 的对照
 
@@ -267,7 +277,12 @@ v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 
 ## 真实接入要改什么
 
 1. **模型**：去掉 `AGENTIA_MOCK=1`，设 `ANTHROPIC_API_KEY`（或 `OPENAI_BASE_URL` + `OPENAI_API_KEY` + `AGENTIA_MODEL` 指向 DeepSeek 等）。
-   **Coding**：本机 `claude` 要先登录（终端 `claude` → `/login`，或给 superdesk 进程配 `ANTHROPIC_API_KEY`）；`GET /coders` 会报 `available / version / ready`。
+   **Coding（四引擎，任一就绪即可，也可点名指定）**：
+   - Claude Code：装 `claude` CLI 并登录（终端 `claude` → `/login`），`engine:"claude"`；
+   - Codex：装 `codex` CLI 并 `codex login`，`engine:"codex"`；
+   - Kimi：不用装 CLI，给 superdesk 进程环境配 `KIMI_API_KEY`（或 `MOONSHOT_API_KEY`，如走自建网关另配 `KIMI_CODE_BASE_URL`）即可，`engine:"kimi"`；
+   - DeepSeek：不用装 CLI，给 superdesk 进程环境配 `DEEPSEEK_API_KEY` 即可（可选 `DEEPSEEK_MODEL` 默认 `deepseek-chat`、`DEEPSEEK_BASE_URL`），`engine:"deepseek"`。
+   `GET /coders` 实时返回四个引擎的 `kind / model / available / version / ready / note`；不配 `engine` 或传 `auto` 时按 Claude → Codex → Kimi → DeepSeek 顺序自动挑第一个已就绪的。
 2. **本地执行**：把 `mockBridge` 换成真 DuoRemote 客户端——它已经实现了 `snapshot()/press(id:)/setText(id:value:)`，协议是 JSON Lines + Ed25519 握手，agentia 作为 DuoRemote host 的一个新客户端接入，DuoRemote 一行代码不用改。
 3. **手机**：用 iOS Shortcuts 打 `/dispatch` 和 `/approve`，或做进 DuoRemote / AgentBox 的对话 tab。
 4. **鉴权**：设 `API_KEY`，手机和面板都带 `x-api-key`。
@@ -282,7 +297,8 @@ src/
 ├── rules.ts            长期规矩：.superdesk/rules.json + extractRule / resolveMention / addRule / removeRule
 ├── automations.ts      定时自动化：.superdesk/automations.json + parseAutomation / nextOccurrence / dueAutomations
 ├── market.ts           助手市场：TEAMS / SINGLES + listMarket / installMarket
-├── coders.ts           本机 coding CLI 适配（claude）：检测 / 项目扫描 / 执行与 JSON 解析
+├── coders.ts           多引擎适配（claude/codex CLI + kimi/deepseek API）：就绪检测 / 项目扫描 / engine 路由与执行
+├── code-agent.ts       内置 API 编程 Agent：list/read/search（+edit 模式 write/edit/run_command）、realpath 路径沙箱
 ├── registry.ts         显式装配
 ├── main.ts             HTTP 服务 + AsyncRunner 持久化 + /bots(+PATCH/rules) + /coders + /hive + /route + /suggestions + /market + /automations + 自动化到点派活 + 重建 Router；/dispatch 挂信任边界、规矩分支写记忆+审计；新增 /gateway/policy /memory /audit /proactive/channel
 ├── mock.ts             共享 mock client + pickFlow / flowForBot：rule / automation / ops / coding / translate / research / writer / multi / delegate / swarm 脚本 + 假 bridge
@@ -301,11 +317,12 @@ src/
 ├── workers/
 │   ├── index.ts        纯文本 @SubAgent（researcher / writer / translator / delegate）
 │   ├── tools.ts        本地操作 @Tool（带审批闸）
-│   └── coding.ts       claude_code @Tool（带审批闸，调本机 Claude Code）
+│   └── coding.ts       code_agent @Tool（带审批闸，按 engine 参数调度四引擎）
 └── web/index.html      待办面板
 scripts/dispatch.sh     Mac 快捷入口
-test/verify.ts          一键端到端验证（74 条）
+test/verify.ts          一键端到端验证（80 条）
 test/verify-runtime.ts  六图策略层专项验证（37 条，零网络/零副作用）
+test/code-agent.ts      内置 API 编程 Agent 离线验证（路径沙箱 / plan 只读隔离 / 写文件与命令执行，npm run verify:code-agent）
 ```
 
 ## 许可

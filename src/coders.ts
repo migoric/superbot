@@ -1,35 +1,64 @@
 /**
- * 本机 coding CLI 适配层 —— coding 任务不经过 superdesk 自己的模型，
- * 而是调用户本机装好的 Claude Code：用他自己的登录态/订阅，模型习惯与费用都不变。
+ * 多引擎编程适配层 —— coding 任务交给四种引擎之一（`code_agent` 工具的 engine 参数）：
+ * - claude：本机 Claude Code CLI（用用户自己的登录态/订阅）
+ *   claude -p <prompt> --output-format json --dangerously-skip-permissions / --permission-mode plan
+ * - codex：本机 OpenAI Codex CLI（`codex exec` 非交互；plan 用 read-only 沙箱，edit 用 workspace-write --full-auto 沙箱）
+ * - kimi：内置 API 编程 Agent（走 KIMI_API_KEY / KIMI_BASE_URL，Anthropic Messages 协议，模型默认 kimi-k2.5，无需装 CLI）
+ * - deepseek：内置 API 编程 Agent（走 DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL，OpenAI 兼容协议，模型默认 deepseek-chat，无需装 CLI）
  *
- * 实测（Claude Code v2.1.319）：
- *   claude -p <prompt> --output-format json --dangerously-skip-permissions   # edit：改文件 + 跑命令
- *   claude -p <prompt> --output-format json --permission-mode plan           # plan：只读分析
- *   claude --version / claude auth status                                     # 检测
- * 审批闸在 superdesk 这一层（@Tool approval:'required'）：用户批准后才会 spawn。
- *
- * 要接别的 CLI（codex / gemini …）：在 CODERS 里注册一个 CoderAdapter（检测 + argv + 解析）即可，
- * 目前只实现并验证了 claude。
+ * `engine: 'auto'` 按 claude → codex → kimi → deepseek 顺序挑第一个 ready 的引擎；显式指定引擎时若未就绪直接报错，
+ * 绝不静默换引擎冒充。审批闸在 superdesk 这一层（@Tool approval:'required'）：用户批准后才会真正执行。
  */
 import { spawn } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
+import type { ModelClient } from '@migor/agentia';
+import { apiCoderSpec, runApiCodingAgent, type ApiCoderId } from './code-agent.js';
 
-export type CoderId = 'claude';
+export type CoderId = 'claude' | 'codex' | 'kimi' | 'deepseek';
+export type CoderEngine = CoderId | 'auto';
+export type CoderTransport = 'cli' | 'api';
 export type CodingMode = 'edit' | 'plan';
+
+export const CODER_IDS: readonly CoderId[] = ['claude', 'codex', 'kimi', 'deepseek'];
+
+export function isCoderId(v: unknown): v is CoderId {
+  return typeof v === 'string' && (CODER_IDS as readonly string[]).includes(v);
+}
+
+export function coderEngineLabel(id: CoderId): string {
+  switch (id) {
+    case 'claude': return 'Claude Code';
+    case 'codex': return 'Codex';
+    case 'kimi': return 'Kimi Code';
+    case 'deepseek': return 'DeepSeek';
+  }
+}
 
 export interface CoderInfo {
   id: CoderId;
   label: string;
-  /** 实际调用的可执行文件（SUPERDESK_CLAUDE_BIN 可覆盖，测试用假脚本） */
+  /** cli = 调本机命令行（用各自登录态）；api = 内置模型编程 Agent（用 API Key，无需装 CLI） */
+  kind: CoderTransport;
+  /** 实际调用的可执行文件（API 引擎为空字符串；SUPERDESK_CLAUDE_BIN / SUPERDESK_CODEX_BIN 可覆盖用于测试） */
   bin: string;
+  /** API 引擎使用的模型名 */
+  model?: string;
   available: boolean;
   version: string | null;
-  /** 装了且确认有登录态才算 ready；登录态未知（老版本没有 auth status）时按可用算 */
+  /** CLI：装了且确认有登录态才算 ready；API：配置了对应 API Key 即 ready */
   ready: boolean;
-  /** 没就绪时给人看的一句话 */
+  /** 没就绪时给人看的一句话（含怎么开启） */
   note?: string;
+}
+
+/** 环境变量 SUPERDESK_CODE_ENGINES（逗号分隔）可限定启用哪些引擎；缺省启用全部四种 */
+export function enabledCoderIds(): CoderId[] {
+  const raw = process.env.SUPERDESK_CODE_ENGINES?.trim();
+  if (!raw) return [...CODER_IDS];
+  const set = new Set(raw.split(',').map((s) => s.trim()).filter(isCoderId));
+  return CODER_IDS.filter((id) => set.has(id));
 }
 
 interface ProcResult {
@@ -112,7 +141,7 @@ interface AuthStatus {
 
 async function probeClaude(): Promise<CoderInfo> {
   const bin = claudeBin();
-  const base: CoderInfo = { id: 'claude', label: 'Claude Code', bin, available: false, version: null, ready: false };
+  const base: CoderInfo = { id: 'claude', label: 'Claude Code', kind: 'cli', bin, available: false, version: null, ready: false };
 
   const ver = await runProc(bin, ['--version'], { timeoutMs: 6000, env: claudeEnv() });
   if (ver.spawnError || ver.code !== 0) {
@@ -138,18 +167,62 @@ async function probeClaude(): Promise<CoderInfo> {
   return { ...base, available: true, version, ready: true };
 }
 
+function codexBin(): string {
+  return process.env.SUPERDESK_CODEX_BIN?.trim() || 'codex';
+}
+
+async function probeCodex(): Promise<CoderInfo> {
+  const bin = codexBin();
+  const base: CoderInfo = { id: 'codex', label: 'Codex', kind: 'cli', bin, available: false, version: null, ready: false };
+  const ver = await runProc(bin, ['--version'], { timeoutMs: 6000 });
+  if (ver.spawnError || ver.code !== 0) {
+    return { ...base, note: ver.spawnError === 'ENOENT' ? '没找到 codex 命令（不在 PATH 里）：安装 Codex CLI 后可用' : 'codex --version 没跑通' };
+  }
+  const version = ver.stdout.trim().split('\n')[0]?.trim() || null;
+  const auth = await runProc(bin, ['login', 'status'], { timeoutMs: 8000 });
+  const out = `${auth.stdout}\n${auth.stderr}`.trim();
+  if (/not logged in|no credentials|not authenticated|please (?:run )?codex login|run codex login/i.test(out) && !/logged in using/i.test(out)) {
+    return { ...base, available: true, version, ready: false, note: '本机 Codex 还没登录：在终端运行 codex login 完成登录' };
+  }
+  if (auth.code !== 0 && /unrecognized subcommand|unexpected argument|unknown command/i.test(out)) {
+    // 老版本没有 login status 子命令：登录态未知按可用算
+    return { ...base, available: true, version, ready: true };
+  }
+  return { ...base, available: true, version, ready: true };
+}
+
+async function probeApiCoder(id: ApiCoderId): Promise<CoderInfo> {
+  const spec = apiCoderSpec(id);
+  return {
+    id: spec.id,
+    label: spec.label,
+    kind: 'api',
+    bin: '',
+    model: spec.model,
+    available: true,
+    version: spec.model,
+    ready: Boolean(spec.apiKey),
+    ...(spec.note ? { note: spec.note } : {}),
+  };
+}
+
 const ADAPTERS: Record<CoderId, () => Promise<CoderInfo>> = {
   claude: probeClaude,
+  codex: probeCodex,
+  kimi: () => probeApiCoder('kimi'),
+  deepseek: () => probeApiCoder('deepseek'),
 };
 
-let detectCache: { at: number; list: CoderInfo[] } | null = null;
+let detectCache: { at: number; key: string; list: CoderInfo[] } | null = null;
 const DETECT_TTL_MS = 10_000;
 
-/** 本机有哪些能用/已装的 coding CLI（/coders 用；10 秒缓存，避免每次请求都 spawn） */
+/** 本机可用的 coding 引擎列表（CLI 检测 + API Key 配置检测；/coders 用，10 秒缓存） */
 export async function detectCoders(force = false): Promise<CoderInfo[]> {
-  if (!force && detectCache && Date.now() - detectCache.at < DETECT_TTL_MS) return detectCache.list;
-  const list = await Promise.all(Object.values(ADAPTERS).map((probe) => probe()));
-  detectCache = { at: Date.now(), list };
+  const ids = enabledCoderIds();
+  const key = ids.join(',');
+  if (!force && detectCache && detectCache.key === key && Date.now() - detectCache.at < DETECT_TTL_MS) return detectCache.list;
+  const list = await Promise.all(ids.map((id) => ADAPTERS[id]()));
+  detectCache = { at: Date.now(), key, list };
   return list;
 }
 
@@ -375,4 +448,154 @@ export async function runClaudeCode(input: ClaudeCodeInput): Promise<ClaudeCodeR
 
   const res = await runProc(bin, args, { cwd, timeoutMs, env: claudeEnv() });
   return interpret(res, bin, timeoutMs);
+}
+
+// ---------------------------------------------------------------- Codex CLI
+
+function interpretCodex(r: ProcResult, lastFile: string, bin: string, timeoutMs: number): ClaudeCodeResult {
+  if (r.spawnError === 'ENOENT') {
+    throw new Error(`没找到 ${bin} 命令：本机没有可用的 Codex CLI。装好并用 codex login 登录后再试。`);
+  }
+  if (r.spawnError === 'ETIMEDOUT') {
+    throw new Error(`Codex 超过 ${Math.round(timeoutMs / 1000)}s 还没做完，已中止。可以拆小任务再派一次（SUPERDESK_CODING_TIMEOUT_MS 可调）。`);
+  }
+  let lastMsg = '';
+  try {
+    if (existsSync(lastFile)) lastMsg = readFileSync(lastFile, 'utf8').trim();
+  } catch {
+    /* 读不到 last message 文件时退回 stdout */
+  }
+  const answer = lastMsg || r.stdout.trim();
+  if (r.code !== 0) {
+    const detail = answer || r.stderr.trim() || `codex 退出码 ${r.code}`;
+    if (/not logged in|login required|unauthorized|401|sign in/i.test(detail)) {
+      throw new Error(`本机 Codex 还没登录或登录失效：在终端运行 codex login 完成登录后再试。\n${detail.slice(0, 600)}`);
+    }
+    throw new Error(`Codex 没完成：${detail.slice(0, 1200)}`);
+  }
+  const summary = (answer || '（Codex 没返回文字总结）').slice(0, 6000);
+  return {
+    text: `Codex 完成了：\n${summary}`,
+    costUsd: 0,
+    turns: 0,
+    durationMs: 0,
+    sessionId: null,
+  };
+}
+
+export async function runCodexCli(input: ClaudeCodeInput): Promise<ClaudeCodeResult> {
+  const cwd = normalizeCwd(input.cwd);
+  const task = input.task.trim();
+  if (!task) throw new Error('task 不能为空：写清要它在项目里做什么、做到什么算完');
+  const mode: CodingMode = input.mode === 'plan' ? 'plan' : 'edit';
+  const timeoutMs = codingTimeoutMs();
+  const bin = codexBin();
+  const lastFile = join(tmpdir(), `superdesk-codex-last-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.txt`);
+
+  const prompt = [
+    task,
+    '',
+    `（这是 superdesk 统一工作台派给你的 coding 任务，工作目录就是当前项目 ${cwd}。`,
+    mode === 'plan' ? '本次是只读分析模式：不要修改任何文件。' : '本次是修改模式：修改代码后请运行最相关的测试或检查验证。', 
+    '做完后用中文用几行说清：改了哪些文件、跑过什么验证、还有什么没做或有风险。）',
+  ].join('\n');
+
+  const sandboxArgs = mode === 'plan' ? ['--sandbox', 'read-only'] : ['--sandbox', 'workspace-write', '--full-auto'];
+  const args = ['exec', '--cd', cwd, '--skip-git-repo-check', '--color', 'never', '-o', lastFile, ...sandboxArgs, prompt];
+
+  const startedAt = Date.now();
+  try {
+    const res = await runProc(bin, args, { cwd, timeoutMs });
+    const r = interpretCodex(res, lastFile, bin, timeoutMs);
+    const durationMs = Date.now() - startedAt;
+    const sandboxLabel = mode === 'plan' ? '只读沙箱' : '工作区沙箱';
+    return {
+      ...r,
+      durationMs,
+      text: `Codex 完成了（${sandboxLabel} · ${(durationMs / 1000).toFixed(1)}s）：\n${r.text.replace(/^Codex 完成了：\n/, '')}`,
+    };
+  } finally {
+    rmSync(lastFile, { force: true });
+  }
+}
+
+// ---------------------------------------------------------------- 统一引擎选择与执行
+
+export interface CodingTaskInput {
+  /** 'auto'（默认）或指定引擎 id */
+  engine?: CoderEngine | string;
+  cwd: string;
+  task: string;
+  mode: CodingMode;
+}
+
+export interface CodingRunResult {
+  text: string;
+  engine: CoderId;
+  engineLabel: string;
+  transport: CoderTransport;
+  model?: string;
+  costUsd: number;
+  turns: number;
+  durationMs: number;
+  sessionId: string | null;
+  tokensUsed: number | null;
+}
+
+/** 根据偏好（'auto' 或具体引擎 id）选定当前真正就绪的引擎；指定引擎未就绪直接抛错，绝不偷换 */
+export async function resolveCoderEngine(preference?: string): Promise<CoderInfo> {
+  const pref = (preference ?? 'auto').trim() || 'auto';
+  const enabled = enabledCoderIds();
+  const all = await detectCoders(true);
+
+  if (pref !== 'auto') {
+    if (!isCoderId(pref)) {
+      throw new Error(`不认识的编程引擎「${pref}」：可选 auto / claude / codex / kimi / deepseek`);
+    }
+    if (!enabled.includes(pref)) {
+      throw new Error(`编程引擎 ${coderEngineLabel(pref)} 未在 SUPERDESK_CODE_ENGINES 中启用`);
+    }
+    const info = all.find((c) => c.id === pref);
+    if (!info || !info.ready) {
+      throw new Error(`${info?.label ?? pref} 当前不可用：${info?.note ?? '未安装或未配置密钥'}`);
+    }
+    return info;
+  }
+
+  // auto：优先本机 CLI 订阅（claude → codex），再用已配好 key 的内置 API（kimi → deepseek）
+  for (const id of CODER_IDS) {
+    if (!enabled.includes(id)) continue;
+    const info = all.find((c) => c.id === id);
+    if (info?.ready) return info;
+  }
+  const reasons = all.map((c) => `${c.label}：${c.note ?? '未就绪'}`).join('；');
+  throw new Error(`当前没有就绪的编程引擎（${reasons}）。可在 superdesk 环境配置 KIMI_API_KEY 或 DEEPSEEK_API_KEY（免装 CLI），或安装并登录 claude / codex CLI。`);
+}
+
+/** 统一执行入口：只有 code_agent @Tool（approval:'required'）被批准后才会调用到这里 */
+export async function runCodingTask(input: CodingTaskInput, deps: { client?: ModelClient } = {}): Promise<CodingRunResult> {
+  const info = await resolveCoderEngine(input.engine);
+  const mode: CodingMode = input.mode === 'plan' ? 'plan' : 'edit';
+  if (info.kind === 'cli' && info.id === 'claude') {
+    const r = await runClaudeCode({ cwd: input.cwd, task: input.task, mode });
+    return { ...r, engine: info.id, engineLabel: info.label, transport: 'cli', tokensUsed: null };
+  }
+  if (info.kind === 'cli' && info.id === 'codex') {
+    const r = await runCodexCli({ cwd: input.cwd, task: input.task, mode });
+    return { ...r, engine: info.id, engineLabel: info.label, transport: 'cli', tokensUsed: null };
+  }
+  const spec = apiCoderSpec(info.id as ApiCoderId);
+  const r = await runApiCodingAgent(spec, { cwd: input.cwd, task: input.task, mode, timeoutMs: codingTimeoutMs() }, deps);
+  return {
+    text: r.text,
+    engine: info.id,
+    engineLabel: info.label,
+    transport: 'api',
+    model: r.model,
+    costUsd: 0,
+    turns: r.turns,
+    durationMs: r.durationMs,
+    sessionId: null,
+    tokensUsed: r.tokensUsed,
+  };
 }
