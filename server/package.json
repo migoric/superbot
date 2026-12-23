@@ -19,7 +19,7 @@
     "verify:all": "npm run build && npm run verify && npm run verify:runtime && npm run verify:trust && npm run verify:product && npm run verify:code-agent && npm run verify:resilience && tsx test/completeness-fixes.ts && tsx test/review-fixes.ts && tsx test/deliberate.ts"
   },
   "dependencies": {
-    "@migor/agentia": "file:/Users/migor/Documents/development/ai/agentia"
+    "@migor/agentia": "^0.11.3"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
