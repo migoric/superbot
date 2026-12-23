@@ -79,8 +79,9 @@ import { buildContextText, contextIdOfRecord } from './context.js';
 import { authorizeRequest, canMutateTrust } from './auth.js';
 import { TASKS_FILE, migrateLegacyDataDir } from './paths.js';
 import { fallbackModelsFor, isSideEffectFreeFailure, nativeFallbackLinks } from './model-chain.js';
-import { markMockTask, mockTaskIdSet, taskMetaView, updateTaskMeta } from './task-meta.js';
-import { abortChildrenForTask, abortChildrenForToken, bindRunToken, liveStepsFor } from './live.js';
+import { markMockTask, mockTaskIdSet, updateTaskMeta } from './task-meta.js';
+import { abortChildrenForTask, abortChildrenForToken, bindRunToken } from './live.js';
+import { stripTraceForView, withTaskMeta } from './board-view.js';
 import { getCodingRun } from './coding-runs.js';
 import { safeRelativePath } from './git-inspect.js';
 import {
@@ -482,64 +483,11 @@ async function boot() {
   }
 
   function withMeta(record: Record<string, unknown>): Record<string, unknown> {
-    const out = { ...record };
-    const id = String(record.taskId ?? '');
-    Object.assign(out, taskMetaView(id));
-    const spec = record.spec as { options?: { blackboard?: Record<string, unknown> }; source?: string } | undefined;
-    const cid = spec?.options?.blackboard?.contextId;
-    if (typeof cid === 'string' && cid) out.contextId = cid;
-    if (typeof spec?.source === 'string') out.source = spec.source;
-    if (record.status === 'queued' || record.status === 'running' || record.status === 'suspended') {
-      out.liveSteps = liveStepsFor(id);
-    }
-    return out;
+    return withTaskMeta(record);
   }
 
   function stripTrace(record: Record<string, unknown>, stripResultTrace = false): Record<string, unknown> {
-    // /board 列表剥掉 result.trace 瘦身；/tasks/:id 保持原有返回契约（含 result.trace 供归因与步骤展示）
-    const out = withMeta(record);
-    if (Array.isArray(out.trace)) out.trace = `[${(out.trace as unknown[]).length} spans]`;
-    if (stripResultTrace) {
-      const result = out.result as Record<string, unknown> | undefined;
-      if (result && typeof result === 'object') {
-        const rest = { ...result };
-        delete rest.trace;
-        // 看板轮询不消费 suspendedMessages（挂起详情由 /tasks/:id 拉全量），剔除以减小高频轮询载荷
-        delete rest.suspendedMessages;
-        out.result = rest;
-      }
-      // 列表只需要标题与预览：把首条用户消息超长内联上下文截断到 4000 字符，详情页仍走 /tasks/:id 全量
-      const spec = out.spec as { messages?: Array<{ role?: string; content?: unknown }> } | undefined;
-      if (spec && Array.isArray(spec.messages)) {
-        out.spec = {
-          ...spec,
-          messages: spec.messages.map((m) => {
-            if (typeof m.content === 'string' && m.content.length > 4000) {
-              return { ...m, content: `${m.content.slice(0, 4000)}…` };
-            }
-            if (Array.isArray(m.content)) {
-              return {
-                ...m,
-                content: m.content.map((b) => {
-                  if (b && typeof b === 'object') {
-                    const blk = b as Record<string, unknown>;
-                    if (blk.type === 'text' && typeof blk.text === 'string' && blk.text.length > 4000) {
-                      return { ...blk, text: `${blk.text.slice(0, 4000)}…` };
-                    }
-                    if (blk.type === 'tool_result' && typeof blk.content === 'string' && blk.content.length > 1200) {
-                      return { ...blk, content: `${blk.content.slice(0, 1200)}…` };
-                    }
-                  }
-                  return b;
-                }),
-              };
-            }
-            return m;
-          }),
-        };
-      }
-    }
-    return out;
+    return stripTraceForView(record, stripResultTrace);
   }
 
   function projectRefs(): Array<{ name: string; path: string }> {

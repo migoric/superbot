@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fallbackModelsFor, isSideEffectFreeFailure, nativeFallbackLinks } from '../src/model-chain.js';
 import { runRoundtable, buildDeliberateSeed } from '../src/deliberate.js';
+import { stripTraceForView, withTaskMeta } from '../src/board-view.js';
 
 const TSX_LOADER = fileURLToPath(import.meta.resolve('tsx'));
 let passed = 0;
@@ -45,7 +46,43 @@ function sseText(text: string): string {
   ].join('');
 }
 
+function verifyBoardViewProjection(): void {
+  const longText = 'x'.repeat(4500);
+  const rec = {
+    taskId: 'task_bv1',
+    status: 'suspended',
+    spec: {
+      messages: [
+        { role: 'user', content: longText },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'y'.repeat(4200) },
+            { type: 'tool_result', content: 'z'.repeat(1500) },
+          ],
+        },
+      ],
+      options: { blackboard: { contextId: 'ctx_bv' } },
+    },
+    source: 'app',
+    result: { trace: { spans: [1, 2] }, suspendedMessages: ['m'], finalText: 'ok' },
+  };
+  const board = stripTraceForView(rec, true);
+  const result = board.result as Record<string, unknown>;
+  const msgs = (board.spec as { messages: Array<{ content: unknown }> }).messages;
+  ok('看板投影剔除 result.trace 与 suspendedMessages', result.trace === undefined && result.suspendedMessages === undefined);
+  ok('看板投影超长字符串与块文本截断到 4000、tool_result 截断到 1200',
+    (msgs[0].content as string).length === 4001
+    && ((msgs[1].content as Array<Record<string, unknown>>)[0].text as string).length === 4001
+    && ((msgs[1].content as Array<Record<string, unknown>>)[1].content as string).length === 1201);
+  ok('看板投影补齐 contextId 与 source', board.contextId === 'ctx_bv' && board.source === 'app');
+  const full = withTaskMeta(rec);
+  ok('详情投影保留完整 trace 与未截断原文', Boolean(full.result && (full.result as Record<string, unknown>).trace) && ((full.spec as { messages: Array<{ content: unknown }> }).messages[0].content as string).length === 4500);
+  ok('原始记录对象未被投影原地篡改', (rec.result as Record<string, unknown>).suspendedMessages !== undefined);
+}
+
 async function main(): Promise<void> {
+  verifyBoardViewProjection();
   // 1) 纯函数：候选模型与副作用护栏
   const savedFallback = process.env.SUPERDESK_FALLBACK_MODELS;
   process.env.SUPERDESK_FALLBACK_MODELS = 'model-b, model-a, model-b';
