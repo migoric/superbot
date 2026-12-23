@@ -139,7 +139,7 @@ JSONL 追加写，重启 `resumePending()` 续跑未完成任务。这是相对�
 
 ### 4. 新建 bot 是数据，不是代码
 
-`src/bots.ts`：内置五条（research / writer / ops / coder / translator）写死在 `SEED`，每位带 `skills`（小研 检索 / 对比 / 分析 / 多步推理，小墨 起草 / 润色 / 摘要 / 邮件，小操 读界面 / 点击 / 填表 / 发消息，小码 改代码 / 修 bug / 重构 / 跑测试，小翻 中英互译 / 保留术语 / 地道表达），用户新建的存 `.superdesk/bots.json`（`SUPERDESK_BOTS` 可改路径），重启不丢。`toolsOf(bot)` 按 kind / id 推导工具列表（ops→screen_*，code→code_agent，research→researcher，writer→writer，translator→translator，其他→delegate），`/hive` 和 `/route` 共用。
+`src/bots/bots.ts`：内置五条（research / writer / ops / coder / translator）写死在 `SEED`，每位带 `skills`（小研 检索 / 对比 / 分析 / 多步推理，小墨 起草 / 润色 / 摘要 / 邮件，小操 读界面 / 点击 / 填表 / 发消息，小码 改代码 / 修 bug / 重构 / 跑测试，小翻 中英互译 / 保留术语 / 地道表达），用户新建的存 `.superdesk/bots.json`（`SUPERDESK_BOTS` 可改路径），重启不丢。`toolsOf(bot)` 按 kind / id 推导工具列表（ops→screen_*，code→code_agent，research→researcher，writer→writer，translator→translator，其他→delegate），`/hive` 和 `/route` 共用。
 
 - 路由器名单是**装配期**从 `listBots()` 现拼进 Router system 的（`app.ts` 的 `ROUTER_SYSTEM()`），所以 `POST /bots` 写盘后要 `createApp` 重建一次 Router。
 - 自建专员统一走 `Workers.delegate({ botId, task })`：一个 `@SubAgent`，它的 `system` 是函数形态，调用时按 `task.botId` 从 `BotDef` 现拼角色与职责。加一个 bot 不用加装饰器。
@@ -147,7 +147,7 @@ JSONL 追加写，重启 `resumePending()` 续跑未完成任务。这是相对�
 
 ### 5. Coding 任务：四引擎编程层（Claude Code / Codex / Kimi / DeepSeek，统一走 `code_agent`）
 
-编程任务统一由 Router 顶层工具 **`code_agent`**（`src/workers/coding.ts`，`approval:'required'`，`strict:true`；和 `screen_*` 一样不能放进 `@SubAgent`）承接，不再绑死某一个 CLI。适配层在 `src/coders.ts`（CLI 适配）+ `src/code-agent.ts`（内置 API 编程 Agent）。
+编程任务统一由 Router 顶层工具 **`code_agent`**（`src/workers/coding.ts`，`approval:'required'`，`strict:true`；和 `screen_*` 一样不能放进 `@SubAgent`）承接，不再绑死某一个 CLI。适配层在 `src/coding/coders.ts`（CLI 适配）+ `src/coding/code-agent.ts`（内置 API 编程 Agent）。
 
 入参：`{ cwd, task, mode: "edit"|"plan", engine: "auto"|"claude"|"codex"|"kimi"|"deepseek" }`（四个都 required；Router system 要求**只有用户点名引擎时才填具体值，否则一律 `auto`**）。
 
@@ -159,7 +159,7 @@ JSONL 追加写，重启 `resumePending()` 续跑未完成任务。这是相对�
 | `deepseek`（DeepSeek） | `api` | **内置 API 编程 Agent**（OpenAI 兼容协议，默认非流式，`DEEPSEEK_STREAM=1` 可开流式，无需装 CLI） | 有 `DEEPSEEK_API_KEY`；baseURL 取 `DEEPSEEK_BASE_URL`（默认 `https://api.deepseek.com`）；模型 `DEEPSEEK_MODEL`（默认 `deepseek-chat`） |
 
 - **选引擎规则（绝不偷换）**：`engine: "auto"` 按 `claude → codex → kimi → deepseek` 顺序挑第一个 `ready` 的（本机订阅优先，API 兜底）；显式指定未就绪引擎直接报错并返回该引擎未就绪的具体原因（例如缺 `DEEPSEEK_API_KEY` 或未登录），**绝不悄悄换成别的引擎跑**。全部未就绪时报错里列出四个引擎各自的原因。`SUPERDESK_CODE_ENGINES`（逗号分隔，如 `kimi,deepseek`）可限定只启用哪几个引擎。
-- **内置 API 编程 Agent（`src/code-agent.ts`）**：
+- **内置 API 编程 Agent（`src/coding/code-agent.ts`）**：
   - 工具集：`list_files`、`read_file`、`search_text`（plan 与 edit 都有）；`write_file`、`edit_file`、`run_command` **只在 `mode: "edit"` 提供**，plan 模式从工具表里彻底移除，只读可验证。
   - 路径沙箱：`resolveInsideCwd` 用 `realpathSync` 与最近存在祖先目录做真实路径校验，拒绝 `..` 越界、符号链接逃逸与 `.git` 写入；`run_command` 在 cwd 下 `/bin/sh -c` 执行（超时 1–120s、默认 60s、输出保留尾部 50KB）。
 - **审批与诚实标注**：`code_agent({ cwd, task, mode, engine })` 先挂起，前端审批卡如实标出目标引擎（auto 显示「自动选引擎」，具体引擎显示对应名字）；CLI 引擎给真实命令预览，API 引擎不伪造 `$` 命令。执行结果首句自带真实引擎与模型（如 `Kimi Code（kimi-k2.5 · 内置编程 Agent）完成了…`）。
@@ -187,15 +187,15 @@ JSONL 追加写，重启 `resumePending()` 续跑未完成任务。这是相对�
 - 专员脚本让 trace 里真的出现 `attributes.subagent: "researcher" / "writer"` 的能力 span 和各自独立的 `llm.turn` 子 span（不是 Router 假装），botfloor 的会话模式就是靠这份 trace 展开成多段会话的。
 - `test/verify.ts` 5.8 节派「帮我调研 NSH 的动效写法，再整理成一份周报」，断言能力 span 同时含 `researcher` 与 `writer`、trace / `finalText` 里出现 `tu_research`、`tu_writer`、`小墨`。
 - 真模型下不走这套脚本：Router 自己决定调 `researcher` 还是 `writer` 还是 `delegate`，trace 形状相同。
-- **多引擎扩展**：`CODER_IDS` 表驱动 `claude / codex / kimi / deepseek` 四个引擎的检测与执行；要继续接其它 CLI，只需在 `src/coders.ts` 注册对应的探测与 argv 构造函数。
+- **多引擎扩展**：`CODER_IDS` 表驱动 `claude / codex / kimi / deepseek` 四个引擎的检测与执行；要继续接其它 CLI，只需在 `src/coding/coders.ts` 注册对应的探测与 argv 构造函数。
 - **`.env.example` 新增**：`SUPERDESK_CLAUDE_BIN`、`SUPERDESK_CODING_TIMEOUT_MS`、`SUPERDESK_PROJECT_ROOTS`。
 
 ### 7. 蜂巢投影 + 分工预判（v16）
 
 v16 给工作台补了「用户先说一句话，系统先把分工摊开」的三块只读能力，全部**不调模型**：
 
-- **`src/routing.ts` · `planRoute(task, bots, targetBotId?)`**：和 `pickFlow` 同序的分工预判，产出 `RoutePlan`（`intent: ops | coding | research | writer | translate | multi | swarm | custom | direct`、`steps`、`approvals`、`summary`）。规则顺序：ops 关键词 → coding 关键词 → 自建专员被点名（名字 / 独有 role，且 role 不与五个内置角色重名）→ translate → 自建专员（brief 分词命中，且不是 research/write）→ swarm → multi → research → writer → custom → research；`botId` 给了就走 `planForBot` 单人计划（`intent:"direct"`）。`stepOf(bot, action?, needsApproval?)` 写清这一步做什么、要不要批准；`TEMPLATES` 是 6 条起手式（调研对比 / 调研成稿 / 并行调研 / 翻译润色 / 修个 bug / 本机操作）。
-- **`src/hive.ts` · `buildHive(records, bots, inFlight)`**：从任务记录反推每位专员此刻的状态再汇总给 UI：
+- **`src/router/routing.ts` · `planRoute(task, bots, targetBotId?)`**：和 `pickFlow` 同序的分工预判，产出 `RoutePlan`（`intent: ops | coding | research | writer | translate | multi | swarm | custom | direct`、`steps`、`approvals`、`summary`）。规则顺序：ops 关键词 → coding 关键词 → 自建专员被点名（名字 / 独有 role，且 role 不与五个内置角色重名）→ translate → 自建专员（brief 分词命中，且不是 research/write）→ swarm → multi → research → writer → custom → research；`botId` 给了就走 `planForBot` 单人计划（`intent:"direct"`）。`stepOf(bot, action?, needsApproval?)` 写清这一步做什么、要不要批准；`TEMPLATES` 是 6 条起手式（调研对比 / 调研成稿 / 并行调研 / 翻译润色 / 修个 bug / 本机操作）。
+- **`src/bots/hive.ts` · `buildHive(records, bots, inFlight)`**：从任务记录反推每位专员此刻的状态再汇总给 UI：
   - `workersOf(rec)`：`spec.messages` 的 tool_use 名 + trace 的 `attributes.subagent` + `tool.input` + `approval.requested` + `tool.output` 里的工具名 → worker 集合（`screen_*`→ops、`code_agent`（兼容旧 `claude_code`）→coder、`researcher`→research、`writer`→writer、`translator`→translator、`delegate` 取 `input.botId`→自建）；`executorOf(rec)`：单 worker → 那位专员，多 / 无 → `assistant`。
   - 每位：`skills`（从 `BotDef`）、`tools`（`toolsOf`）、`trust`（ops/code=approval，router=router，其他=auto）、`status`（有 `needs_approval`→waiting，有 `running/queued`→working，否则 idle）、`currentTaskId/currentTitle`、`activeCount`、`stats{total,done,failed,tokens,cost}`（按 `executor` 归属）；小助的 stats 只算 `executor === assistant` 的任务，status / currentTask 看所有在飞任务。
   - `summary`：`total / inFlight / needsAction / tokensTotal / costTotal / working / waiting / idle`（working/waiting/idle 不计小助）。
@@ -206,10 +206,10 @@ v16 给工作台补了「用户先说一句话，系统先把分工摊开」的�
 
 v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 不调模型**的确定性逻辑，界面只负责把它们摆出来：
 
-- **长期规矩 `src/rules.ts`**：`.superdesk/rules.json`（`SUPERDESK_RULES` 可覆盖），按 `botId` 分组。`extractRule(text)` 认「以后 / 今后 / 从今往后 / 往后 / 记住 / 请记住 / 记一下」开头并剥出正文；`resolveMention` / `stripMention` 认文本里的 `@名字` / `@id`；`addRule`（同文本去重、每位最多 12 条）、`removeRule`、`rulesOf`、`allRules`。`/dispatch` 先判规矩：归属 = 点名（`@` / `botId`）> 关键词预判出的唯一专员（兜底小研的泛泛「记住……」算小助自己的）；记完照常落一条 succeeded 记录回「记下了：… 以后每次开工都会带上这条规矩。」（mock 的 `pickFlow` 也先认规矩，所以带不带 `botId` 都能回对脚本）。`delegateSystem` 与 `ROUTER_SYSTEM` 都拼上「长期规矩（用户明确要求以后都照做，必须遵守）」，真模型开工时会遵守。
-- **定时自动化 `src/automations.ts`**：`.superdesk/automations.json`（`SUPERDESK_AUTOMATIONS` 可覆盖）。`parseAutomation(text)` 认 `每天 / 每日 / 天天 / 每个?工作日 / 每周X / 星期X / 礼拜X` + 时间（`N点` / `N:MM`，支持 半 / 分 / 凌晨 / 早上 / 上午 / 中午 / 下午 / 晚上），拆出 `title` 与 `schedule{freq,hour,minute}`；`nextOccurrence`、`addAutomation`、`removeAutomation`、`setAutomationEnabled`、`recordAutomationRun`、`dueAutomations`。`main.ts` 里 `setInterval` 每 30 秒（`unref`）把到点的用 `submitTask(title, { source:"automation", botId })` 派活并推进排期——和 `/dispatch` 同一条链路，结果照常落进 `/board`。`/dispatch` 说「每天早上 9 点……」也会直接建一条并返回 `automation`。
-- **助手市场 `src/market.ts`**：`TEAMS` 三个助手团——内容团（小选组长 `canCall` 小核 / 小润、小核事实核查、小润文字润色）、产品团（小需组长 `canCall` 小测、小测验收测试）、本地化团（小审组长 `canCall` 小术、小术术语管理）——和 `SINGLES`（会议纪要 / 邮件助理 / 提纲助手 / 清单助手）；`listMarket()` 带 `installed`；`installMarket(kind, id)` 逐个 `createBot`、同名跳过、全已存在 400「「X」已经在蜂巢里了」、组长装完把 `canCall` 的名字映射成 id。
-- **助手设置 `src/bots.ts`**：`BotDef` 加 `agent: "agentia" | "claude-code" | "local" | "default"`、`effort: "low" | "medium" | "high" | "xhigh"`、`quota: "auto" | "space"`、`workspace: string`、`canCall: string[]`；内置五位各有默认（小研 agentia/high、小墨 agentia/medium、小操 local/medium、小码 claude-code/high、小翻 agentia/medium），旧 `bots.json` 读进来按默认补齐。`updateBot(id, input)` 逐字段合并（改名查重、brief 非空、hue 1–5、skills 解析、新字段校验），内置 400、不存在 404；`PATCH /bots/:id` 成功后重建 Router。
+- **长期规矩 `src/bots/rules.ts`**：`.superdesk/rules.json`（`SUPERDESK_RULES` 可覆盖），按 `botId` 分组。`extractRule(text)` 认「以后 / 今后 / 从今往后 / 往后 / 记住 / 请记住 / 记一下」开头并剥出正文；`resolveMention` / `stripMention` 认文本里的 `@名字` / `@id`；`addRule`（同文本去重、每位最多 12 条）、`removeRule`、`rulesOf`、`allRules`。`/dispatch` 先判规矩：归属 = 点名（`@` / `botId`）> 关键词预判出的唯一专员（兜底小研的泛泛「记住……」算小助自己的）；记完照常落一条 succeeded 记录回「记下了：… 以后每次开工都会带上这条规矩。」（mock 的 `pickFlow` 也先认规矩，所以带不带 `botId` 都能回对脚本）。`delegateSystem` 与 `ROUTER_SYSTEM` 都拼上「长期规矩（用户明确要求以后都照做，必须遵守）」，真模型开工时会遵守。
+- **定时自动化 `src/automations/automations.ts`**：`.superdesk/automations.json`（`SUPERDESK_AUTOMATIONS` 可覆盖）。`parseAutomation(text)` 认 `每天 / 每日 / 天天 / 每个?工作日 / 每周X / 星期X / 礼拜X` + 时间（`N点` / `N:MM`，支持 半 / 分 / 凌晨 / 早上 / 上午 / 中午 / 下午 / 晚上），拆出 `title` 与 `schedule{freq,hour,minute}`；`nextOccurrence`、`addAutomation`、`removeAutomation`、`setAutomationEnabled`、`recordAutomationRun`、`dueAutomations`。`main.ts` 里 `setInterval` 每 30 秒（`unref`）把到点的用 `submitTask(title, { source:"automation", botId })` 派活并推进排期——和 `/dispatch` 同一条链路，结果照常落进 `/board`。`/dispatch` 说「每天早上 9 点……」也会直接建一条并返回 `automation`。
+- **助手市场 `src/bots/market.ts`**：`TEAMS` 三个助手团——内容团（小选组长 `canCall` 小核 / 小润、小核事实核查、小润文字润色）、产品团（小需组长 `canCall` 小测、小测验收测试）、本地化团（小审组长 `canCall` 小术、小术术语管理）——和 `SINGLES`（会议纪要 / 邮件助理 / 提纲助手 / 清单助手）；`listMarket()` 带 `installed`；`installMarket(kind, id)` 逐个 `createBot`、同名跳过、全已存在 400「「X」已经在蜂巢里了」、组长装完把 `canCall` 的名字映射成 id。
+- **助手设置 `src/bots/bots.ts`**：`BotDef` 加 `agent: "agentia" | "claude-code" | "local" | "default"`、`effort: "low" | "medium" | "high" | "xhigh"`、`quota: "auto" | "space"`、`workspace: string`、`canCall: string[]`；内置五位各有默认（小研 agentia/high、小墨 agentia/medium、小操 local/medium、小码 claude-code/high、小翻 agentia/medium），旧 `bots.json` 读进来按默认补齐。`updateBot(id, input)` 逐字段合并（改名查重、brief 非空、hue 1–5、skills 解析、新字段校验），内置 400、不存在 404；`PATCH /bots/:id` 成功后重建 Router。
 - **@ 点名**：`/dispatch` 与 `/route` 都先 `resolveMention(task, bots)`（文本里的 `@名字` / `@id`，等同 `botId`；`stripMention` 留给正文）。`/route` 还会带当前活跃任务（queued / running / suspended）算查重：`similarity`（normalize + 字符二元组 Dice ≥ 0.62，或包含且较短 ≥ 6 字）→ `findDuplicate` → `RoutePlan.duplicateOf:{taskId,title,status}`（`rule` / `automate` 不做查重）。
 - **`RoutePlan` 扩展**：`intent` 加 `"rule" | "automate"`，带 `rule?:{botId,name,text}`、`automation?:{human,task,schedule}`、`duplicateOf?`；`TEMPLATES` 加「记一条规矩」「定时自动化」共 8 条；`isWrite` 补 日报 / 汇总；`buildHive(records, bots, inFlight, rules)` 给每位带上设置与 `rules`，小助的 `canCall` 是所有专员 id。
 - **verify**：5.12 规矩（「以后……」→ 小翻、`@小墨` + 以后 → 小墨、泛泛的「记住拿不准的先问我」→ 小助、`POST/DELETE /bots/:id/rules`）；5.13 助手市场（初始未装 → 添加内容团 3 位 + 组长 `canCall` → 重复拒绝 → 单个会议纪要 → `PATCH` 设置 → `PATCH` 内置 400 → `installed`）；5.14 自动化（`POST /automations` 听出每天 09:00、听不出 400、`/dispatch` 每周一 10:30、列表、立即跑一次 → 小墨汇总 + `lastTaskId`、暂停、删除）；5.15 `/route` 认 rule / automate / `@点名`、`@小翻` 派活走 `tu_translate`、开工查重 `duplicateOf`、`/hive` 带规矩与设置；重启持久化加市场专员 / 规矩 / 自动化。
@@ -245,7 +245,7 @@ v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 
 
 - **审计回放与 seq 归一化**：`PersistentAuditLog` 启动回放 `audit.jsonl` 时只恢复原始 `at` 等字段，`seq` 按文件顺序由超类重新编为 `1..N` 并原子重写一次磁盘文件（历史上多次进程各从 `seq=1` 写出的重复序号不再混进内存，前端按 `seq` 作列表 key 不会撞车）。`POST /dispatch`（普通派活 / 建规矩 / 建定时 / 开圆桌）、`POST /tasks/:id/approve`（批准 / 拒绝附 `reason`）、新建 / 删除规矩、撤销记忆都会写审计。`TaskInputError` 与带 `status` 的业务错误按对应 4xx 返回（如 400），其余 500。
 - **记忆持久化与规矩真值联动**：`MemorySystem` 支持文件持久化（默认跟随 `tasks.jsonl` 目录下的 `memory.json`，tmp 写后 rename 原子替换，构造时回放，`:memory:` 不落盘）。每条规矩的记忆 key 为独立的 `rule:${botId}:${ruleId}`（同一位专员多条规矩不再共用 key 互相覆盖），启动时 `rules.json` 幂等同步进记忆；撤销记忆、增删规矩双向同步。
-- **上下文续接不用假 sessionId**：agentia 在未配 `sessionStore` 时传 `options.sessionId` 会当场抛 `TaskInputError`。`src/context.ts` 改为按 `blackboard.contextId` 从 `FileTaskStore` 找同一链最近 4 条有 `finalText` 的记录（含根任务本身），按预算截断拼成【承接上下文】块；普通任务附在用户消息后，圆桌作为 `contextText` 传给 `runRoundtable` 进各轮 prompt 背景而不污染议题标题。定稿后 `submitTask` 结果落盘，重启后仍能承接。
+- **上下文续接不用假 sessionId**：agentia 在未配 `sessionStore` 时传 `options.sessionId` 会当场抛 `TaskInputError`。`src/tasks/context.ts` 改为按 `blackboard.contextId` 从 `FileTaskStore` 找同一链最近 4 条有 `finalText` 的记录（含根任务本身），按预算截断拼成【承接上下文】块；普通任务附在用户消息后，圆桌作为 `contextText` 传给 `runRoundtable` 进各轮 prompt 背景而不污染议题标题。定稿后 `submitTask` 结果落盘，重启后仍能承接。
 - **测试**：`npx tsx test/review-fixes.ts` 覆盖上下文纯函数、定时区间 / 工作日 / 无时间标记、审计落账与重启回放（含 seq 连续唯一与后续入账不撞号）、记忆持久化与撤销联动、无时间 400 拦截、`/board` 剥 `result.trace` 与按最新优先分页（第一页第一条即最新任务、两页不重叠）。
 
 ### 按工具逐项显式放权：信任梯度（v37）
@@ -283,7 +283,7 @@ v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 
    - Codex：装 `codex` CLI 并 `codex login`，`engine:"codex"`；
    - Kimi：不用装 CLI，给 superdesk 进程环境配 `KIMI_API_KEY`（或 `MOONSHOT_API_KEY`，如走自建网关另配 `KIMI_CODE_BASE_URL`）即可，`engine:"kimi"`；
    - DeepSeek：不用装 CLI，给 superdesk 进程环境配 `DEEPSEEK_API_KEY` 即可（可选 `DEEPSEEK_MODEL` 默认 `deepseek-chat`、`DEEPSEEK_BASE_URL`），`engine:"deepseek"`。
-   `GET /coders` 实时返回四个引擎的 `kind / model / available / version / ready / note`；不配 `engine` 或传 `auto` 时按 Claude → Codex → Kimi → DeepSeek 顺序自动挑第一个已就绪的。DeepSeek / Kimi 的 Key 也可以直接在 SuperBot「准则 → 编程引擎」卡里粘贴保存（`src/coder-credentials.ts`，落盘 `coder-keys.json` 0600，保存立即生效；清除时精确恢复进程原本的环境变量，不会误删 shell 环境变量提供的密钥）。
+   `GET /coders` 实时返回四个引擎的 `kind / model / available / version / ready / note`；不配 `engine` 或传 `auto` 时按 Claude → Codex → Kimi → DeepSeek 顺序自动挑第一个已就绪的。DeepSeek / Kimi 的 Key 也可以直接在 SuperBot「准则 → 编程引擎」卡里粘贴保存（`src/coding/coder-credentials.ts`，落盘 `coder-keys.json` 0600，保存立即生效；清除时精确恢复进程原本的环境变量，不会误删 shell 环境变量提供的密钥）。
 2. **本地执行**：把 `mockBridge` 换成真 DuoRemote 客户端——它已经实现了 `snapshot()/press(id:)/setText(id:value:)`，协议是 JSON Lines + Ed25519 握手，agentia 作为 DuoRemote host 的一个新客户端接入，DuoRemote 一行代码不用改。
 3. **手机**：用 iOS Shortcuts 打 `/dispatch` 和 `/approve`，或做进 DuoRemote / AgentBox 的对话 tab。
 4. **鉴权**：设 `API_KEY`，手机和面板都带 `x-api-key`。
@@ -293,43 +293,59 @@ v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 
 
 ```
 src/
-├── app.ts              Router：只分派 + system（自定义助手名单 + 可编码的项目 + 长期规矩 / 已建自动化）
-├── bots.ts             BotDef（含 agent/effort/quota/workspace/canCall）+ .superdesk/bots.json + 种子/校验 + updateBot
-├── rules.ts            长期规矩：.superdesk/rules.json + extractRule / resolveMention / addRule / removeRule
-├── automations.ts      定时自动化：.superdesk/automations.json + parseAutomation / nextOccurrence / dueAutomations
-├── market.ts           助手市场：TEAMS / SINGLES + listMarket / installMarket
-├── coders.ts           多引擎适配（claude/codex CLI + kimi/deepseek API）：就绪检测 / 项目扫描 / engine 路由与执行
-├── coder-credentials.ts 界面配置的 API 密钥存取：0600 落盘、脱敏预览、进程 env 热更新与精确还原、审计脱敏
-├── code-agent.ts       内置 API 编程 Agent：list/read/search（+edit 模式 write/edit/run_command）、realpath 路径沙箱
-├── registry.ts         显式装配
-├── main.ts             HTTP 服务 + AsyncRunner 持久化 + /bots(+PATCH/rules) + /coders + /hive + /route + /suggestions + /market + /automations + 自动化到点派活 + 重建 Router；/dispatch 挂信任边界、规矩分支写记忆+审计；新增 /gateway/policy /memory /audit /proactive/channel
-├── mock.ts             共享 mock client + pickFlow / flowForBot：rule / automation / ops / coding / translate / research / writer / multi / delegate / swarm 脚本 + 假 bridge
-├── routing.ts          planRoute / planForBot：不调模型的分工预判（含 rule / automate / @点名 / 查重）+ TEMPLATES（8 条）
-├── hive.ts             buildHive：专员状态 / 技能 / 工具 / 设置 / 规矩 / 统计 / summary 投影
-├── runtime/            六图策略层（叠加在 agentia 原语之上）
-│   ├── index.ts        SuperdeskRuntime 装配 + PersistentAuditLog（落盘）+ 单例/重置
-│   ├── types.ts        策略层公共类型（L0-L3 / 记忆分层 / 信任来源 / 检查点 / 审计）
-│   ├── audit.ts        append-only 审计 + 成本包装 + 行为记录渲染
-│   ├── gateway.ts      L0-L3 工具网关 + 一次性令牌 + 幂等 + middleware 缝
-│   ├── memory.ts       写入/召回/分层/撤销 + 敏感过滤 + writeFact（规矩直写）
-│   ├── proactive.ts    触发去重/租约/心跳静默 + 打扰决策四通道
-│   ├── trust.ts        注入剥离 + origin=web 不可冒充（按 source 判定）
-│   ├── trust-policy.ts 按工具显式放权白名单落盘 + 部分挂起只批放权子集（decidedBy=trust-policy）+ 审计
-│   └── checkpoint.ts   步骤级检查点回放 + 非确定性边界报错
-├── workers/
-│   ├── index.ts        纯文本 @SubAgent（researcher / writer / translator / delegate）
-│   ├── tools.ts        本地操作 @Tool（带审批闸）
-│   └── coding.ts       code_agent @Tool（带审批闸，按 engine 参数调度四引擎）
-└── web/index.html      待办面板
-scripts/dispatch.sh     Mac 快捷入口
-test/verify.ts          一键端到端验证（85 条，含 5 条密钥配置接口闭环用例）
-test/verify-runtime.ts  六图策略层专项验证（37 条，零网络/零副作用）
-test/code-agent.ts      内置 API 编程 Agent 离线验证（路径沙箱 / plan 只读隔离 / 写文件与命令执行，npm run verify:code-agent）
+├── main.ts                  守护与 HTTP 服务入口（编译产物 dist/main.js）：路由、任务队列、审批、放权与治理端点
+├── auth.ts                  回环绑定与非回环访问鉴权、放权变更权限
+├── paths.ts                 数据目录解析（~/.superdesk/data）、环境隔离与旧 .superdesk 迁移
+├── mock.ts                  开发/测试共享 mock client 与 pickFlow / flowForBot 脚本
+├── router/                  派活与模型决策层
+│   ├── router.ts            Agent Router 装配（原 app.ts）：只分派 + system 动态拼名单/项目/规矩/自动化
+│   ├── routing.ts           planRoute / planForBot：不调模型的分工预判 + TEMPLATES 起手式
+│   ├── deliberate.ts        圆桌多 Bot 探讨：propose / critique / synthesize 分轮交锋与定稿
+│   ├── model-chain.ts       模型主备降级链与无副作用失败的安全重试判据
+│   └── registry.ts          Providers 与 Workers 显式装配
+├── bots/                    专员与组织层
+│   ├── bots.ts              BotDef 持久化（~/.superdesk/data/bots.json）、种子与校验、updateBot
+│   ├── rules.ts             长期规矩解析（「以后……」）、@点名 与 rules.json 存取
+│   ├── hive.ts              蜂巢投影：专员状态 / 技能 / 工具 / 设置 / 统计汇总
+│   └── market.ts            助手市场：TEAMS / SINGLES 与一键安装
+├── coding/                  多引擎编程层
+│   ├── coders.ts            Claude / Codex CLI 与 Kimi / DeepSeek API 的就绪检测、项目扫描与执行
+│   ├── code-agent.ts        内置 API 编程 Agent 与 realpath 路径沙箱工具集
+│   ├── coder-credentials.ts 密钥 0600 落盘、脱敏预览、进程 env 热更新与精确还原
+│   ├── cli-path.ts          登录 shell 环境 PATH 补齐与 CLI 可执行文件解析
+│   ├── git-inspect.ts       git 改动实测与安全相对路径校验（diff 预览数据源）
+│   ├── coding-runs.ts       每次编程运行的产物与改动快照记录
+│   └── coding-sessions.ts   编程会话历史（Claude --resume / Codex 回放续接）
+├── tasks/                   任务投影与运行态
+│   ├── board-view.ts        看板纯函数投影（withTaskMeta / stripTraceForView，剥离重字段瘦身）
+│   ├── task-meta.ts         置顶 / 重命名 / 归档 / mock 标记持久化
+│   ├── live.ts              运行中实时步骤（liveSteps）与子进程组取消信号管理
+│   └── context.ts           contextId 同链历史检索与【承接上下文】拼装
+├── automations/
+│   └── automations.ts       定时自动化：自然语言/结构化排期解析、nextOccurrence、到点触发与连错暂停
+├── settings/
+│   ├── settings.ts          默认编程参数与通知偏好持久化（settings.json 原子写入与严格校验）
+│   └── remote-notify.ts     手机远程推送通道与通知过滤
+├── runtime/                 六图策略层（叠加在 agentia 原语之上，结构未动）
+│   ├── index.ts             SuperdeskRuntime 装配 + PersistentAuditLog + 单例/重置
+│   ├── trust-policy.ts      按工具 / 项目目录放权白名单落盘 + 部分挂起只批放权子集
+│   ├── gateway.ts           L0-L3 工具网关 + 一次性令牌 + 幂等
+│   ├── memory.ts / audit.ts / checkpoint.ts / proactive.ts / trust.ts / types.ts
+├── bridge/                  macOS Accessibility 原生桥（mac.ts + ax-helper.swift）
+├── workers/                 SubAgent 与工具装配（index / tools / coding / research-tools 只读工具）
+└── web/index.html           浏览器待办面板
+scripts/
+├── service.sh               launchd 常驻守护管理（install / start / restart / status，跑 node dist/main.js）
+└── dispatch.sh              Mac 快捷入口（读剪贴板派活）
+test/                        全部回归套件，一条命令全跑：npm run verify:all
 ```
+
+开发校验：`npm run typecheck` 类型检查；`npm run verify:all` 先 `tsc` 构建再顺序跑完全部 9 套离线/隔离回归（verify 95、runtime 38、trust、product 41、code-agent、resilience 31，以及 completeness-fixes、review-fixes、deliberate），不污染线上数据。
+
 
 ### v40：界面密钥配置接口（2026-12-23）
 
-新增 `src/coder-credentials.ts` 与 `POST /coders/credentials`、`DELETE /coders/credentials/:engine` 路由，并在 `GET /coders` 返回 `credentials` 脱敏状态。文件默认存 `join(dirname(SUPERDESK_TASKS), "coder-keys.json")`（`SUPERDESK_CODER_KEYS` 可覆盖；`SUPERDESK_TASKS=":memory:"` 时只存内存），保存后立即更新 `process.env` 并 `resetCoderCache()`。验证：`npm run typecheck` 0 错、`npm run verify` **85/85**（新增 5 条覆盖保存即 ready、脱敏与 0600 权限及审计无明文、非法参数 400 且不覆盖已存密钥、清除恢复未就绪、Kimi 保存与清除）、`verify:runtime` **37/37**、`verify:trust`、`verify:code-agent` 全过；线上 8788 实测保存→`ready:true`→清除→`ready:false` 且环境变量的 Kimi Key 不受影响。
+新增 `src/coding/coder-credentials.ts` 与 `POST /coders/credentials`、`DELETE /coders/credentials/:engine` 路由，并在 `GET /coders` 返回 `credentials` 脱敏状态。文件默认存 `join(dirname(SUPERDESK_TASKS), "coder-keys.json")`（`SUPERDESK_CODER_KEYS` 可覆盖；`SUPERDESK_TASKS=":memory:"` 时只存内存），保存后立即更新 `process.env` 并 `resetCoderCache()`。验证：`npm run typecheck` 0 错、`npm run verify` **85/85**（新增 5 条覆盖保存即 ready、脱敏与 0600 权限及审计无明文、非法参数 400 且不覆盖已存密钥、清除恢复未就绪、Kimi 保存与清除）、`verify:runtime` **37/37**、`verify:trust`、`verify:code-agent` 全过；线上 8788 实测保存→`ready:true`→清除→`ready:false` 且环境变量的 Kimi Key 不受影响。
 
 ## 许可
 

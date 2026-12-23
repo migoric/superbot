@@ -7,7 +7,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { TASKS_FILE } from './paths.js';
+import { TASKS_FILE } from '../paths.js';
 
 export type CredentialEngine = 'deepseek' | 'kimi';
 export const CREDENTIAL_ENGINES: readonly CredentialEngine[] = ['deepseek', 'kimi'];

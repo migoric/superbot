@@ -34,7 +34,7 @@ import {
   FileTaskStore,
   type AppCallable,
 } from '@migor/agentia';
-import { buildRouter } from './app.js';
+import { buildRouter } from './router/router.js';
 import {
   getAppSettings,
   getCodeDefaults,
@@ -43,23 +43,23 @@ import {
   updateCodeDefaults,
   validateRemoteNotifyDraft,
   type RemoteNotifyPrefs,
-} from './settings.js';
-import { shouldNotifyKind, sendRemoteMessages } from './remote-notify.js';
-import { installEnrichedProcessPath } from './cli-path.js';
+} from './settings/settings.js';
+import { shouldNotifyKind, sendRemoteMessages } from './settings/remote-notify.js';
+import { installEnrichedProcessPath } from './coding/cli-path.js';
 import { readTextFileSafe } from './workers/research-tools.js';
 import { MacBridge, localBridgeAvailable } from './bridge/mac.js';
-import { createBot, findBot, listBots, updateBot } from './bots.js';
+import { createBot, findBot, listBots, updateBot } from './bots/bots.js';
 import { mockClient, mockBridge, mockContinue, resetMockScript, flowForBot } from './mock.js';
-import { detectCoders, listProjects, resetCoderCache } from './coders.js';
+import { detectCoders, listProjects, resetCoderCache } from './coding/coders.js';
 import {
   clearCoderCredential,
   getCoderCredentialsStatus,
   initCoderCredentials,
   saveCoderCredential,
-} from './coder-credentials.js';
-import { planRoute, TEMPLATES } from './routing.js';
-import { buildHive, titleOfRecord } from './hive.js';
-import { addRule, allRules, extractRule, removeRule, resolveMention, rulesOf } from './rules.js';
+} from './coding/coder-credentials.js';
+import { planRoute, TEMPLATES } from './router/routing.js';
+import { buildHive, titleOfRecord } from './bots/hive.js';
+import { addRule, allRules, extractRule, removeRule, resolveMention, rulesOf } from './bots/rules.js';
 import {
   addAutomation,
   dueAutomations,
@@ -72,18 +72,18 @@ import {
   settleAutomationRun,
   skipMissedAutomation,
   updateAutomation,
-} from './automations.js';
-import { installMarket, listMarket } from './market.js';
+} from './automations/automations.js';
+import { installMarket, listMarket } from './bots/market.js';
 import { TrustAutoApprover, gatewayPolicyView, runtime } from './runtime/index.js';
-import { buildContextText, contextIdOfRecord } from './context.js';
+import { buildContextText, contextIdOfRecord } from './tasks/context.js';
 import { authorizeRequest, canMutateTrust } from './auth.js';
 import { TASKS_FILE, migrateLegacyDataDir } from './paths.js';
-import { fallbackModelsFor, isSideEffectFreeFailure, nativeFallbackLinks } from './model-chain.js';
-import { markMockTask, mockTaskIdSet, updateTaskMeta } from './task-meta.js';
-import { abortChildrenForTask, abortChildrenForToken, bindRunToken } from './live.js';
-import { stripTraceForView, withTaskMeta } from './board-view.js';
-import { getCodingRun } from './coding-runs.js';
-import { safeRelativePath } from './git-inspect.js';
+import { fallbackModelsFor, isSideEffectFreeFailure, nativeFallbackLinks } from './router/model-chain.js';
+import { markMockTask, mockTaskIdSet, updateTaskMeta } from './tasks/task-meta.js';
+import { abortChildrenForTask, abortChildrenForToken, bindRunToken } from './tasks/live.js';
+import { stripTraceForView, withTaskMeta } from './tasks/board-view.js';
+import { getCodingRun } from './coding/coding-runs.js';
+import { safeRelativePath } from './coding/git-inspect.js';
 import {
   buildDeliberateSeed,
   deliberationViewForRecord,
@@ -92,7 +92,7 @@ import {
   readDeliberateSeed,
   runRoundtable,
   type DeliberateSeed,
-} from './deliberate.js';
+} from './router/deliberate.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8788);

@@ -10,9 +10,9 @@
  * - 「@某位专员 ……」→ 直接点名交给那位（intent=direct，和传 botId 一样）。
  * 另外带上「开工查重」：和正在跑的任务很像时给 duplicateOf，提醒可能重复开工。
  */
-import type { BotDef } from './bots.js';
-import { extractRule, resolveMention, stripMention } from './rules.js';
-import { parseAutomation, type AutomationSchedule } from './automations.js';
+import type { BotDef } from '../bots/bots.js';
+import { extractRule, resolveMention, stripMention } from '../bots/rules.js';
+import { parseAutomation, type AutomationSchedule } from '../automations/automations.js';
 import { isDeliberateText, participantAngle, pickDeliberateFromBots } from './deliberate.js';
 
 export interface RouteStep {

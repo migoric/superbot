@@ -31,9 +31,9 @@ import {
   type SpanError,
   type Usage,
 } from '@migor/agentia';
-import { findBot, listBots, type BotDef } from './bots.js';
-import { rulesOf } from './rules.js';
-import { fetchWebpageSafe, gitChangesSafe, listDirectorySafe, readTextFileSafe } from './workers/research-tools.js';
+import { findBot, listBots, type BotDef } from '../bots/bots.js';
+import { rulesOf } from '../bots/rules.js';
+import { fetchWebpageSafe, gitChangesSafe, listDirectorySafe, readTextFileSafe } from '../workers/research-tools.js';
 import { fallbackModelsFor } from './model-chain.js';
 
 export type DeliberationPhase = 'propose' | 'critique' | 'synthesize';

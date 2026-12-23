@@ -13,9 +13,9 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fallbackModelsFor, isSideEffectFreeFailure, nativeFallbackLinks } from '../src/model-chain.js';
-import { runRoundtable, buildDeliberateSeed } from '../src/deliberate.js';
-import { stripTraceForView, withTaskMeta } from '../src/board-view.js';
+import { fallbackModelsFor, isSideEffectFreeFailure, nativeFallbackLinks } from '../src/router/model-chain.js';
+import { runRoundtable, buildDeliberateSeed } from '../src/router/deliberate.js';
+import { stripTraceForView, withTaskMeta } from '../src/tasks/board-view.js';
 
 const TSX_LOADER = fileURLToPath(import.meta.resolve('tsx'));
 let passed = 0;

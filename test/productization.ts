@@ -22,12 +22,12 @@ import { createServer as createHttpServer, type IncomingMessage, type ServerResp
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { enrichedPath, resolveExecutable } from '../src/cli-path.js';
-import { planRoute } from '../src/routing.js';
-import { listBots } from '../src/bots.js';
+import { enrichedPath, resolveExecutable } from '../src/coding/cli-path.js';
+import { planRoute } from '../src/router/routing.js';
+import { listBots } from '../src/bots/bots.js';
 import { MemorySystem } from '../src/runtime/memory.js';
-import { sendRemoteMessages } from '../src/remote-notify.js';
-import { buildDeliberateSeed, runRoundtable } from '../src/deliberate.js';
+import { sendRemoteMessages } from '../src/settings/remote-notify.js';
+import { buildDeliberateSeed, runRoundtable } from '../src/router/deliberate.js';
 
 const checks: Array<[string, boolean]> = [];
 const ok = (name: string, cond: boolean): void => {

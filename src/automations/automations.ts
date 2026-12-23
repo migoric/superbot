@@ -66,7 +66,7 @@ export interface ParsedAutomation {
   hasTime: boolean;
 }
 
-import { siblingDataPath } from './paths.js';
+import { siblingDataPath } from '../paths.js';
 
 const FILE = siblingDataPath('SUPERDESK_AUTOMATIONS', 'automations.json');
 const WEEK_NAMES = ['一', '二', '三', '四', '五', '六', '日'];

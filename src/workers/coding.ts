@@ -11,13 +11,13 @@
  * - 结束后用 git 实测工作区改动，保存快照供详情页查看与下载 diff。
  */
 import { RunContext, Tool } from '@migor/agentia';
-import { runCodingTask, type CodingMode, type CoderEngine } from '../coders.js';
-import { findBot } from '../bots.js';
-import { rulesOf } from '../rules.js';
-import { childSignalForRun, currentRunToken, finishLiveStep, startLiveStep, taskIdForToken } from '../live.js';
-import { collectGitChanges } from '../git-inspect.js';
-import { getCodingSession, recordCodingSession } from '../coding-sessions.js';
-import { saveCodingRun } from '../coding-runs.js';
+import { runCodingTask, type CodingMode, type CoderEngine } from '../coding/coders.js';
+import { findBot } from '../bots/bots.js';
+import { rulesOf } from '../bots/rules.js';
+import { childSignalForRun, currentRunToken, finishLiveStep, startLiveStep, taskIdForToken } from '../tasks/live.js';
+import { collectGitChanges } from '../coding/git-inspect.js';
+import { getCodingSession, recordCodingSession } from '../coding/coding-sessions.js';
+import { saveCodingRun } from '../coding/coding-runs.js';
 
 interface ExplicitCodeOpts {
   engine?: CoderEngine;

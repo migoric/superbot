@@ -7,8 +7,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message, MessageParam, ModelClient } from '@migor/agentia';
-import { buildCodingTools, resolveInsideCwd, runApiCodingAgent } from '../src/code-agent.js';
-import { runCodingTask } from '../src/coders.js';
+import { buildCodingTools, resolveInsideCwd, runApiCodingAgent } from '../src/coding/code-agent.js';
+import { runCodingTask } from '../src/coding/coders.js';
 
 const ROOT_TMP = mkdtempSync(join(tmpdir(), 'superdesk-code-agent-test-'));
 const OUTSIDE_DIR = join(ROOT_TMP, 'outside');

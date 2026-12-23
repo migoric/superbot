@@ -21,10 +21,10 @@ import {
   skipMissedAutomation,
   updateAutomation,
   resetAutomationCache,
-} from '../src/automations.js';
+} from '../src/automations/automations.js';
 import { ResearchTools } from '../src/workers/research-tools.js';
-import { liveStepsFor, startLiveStep, finishLiveStep, bindRunToken, childSignalForRun, abortChildrenForToken } from '../src/live.js';
-import { buildContextText } from '../src/context.js';
+import { liveStepsFor, startLiveStep, finishLiveStep, bindRunToken, childSignalForRun, abortChildrenForToken } from '../src/tasks/live.js';
+import { buildContextText } from '../src/tasks/context.js';
 
 function fakeReq(remoteAddress: string, apiKeyHeader?: string): IncomingMessage {
   return {
@@ -268,7 +268,7 @@ async function call(base: string, path: string, method = 'GET', body?: unknown) 
   const dir = mkdtempSync(join(tmpdir(), 'sb-automod-'));
   const code = `
     import assert from 'node:assert/strict';
-    import { addAutomation, updateAutomation, recordAutomationRun, settleAutomationRun, skipMissedAutomation, findAutomation } from ${JSON.stringify(join(process.cwd(), 'src/automations.ts'))};
+    import { addAutomation, updateAutomation, recordAutomationRun, settleAutomationRun, skipMissedAutomation, findAutomation } from ${JSON.stringify(join(process.cwd(), 'src/automations/automations.ts'))};
     const now = Date.now();
     const a = addAutomation({ title: '测试连续失败治理', schedule: { freq: 'interval', intervalMinutes: 5 }, now });
     // 连续 3 次失败自动暂停

@@ -5,7 +5,7 @@
  * 不需要回头改配置。这里把它落成数据：
  * - 存在 .superdesk/rules.json（SUPERDESK_RULES 可改路径），按 botId 分组；
  * - 派活时由 main.ts 识别「以后 / 记住」开头的句子并写入（见 extractRule）；
- * - Router 的 system 与 delegate 的子上下文都会带上对应专员的规矩（见 app.ts / workers）。
+ * - Router 的 system 与 delegate 的子上下文都会带上对应专员的规矩（见 router/router.ts / workers）。
  * 内置专员的规矩也存在这里，代码升级不会冲掉。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -19,7 +19,7 @@ export interface Rule {
   createdAt: number;
 }
 
-import { siblingDataPath } from './paths.js';
+import { siblingDataPath } from '../paths.js';
 
 const RULES_FILE = siblingDataPath('SUPERDESK_RULES', 'rules.json');
 const MAX_PER_BOT = 12;

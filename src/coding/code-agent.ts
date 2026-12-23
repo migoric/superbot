@@ -21,7 +21,7 @@ import {
 } from '@migor/agentia';
 import type { CodingMode } from './coders.js';
 import type { CodingSessionTurn } from './coding-sessions.js';
-import { finishLiveStep, startLiveStep } from './live.js';
+import { finishLiveStep, startLiveStep } from '../tasks/live.js';
 
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh';
 

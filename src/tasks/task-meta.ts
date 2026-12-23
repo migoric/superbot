@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { TASKS_FILE } from './paths.js';
+import { TASKS_FILE } from '../paths.js';
 function resolveDataPath(envKey: string, name: string): string | undefined {
   const explicit = process.env[envKey];
   const file = explicit ?? (TASKS_FILE === ':memory:' ? ':memory:' : join(dirname(TASKS_FILE), name));

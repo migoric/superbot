@@ -13,8 +13,8 @@
  * - 本地操作（带审批）与 code_agent 作为 Router 顶层工具挂载，挂起能到 run 层。
  */
 import { SubAgent } from '@migor/agentia';
-import { findBot, type BotEffort } from '../bots.js';
-import { rulesOf } from '../rules.js';
+import { findBot, type BotEffort } from '../bots/bots.js';
+import { rulesOf } from '../bots/rules.js';
 
 const EFFORT_GUIDE: Record<BotEffort, string> = {
   low: '本次推理强度为「低」：直接给核心结论，不做扩展推演，正文控制在 200 字以内。',

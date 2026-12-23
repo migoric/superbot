@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path';
 import type { CoderId } from './coders.js';
 
-import { TASKS_FILE } from './paths.js';
+import { TASKS_FILE } from '../paths.js';
 const FILE =
   process.env.SUPERDESK_CODING_SESSIONS ??
   (TASKS_FILE === ':memory:' ? ':memory:' : join(dirname(TASKS_FILE), 'coding-sessions.json'));

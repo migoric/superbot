@@ -18,9 +18,9 @@ import { createServer } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isDeliberateText, runRoundtable, type CallModelInput } from '../src/deliberate.js';
-import { planRoute } from '../src/routing.js';
-import { listBots } from '../src/bots.js';
+import { isDeliberateText, runRoundtable, type CallModelInput } from '../src/router/deliberate.js';
+import { planRoute } from '../src/router/routing.js';
+import { listBots } from '../src/bots/bots.js';
 
 const bots = listBots();
 

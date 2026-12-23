@@ -19,14 +19,14 @@
  */
 import { SystemPrompt, createApp } from '@migor/agentia';
 import { providers } from './registry.js';
-import { customBots, listBots } from './bots.js';
-import { apiCoderSpec } from './code-agent.js';
-import { listProjects } from './coders.js';
-import { allRules } from './rules.js';
-import { listAutomations } from './automations.js';
-import { liveStepMiddleware } from './live.js';
-import { runtime } from './runtime/index.js';
-import { localBridgeAvailable } from './bridge/mac.js';
+import { customBots, listBots } from '../bots/bots.js';
+import { apiCoderSpec } from '../coding/code-agent.js';
+import { listProjects } from '../coding/coders.js';
+import { allRules } from '../bots/rules.js';
+import { listAutomations } from '../automations/automations.js';
+import { liveStepMiddleware } from '../tasks/live.js';
+import { runtime } from '../runtime/index.js';
+import { localBridgeAvailable } from '../bridge/mac.js';
 
 function baseRules(hasLocalBridge: boolean): string {
   const opsLine = hasLocalBridge

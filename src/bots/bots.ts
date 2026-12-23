@@ -60,7 +60,7 @@ export interface BotDef {
   createdAt?: number;
 }
 
-import { siblingDataPath } from './paths.js';
+import { siblingDataPath } from '../paths.js';
 
 const BOTS_FILE = siblingDataPath('SUPERDESK_BOTS', 'bots.json');
 const OVERRIDES_FILE =

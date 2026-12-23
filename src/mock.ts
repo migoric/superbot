@@ -18,8 +18,8 @@
  *   automate —— 「每天 / 每周X + 时间……」被系统建成自动化 → 小助简短确认
  */
 import type { ModelClient } from '@migor/agentia';
-import { extractRule } from './rules.js';
-import { parseAutomation } from './automations.js';
+import { extractRule } from './bots/rules.js';
+import { parseAutomation } from './automations/automations.js';
 
 type Msg = { role?: string; content?: unknown };
 type StepObj = Record<string, unknown>;

@@ -11,8 +11,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildContextText, contextIdOfRecord } from '../src/context.js';
-import { nextOccurrence, parseAutomation } from '../src/automations.js';
+import { buildContextText, contextIdOfRecord } from '../src/tasks/context.js';
+import { nextOccurrence, parseAutomation } from '../src/automations/automations.js';
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

@@ -15,7 +15,7 @@ import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { lookup } from 'node:dns/promises';
 import { promisify } from 'node:util';
-import { currentRunToken, finishLiveStep, startLiveStep } from '../live.js';
+import { currentRunToken, finishLiveStep, startLiveStep } from '../tasks/live.js';
 
 const runFile = promisify(execFile);
 

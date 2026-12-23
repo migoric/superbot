@@ -17,7 +17,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { detectCoders, resetCoderCache, runClaudeCode, runCodingTask } from '../src/coders.js';
+import { detectCoders, resetCoderCache, runClaudeCode, runCodingTask } from '../src/coding/coders.js';
 
 /** 拿一个真正空闲的端口，避免和机器上别的服务冲突 */
 function freePort(): Promise<number> {
