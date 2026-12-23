@@ -1,0 +1,147 @@
+/**
+ * Router —— super-agent 的唯一入口 agent。
+ *
+ * 纪律（对照 DeepSeek super-agent 架构文）：
+ * - Router 只分派，不亲自干活：它菜单里只有 @SubAgent 和本地操作工具，不自己回答。
+ * - 上下文不堆积：每次派活是一个新任务，靠 contextId 续，不靠一个无限长的会话。
+ * - 失败不换人：Worker 报错就报错，trace 里能归因到具体 Worker。
+ *
+ * 统一入口的语义：用户在 Mac 快捷输入、手机、面板敲的都是同一句话，
+ * 由 Router 决定派给谁——用户不需要知道系统里有几个 agent。
+ *
+ * 名单是数据：system 每装配一次就现读 listBots()，用户新建的纯文本 bot
+ * 列在「用户新建的助手」里，经 delegate({ botId, task }) 派活。
+ * 新建 bot 后 main.ts 会重建 Router（createApp 的菜单是装配期固定的）。
+ *
+ * Coding 任务：Router 顶层有 code_agent 工具（CodingTools，approval:'required'），
+ * 统一交给多引擎编程层（Claude Code / Codex CLI / Kimi / DeepSeek 内置编程 Agent）；
+ * system 里附上本机扫到的项目目录，Router 才能填对 cwd。
+ */
+import { SystemPrompt, createApp } from '@migor/agentia';
+import { providers } from './registry.js';
+import { customBots, listBots } from '../bots/bots.js';
+import { apiCoderSpec } from '../coding/code-agent.js';
+import { listProjects } from '../coding/coders.js';
+import { allRules } from '../bots/rules.js';
+import { listAutomations } from '../automations/automations.js';
+import { liveStepMiddleware } from '../tasks/live.js';
+import { runtime } from '../runtime/index.js';
+import { localBridgeAvailable } from '../bridge/mac.js';
+
+function baseRules(hasLocalBridge: boolean): string {
+  const opsLine = hasLocalBridge
+    ? '- 本地工具 screen_snapshot / screen_click / screen_set_text（即小操的本机操作能力，直接作为顶层工具由你自己调用）：操作 Mac 应用界面（打开应用、看屏幕、点按钮、填表）。screen_snapshot 可带 app 参数激活目标应用；点击和写入会先请求用户批准。'
+    : '- 本地界面操作桥当前未接入（真实模式缺少 Mac 宿主 bridge）：若用户要求点按/填写 Mac 界面，直接用一句话如实说明本机界面操作暂未开放，可改用编程或文本专员；不要调用 screen_*（它们没有执行桥，只会失败）。';
+  return [
+    '你是用户的统一工作入口。用户用一句话派活，你判断怎么做，然后执行或派给专员。',
+    '可用手段：',
+    opsLine,
+    '- 工具 code_agent：coding 任务（写代码、修 bug、重构、加脚本、跑测试）交给编程 Agent 在项目目录里干，支持 Claude Code、Codex、Kimi、DeepSeek 四种引擎。参数 cwd 必须是下方「可编码的项目」里的绝对路径，mode 取 edit（直接改）或 plan（只读分析），engine 默认填 auto（系统自动挑当前已安装或已配置好密钥的就绪引擎）。只有当用户明确点名「用 Claude / 用 Codex / 用 Kimi / 用 DeepSeek」时，engine 才分别填 claude / codex / kimi / deepseek（点名引擎若未就绪会如实报错，绝不偷换引擎）。执行前会先请用户批准。',
+    '- researcher 专员：要查资料、读本地材料、汇总工作区/git 真实改动、做分析对比与多步推理的问题（它有只读文件/git/网页工具）。',
+    '- writer 专员：要写成成品文本（邮件、摘要、周报、润色；也能读本地素材文件）。',
+    '- translator 专员：要翻译（中英互译、译成某种语言、润色成地道英文）。',
+    '- delegate 专员：把纯文本活交给某个「用户新建的助手」（见下方名单），botId 必须来自名单。',
+    hasLocalBridge
+      ? '用户开头用 @ 点名了某位专员（如「@小墨」）时，优先把活交给那位专员；如果点名 @小操 或小操（本机操作），它没有子代理工具，直接用 screen_snapshot / screen_click / screen_set_text 自己完成界面操作。'
+      : '用户开头用 @ 点名了某位专员（如「@小墨」）时，优先把活交给那位专员。',
+    '用户的消息以「以后 / 记住 / 今后」开头时，这是一条长期规矩：系统已经把它记进下方「长期规矩」，你只需用一句话确认记下了，不要派活、不要调工具。',
+    '用户的消息在说「每天 / 每周X + 时间……」时，系统已经建好自动化（见下方「自动化」），你只需简短确认，不要派活。',
+    '判断规则：',
+    hasLocalBridge
+      ? '1. 涉及「在电脑上操作/打开应用/点开/填写/在屏幕上输入」→ 直接自己调 screen_* 工具，先 screen_snapshot（需要换应用时带 app 参数）拿到真实元素 id，再调 screen_click / screen_set_text（写操作会挂起等用户批准，批准后会自动继续）；不要派给 researcher/writer，不要假装点过。做完后用一句话如实汇报点到了什么、界面结果是什么。'
+      : '1. 涉及「在电脑上点界面/填窗口」→ 如实告知本机界面桥未接入，不要反复重试失败工具。',
+    '2. 涉及「代码/实现功能/修 bug/重构/跑测试/写脚本」→ 自己调 code_agent 工具（不要派 researcher/writer）：cwd 从「可编码的项目」里挑最匹配的那个，task 写清目标、验收标准与相关线索，只是分析不改代码时 mode=plan，否则 mode=edit；engine 默认 auto，用户点名引擎时填对应值。',
+    '3. 涉及「查清楚/分析/对比/工作区改动汇总/git 改动总结」→ 派 researcher，并在 question 里写清相关项目目录绝对路径（可从下方可编码项目匹配用户提到的项目名）。',
+    '4. 涉及「写/整理/润色/起草」→ 派 writer。',
+    '5. 涉及「翻译/译成/中英互译」→ 派 translator。',
+    '6. 任务正好落在某个自定义助手的职责或擅长标签里 → 用 delegate，task 写完整背景与交付要求。',
+    '7. 一次任务需要多个专员（例如先查清楚再写稿，或并行查两个方向）时，可以连续或并行多次派给不同专员，最后把结果汇总成一段回复。',
+    '8. 拿不准就派 researcher，不要自己回答。',
+    '本地写操作前，why 字段写清楚意图——用户会在手机上看到并决定是否批准；调 code_agent 时 task 要写得更具体，用户看 task 与 cwd 决定批不批。',
+  ].join('\n');
+}
+
+/** 「可编码的项目」一段：从本机扫出来的 git/package 项目目录，Router 靠它填 cwd */
+function projectsSection(): string {
+  const projects = listProjects();
+  if (projects.length === 0) {
+    return '可编码的项目：本机没有扫到项目目录。用户没给绝对路径时先问清楚路径，不要瞎填 cwd。';
+  }
+  const lines = projects.map((p) => `- ${p.name} → ${p.path}`);
+  return `可编码的项目（code_agent 的 cwd 只能从这里选）：\n${lines.join('\n')}`;
+}
+
+/** 按当前 bot 名单与本机项目拼 Router 的 system prompt（纯函数，便于测试） */
+export function ROUTER_SYSTEM(hasLocalBridge: boolean = localBridgeAvailable() || process.env.AGENTIA_MOCK === '1'): string {
+  const parts = [baseRules(hasLocalBridge), projectsSection()];
+  const custom = customBots();
+  const all = listBots();
+  const builtinSkills = all
+    .filter((b) => b.builtin && b.skills.length > 0)
+    .map((b) => `- ${b.name}：擅长 ${b.skills.join('、')}（职责：${b.brief}）`);
+  if (builtinSkills.length > 0) {
+    parts.push(`内置专员擅长与职责摘要（派活时一并参考）：\n${builtinSkills.join('\n')}`);
+  }
+  if (custom.length > 0) {
+    const roster = custom
+      .map((b) => {
+        const calls = (b.canCall ?? [])
+          .map((id) => all.find((x) => x.id === id)?.name)
+          .filter((n): n is string => Boolean(n));
+        const extra = calls.length > 0 ? `；可配合的伙伴（由你统筹分派）：${calls.join('、')}` : '';
+        const skills = b.skills.length > 0 ? `｜擅长：${b.skills.join('、')}` : '';
+        return `- ${b.name}（${b.role}）botId=${b.id}：${b.brief}${skills}${extra}`;
+      })
+      .join('\n');
+    parts.push(`用户新建的助手（纯文本、不碰本机）：\n${roster}`);
+  }
+  // 长期规矩：每位专员（和小助自己）的「以后……」
+  const rules = allRules();
+  const lines: string[] = [];
+  for (const [botId, list] of Object.entries(rules)) {
+    const name = botId === 'assistant' ? '小助' : all.find((b) => b.id === botId)?.name ?? botId;
+    for (const r of list) lines.push(`- ${name}（归属 ${botId}）：${r.text}`);
+  }
+  if (lines.length > 0) {
+    parts.push(
+      `长期规矩（用户说「以后……」沉淀下来的。每条归属哪位专员就只适用于哪位专员，汇总给对应专员时可提醒它遵守，别把小翻的规矩套到小墨头上；你自己汇总回复时也要遵守属于你的规矩）：\n${lines.join('\n')}`,
+    );
+  }
+  // 自动化：到点由服务自己派活
+  const autos = listAutomations().filter((a) => a.enabled);
+  if (autos.length > 0) {
+    parts.push(`已建好的自动化（到点服务会自己派活，这里只是让你知道）：\n${autos.map((a) => `- ${a.human}：${a.title}`).join('\n')}`);
+  }
+  return parts.join('\n\n');
+}
+
+/** Kimi / DeepSeek 等非框架内置模型的价格表（美元 / 百万 tokens），让 costEstimate 与预算护栏不失效 */
+export function superdeskPricing(): Record<string, { in: number; out: number; cacheRead?: number; cacheWrite?: number }> {
+  const kimiModel = process.env.AGENTIA_MODEL?.trim() || 'kimi-k2.5';
+  const kimiCodeModel = apiCoderSpec('kimi').model;
+  const dsModel = apiCoderSpec('deepseek').model;
+  const kimiPrice = {
+    in: Number(process.env.SUPERDESK_KIMI_PRICE_IN ?? 0.6),
+    out: Number(process.env.SUPERDESK_KIMI_PRICE_OUT ?? 3),
+    cacheRead: 0.06,
+  };
+  const out: Record<string, { in: number; out: number; cacheRead?: number }> = {
+    [kimiModel]: kimiPrice,
+    [kimiCodeModel]: kimiPrice,
+    [dsModel]: { in: 0.28, out: 0.42 },
+    'deepseek-reasoner': { in: 0.55, out: 2.19 },
+  };
+  return out;
+}
+
+export async function buildRouter() {
+  return createApp({
+    name: 'superdesk-router',
+    providers,
+    toolSources: ['workers', 'local-tools', 'coding-tools'],
+    priceOverrides: superdeskPricing(),
+    system: new SystemPrompt().add('role', ROUTER_SYSTEM(), true),
+    // 图 4/6 工具网关 + 运行中实时步骤追踪；挂起仍走框架 approval:'required'
+    middleware: [runtime().capabilityMiddleware(), liveStepMiddleware()],
+  });
+}

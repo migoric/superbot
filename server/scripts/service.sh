@@ -1,0 +1,213 @@
+#!/bin/sh
+# SuperBot 后端 launchd 服务管理（macOS 开机自启 + 崩溃自动拉起）
+#
+# 用法：
+#   scripts/service.sh install     生成 ~/.superdesk/run-service.sh、env.sh 与 LaunchAgent plist 并加载启动
+#   scripts/service.sh start       启动（未加载则 bootstrap，已加载则 kickstart）
+#   scripts/service.sh stop        停止
+#   scripts/service.sh restart     强制重启
+#   scripts/service.sh status      查看运行状态与健康检查
+#   scripts/service.sh uninstall   卸载 launchd 托管（不动任务数据）
+#
+# 安全约定：
+# - API Key 等敏感环境变量写在 ~/.superdesk/env.sh（权限 0600），不写进 plist 明文；
+# - env.sh 只在首次 install 时生成，后续修改密钥直接改这个文件再 service.sh restart 即可。
+set -eu
+
+LABEL="com.superbot.superdesk"
+PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+HOME_DIR="$HOME"
+SVC_DIR="$HOME_DIR/.superdesk"
+RUN_SCRIPT="$SVC_DIR/run-service.sh"
+ENV_FILE="$SVC_DIR/env.sh"
+LOG_DIR="$SVC_DIR/logs"
+PLIST_PATH="$HOME_DIR/Library/LaunchAgents/$LABEL.plist"
+UID_NUM="$(id -u)"
+DOMAIN="gui/$UID_NUM"
+
+pick_node() {
+  if [ -n "${SUPERDESK_NODE_BIN:-}" ] && [ -x "${SUPERDESK_NODE_BIN}" ]; then
+    echo "$SUPERDESK_NODE_BIN"
+    return 0
+  fi
+  # 优先用用户自己 nvm 下最新版本的 node，避免绑定到某个桌面 App 内部运行时路径
+  local latest
+  latest="$(ls -d "$HOME_DIR"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -V | tail -n 1 || true)"
+  if [ -n "$latest" ] && [ -x "$latest" ]; then
+    echo "$latest"
+    return 0
+  fi
+  command -v node
+}
+
+is_loaded() {
+  launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1
+}
+
+do_build() {
+  NODE_BIN="$(pick_node)"
+  echo "正在用 $("$NODE_BIN" -v) 构建生产产物 dist/…"
+  (cd "$PROJECT_DIR" && "$NODE_BIN" "$PROJECT_DIR/node_modules/typescript/bin/tsc" -p tsconfig.json)
+}
+
+# 统一生成 run-service.sh 与 plist：install / restart / start 都会刷新，杜绝「脚本改了但线上还跑旧 tsx」脱节
+write_service_files() {
+  mkdir -p "$SVC_DIR" "$LOG_DIR" "$HOME_DIR/Library/LaunchAgents"
+  chmod 700 "$SVC_DIR"
+  NODE_BIN="$(pick_node)"
+
+  if [ ! -f "$ENV_FILE" ]; then
+    umask 077
+    {
+      echo "# SuperBot 后端运行环境变量（仅当前用户可读，修改后执行 service.sh restart 生效）"
+      [ -n "${KIMI_BASE_URL:-}" ] && printf 'export KIMI_BASE_URL=%q\n' "$KIMI_BASE_URL"
+      [ -n "${KIMI_API_KEY:-}" ] && printf 'export KIMI_API_KEY=%q\n' "$KIMI_API_KEY"
+      if [ -n "${ANTHROPIC_BASE_URL:-}" ]; then
+        printf 'export ANTHROPIC_BASE_URL=%q\n' "$ANTHROPIC_BASE_URL"
+      elif [ -n "${KIMI_BASE_URL:-}" ]; then
+        printf 'export ANTHROPIC_BASE_URL=%q\n' "$KIMI_BASE_URL"
+      fi
+      if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+        printf 'export ANTHROPIC_API_KEY=%q\n' "$ANTHROPIC_API_KEY"
+      elif [ -n "${KIMI_API_KEY:-}" ]; then
+        printf 'export ANTHROPIC_API_KEY=%q\n' "$KIMI_API_KEY"
+      fi
+      [ -n "${AGENTIA_MODEL:-}" ] && printf 'export AGENTIA_MODEL=%q\n' "$AGENTIA_MODEL"
+    } > "$ENV_FILE"
+    chmod 600 "$ENV_FILE"
+    echo "已生成 $ENV_FILE（0600）"
+  fi
+
+  cat > "$RUN_SCRIPT" <<EOF
+#!/bin/sh
+set -e
+[ -f "$ENV_FILE" ] && . "$ENV_FILE"
+NVM_BIN_DIR="$(dirname "$NODE_BIN")"
+export PATH="\$HOME/.local/bin:\$NVM_BIN_DIR:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:\$PATH"
+export AGENTIA_MOCK="\${AGENTIA_MOCK:-0}"
+export PORT="\${PORT:-8788}"
+export SUPERDESK_HOST="\${SUPERDESK_HOST:-127.0.0.1}"
+export AGENTIA_MODEL="\${AGENTIA_MODEL:-kimi-k2.5}"
+# 不导出 SUPERDESK_DATA_DIR：paths.ts 默认使用 ~/.superdesk/data 并在首次启动自动迁移旧仓库数据（显式设置会跳过迁移）
+# 工作目录放在 ~/.superdesk（避开 macOS TCC 保护的 ~/Documents，消除 launchd getcwd Operation not permitted）
+cd "$SVC_DIR"
+exec "$NODE_BIN" "$PROJECT_DIR/dist/main.js"
+EOF
+  chmod 700 "$RUN_SCRIPT"
+
+  cat > "$PLIST_PATH" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>$RUN_SCRIPT</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>$SVC_DIR</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <key>StandardOutPath</key>
+  <string>$LOG_DIR/service.log</string>
+  <key>StandardErrorPath</key>
+  <string>$LOG_DIR/service-error.log</string>
+</dict>
+</plist>
+EOF
+}
+
+reload_launchd() {
+  # kickstart 不会重读磁盘上的 plist；改 plist 后必须 bootout + bootstrap 才会生效
+  if is_loaded; then
+    launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true
+    sleep 1
+  fi
+  launchctl bootstrap "$DOMAIN" "$PLIST_PATH"
+}
+
+do_install() {
+  do_build
+  write_service_files
+
+  # 若 8788 上有手动起的旧进程，先温和停掉，避免端口冲突导致新服务反复重启
+  if lsof -nP -iTCP:8788 -sTCP:LISTEN >/dev/null 2>&1; then
+    OLD_PIDS="$(lsof -tnP -iTCP:8788 -sTCP:LISTEN 2>/dev/null || true)"
+    if [ -n "$OLD_PIDS" ]; then
+      echo "发现占用 8788 的旧进程 $OLD_PIDS，先停止以便交给 launchd 托管…"
+      for p in $OLD_PIDS; do kill "$p" 2>/dev/null || true; done
+      sleep 1.5
+    fi
+  fi
+
+  reload_launchd
+  echo "已加载并启动 launchd 服务 $LABEL（开机自启 + 崩溃自动拉起）"
+  do_status
+}
+
+do_start() {
+  if is_loaded; then
+    launchctl kickstart -k "$DOMAIN/$LABEL"
+  else
+    if [ ! -f "$PLIST_PATH" ]; then
+      echo "尚未安装服务，先执行 install…"
+      do_install
+      return $?
+    fi
+    write_service_files
+    launchctl bootstrap "$DOMAIN" "$PLIST_PATH"
+  fi
+  echo "已发送启动指令"
+}
+
+do_stop() {
+  if is_loaded; then
+    launchctl bootout "$DOMAIN/$LABEL" || true
+    echo "已停止并从 launchd 卸载（重新 start 或开机时会再拉起）"
+  else
+    echo "服务当前未在 launchd 中运行"
+  fi
+}
+
+do_restart() {
+  do_build
+  write_service_files
+  reload_launchd
+  echo "已重启 $LABEL（已同步刷新 run-service.sh 与 plist，运行 dist/main.js）"
+  sleep 1.5
+  do_status
+}
+
+do_status() {
+  if is_loaded; then
+    launchctl print "$DOMAIN/$LABEL" | grep -E "state =|pid =|last exit" || true
+  else
+    echo "launchd 未加载 $LABEL"
+  fi
+  curl -s -m 3 "http://127.0.0.1:${PORT:-8788}/healthz" || true
+  echo ""
+}
+
+case "${1:-status}" in
+  install) do_install ;;
+  start) do_start ;;
+  stop) do_stop ;;
+  restart) do_restart ;;
+  status) do_status ;;
+  uninstall)
+    launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true
+    rm -f "$PLIST_PATH"
+    echo "已卸载 launchd 配置 $PLIST_PATH（~/.superdesk 下的配置与日志保留）"
+    ;;
+  *)
+    echo "未知子命令：${1:-}" >&2
+    exit 1
+    ;;
+esac

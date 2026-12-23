@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.superdesk/
+*.db
+.env
+*.log
+.DS_Store
+bin/superbot-ax-helper
