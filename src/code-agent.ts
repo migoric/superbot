@@ -20,6 +20,24 @@ import {
   type ModelClient,
 } from '@migor/agentia';
 import type { CodingMode } from './coders.js';
+import type { CodingSessionTurn } from './coding-sessions.js';
+import { finishLiveStep, startLiveStep } from './live.js';
+
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh';
+
+export function effortBudgetOf(effort?: EffortLevel): { maxTokens: number; maxIterations: number; label: string } {
+  switch (effort) {
+    case 'low':
+      return { maxTokens: 4096, maxIterations: 20, label: '快速精简' };
+    case 'medium':
+      return { maxTokens: 8192, maxIterations: 40, label: '标准' };
+    case 'xhigh':
+      return { maxTokens: 32768, maxIterations: 80, label: '深度推演' };
+    case 'high':
+    default:
+      return { maxTokens: 16384, maxIterations: 60, label: '充分推演' };
+  }
+}
 
 export type ApiCoderId = 'kimi' | 'deepseek';
 
@@ -208,8 +226,28 @@ function runShell(cwd: string, command: string, timeoutSeconds: number, signal?:
   });
 }
 
-/** 构建限定在项目目录内的编程工具集（plan 模式仅只读工具） */
-export function buildCodingTools(cwd: string, mode: CodingMode): AgentTool[] {
+function stepLabelFor(tool: string, raw: unknown): { title: string; detail?: string } {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  switch (tool) {
+    case 'list_files':
+      return { title: `列出目录 ${String(o.dir ?? '.')}`, detail: undefined };
+    case 'read_file':
+      return { title: `读取 ${String(o.path ?? '')}`, detail: o.offset ? `从第 ${o.offset} 行起` : undefined };
+    case 'search_text':
+      return { title: `搜索「${String(o.pattern ?? '').slice(0, 40)}」`, detail: o.path ? String(o.path) : undefined };
+    case 'write_file':
+      return { title: `写入 ${String(o.path ?? '')}` };
+    case 'edit_file':
+      return { title: `修改 ${String(o.path ?? '')}` };
+    case 'run_command':
+      return { title: `运行命令`, detail: String(o.command ?? '').slice(0, 160) };
+    default:
+      return { title: tool };
+  }
+}
+
+/** 构建限定在项目目录内的编程工具集（plan 模式仅只读工具；runToken 存在时实时上报每一步） */
+export function buildCodingTools(cwd: string, mode: CodingMode, runToken?: string): AgentTool[] {
   const tools: AgentTool[] = [
     {
       name: 'list_files',
@@ -380,7 +418,22 @@ export function buildCodingTools(cwd: string, mode: CodingMode): AgentTool[] {
       },
     );
   }
-  return tools;
+  if (!runToken) return tools;
+  return tools.map((t) => ({
+    ...t,
+    run: async (raw: unknown, ctx?: Parameters<NonNullable<typeof t.run>>[1]) => {
+      const { title, detail } = stepLabelFor(t.name, raw);
+      const id = startLiveStep(runToken, t.name, title, detail);
+      try {
+        const out = await t.run(raw, ctx);
+        finishLiveStep(runToken, id, true);
+        return out;
+      } catch (e) {
+        finishLiveStep(runToken, id, false, e instanceof Error ? e.message : String(e));
+        throw e;
+      }
+    },
+  }));
 }
 
 export interface ApiCodingRunResult {
@@ -416,7 +469,16 @@ function extractTokens(trace: unknown): number | null {
 /** 用内置 API 编程 Agent 在 cwd 中执行一项任务（外层已完成审批闸） */
 export async function runApiCodingAgent(
   spec: ApiCoderSpec,
-  input: { cwd: string; task: string; mode: CodingMode; timeoutMs: number },
+  input: {
+    cwd: string;
+    task: string;
+    mode: CodingMode;
+    timeoutMs: number;
+    signal?: AbortSignal;
+    effort?: EffortLevel;
+    history?: CodingSessionTurn[];
+    runToken?: string;
+  },
   opts: { client?: ModelClient } = {},
 ): Promise<ApiCodingRunResult> {
   if (!spec.apiKey && !opts.client) {
@@ -427,8 +489,18 @@ export async function runApiCodingAgent(
 
   const client = opts.client ?? createApiClient(spec);
   const timeoutMs = input.timeoutMs;
+  const budget = effortBudgetOf(input.effort);
   const controller = new AbortController();
   let timedOut = false;
+  let externallyCancelled = false;
+  const onExternalAbort = (): void => {
+    externallyCancelled = true;
+    controller.abort();
+  };
+  if (input.signal) {
+    if (input.signal.aborted) onExternalAbort();
+    else input.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
@@ -439,7 +511,7 @@ export async function runApiCodingAgent(
   const modeLabel = input.mode === 'plan' ? '只读分析（严禁修改任何文件）' : '直接修改（可改文件并跑验证命令）';
   const system = [
     `你是一名严谨的高级软件工程师，通过 superdesk 工作台接手 coding 任务（引擎：${spec.label} · ${spec.model}）。`,
-    `工作方式：${modeLabel}。`,
+    `工作方式：${modeLabel}（推理预算档位：${budget.label}）。`,
     `你的所有文件操作都被限制在项目根目录 ${input.cwd} 内，越界访问会被工具直接拒绝。`,
     '纪律：',
     '1. 先 list_files / search_text / read_file 看清相关代码与项目脚本（package.json 等），再动手；不要凭猜测改代码。',
@@ -450,19 +522,39 @@ export async function runApiCodingAgent(
   ].join('\n');
 
   try {
+    const historyMessages = (input.history ?? []).flatMap((t) => [
+      { role: 'user' as const, content: t.user },
+      { role: 'assistant' as const, content: t.assistant },
+    ]);
     const result = await runAgent({
       model: spec.model,
       client,
       system,
-      messages: [{ role: 'user', content: task }],
-      tools: buildCodingTools(input.cwd, input.mode),
-      maxTokens: 8192,
-      maxIterations: Number(process.env.SUPERDESK_CODE_AGENT_MAX_ITERS) || 40,
+      messages: [...historyMessages, { role: 'user', content: task }],
+      tools: buildCodingTools(input.cwd, input.mode, input.runToken),
+      maxTokens: budget.maxTokens,
+      maxIterations: Number(process.env.SUPERDESK_CODE_AGENT_MAX_ITERS) || budget.maxIterations,
       signal: controller.signal,
       retry: { maxAttempts: 2 },
       onUnpricedModel: () => undefined,
+      ...(spec.model.startsWith('kimi')
+        ? {
+            priceOverrides: {
+              [spec.model]: {
+                in: Number(process.env.SUPERDESK_KIMI_PRICE_IN ?? 0.6),
+                out: Number(process.env.SUPERDESK_KIMI_PRICE_OUT ?? 3),
+                cacheRead: 0.06,
+              },
+            },
+          }
+        : spec.model.startsWith('deepseek')
+          ? { priceOverrides: { [spec.model]: { in: 0.28, out: 0.42 } } }
+          : {}),
     });
 
+    if (externallyCancelled || (controller.signal.aborted && !timedOut)) {
+      throw new Error('任务已被用户取消，编程 Agent 已中止执行');
+    }
     if (timedOut || result.stopReason === 'aborted') {
       throw new Error(`${spec.label} 超过 ${Math.round(timeoutMs / 1000)}s 还没做完，已中止。可以拆小任务再派一次。`);
     }
@@ -483,7 +575,13 @@ export async function runApiCodingAgent(
       tokensUsed: tokens,
       model: spec.model,
     };
+  } catch (e) {
+    if (externallyCancelled || (controller.signal.aborted && !timedOut)) {
+      throw new Error('任务已被用户取消，编程 Agent 已中止执行');
+    }
+    throw e;
   } finally {
     clearTimeout(timer);
+    input.signal?.removeEventListener('abort', onExternalAbort);
   }
 }

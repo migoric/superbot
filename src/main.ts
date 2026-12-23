@@ -25,9 +25,10 @@
  * 用户不需要知道系统里有几个 agent、派给了谁。
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { readFileSync, mkdirSync, existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { readFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
 import {
   AsyncRunner,
   FileTaskStore,
@@ -46,10 +47,27 @@ import {
 import { planRoute, TEMPLATES } from './routing.js';
 import { buildHive, titleOfRecord } from './hive.js';
 import { addRule, allRules, extractRule, removeRule, resolveMention, rulesOf } from './rules.js';
-import { addAutomation, dueAutomations, findAutomation, listAutomations, parseAutomation, recordAutomationRun, removeAutomation, setAutomationEnabled } from './automations.js';
+import {
+  addAutomation,
+  dueAutomations,
+  findAutomation,
+  listAutomations,
+  parseAutomation,
+  recordAutomationRun,
+  removeAutomation,
+  setAutomationEnabled,
+  settleAutomationRun,
+  skipMissedAutomation,
+  updateAutomation,
+} from './automations.js';
 import { installMarket, listMarket } from './market.js';
 import { TrustAutoApprover, gatewayPolicyView, runtime } from './runtime/index.js';
 import { buildContextText, contextIdOfRecord } from './context.js';
+import { authorizeRequest, canMutateTrust } from './auth.js';
+import { markMockTask, mockTaskIdSet, taskMetaView, updateTaskMeta } from './task-meta.js';
+import { abortChildrenForTask, abortChildrenForToken, bindRunToken, liveStepsFor } from './live.js';
+import { getCodingRun } from './coding-runs.js';
+import { safeRelativePath } from './git-inspect.js';
 import {
   buildDeliberateSeed,
   deliberationViewForRecord,
@@ -62,9 +80,11 @@ import {
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8788);
+const HOST = process.env.SUPERDESK_HOST ?? '127.0.0.1';
 const TASKS_FILE = process.env.SUPERDESK_TASKS ?? '.superdesk/tasks.jsonl';
 const API_KEY = process.env.API_KEY;
 const MOCK = process.env.AGENTIA_MOCK === '1';
+const MISSED_GRACE_MS = Number(process.env.SUPERDESK_AUTOMATION_MISS_GRACE_MS ?? 10 * 60_000);
 // coding 任务要跑编程引擎（CLI 或 API Agent 循环），可能跑几分钟；整条 run 的超时必须比它宽
 const RUN_TIMEOUT_MS = Number(process.env.RUN_TIMEOUT_MS ?? 900_000);
 
@@ -85,42 +105,70 @@ async function boot() {
 
   // client 注入：mock 用全局共享的单例 client；真实走框架默认（读 ANTHROPIC_API_KEY）
   // AppCallable 把 client 补进每次 run 的 opts（createApp 本身不接受 client）
+  const isFirstTurn403 = (out: Awaited<ReturnType<typeof app.run>>): boolean => {
+    const r = out.result as { stopReason?: string; error?: unknown; trace?: { spans?: Array<{ kind?: string }> } };
+    if (r.stopReason !== 'error' && !r.error) return false;
+    const text = JSON.stringify(r.error ?? {}) + ' ' + (r.stopReason ?? '');
+    if (!/403|Request not allowed/i.test(text)) return false;
+    // 仅当还没执行过任何工具/子代理（纯首发请求失败）时重试才无副作用
+    return (r.trace?.spans ?? []).every((s) => s.kind !== 'capability');
+  };
+
   const callable: AppCallable = {
     name: app.name,
     run: async (messages, opts) => {
-      const deliberateSeed = readDeliberateSeed(opts?.blackboard?.deliberate);
-      if (deliberateSeed) {
-        const rawTopic = messages
-          .map((m) => (typeof m.content === 'string' ? m.content : ''))
-          .filter(Boolean)
-          .join('\n');
-        const topic = rawTopic.replace(/^@\S+\s+/, '') || rawTopic;
-        const contextText = typeof opts?.blackboard?.contextText === 'string' ? opts.blackboard.contextText : undefined;
-        const result = await runRoundtable({
-          seed: deliberateSeed,
-          topic,
-          ...(contextText ? { contextText } : {}),
-          ...(opts?.signal ? { signal: opts.signal } : {}),
-          ...(MOCK ? { callModel: mockRoundtableModel } : {}),
-        });
-        runtime().audit.append({
-          traceId: result.trace.traceId,
-          actor: 'agent',
-          action: result.stopReason === 'end_turn' ? `圆桌定稿：${topic.slice(0, 48)}` : `圆桌未收敛（${result.stopReason}）：${topic.slice(0, 40)}`,
-          decision: 'record',
-          detail: { participants: deliberateSeed.botIds.length, rounds: deliberateSeed.critiqueRounds + 2 },
-        });
-        return {
-          run: { runId: result.trace.traceId, status: result.stopReason === 'end_turn' ? 'succeeded' : 'failed' },
-          result,
-        };
+      const runToken = typeof opts?.blackboard?.runToken === 'string' ? opts.blackboard.runToken : undefined;
+      const onAbort = (): void => abortChildrenForToken(runToken);
+      if (opts?.signal) {
+        if (opts.signal.aborted) onAbort();
+        else opts.signal.addEventListener('abort', onAbort, { once: true });
       }
-      const bridge = MOCK ? mockBridge : undefined;
-      return app.run(messages, {
-        ...opts,
-        ...(MOCK ? { client: mockClient } : {}),
-        blackboard: { ...(opts?.blackboard ?? {}), ...(bridge ? { bridge } : {}) },
-      });
+      try {
+        const deliberateSeed = readDeliberateSeed(opts?.blackboard?.deliberate);
+        if (deliberateSeed) {
+          const rawTopic = messages
+            .map((m) => (typeof m.content === 'string' ? m.content : ''))
+            .filter(Boolean)
+            .join('\n');
+          const topic = rawTopic.replace(/^@\S+\s+/, '') || rawTopic;
+          const contextText = typeof opts?.blackboard?.contextText === 'string' ? opts.blackboard.contextText : undefined;
+          const result = await runRoundtable({
+            seed: deliberateSeed,
+            topic,
+            ...(contextText ? { contextText } : {}),
+            ...(opts?.signal ? { signal: opts.signal } : {}),
+            ...(MOCK ? { callModel: mockRoundtableModel } : {}),
+          });
+          runtime().audit.append({
+            traceId: result.trace.traceId,
+            actor: 'agent',
+            action: result.stopReason === 'end_turn' ? `圆桌定稿：${topic.slice(0, 48)}` : `圆桌未收敛（${result.stopReason}）：${topic.slice(0, 40)}`,
+            decision: 'record',
+            detail: { participants: deliberateSeed.botIds.length, rounds: deliberateSeed.critiqueRounds + 2 },
+          });
+          return {
+            run: { runId: result.trace.traceId, status: result.stopReason === 'end_turn' ? 'succeeded' : 'failed' },
+            result,
+          };
+        }
+        const bridge = MOCK ? mockBridge : undefined;
+        const runOnce = () =>
+          app.run(messages, {
+            ...opts,
+            ...(MOCK ? { client: mockClient } : {}),
+            blackboard: { ...(opts?.blackboard ?? {}), ...(bridge ? { bridge } : {}) },
+          });
+        let out = await runOnce();
+        for (let attempt = 1; !MOCK && attempt <= 2 && isFirstTurn403(out); attempt++) {
+          if (opts?.signal?.aborted) break;
+          console.warn(`[router] 首发模型请求遇到 403（网关偶发拒绝），未执行任何工具，安全重试第 ${attempt} 次`);
+          await new Promise((r) => setTimeout(r, attempt === 1 ? 900 : 2200));
+          out = await runOnce();
+        }
+        return out;
+      } finally {
+        opts?.signal?.removeEventListener('abort', onAbort);
+      }
     },
   };
 
@@ -169,11 +217,6 @@ async function boot() {
     }
   }
 
-  function authorized(req: IncomingMessage): boolean {
-    if (!API_KEY) return true;
-    return req.headers['x-api-key'] === API_KEY;
-  }
-
   /** bot 名单 + 各自的长期规矩（/bots 与 /hive 都从这里取） */
   function botViews() {
     return listBots().map((b) => ({ ...b, rules: rulesOf(b.id) }));
@@ -188,9 +231,50 @@ async function boot() {
     return buildContextText(records, contextId);
   }
 
+  interface CodeOptsInput {
+    engine?: 'auto' | 'claude' | 'codex' | 'kimi' | 'deepseek';
+    mode?: 'edit' | 'plan';
+    cwd?: string;
+  }
+
+  function parseCodeOpts(raw: unknown): CodeOptsInput | undefined {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const o = raw as Record<string, unknown>;
+    const out: CodeOptsInput = {};
+    if (o.engine !== undefined) {
+      const eng = String(o.engine);
+      if (!['auto', 'claude', 'codex', 'kimi', 'deepseek'].includes(eng)) {
+        throw Object.assign(new Error(`不认识的编程引擎「${eng}」`), { status: 400 });
+      }
+      out.engine = eng as NonNullable<CodeOptsInput['engine']>;
+    }
+    if (o.mode !== undefined) {
+      if (o.mode !== 'edit' && o.mode !== 'plan') throw Object.assign(new Error('编程模式只能是 edit 或 plan'), { status: 400 });
+      out.mode = o.mode;
+    }
+    if (typeof o.cwd === 'string' && o.cwd.trim()) {
+      const dir = resolve(o.cwd.trim().startsWith('~') ? join(process.env.HOME ?? '', o.cwd.trim().slice(1)) : o.cwd.trim());
+      if (!isAbsolute(dir) || !existsSync(dir) || !statSync(dir).isDirectory()) {
+        throw Object.assign(new Error(`指定的项目目录不存在：${dir}`), { status: 400 });
+      }
+      if (dir === '/' || dir === (process.env.HOME ?? '')) {
+        throw Object.assign(new Error('项目目录不能是根目录或家目录'), { status: 400 });
+      }
+      out.cwd = dir;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  }
+
   async function submitTask(
     task: string,
-    opts: { source: string; botId?: string; contextId?: string; idempotencyKey?: string; deliberateSeed?: DeliberateSeed },
+    opts: {
+      source: string;
+      botId?: string;
+      contextId?: string;
+      idempotencyKey?: string;
+      deliberateSeed?: DeliberateSeed;
+      codeOpts?: CodeOptsInput;
+    },
   ) {
     const target = opts.botId && opts.botId !== 'assistant' ? findBot(opts.botId) : undefined;
     if (MOCK && !opts.deliberateSeed) {
@@ -199,37 +283,45 @@ async function boot() {
     }
     const contextBlock = opts.contextId ? await buildContextBlock(opts.contextId) : undefined;
     const prefix = target && !MOCK && !opts.deliberateSeed ? `@${target.name} ` : '';
-    const content =
-      contextBlock && !opts.deliberateSeed
-        ? `${prefix}${task}\n\n${contextBlock}`
-        : `${prefix}${task}`;
-    return runner.submit(
+    const codeHint = opts.codeOpts
+      ? `\n\n（用户已在面板指定编程参数：engine=${opts.codeOpts.engine ?? 'auto'}，mode=${opts.codeOpts.mode ?? 'edit'}${opts.codeOpts.cwd ? `，cwd=${opts.codeOpts.cwd}` : ''}。若本任务调用 code_agent 请严格使用这组参数；纯文本任务忽略。）`
+      : '';
+    const baseContent = `${prefix}${task}${opts.deliberateSeed ? '' : codeHint}`;
+    const content = contextBlock && !opts.deliberateSeed ? `${baseContent}\n\n${contextBlock}` : baseContent;
+    const runToken = `rt_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    const rec = runner.submit(
       [{ role: 'user', content }],
       {
         source: opts.source,
         idempotencyKey: opts.idempotencyKey,
         options: {
           ...(MOCK && !opts.deliberateSeed ? { client: mockClient } : {}),
-          ...(!MOCK || opts.deliberateSeed || opts.contextId
-            ? {
-                blackboard: {
-                  ...(opts.deliberateSeed ? { deliberate: opts.deliberateSeed } : {}),
-                  ...(opts.contextId ? { contextId: opts.contextId } : {}),
-                  ...(contextBlock && opts.deliberateSeed ? { contextText: contextBlock } : {}),
-                },
-              }
-            : {}),
+          blackboard: {
+            runToken,
+            ...(opts.deliberateSeed ? { deliberate: opts.deliberateSeed } : {}),
+            ...(opts.contextId ? { contextId: opts.contextId } : {}),
+            ...(opts.codeOpts ? { codeOpts: opts.codeOpts } : {}),
+            ...(contextBlock && opts.deliberateSeed ? { contextText: contextBlock } : {}),
+          },
         },
       },
     );
+    if (MOCK) markMockTask(rec.taskId);
+    bindRunToken(rec.taskId, runToken);
+    return rec;
   }
 
   function withMeta(record: Record<string, unknown>): Record<string, unknown> {
     const out = { ...record };
+    const id = String(record.taskId ?? '');
+    Object.assign(out, taskMetaView(id));
     const spec = record.spec as { options?: { blackboard?: Record<string, unknown> }; source?: string } | undefined;
     const cid = spec?.options?.blackboard?.contextId;
     if (typeof cid === 'string' && cid) out.contextId = cid;
     if (typeof spec?.source === 'string') out.source = spec.source;
+    if (record.status === 'queued' || record.status === 'running' || record.status === 'suspended') {
+      out.liveSteps = liveStepsFor(id);
+    }
     return out;
   }
 
@@ -261,8 +353,9 @@ async function boot() {
         json(res, 200, { ok: true, mock: MOCK, inFlight: runner.inFlight, suspended: runner.suspendedSummary, bots: listBots().length });
         return;
       }
-      if (!authorized(req)) {
-        json(res, 401, { error: '无效凭据：需要 x-api-key' });
+      const auth = authorizeRequest(req, API_KEY);
+      if (!auth.ok) {
+        json(res, auth.status, { error: auth.error });
         return;
       }
 
@@ -286,6 +379,13 @@ async function boot() {
         // 文本里 @ 了某位专员（「@小翻 把这句话……」）也算点名
         const mention = resolveMention(task, bots);
         const target = explicit ?? mention ?? undefined;
+        if (target?.id === 'ops' && !MOCK) {
+          return json(res, 409, {
+            error: '小操的本机界面执行桥尚未接入：当前是纯后端真实模式（没有 Mac 宿主 bridge），无法点击或填写界面。可先交给小码改代码，或小研/小墨处理文本。',
+            code: 'OPS_BRIDGE_UNAVAILABLE',
+          });
+        }
+        const codeOpts = parseCodeOpts(body.codeOpts);
 
         // 1) 「以后……」→ 记成长期规矩（对照 Mira：说「以后……」自动沉淀，不用改配置）
         const ruleText = extractRule(task);
@@ -367,19 +467,21 @@ async function boot() {
         }
 
         // 4) 普通派活
-        const record = await submitTask(task, { source, botId: target?.id, contextId, idempotencyKey });
+        const record = await submitTask(task, { source, botId: target?.id, contextId, idempotencyKey, ...(codeOpts ? { codeOpts } : {}) });
         runtime().audit.append({
           traceId: record.taskId,
           actor: 'human',
           action: `派活：${task.slice(0, 60)}`,
           decision: 'record',
-          detail: { ...(target ? { botId: target.id } : {}), source, ...(contextId ? { contextId } : {}) },
+          detail: { ...(target ? { botId: target.id } : {}), source, ...(contextId ? { contextId } : {}), ...(codeOpts ? { codeOpts: codeOpts as Record<string, unknown> } : {}) },
         });
         json(res, 202, {
           taskId: record.taskId,
           status: record.status,
           accepted: true,
+          ...(MOCK ? { mock: true } : {}),
           ...(target ? { botId: target.id } : {}),
+          ...(codeOpts ? { codeOpts } : {}),
         });
         return;
       }
@@ -395,6 +497,87 @@ async function boot() {
         const delib = deliberationViewForRecord(rec);
         json(res, 200, delib ? { ...base, deliberation: delib } : base);
         return;
+      }
+
+      // ---- 任务取消（真杀内部编程循环与子进程） ----
+      const cancelMatch = pathname.match(/^\/tasks\/([^/]+)\/cancel$/);
+      if (cancelMatch && req.method === 'POST') {
+        const id = decodeURIComponent(cancelMatch[1]);
+        const cur = await runner.poll(id);
+        if (!cur) return json(res, 404, { error: '任务不存在' });
+        if (cur.status === 'succeeded' || cur.status === 'failed' || cur.status === 'cancelled') {
+          return json(res, 200, { ...withMeta(cur as unknown as Record<string, unknown>), alreadyFinished: true });
+        }
+        try {
+          const rec = await runner.cancel(id);
+          abortChildrenForTask(id);
+          runtime().audit.append({
+            traceId: id,
+            actor: 'human',
+            action: `取消任务：${titleOfRecord(cur as unknown as Record<string, unknown>).slice(0, 48)}`,
+            decision: 'deny',
+            level: 'L1',
+            detail: { previousStatus: cur.status },
+          });
+          return json(res, 200, stripTrace(rec as unknown as Record<string, unknown>));
+        } catch (e) {
+          const st = (e as { status?: number }).status;
+          if (st === 409) {
+            // 取消收尾途中任务刚好自己跑完了：回读真实终态，幂等返回
+            const again = await runner.poll(id);
+            if (again && (again.status === 'succeeded' || again.status === 'failed' || again.status === 'cancelled')) {
+              return json(res, 200, { ...withMeta(again as unknown as Record<string, unknown>), alreadyFinished: true });
+            }
+          }
+          throw e;
+        }
+      }
+
+      // ---- 任务元数据：重命名 / 置顶 / 归档（软收纳，不物理删记录） ----
+      const metaMatch = pathname.match(/^\/tasks\/([^/]+)\/meta$/);
+      if (metaMatch && req.method === 'POST') {
+        const id = decodeURIComponent(metaMatch[1]);
+        const cur = await runner.poll(id);
+        if (!cur) return json(res, 404, { error: '任务不存在' });
+        const body = await readBody(req);
+        const meta = updateTaskMeta(id, body);
+        runtime().audit.append({
+          traceId: id,
+          actor: 'human',
+          action: `${meta.archived ? '归档' : meta.pinned ? '置顶/更新' : '整理'}任务：${titleOfRecord(cur as unknown as Record<string, unknown>).slice(0, 36)}`,
+          decision: 'record',
+          detail: { meta: meta as unknown as Record<string, unknown> },
+        });
+        return json(res, 200, { ok: true, meta });
+      }
+
+      // ---- 编程任务的真实 git 改动与快照 diff ----
+      const changesMatch = pathname.match(/^\/tasks\/([^/]+)\/changes$/);
+      if (changesMatch && req.method === 'GET') {
+        const runRec = getCodingRun(decodeURIComponent(changesMatch[1]));
+        if (!runRec) return json(res, 200, { available: false, files: [] });
+        json(res, 200, {
+          available: true,
+          cwd: runRec.git.cwd,
+          isGit: runRec.git.isGit,
+          engine: runRec.engine,
+          mode: runRec.mode,
+          collectedAt: runRec.git.collectedAt,
+          files: runRec.git.files,
+        });
+        return;
+      }
+      const diffMatch = pathname.match(/^\/tasks\/([^/]+)\/diff$/);
+      if (diffMatch && req.method === 'GET') {
+        const fileParam = url.searchParams.get('file') ?? '';
+        const safe = safeRelativePath(fileParam);
+        if (!safe) return json(res, 400, { error: '非法文件路径' });
+        const runRec = getCodingRun(decodeURIComponent(diffMatch[1]));
+        if (!runRec) return json(res, 404, { error: '该任务没有保存编程改动快照' });
+        return json(res, 200, { file: safe, diff: runRec.git.diffs[safe] ?? '（该文件超出快照容量或未被跟踪为文本，未保存 diff 正文）' });
+      }
+      if (pathname === '/projects' && req.method === 'GET') {
+        return json(res, 200, { projects: projectRefs() });
       }
 
       // ---- 审批续跑 ----
@@ -482,6 +665,9 @@ async function boot() {
       }
       // 按工具逐项显式放权（code_agent 按项目目录 cwd 精确放权）：开启前由前端二次确认；收回立即生效
       if (pathname === '/gateway/trust' && req.method === 'POST') {
+        if (!canMutateTrust(req, API_KEY)) {
+          return json(res, 403, { error: '放权变更仅允许本机回环或持有效 API_KEY 的请求' });
+        }
         const body = await readBody(req);
         const tool = typeof body.tool === 'string' ? body.tool.trim() : '';
         const cwd = typeof body.cwd === 'string' && body.cwd.trim().length > 0 ? body.cwd.trim() : undefined;
@@ -631,6 +817,7 @@ async function boot() {
         json(res, 200, {
           automations: listAutomations().map((a) => ({
             ...a,
+            runs: (a.runs ?? []).map((r) => ({ ...r, status: statusById.get(r.taskId) ?? r.status ?? null })),
             lastStatus: a.lastTaskId ? statusById.get(a.lastTaskId) ?? null : null,
           })),
         });
@@ -638,22 +825,50 @@ async function boot() {
       }
       if (pathname === '/automations' && req.method === 'POST') {
         const body = await readBody(req);
-        const text = typeof body.text === 'string' ? body.text.trim() : '';
-        const parsed = parseAutomation(text);
-        if (!parsed) {
-          return json(res, 400, { error: '没听出时间：试着说「每天早上 9 点，把昨天的工作区改动汇总成几句话发给我」' });
-        }
         const rawBot = typeof body.botId === 'string' ? body.botId.trim() : '';
         const target = rawBot && rawBot !== 'assistant' ? findBot(rawBot) : undefined;
         if (rawBot && rawBot !== 'assistant' && !target) return json(res, 400, { error: `没有叫「${rawBot}」的专员` });
-        json(res, 201, { automation: addAutomation({ title: parsed.title, schedule: parsed.schedule, botId: target?.id ?? null }) });
+        try {
+          if (body.schedule && typeof body.schedule === 'object') {
+            const title = typeof body.title === 'string' ? body.title.trim() : '';
+            if (title.length < 2) return json(res, 400, { error: '缺少 automation 指令标题（title）' });
+            json(res, 201, { automation: addAutomation({ title, schedule: body.schedule as never, botId: target?.id ?? null }) });
+            return;
+          }
+          const text = typeof body.text === 'string' ? body.text.trim() : '';
+          const parsed = parseAutomation(text);
+          if (!parsed) {
+            return json(res, 400, { error: '没听出时间：试着说「每天早上 9 点，把昨天的工作区改动汇总成几句话发给我」' });
+          }
+          json(res, 201, { automation: addAutomation({ title: parsed.title, schedule: parsed.schedule, botId: target?.id ?? null }) });
+        } catch (e) {
+          const status = (e as { statusCode?: number }).statusCode ?? 400;
+          json(res, status, { error: e instanceof Error ? e.message : String(e) });
+        }
+        return;
+      }
+      const autoPatchMatch = pathname.match(/^\/automations\/([^/]+)$/);
+      if (autoPatchMatch && req.method === 'PATCH') {
+        const body = await readBody(req);
+        try {
+          if (typeof body.botId === 'string' && body.botId && body.botId !== 'assistant' && !findBot(body.botId)) {
+            return json(res, 400, { error: `没有叫「${body.botId}」的专员` });
+          }
+          const updated = updateAutomation(decodeURIComponent(autoPatchMatch[1]), body);
+          if (!updated) return json(res, 404, { error: '自动化不存在' });
+          json(res, 200, { automation: updated });
+        } catch (e) {
+          const status = (e as { statusCode?: number }).statusCode ?? 400;
+          json(res, status, { error: e instanceof Error ? e.message : String(e) });
+        }
         return;
       }
       const autoRunMatch = pathname.match(/^\/automations\/([^/]+)\/run$/);
       if (autoRunMatch && req.method === 'POST') {
         const a = findAutomation(autoRunMatch[1]);
         if (!a) return json(res, 404, { error: '自动化不存在' });
-        const record = await submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined });
+        if (a.botId === 'ops' && !MOCK) return json(res, 409, { error: '小操的本机界面执行桥尚未接入，无法运行该自动化' });
+        const record = await submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined, contextId: `auto-${a.id}` });
         runtime().audit.append({
           traceId: record.taskId,
           actor: 'human',
@@ -661,7 +876,7 @@ async function boot() {
           decision: 'record',
           detail: { automationId: a.id },
         });
-        json(res, 202, { taskId: record.taskId, automation: recordAutomationRun(a.id, record.taskId, false) });
+        json(res, 202, { taskId: record.taskId, automation: recordAutomationRun(a.id, record.taskId, false, Date.now(), 'manual') });
         return;
       }
       const autoToggleMatch = pathname.match(/^\/automations\/([^/]+)\/toggle$/);
@@ -733,7 +948,10 @@ async function boot() {
 
       // ---- 蜂巢：每位专员此刻的状态 + 技能 / 工具 / 历史统计 ----
       if (pathname === '/hive' && req.method === 'GET') {
-        const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
+        const mockSet = MOCK ? new Set<string>() : mockTaskIdSet();
+        const records = ((await runner.list()) as unknown as Array<Record<string, unknown>>).filter(
+          (r) => !mockSet.has(String(r.taskId ?? '')),
+        );
         json(res, 200, buildHive(records, listBots(), runner.inFlight, allRules()));
         return;
       }
@@ -758,8 +976,10 @@ async function boot() {
 
       // ---- 快捷派活的起手式 + 最近派过的活 ----
       if (pathname === '/suggestions' && req.method === 'GET') {
+        const mockSet = MOCK ? new Set<string>() : mockTaskIdSet();
         const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
-        const recent = [...records]
+        const recent = records
+          .filter((r) => !mockSet.has(String(r.taskId ?? '')))
           .sort((a, b) => Number(b.createdAt ?? 0) - Number(a.createdAt ?? 0))
           .slice(0, 4)
           .map((r) => ({ taskId: String(r.taskId ?? ''), title: titleOfRecord(r), status: String(r.status ?? '') }));
@@ -769,22 +989,51 @@ async function boot() {
 
       // ---- 待办面板数据 ----
       if (pathname === '/board' && req.method === 'GET') {
-        const records = await runner.list();
-        const all = records.map((r) => {
-          const clean = stripTrace(r as unknown as Record<string, unknown>, true);
+        const includeMock = url.searchParams.get('includeMock') === '1';
+        const archivedOnly = url.searchParams.get('archived') === '1';
+        const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+        const mockSet = MOCK ? new Set<string>() : mockTaskIdSet();
+        const rawRecords = (await runner.list()) as unknown as Array<Record<string, unknown>>;
+        const nonMockRecords = includeMock ? rawRecords : rawRecords.filter((r) => !mockSet.has(String(r.taskId ?? '')));
+        const all = nonMockRecords.map((r) => {
+          const clean = stripTrace(r, true);
           const delib = deliberationViewForRecord(r);
           return delib ? { ...clean, deliberation: delib } : clean;
         });
+        // 待批提醒不受归档筛选影响（归档里的待批任务也必须冒出来拍板）
         const needsAction = all.filter((r) => r.status === 'suspended');
+        const activePool = all.filter((r) => (archivedOnly ? r.archived === true : r.archived !== true));
+
+        const matchesQuery = (r: Record<string, unknown>): boolean => {
+          if (!q) return true;
+          if (String(r.customTitle ?? '').toLowerCase().includes(q) || titleOfRecord(r).toLowerCase().includes(q)) return true;
+          const res = r.result as { finalText?: unknown } | undefined;
+          if (typeof res?.finalText === 'string' && res.finalText.toLowerCase().includes(q)) return true;
+          const spec = r.spec as { messages?: Array<{ content?: unknown }> } | undefined;
+          return (spec?.messages ?? []).some((m) => {
+            if (typeof m.content === 'string') return m.content.toLowerCase().includes(q);
+            if (Array.isArray(m.content)) {
+              return m.content.some((b) => {
+                if (b && typeof b === 'object' && 'text' in b) return String((b as { text?: unknown }).text ?? '').toLowerCase().includes(q);
+                if (b && typeof b === 'object' && 'input' in b) return JSON.stringify((b as { input?: unknown }).input).toLowerCase().includes(q);
+                return false;
+              });
+            }
+            return false;
+          });
+        };
         const rawLimit = Number(url.searchParams.get('limit') ?? 30);
         const rawOffset = Number(url.searchParams.get('offset') ?? 0);
         const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, Math.floor(rawLimit)) : 30;
         const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
-        // 分页必须按 createdAt 从新到旧切：第一页是最新 limit 条，offset 翻更早的历史，避免把最新任务截在页外
-        const pool = [...all].sort((a, b) => Number(b.createdAt ?? 0) - Number(a.createdAt ?? 0));
+        // 置顶优先，再按 createdAt 从新到旧；搜索也在全量池上过滤后再分页
+        const pool = activePool
+          .filter(matchesQuery)
+          .sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true) || Number(b.createdAt ?? 0) - Number(a.createdAt ?? 0));
         json(res, 200, {
           summary: {
-            total: all.length,
+            total: activePool.length,
+            filteredTotal: pool.length,
             inFlight: runner.inFlight,
             needsAction: needsAction.length,
           },
@@ -824,29 +1073,68 @@ async function boot() {
     }
   });
 
-  // 自动化调度：每 30 秒看一次谁到点了，到点就派活并推进 nextRunAt（unref：不拖住进程退出）
-  const automationTick = setInterval(async () => {
+  // 自动化调度：每 10 秒扫一次；结算运行结果、跳过关机错过的补跑、到点派活（unref：不拖住进程退出）
+  let autoBusy = false;
+  const runAutomationCycle = async (): Promise<void> => {
+    if (autoBusy) return;
+    autoBusy = true;
     try {
-      for (const a of dueAutomations()) {
-        // 图 5/6 主动调度：去重 + 打扰决策（审计 + 日志）；到点仍照常派活，不改现有行为
-        const gate = runtime().proactiveGate(
-          a.id,
-          a.title,
-          { importance: 0.8, urgency: 0.6, quietHours: false },
-          `automation:${a.id}:${Date.now().toString(36)}`,
-        );
-        const rec = await submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined });
-        recordAutomationRun(a.id, rec.taskId, true);
-        console.log(`[automation] ${a.human} 到点开工：${a.title} → ${rec.taskId}（通知 ${gate.channel}${gate.accept ? '' : '·去重'}）`);
+      // 1) 结算在跑过的自动化历史状态（连续失败自动暂停 / 成功恢复）
+      for (const a of listAutomations()) {
+        for (const item of a.runs ?? []) {
+          if (item.settled) continue;
+          const rec = await runner.poll(item.taskId);
+          const st = rec?.status;
+          if (st === 'succeeded' || st === 'failed' || st === 'cancelled') {
+            settleAutomationRun(a.id, item.taskId, st);
+            if (st !== 'succeeded') {
+              runtime().audit.append({
+                traceId: item.taskId,
+                actor: 'system',
+                action: `自动化运行失败：${a.title.slice(0, 40)}`,
+                decision: 'record',
+                level: 'L2',
+                detail: { automationId: a.id, taskId: item.taskId, status: st },
+              });
+            }
+          }
+        }
+      }
+      // 2) 到点调度：错过超过宽限期的不补跑
+      const now = Date.now();
+      for (const a of dueAutomations(now)) {
+        if (now - a.nextRunAt > MISSED_GRACE_MS) {
+          const skipped = skipMissedAutomation(a.id, now);
+          runtime().audit.append({
+            traceId: a.id,
+            actor: 'system',
+            action: `自动化错过执行已跳过补跑（电脑未运行）：${a.title.slice(0, 36)}`,
+            decision: 'record',
+            detail: { automationId: a.id, missedNextRunAt: a.nextRunAt, nextRunAt: skipped?.nextRunAt },
+          });
+          continue;
+        }
+        if (a.botId === 'ops' && !MOCK) {
+          skipMissedAutomation(a.id, now);
+          continue;
+        }
+        const rec = await submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined, contextId: `auto-${a.id}` });
+        recordAutomationRun(a.id, rec.taskId, true, now, 'auto');
+        console.log(`[automation] ${a.human} 到点开工：${a.title} → ${rec.taskId}`);
       }
     } catch (e) {
       console.error('[automation] 调度失败：', e);
+    } finally {
+      autoBusy = false;
     }
-  }, 30_000);
+  };
+  // 启动立即跑一轮：关机期间错过的排期马上推进，不拖到第一次 tick
+  void runAutomationCycle();
+  const automationTick = setInterval(() => void runAutomationCycle(), 10_000);
   automationTick.unref?.();
 
-  server.listen(PORT, () => {
-    console.log(`[superdesk] 统一入口已启动 http://127.0.0.1:${PORT}  ${MOCK ? '(mock 模式)' : ''}`);
+  server.listen(PORT, HOST, () => {
+    console.log(`[superdesk] 统一入口已启动 http://${HOST}:${PORT}  ${MOCK ? '(mock 模式)' : ''}`);
     console.log(`[superdesk] 任务持久化：${TASKS_FILE}`);
   });
 }

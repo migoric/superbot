@@ -180,7 +180,10 @@ function planCore(text: string, bots: BotDef[]): RoutePlan {
   const custom = bots.find((b) => {
     if (b.builtin !== false) return false;
     if (text.includes(b.name) || (b.role !== '自定义' && !BUILTIN_ROLE.has(b.role) && text.includes(b.role))) return true;
-    const tokens = b.brief.split(/[，。、;；,.\s]+/).filter((t) => t.length >= 2);
+    const tokens = [
+      ...b.brief.split(/[，。、;；,.\s]+/).filter((t) => t.length >= 2),
+      ...(b.skills ?? []).filter((t) => t.length >= 2),
+    ];
     return tokens.some((t) => text.includes(t));
   });
   if (custom && !isResearch && !isWrite) {

@@ -21,7 +21,7 @@ const checks: Array<[string, boolean]> = [];
 const ok = (name: string, cond: boolean) => checks.push([name, cond]);
 
 // ---- 图 2/6：装配 + 审计落盘 ----
-const rt = resetRuntime({ auditFile: ':memory:' });
+const rt = resetRuntime({ auditFile: ':memory:', memoryFile: ':memory:' });
 ok('装配六模块', Boolean(rt.audit && rt.gateway && rt.memory && rt.trust && rt.trigger && rt.checkpoints));
 ok('行为记录初始为空', rt.behaviorRecord() === '');
 

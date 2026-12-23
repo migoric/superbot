@@ -4,10 +4,32 @@
  *
  * 统一承接多引擎编程任务：Claude Code（本机 CLI）/ Codex（本机 Codex CLI）/
  * Kimi Code（内置模型编程 Agent）/ DeepSeek（内置模型编程 Agent）。
- * 属于「会动到外部世界的动作」——和 screen_* 一样必须过审批闸，且支持按项目目录精确放权。
+ * 除模型传入的参数外，还支持：
+ * - 用户在派活框显式指定的 codeOpts（引擎 / 模式 / 目录，强制优先于模型猜测）；
+ * - 小码的 effort（推理预算与迭代上限）与长期规矩 rulesOf('coder')；
+ * - 同一 contextId 下的会话续接（Claude --resume sessionId / 其余引擎历史对话回放）；
+ * - 结束后用 git 实测工作区改动，保存快照供详情页查看与下载 diff。
  */
-import { Tool } from '@migor/agentia';
+import { RunContext, Tool } from '@migor/agentia';
 import { runCodingTask, type CodingMode, type CoderEngine } from '../coders.js';
+import { findBot } from '../bots.js';
+import { rulesOf } from '../rules.js';
+import { childSignalForRun, currentRunToken, finishLiveStep, startLiveStep, taskIdForToken } from '../live.js';
+import { collectGitChanges } from '../git-inspect.js';
+import { getCodingSession, recordCodingSession } from '../coding-sessions.js';
+import { saveCodingRun } from '../coding-runs.js';
+
+interface ExplicitCodeOpts {
+  engine?: CoderEngine;
+  mode?: CodingMode;
+  cwd?: string;
+}
+
+function rulesPrefix(botId: string): string {
+  const rules = rulesOf(botId).map((r) => r.text);
+  if (rules.length === 0) return '';
+  return `【该专员的长期规矩（用户明确要求，必须遵守）】\n${rules.map((r) => `- ${r}`).join('\n')}\n\n【本次任务】\n`;
+}
 
 export class CodingTools {
   @Tool({
@@ -36,12 +58,83 @@ export class CodingTools {
     approval: 'required',
   })
   async code_agent(input: { cwd: string; task: string; mode?: CodingMode; engine?: CoderEngine }): Promise<string> {
-    const r = await runCodingTask({
-      engine: input.engine ?? 'auto',
-      cwd: input.cwd,
-      task: input.task,
-      mode: input.mode === 'plan' ? 'plan' : 'edit',
-    });
-    return r.text;
+    const rc = RunContext.current();
+    const explicit = rc?.get('codeOpts') as ExplicitCodeOpts | undefined;
+    const runToken = currentRunToken() ?? (typeof rc?.get('runToken') === 'string' ? String(rc?.get('runToken')) : undefined);
+    const cwd = explicit?.cwd || input.cwd;
+    const mode: CodingMode = explicit?.mode ?? (input.mode === 'plan' ? 'plan' : 'edit');
+    const engine = explicit?.engine ?? input.engine ?? 'auto';
+    const effort = findBot('coder')?.effort ?? 'high';
+    const contextIdRaw = rc?.get('contextId');
+    const contextId = typeof contextIdRaw === 'string' && contextIdRaw ? contextIdRaw : undefined;
+    const prevSession = getCodingSession(contextId);
+
+    const taskWithRules = `${rulesPrefix('coder')}${input.task}`;
+    const outerStepToken = runToken;
+    const codingStepId = startLiveStep(outerStepToken, 'coding_engine', `启动编程引擎（${engine === 'auto' ? '自动选择' : engine} · ${mode === 'plan' ? '只读方案' : '直接修改'}）`, cwd);
+
+    try {
+      const r = await runCodingTask(
+        {
+          engine,
+          cwd,
+          task: taskWithRules,
+          mode,
+          effort,
+          ...(runToken ? { runToken, signal: childSignalForRun(runToken) } : {}),
+        },
+        {},
+        {
+          // 同一话题且引擎一致（或本次 auto 上次也是同引擎）时续接
+          ...(prevSession?.sessionId && engine !== 'auto' ? { resumeSessionId: prevSession.sessionId } : {}),
+          ...(!prevSession?.sessionId || engine === 'auto' ? { history: prevSession?.turns } : {}),
+        },
+      );
+      finishLiveStep(outerStepToken, codingStepId, true, `${r.engineLabel} 完成（${(r.durationMs / 1000).toFixed(1)}s）`);
+
+      if (contextId) {
+        recordCodingSession(contextId, {
+          engine: r.engine,
+          sessionId: r.sessionId,
+          cwd,
+          user: input.task,
+          assistant: r.text,
+        });
+      }
+
+      let gitSummary = '';
+      if (mode === 'edit') {
+        const snap = await collectGitChanges(cwd).catch(() => null);
+        if (snap) {
+          saveCodingRunTask(r, snap, mode, engine);
+          if (snap.isGit && snap.files.length > 0) {
+            const list = snap.files.slice(0, 15).map((f) => `- ${f.path}（+${f.added}/-${f.removed}）`).join('\n');
+            gitSummary = `\n\n---\nGit 实测当前工作区改动（共 ${snap.files.length} 个文件，相对 HEAD，可能包含此前未提交改动）：\n${list}${snap.files.length > 15 ? `\n…另有 ${snap.files.length - 15} 个` : ''}`;
+          }
+        }
+      } else {
+        const snap = await collectGitChanges(cwd).catch(() => null);
+        if (snap) saveCodingRunTask(r, snap, mode, engine);
+      }
+
+      return `${r.text}${gitSummary}`;
+    } catch (e) {
+      finishLiveStep(outerStepToken, codingStepId, false, e instanceof Error ? e.message : String(e));
+      throw e;
+    }
   }
+}
+
+function saveCodingRunTask(
+  r: { engine: string },
+  snap: Awaited<ReturnType<typeof collectGitChanges>>,
+  mode: string,
+  requestedEngine: string,
+): void {
+  void requestedEngine;
+  const token = currentRunToken();
+  if (!token) return;
+  const taskId = taskIdForToken(token);
+  if (!taskId) return;
+  saveCodingRun(taskId, { taskId, engine: r.engine, mode, updatedAt: Date.now(), git: snap });
 }

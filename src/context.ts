@@ -28,12 +28,13 @@ export function buildContextText(records: Array<Record<string, unknown>>, contex
     .filter((r) => contextIdOfRecord(r) === contextId || r.taskId === contextId)
     .sort((a, b) => Number(a.createdAt ?? 0) - Number(b.createdAt ?? 0));
   const pieces: string[] = [];
-  let budget = 12_000;
-  for (const r of related.slice(-4)) {
+  let budget = 24_000;
+  const usable = related.filter((r) => r.status !== 'failed' && r.status !== 'cancelled');
+  for (const r of usable.slice(-8)) {
     const result = r.result as { finalText?: unknown } | undefined;
     const finalText = typeof result?.finalText === 'string' ? result.finalText.trim() : '';
     if (!finalText) continue;
-    const piece = `用户此前：${userAskOf(r)}\n已交付：${finalText.slice(0, 3500)}`;
+    const piece = `用户此前：${userAskOf(r)}\n已交付：${finalText.slice(0, 4500)}`;
     if (budget - piece.length < 0) break;
     pieces.push(piece);
     budget -= piece.length;

@@ -1,40 +1,61 @@
 /**
- * 自动化（定时任务）—— 用户说「每天早上 9 点，把昨天的工作区改动汇总成几句话发给我」，
- * 就建一条自动化，到点由服务自己派活（POST /dispatch 的同一条链路，source=automation）。
+ * 自动化（定时任务）—— 到点由服务自动派活（source=automation）。
  *
- * 对照 Mira：说一句「每天早上 9 点……」会建一条自动化，到点开会话去做；这里把它落成数据：
- * - parseAutomation 只认「每天 / 每周X + 时间」这类句子，不调模型；
- * - 存在 .superdesk/automations.json（SUPERDESK_AUTOMATIONS 可改路径）；
- * - main.ts 每 30 秒看一次谁到点了（dueAutomations），到点自动派活并推进 nextRunAt。
+ * 支持：
+ * - 一句话解析（「每天早上 9 点……」「每周一到周五 8:30……」「每 30 分钟……」）；
+ * - 结构化新建 / PATCH 编辑（daily / weekly / interval / once 四种频率）；
+ * - 运行历史（最近 20 次，带 taskId / 触发方式 / 状态结算）；
+ * - 治理纪律：关机错过的任务不静默补跑（超过 10 分钟视为错过，推进 nextRunAt 并记 missedCount）；
+ *   连续失败 3 次自动暂停并标 needsAttention，避免无限烧 token。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
+export type AutomationFreq = 'daily' | 'weekly' | 'interval' | 'once';
+
 export interface AutomationSchedule {
-  freq: 'daily' | 'weekly';
+  freq: AutomationFreq;
   hour: number;
   minute: number;
   /** 仅 weekly 单周几：1=周一 … 7=周日 */
   weekday?: number;
   /** weekly 多星期区间（如周一至周五 [1,2,3,4,5]），优先级高于 weekday */
   days?: number[];
+  /** interval：间隔分钟数（5–10080） */
+  intervalMinutes?: number;
+  /** once：指定触发时刻 epoch 毫秒 */
+  runAt?: number;
+}
+
+export interface AutomationRunItem {
+  taskId: string;
+  at: number;
+  trigger: 'auto' | 'manual';
+  status?: string;
+  settled?: boolean;
 }
 
 export interface Automation {
   id: string;
-  /** 到点要派的活（原话里去掉时间短语后的那句） */
+  /** 到点要派的活 */
   title: string;
   /** 点名交给哪位专员；null = 小助自己分 */
   botId: string | null;
   schedule: AutomationSchedule;
-  /** 给人看的排期，如「每天 09:00」「每周一 09:00」 */
+  /** 给人看的排期 */
   human: string;
   enabled: boolean;
   createdAt: number;
   lastRunAt: number | null;
   lastTaskId: string | null;
   nextRunAt: number;
+  runs?: AutomationRunItem[];
+  consecutiveFailures?: number;
+  needsAttention?: boolean;
+  lastError?: string | null;
+  missedCount?: number;
+  lastMissedAt?: number | null;
 }
 
 export interface ParsedAutomation {
@@ -50,6 +71,45 @@ const WEEK_NAMES = ['一', '二', '三', '四', '五', '六', '日'];
 const CN_WEEKDAY: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 };
 
 let cache: Automation[] | null = null;
+
+function fail400(msg: string): never {
+  const err = new Error(msg) as Error & { statusCode?: number };
+  err.statusCode = 400;
+  throw err;
+}
+
+export function normalizeSchedule(raw: unknown): AutomationSchedule {
+  if (!raw || typeof raw !== 'object') fail400('缺少 schedule 排期设置');
+  const o = raw as Record<string, unknown>;
+  const freq = o.freq;
+  if (freq === 'interval') {
+    const mins = Number(o.intervalMinutes);
+    if (!Number.isFinite(mins) || mins < 1 || mins > 10_080) fail400('间隔分钟数需在 1–10080 之间（最短 1 分钟）');
+    return { freq, hour: 0, minute: 0, intervalMinutes: Math.round(mins) };
+  }
+  if (freq === 'once') {
+    const runAt = Number(o.runAt);
+    if (!Number.isFinite(runAt) || runAt < Date.now() - 60_000) fail400('单次执行时间 runAt 无效或已过去太久');
+    const d = new Date(runAt);
+    return { freq, hour: d.getHours(), minute: d.getMinutes(), runAt };
+  }
+  const hour = Number(o.hour);
+  const minute = Number(o.minute ?? 0);
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59) {
+    fail400('小时需在 0–23、分钟需在 0–59');
+  }
+  if (freq === 'daily') return { freq, hour, minute };
+  if (freq === 'weekly') {
+    const days = Array.isArray(o.days)
+      ? [...new Set(o.days.map(Number).filter((d) => Number.isInteger(d) && d >= 1 && d <= 7))]
+      : [];
+    if (days.length > 0) return { freq, hour, minute, days };
+    const weekday = Number(o.weekday ?? 1);
+    if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7) fail400('星期需在周一到周日之间');
+    return { freq, hour, minute, weekday };
+  }
+  return fail400('不支持的排期频率（可选 daily / weekly / interval / once）');
+}
 
 function load(): Automation[] {
   if (cache) return cache;
@@ -69,6 +129,10 @@ function load(): Automation[] {
             enabled: a.enabled !== false,
             lastRunAt: typeof a.lastRunAt === 'number' ? a.lastRunAt : null,
             lastTaskId: typeof a.lastTaskId === 'string' ? a.lastTaskId : null,
+            runs: Array.isArray(a.runs) ? a.runs.slice(0, 20) : [],
+            consecutiveFailures: typeof a.consecutiveFailures === 'number' ? a.consecutiveFailures : 0,
+            needsAttention: a.needsAttention === true,
+            missedCount: typeof a.missedCount === 'number' ? a.missedCount : 0,
           }))
       : [];
   } catch {
@@ -96,6 +160,17 @@ export function findAutomation(id: string): Automation | undefined {
 }
 
 export function humanOf(s: AutomationSchedule): string {
+  if (s.freq === 'interval') {
+    const m = s.intervalMinutes ?? 60;
+    if (m === 60) return '每小时';
+    if (m % 60 === 0) return `每 ${m / 60} 小时`;
+    return `每 ${m} 分钟`;
+  }
+  if (s.freq === 'once') {
+    const d = new Date(s.runAt ?? Date.now());
+    const md = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return `单次 ${md} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
   const hm = `${String(s.hour).padStart(2, '0')}:${String(s.minute).padStart(2, '0')}`;
   if (s.freq === 'weekly') {
     if (s.days && s.days.length > 0) {
@@ -108,8 +183,14 @@ export function humanOf(s: AutomationSchedule): string {
   return `每天 ${hm}`;
 }
 
-/** 从 from 起算的下一次触发时间（严格晚于 from） */
+/** 从 from 起算的下一次触发时间（严格晚于 from，once 除外返回指定时刻） */
 export function nextOccurrence(s: AutomationSchedule, from: number): number {
+  if (s.freq === 'interval') {
+    return from + Math.max(1, s.intervalMinutes ?? 60) * 60_000;
+  }
+  if (s.freq === 'once') {
+    return s.runAt ?? from + 60 * 60_000;
+  }
   const target = new Date(from);
   target.setSeconds(0, 0);
   target.setHours(s.hour, s.minute, 0, 0);
@@ -135,14 +216,21 @@ export function nextOccurrence(s: AutomationSchedule, from: number): number {
   return target.getTime();
 }
 
-/**
- * 解析「每天 / 每周X + 时间」的句子。识别不了返回 null。
- * 例：每天早上 9 点，把昨天这个工作区的改动汇总成几句话发给我
- *    → 每天 09:00，活是「把昨天这个工作区的改动汇总成几句话发给我」。
- */
 export function parseAutomation(text: string): ParsedAutomation | null {
   const raw = text.trim();
   if (!raw) return null;
+
+  // 「每 30 分钟 / 每隔一小时 / 每小时」间隔频率
+  const iv = raw.match(/^每\s*(?:(\d+)\s*分钟|(\d+)\s*小时|一小时|半小时)/);
+  if (iv) {
+    const minutes = iv[1] ? Number(iv[1]) : iv[2] ? Number(iv[2]) * 60 : /半小时/.test(iv[0]) ? 30 : 60;
+    const cut = raw.slice(iv[0].length).replace(/^[，,。；;：:\s]+/, '').trim();
+    if (minutes >= 1 && cut.length >= 2) {
+      const schedule: AutomationSchedule = { freq: 'interval', hour: 0, minute: 0, intervalMinutes: minutes };
+      return { title: cut, schedule, human: humanOf(schedule), hasTime: true };
+    }
+  }
+
   const rangeMatch = raw.match(/^(?:每)?(?:周|星期|礼拜)([一二三四五六日天])(?:到|至)(?:周|星期|礼拜)?([一二三四五六日天])/);
   const freqMatch = rangeMatch?.[0] ?? raw.match(/^(?:每天|每日|天天|每个?工作日|每(?:周|星期|礼拜)[一二三四五六日天])/)?.[0];
   if (!freqMatch) return null;
@@ -172,7 +260,6 @@ export function parseAutomation(text: string): ParsedAutomation | null {
     }
   }
 
-  // 时间只在前半句里找（第一个逗号 / 句号之前，或前 24 个字），避免把任务正文里的数字当时间
   const stopAt = raw.search(/[，,。；;\n]/);
   const head = stopAt > 0 ? raw.slice(0, stopAt) : raw.slice(0, 24);
   const tm = head.match(/(凌晨|早上|早晨|上午|中午|下午|傍晚|晚上|夜里)?\s*(\d{1,2})\s*(?:点|时|:|：)\s*(半|\d{1,2})?\s*分?/);
@@ -207,20 +294,64 @@ export function addAutomation(input: {
   now?: number;
 }): Automation {
   const now = input.now ?? Date.now();
+  const schedule = normalizeSchedule(input.schedule);
+  const title = input.title.trim().slice(0, 200);
+  if (title.length < 2) fail400('自动化指令太短了，写清楚到点要做什么');
   const a: Automation = {
     id: `auto_${randomUUID().replace(/-/g, '').slice(0, 8)}`,
-    title: input.title.trim().slice(0, 200),
+    title,
     botId: input.botId ?? null,
-    schedule: input.schedule,
-    human: humanOf(input.schedule),
+    schedule,
+    human: humanOf(schedule),
     enabled: true,
     createdAt: now,
     lastRunAt: null,
     lastTaskId: null,
-    nextRunAt: nextOccurrence(input.schedule, now),
+    nextRunAt: nextOccurrence(schedule, now),
+    runs: [],
+    consecutiveFailures: 0,
+    needsAttention: false,
+    missedCount: 0,
   };
   save([...load(), a]);
   return a;
+}
+
+export function updateAutomation(
+  id: string,
+  patch: { title?: unknown; botId?: unknown; schedule?: unknown; enabled?: unknown },
+): Automation | null {
+  const list = load();
+  const i = list.findIndex((a) => a.id === id);
+  if (i < 0) return null;
+  const cur = list[i];
+  const next: Automation = { ...cur };
+  if (patch.title !== undefined) {
+    const t = typeof patch.title === 'string' ? patch.title.trim().slice(0, 200) : '';
+    if (t.length < 2) fail400('指令标题至少两个字');
+    next.title = t;
+  }
+  if (patch.botId !== undefined) {
+    next.botId = patch.botId === null || patch.botId === 'assistant' ? null : typeof patch.botId === 'string' ? patch.botId : null;
+  }
+  if (patch.schedule !== undefined) {
+    next.schedule = normalizeSchedule(patch.schedule);
+    next.human = humanOf(next.schedule);
+    next.nextRunAt = nextOccurrence(next.schedule, Date.now());
+  }
+  if (patch.enabled !== undefined) {
+    next.enabled = Boolean(patch.enabled);
+    if (next.enabled) {
+      next.nextRunAt = nextOccurrence(next.schedule, Date.now());
+      next.needsAttention = false;
+      next.consecutiveFailures = 0;
+      next.missedCount = 0;
+    }
+  }
+  const out = [...list];
+  out[i] = next;
+  save(out);
+  return next;
 }
 
 export function removeAutomation(id: string): boolean {
@@ -232,14 +363,32 @@ export function removeAutomation(id: string): boolean {
 }
 
 export function setAutomationEnabled(id: string, enabled: boolean): Automation | null {
+  return updateAutomation(id, { enabled });
+}
+
+/** 记一次运行：手动跑只记历史与 lastTaskId；到点自动跑还要推进 nextRunAt（once 跑完自动停用） */
+export function recordAutomationRun(
+  id: string,
+  taskId: string,
+  advance: boolean,
+  now = Date.now(),
+  trigger: 'auto' | 'manual' = advance ? 'auto' : 'manual',
+): Automation | null {
   const list = load();
   const i = list.findIndex((a) => a.id === id);
   if (i < 0) return null;
+  const prev = list[i];
+  const item: AutomationRunItem = { taskId, at: now, trigger };
+  const runs = [item, ...(prev.runs ?? [])].slice(0, 20);
+  const isOnce = prev.schedule.freq === 'once';
   const updated: Automation = {
-    ...list[i],
-    enabled,
-    // 重新启用时，从此刻起算下一次（不会补跑暂停期间错过的）
-    nextRunAt: enabled ? nextOccurrence(list[i].schedule, Date.now()) : list[i].nextRunAt,
+    ...prev,
+    lastRunAt: now,
+    lastTaskId: taskId,
+    nextRunAt: advance && !isOnce ? nextOccurrence(prev.schedule, now) : prev.nextRunAt,
+    enabled: advance && isOnce ? false : prev.enabled,
+    missedCount: 0,
+    runs,
   };
   const next = [...list];
   next[i] = updated;
@@ -247,17 +396,54 @@ export function setAutomationEnabled(id: string, enabled: boolean): Automation |
   return updated;
 }
 
-/** 记一次运行：手动跑只记 lastRunAt / lastTaskId；到点自动跑还要把 nextRunAt 推到下一次 */
-export function recordAutomationRun(id: string, taskId: string, advance: boolean, now = Date.now()): Automation | null {
+/** 电脑休眠/关机错过超过宽限期的任务：不补跑，直接推进到下一次并记错过次数 */
+export function skipMissedAutomation(id: string, now = Date.now()): Automation | null {
   const list = load();
   const i = list.findIndex((a) => a.id === id);
   if (i < 0) return null;
+  const prev = list[i];
   const updated: Automation = {
-    ...list[i],
-    lastRunAt: now,
-    lastTaskId: taskId,
-    nextRunAt: advance ? nextOccurrence(list[i].schedule, now) : list[i].nextRunAt,
+    ...prev,
+    nextRunAt: nextOccurrence(prev.schedule, now),
+    enabled: prev.schedule.freq === 'once' ? false : prev.enabled,
+    missedCount: (prev.missedCount ?? 0) + 1,
+    lastMissedAt: prev.nextRunAt,
   };
+  const next = [...list];
+  next[i] = updated;
+  save(next);
+  return updated;
+}
+
+const TERMINAL_STATUSES = new Set(['succeeded', 'failed', 'cancelled']);
+
+/** 结算自动化某次运行的最终状态：连续失败 ≥3 自动暂停并标 needsAttention；成功则清零恢复 */
+export function settleAutomationRun(id: string, taskId: string, status: string): Automation | null {
+  if (!TERMINAL_STATUSES.has(status)) return findAutomation(id) ?? null;
+  const list = load();
+  const i = list.findIndex((a) => a.id === id);
+  if (i < 0) return null;
+  const prev = list[i];
+  const runs = (prev.runs ?? []).map((r) => (r.taskId === taskId && !r.settled ? { ...r, status, settled: true } : r));
+  const target = runs.find((r) => r.taskId === taskId);
+  if (!target?.settled || target.status !== status) return prev;
+  const alreadyCounted = (prev.runs ?? []).some((r) => r.taskId === taskId && r.settled && r.status === status);
+  if (alreadyCounted) return prev;
+
+  let failures = prev.consecutiveFailures ?? 0;
+  let needsAttention = prev.needsAttention ?? false;
+  let enabled = prev.enabled;
+  if (status === 'succeeded') {
+    failures = 0;
+    needsAttention = false;
+  } else {
+    failures += 1;
+    if (failures >= 3) {
+      enabled = false;
+      needsAttention = true;
+    }
+  }
+  const updated: Automation = { ...prev, runs, consecutiveFailures: failures, needsAttention, enabled };
   const next = [...list];
   next[i] = updated;
   save(next);

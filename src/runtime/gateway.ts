@@ -238,13 +238,14 @@ export class ToolGateway {
       }
       // L0/L1/L2 的放行与确认由框架 approval:'required' + 宿主审批路由承接；
       // 这里只记审计，避免与 TaskRecord 的 suspended 状态双份实现。
-      const d = this.decide(
+      // 注意：绝不在此处缓存已完成工具结果 —— 读文件/跑测试/改代码再次以相同参数调用时必须真执行，
+      // 跨任务结果缓存会让重跑假成功、文件更新后仍读到旧内容。
+      this.decide(
         { name: call.capability.name, forceLevel: level },
         (call.input ?? {}) as Record<string, unknown>,
         traceIdOf(),
       );
-      const idemKey = d.token ?? `${call.capability.name}:${JSON.stringify(call.input ?? {})}`;
-      return this.idempotent(idemKey, () => next());
+      return next();
     };
   }
 

@@ -14,7 +14,8 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs
 import { homedir, tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { ModelClient } from '@migor/agentia';
-import { apiCoderSpec, runApiCodingAgent, type ApiCoderId } from './code-agent.js';
+import { apiCoderSpec, effortBudgetOf, runApiCodingAgent, type ApiCoderId, type EffortLevel } from './code-agent.js';
+import type { CodingSessionTurn } from './coding-sessions.js';
 
 export type CoderId = 'claude' | 'codex' | 'kimi' | 'deepseek';
 export type CoderEngine = CoderId | 'auto';
@@ -71,17 +72,18 @@ interface ProcResult {
 
 const MAX_CAPTURE = 4 * 1024 * 1024;
 
-/** spawn 一个子进程并收完输出；不经过 shell，参数按数组传 */
+/** spawn 一个子进程并收完输出；不经过 shell，参数按数组传；响应取消信号时终止整个进程组 */
 function runProc(
   bin: string,
   args: string[],
-  opts: { cwd?: string; timeoutMs: number; env?: NodeJS.ProcessEnv },
+  opts: { cwd?: string; timeoutMs: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal },
 ): Promise<ProcResult> {
   return new Promise((resolvePromise) => {
     let stdout = '';
     let stderr = '';
     let settled = false;
     let timedOut = false;
+    let aborted = false;
     let timer: NodeJS.Timeout | undefined;
     let killTimer: NodeJS.Timeout | undefined;
     const finish = (r: ProcResult): void => {
@@ -89,6 +91,7 @@ function runProc(
       settled = true;
       clearTimeout(timer);
       clearTimeout(killTimer);
+      opts.signal?.removeEventListener('abort', onAbort);
       resolvePromise(r);
     };
 
@@ -96,7 +99,29 @@ function runProc(
       cwd: opts.cwd,
       env: opts.env ?? process.env,
       stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
     });
+    const killTree = (sig: NodeJS.Signals): void => {
+      try {
+        if (child.pid && process.platform !== 'win32') process.kill(-child.pid, sig);
+        else child.kill(sig);
+      } catch {
+        try { child.kill(sig); } catch { /* already dead */ }
+      }
+    };
+    const onAbort = (): void => {
+      aborted = true;
+      killTree('SIGTERM');
+      killTimer = setTimeout(() => killTree('SIGKILL'), 2500);
+      killTimer.unref?.();
+    };
+    if (opts.signal) {
+      if (opts.signal.aborted) {
+        onAbort();
+      } else {
+        opts.signal.addEventListener('abort', onAbort, { once: true });
+      }
+    }
     child.stdout?.on('data', (d: Buffer) => {
       if (stdout.length < MAX_CAPTURE) stdout += d.toString('utf8');
     });
@@ -104,17 +129,23 @@ function runProc(
       if (stderr.length < MAX_CAPTURE) stderr += d.toString('utf8');
     });
     child.on('error', (err: NodeJS.ErrnoException) => {
-      finish({ code: null, stdout, stderr, spawnError: err.code ?? err.message });
+      finish({ code: null, stdout, stderr, spawnError: aborted ? 'ABORTED' : (err.code ?? err.message) });
     });
     child.on('close', (code) => {
-      finish({ code, stdout, stderr, ...(timedOut ? { spawnError: 'ETIMEDOUT' } : {}) });
+      finish({
+        code,
+        stdout,
+        stderr,
+        ...(aborted ? { spawnError: 'ABORTED' } : timedOut ? { spawnError: 'ETIMEDOUT' } : {}),
+      });
     });
 
     timer = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGTERM');
+      killTree('SIGTERM');
       // 给它 3 秒收尾，还赖着就硬杀
-      killTimer = setTimeout(() => child.kill('SIGKILL'), 3000);
+      killTimer = setTimeout(() => killTree('SIGKILL'), 3000);
+      killTimer.unref?.();
     }, opts.timeoutMs);
     if (timer.unref) timer.unref();
   });
@@ -324,6 +355,10 @@ export interface ClaudeCodeInput {
   cwd: string;
   task: string;
   mode: CodingMode;
+  signal?: AbortSignal;
+  effort?: EffortLevel;
+  resumeSessionId?: string;
+  history?: CodingSessionTurn[];
 }
 
 export interface ClaudeCodeResult {
@@ -353,6 +388,9 @@ function codingTimeoutMs(): number {
 
 /** 把 claude -p --output-format json 的输出翻成人话；出错抛带处理建议的 Error */
 function interpret(r: ProcResult, bin: string, timeoutMs: number): ClaudeCodeResult {
+  if (r.spawnError === 'ABORTED') {
+    throw new Error('任务已被用户取消，Claude Code 进程已终止');
+  }
   if (r.spawnError === 'ENOENT') {
     throw new Error(`没找到 ${bin} 命令：本机没有可用的 Claude Code。装好并在终端登录后再试。`);
   }
@@ -435,24 +473,34 @@ export async function runClaudeCode(input: ClaudeCodeInput): Promise<ClaudeCodeR
   const timeoutMs = codingTimeoutMs();
   const bin = claudeBin();
 
+  const budget = effortBudgetOf(input.effort);
   const prompt = [
     task,
     '',
     '（这是 superdesk 统一工作台派给你的 coding 任务，工作目录就是当前项目。',
-    '做完后用中文用几行说清：改了哪些文件、跑过什么验证、还有什么没做或有风险。）',
+    `推理预算档位：${budget.label}。做完后用中文用几行说清：改了哪些文件、跑过什么验证、还有什么没做或有风险。）`,
   ].join('\n');
 
   const args = mode === 'plan'
     ? ['-p', prompt, '--output-format', 'json', '--permission-mode', 'plan']
     : ['-p', prompt, '--output-format', 'json', '--dangerously-skip-permissions'];
+  if (input.resumeSessionId) args.push('--resume', input.resumeSessionId);
 
-  const res = await runProc(bin, args, { cwd, timeoutMs, env: claudeEnv() });
+  const res = await runProc(bin, args, {
+    cwd,
+    timeoutMs,
+    env: claudeEnv(),
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
   return interpret(res, bin, timeoutMs);
 }
 
 // ---------------------------------------------------------------- Codex CLI
 
 function interpretCodex(r: ProcResult, lastFile: string, bin: string, timeoutMs: number): ClaudeCodeResult {
+  if (r.spawnError === 'ABORTED') {
+    throw new Error('任务已被用户取消，Codex 进程已终止');
+  }
   if (r.spawnError === 'ENOENT') {
     throw new Error(`没找到 ${bin} 命令：本机没有可用的 Codex CLI。装好并用 codex login 登录后再试。`);
   }
@@ -492,12 +540,16 @@ export async function runCodexCli(input: ClaudeCodeInput): Promise<ClaudeCodeRes
   const bin = codexBin();
   const lastFile = join(tmpdir(), `superdesk-codex-last-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.txt`);
 
+  const budget = effortBudgetOf(input.effort);
+  const historyText = (input.history ?? []).length
+    ? `\n\n此前同话题编程记录：\n${(input.history ?? []).map((t, i) => `${i + 1}. 需求：${t.user.slice(0, 400)}\n   结果：${t.assistant.slice(0, 600)}`).join('\n')}`
+    : '';
   const prompt = [
-    task,
+    `${task}${historyText}`,
     '',
     `（这是 superdesk 统一工作台派给你的 coding 任务，工作目录就是当前项目 ${cwd}。`,
-    mode === 'plan' ? '本次是只读分析模式：不要修改任何文件。' : '本次是修改模式：修改代码后请运行最相关的测试或检查验证。', 
-    '做完后用中文用几行说清：改了哪些文件、跑过什么验证、还有什么没做或有风险。）',
+    mode === 'plan' ? '本次是只读分析模式：不要修改任何文件。' : '本次是修改模式：修改代码后请运行最相关的测试或检查验证。',
+    `推理预算档位：${budget.label}。做完后用中文用几行说清：改了哪些文件、跑过什么验证、还有什么没做或有风险。）`,
   ].join('\n');
 
   const sandboxArgs = mode === 'plan' ? ['--sandbox', 'read-only'] : ['--sandbox', 'workspace-write', '--full-auto'];
@@ -505,7 +557,7 @@ export async function runCodexCli(input: ClaudeCodeInput): Promise<ClaudeCodeRes
 
   const startedAt = Date.now();
   try {
-    const res = await runProc(bin, args, { cwd, timeoutMs });
+    const res = await runProc(bin, args, { cwd, timeoutMs, ...(input.signal ? { signal: input.signal } : {}) });
     const r = interpretCodex(res, lastFile, bin, timeoutMs);
     const durationMs = Date.now() - startedAt;
     const sandboxLabel = mode === 'plan' ? '只读沙箱' : '工作区沙箱';
@@ -527,6 +579,9 @@ export interface CodingTaskInput {
   cwd: string;
   task: string;
   mode: CodingMode;
+  signal?: AbortSignal;
+  effort?: EffortLevel;
+  runToken?: string;
 }
 
 export interface CodingRunResult {
@@ -572,20 +627,51 @@ export async function resolveCoderEngine(preference?: string): Promise<CoderInfo
   throw new Error(`当前没有就绪的编程引擎（${reasons}）。可在 superdesk 环境配置 KIMI_API_KEY 或 DEEPSEEK_API_KEY（免装 CLI），或安装并登录 claude / codex CLI。`);
 }
 
+export interface CodingTaskExtra {
+  resumeSessionId?: string;
+  history?: CodingSessionTurn[];
+}
+
 /** 统一执行入口：只有 code_agent @Tool（approval:'required'）被批准后才会调用到这里 */
-export async function runCodingTask(input: CodingTaskInput, deps: { client?: ModelClient } = {}): Promise<CodingRunResult> {
+export async function runCodingTask(
+  input: CodingTaskInput,
+  deps: { client?: ModelClient } = {},
+  extra: CodingTaskExtra = {},
+): Promise<CodingRunResult> {
   const info = await resolveCoderEngine(input.engine);
   const mode: CodingMode = input.mode === 'plan' ? 'plan' : 'edit';
+  const common: ClaudeCodeInput = {
+    cwd: input.cwd,
+    task: input.task,
+    mode,
+    effort: input.effort,
+    ...(input.signal ? { signal: input.signal } : {}),
+    ...(extra.resumeSessionId ? { resumeSessionId: extra.resumeSessionId } : {}),
+    ...(extra.history ? { history: extra.history } : {}),
+  };
   if (info.kind === 'cli' && info.id === 'claude') {
-    const r = await runClaudeCode({ cwd: input.cwd, task: input.task, mode });
+    const r = await runClaudeCode(common);
     return { ...r, engine: info.id, engineLabel: info.label, transport: 'cli', tokensUsed: null };
   }
   if (info.kind === 'cli' && info.id === 'codex') {
-    const r = await runCodexCli({ cwd: input.cwd, task: input.task, mode });
+    const r = await runCodexCli(common);
     return { ...r, engine: info.id, engineLabel: info.label, transport: 'cli', tokensUsed: null };
   }
   const spec = apiCoderSpec(info.id as ApiCoderId);
-  const r = await runApiCodingAgent(spec, { cwd: input.cwd, task: input.task, mode, timeoutMs: codingTimeoutMs() }, deps);
+  const r = await runApiCodingAgent(
+    spec,
+    {
+      cwd: input.cwd,
+      task: input.task,
+      mode,
+      timeoutMs: codingTimeoutMs(),
+      effort: input.effort,
+      ...(input.signal ? { signal: input.signal } : {}),
+      ...(input.runToken ? { runToken: input.runToken } : {}),
+      ...(extra.history ? { history: extra.history } : {}),
+    },
+    deps,
+  );
   return {
     text: r.text,
     engine: info.id,

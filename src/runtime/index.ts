@@ -99,6 +99,10 @@ export const TOOL_RULES: Record<string, RiskLevel> = {
   researcher: 'L0',
   writer: 'L1',
   translator: 'L1',
+  read_text_file: 'L0',
+  list_directory: 'L0',
+  git_changes: 'L0',
+  fetch_webpage: 'L0',
 };
 
 export function gatewayPolicyView(projects?: Array<{ name: string; path: string }>): {
@@ -217,7 +221,12 @@ export function runtime(): SuperdeskRuntime {
 
 /** 测试用：重置单例并指定内存审计 */
 export function resetRuntime(opts: SuperdeskRuntimeOptions = {}): SuperdeskRuntime {
-  instance = new SuperdeskRuntime({ ...opts, auditFile: opts.auditFile ?? ':memory:' });
+  instance = new SuperdeskRuntime({
+    ...opts,
+    auditFile: opts.auditFile ?? ':memory:',
+    memoryFile: opts.memoryFile ?? ':memory:',
+    trustFile: opts.trustFile ?? ':memory:',
+  });
   return instance;
 }
 

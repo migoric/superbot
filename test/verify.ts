@@ -669,8 +669,14 @@ async function main(): Promise<void> {
       'PATCH /bots/:id 改设置（推理强度 / 工作区 / 职责）',
       patchedBot.effort === 'xhigh' && patchedBot.workspace === '/Users/demo/content' && String(patchedBot.brief).includes('能开工的提纲'),
     ]);
-    const patchBuiltin = await api('/bots/research', { method: 'PATCH', body: JSON.stringify({ effort: 'low' }) });
-    checks.push(['内置专员的设置不允许改（400 说明原因）', typeof patchBuiltin.error === 'string' && patchBuiltin.error.includes('内置专员')]);
+    const patchBuiltin = await api('/bots/research', { method: 'PATCH', body: JSON.stringify({ effort: 'low', brief: '改后的内置职责说明' }) });
+    const patchBuiltinBot = (patchBuiltin.bot ?? {}) as Record<string, unknown>;
+    const patchBuiltinForbidden = await api('/bots/research', { method: 'PATCH', body: JSON.stringify({ name: '换个名字' }) });
+    checks.push([
+      '内置专员推理强度与职责可改并落盘，名字固定拒绝改',
+      patchBuiltinBot.effort === 'low' && patchBuiltinBot.brief === '改后的内置职责说明' &&
+        typeof patchBuiltinForbidden.error === 'string',
+    ]);
     const marketAgain = await api('/market');
     const contentTeam = ((marketAgain.teams ?? []) as Array<Record<string, unknown>>).find((t) => t.id === 'content');
     checks.push(['添加过的助手团在 /market 里标成 installed', contentTeam?.installed === true]);

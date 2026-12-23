@@ -12,8 +12,8 @@
  * agentia 不会把 @SubAgent 内部的挂起冒泡到 run 层（见 workers/index.ts 注释），
  * 所以带 approval 的工具只能挂在 Router 顶层，暂不支持自建这类 bot。
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 /** 它背后用哪个智能体干活（对照 Mira 的「模型、推理强度」） */
@@ -61,6 +61,8 @@ export interface BotDef {
 }
 
 const BOTS_FILE = process.env.SUPERDESK_BOTS ?? '.superdesk/bots.json';
+const OVERRIDES_FILE =
+  process.env.SUPERDESK_BOT_OVERRIDES ?? join(dirname(BOTS_FILE), 'bot-overrides.json');
 
 const SEED: BotDef[] = [
   {
@@ -134,8 +136,8 @@ const SEED: BotDef[] = [
 export function toolsOf(bot: BotDef): string[] {
   if (bot.kind === 'ops') return ['screen_snapshot', 'screen_click', 'screen_set_text'];
   if (bot.kind === 'code') return ['code_agent'];
-  if (bot.id === 'research') return ['researcher'];
-  if (bot.id === 'writer') return ['writer'];
+  if (bot.id === 'research') return ['researcher', 'read_text_file', 'git_changes', 'fetch_webpage'];
+  if (bot.id === 'writer') return ['writer', 'read_text_file', 'git_changes'];
   if (bot.id === 'translator') return ['translator'];
   return ['delegate'];
 }
@@ -160,7 +162,8 @@ function loadCustoms(): BotDef[] {
             kind: 'text' as const,
             builtin: false,
             skills: Array.isArray(b.skills) ? (b.skills as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 6) : [],
-            agent: AGENTS.includes(b.agent as BotAgent) ? (b.agent as BotAgent) : ('agentia' as const),
+            // 纯文本专员统一跑内置模型循环：不声称用 Claude Code（假生效入口已收口）
+            agent: 'agentia' as const,
             effort: EFFORTS.includes(b.effort as BotEffort) ? (b.effort as BotEffort) : ('medium' as const),
             quota: b.quota === 'auto' ? ('auto' as const) : ('space' as const),
             workspace: typeof b.workspace === 'string' ? b.workspace.slice(0, 120) : '',
@@ -179,9 +182,46 @@ function saveCustoms(list: BotDef[]): void {
   customs = list;
 }
 
-/** 全部 bot：内置三条 + 用户新建的（按创建顺序） */
+let overrides: Record<string, Partial<BotDef>> | null = null;
+
+function loadOverrides(): Record<string, Partial<BotDef>> {
+  if (overrides) return overrides;
+  overrides = {};
+  if (existsSync(OVERRIDES_FILE)) {
+    try {
+      const raw = JSON.parse(readFileSync(OVERRIDES_FILE, 'utf8')) as unknown;
+      if (raw && typeof raw === 'object') overrides = raw as Record<string, Partial<BotDef>>;
+    } catch {
+      overrides = {};
+    }
+  }
+  return overrides;
+}
+
+function saveOverrides(next: Record<string, Partial<BotDef>>): void {
+  mkdirSync(dirname(OVERRIDES_FILE), { recursive: true });
+  const tmp = `${OVERRIDES_FILE}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+  renameSync(tmp, OVERRIDES_FILE);
+  overrides = next;
+}
+
+/** 内置专员的允许覆盖字段：id / kind / name / role 固定，其余可调 */
+function seedWithOverride(seed: BotDef): BotDef {
+  const o = loadOverrides()[seed.id];
+  if (!o) return { ...seed, skills: [...seed.skills] };
+  return {
+    ...seed,
+    brief: typeof o.brief === 'string' && o.brief ? o.brief : seed.brief,
+    hue: typeof o.hue === 'number' && o.hue >= 1 && o.hue <= 5 ? o.hue : seed.hue,
+    effort: EFFORTS.includes(o.effort as BotEffort) ? (o.effort as BotEffort) : seed.effort,
+    skills: Array.isArray(o.skills) && o.skills.length > 0 ? o.skills.slice(0, 6) : [...seed.skills],
+  };
+}
+
+/** 全部 bot：内置（带本机覆盖） + 用户新建的（按创建顺序） */
 export function listBots(): BotDef[] {
-  return [...SEED, ...loadCustoms()];
+  return [...SEED.map(seedWithOverride), ...loadCustoms()];
 }
 
 export function findBot(id: string): BotDef | undefined {
@@ -190,7 +230,7 @@ export function findBot(id: string): BotDef | undefined {
 
 /** 用户新建的纯文本 bot（Router 的 system 名单只列这些，内置的有固定工具/方法） */
 export function customBots(): BotDef[] {
-  return loadCustoms().filter((b) => b.kind === 'text');
+  return loadCustoms().map((b) => ({ ...b, agent: 'agentia' as const })).filter((b) => b.kind === 'text');
 }
 
 function fail(msg: string): never {
@@ -282,7 +322,7 @@ export function createBot(input: CreateBotInput): BotDef {
     kind: 'text',
     builtin: false,
     skills: skills.length > 0 ? skills : [role],
-    agent: parseAgent(input.agent),
+    agent: 'agentia',
     effort: parseEffort(input.effort),
     quota: input.quota === 'auto' ? 'auto' : 'space',
     workspace: str(input.workspace, 120),
@@ -307,14 +347,36 @@ export interface UpdateBotInput {
 }
 
 /**
- * 改一位自建专员的设置（对照 Mira 的「助手设置」：新建时的版式，建好后点开还能改）。
- * 内置专员写死在 SEED 里，不允许改（400）；自建专员逐字段合并，缺省的保持原样。
+ * 改专员设置：
+ * - 内置专员：通过 bot-overrides.json 覆盖职责说明 / 擅长标签 / 推理强度 / 颜色；
+ *   名称、角色、工具类型固定（否则工具映射与 @点名 会失效）。
+ * - 自建专员：逐字段合并（纯文本专员的 agent 恒为 agentia）。
  */
 export function updateBot(id: string, input: UpdateBotInput): BotDef {
+  const seed = SEED.find((s) => s.id === id);
+  if (seed) {
+    const cur = seedWithOverride(seed);
+    if (input.name !== undefined && str(input.name, 12) !== seed.name) {
+      fail(`内置专员「${seed.name}」的名字固定，可修改职责说明、擅长标签与推理强度`);
+    }
+    const nextO: Partial<BotDef> = { ...(loadOverrides()[id] ?? {}) };
+    if (input.brief !== undefined) {
+      const brief = str(input.brief, 160);
+      if (!brief) fail('写一句话说明它帮你做什么（brief）');
+      nextO.brief = brief;
+    }
+    if (input.hue !== undefined) {
+      const hue = Number(input.hue);
+      if (Number.isInteger(hue) && hue >= 1 && hue <= 5) nextO.hue = hue;
+    }
+    if (input.skills !== undefined) nextO.skills = parseSkills(input.skills).length ? parseSkills(input.skills) : cur.skills;
+    if (input.effort !== undefined) nextO.effort = parseEffort(input.effort, cur.effort ?? 'medium');
+    saveOverrides({ ...loadOverrides(), [id]: nextO });
+    return findBot(id)!;
+  }
   const list = loadCustoms();
   const i = list.findIndex((b) => b.id === id);
   if (i < 0) {
-    if (SEED.some((b) => b.id === id)) fail('内置专员的设置写死在代码里；新建的专员可以随时改');
     const err = new Error('专员不存在') as Error & { statusCode?: number };
     err.statusCode = 404;
     throw err;
@@ -341,7 +403,7 @@ export function updateBot(id: string, input: UpdateBotInput): BotDef {
     const skills = parseSkills(input.skills);
     next.skills = skills.length > 0 ? skills : [next.role];
   }
-  if (input.agent !== undefined) next.agent = parseAgent(input.agent, cur.agent ?? 'agentia');
+  next.agent = 'agentia';
   if (input.effort !== undefined) next.effort = parseEffort(input.effort, cur.effort ?? 'medium');
   if (input.quota !== undefined) next.quota = input.quota === 'auto' ? 'auto' : 'space';
   if (input.workspace !== undefined) next.workspace = str(input.workspace, 120);
@@ -355,4 +417,5 @@ export function updateBot(id: string, input: UpdateBotInput): BotDef {
 /** 测试用：丢掉内存缓存（下次从文件读） */
 export function resetBotCache(): void {
   customs = null;
+  overrides = null;
 }
