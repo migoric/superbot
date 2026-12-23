@@ -1,0 +1,97 @@
+{
+  "name": "SuperBot",
+  "id": "com.superbot.app",
+  "version": "1.0.0",
+  "build": 1,
+  "icon": {
+    "macos": "assets/brand/app-icon-macos.png",
+    "ios": "assets/brand/app-icon.png",
+    "android": "assets/brand/app-icon.png",
+    "windows": "assets/brand/app-icon.png",
+    "linux": "assets/brand/app-icon.png",
+    "web": "assets/brand/app-icon.png"
+  },
+  "theme": "theme.json",
+  "tailwind": {
+    "fontSize": {
+      "caption": [
+        11,
+        1.4
+      ],
+      "small": [
+        12,
+        1.45
+      ],
+      "body": [
+        13,
+        1.5
+      ],
+      "subhead": [
+        15,
+        1.4
+      ],
+      "title": [
+        22,
+        1.25
+      ],
+      "hero": [
+        30,
+        1.15
+      ]
+    },
+    "radius": {
+      "sm": 8,
+      "md": 12,
+      "lg": 16
+    }
+  },
+  "window": {
+    "title": "SuperBot",
+    "defaultSize": {
+      "width": 1180,
+      "height": 760
+    },
+    "minSize": {
+      "width": 960,
+      "height": 580
+    },
+    "titleBar": {
+      "style": "hidden",
+      "height": 52
+    }
+  },
+  "capabilities": {
+    "network": {
+      "hosts": [
+        "127.0.0.1",
+        "localhost",
+        "192.168.31.116",
+        "migordeMac-Mini.local"
+      ],
+      "http": [
+        {
+          "host": "*",
+          "methods": [
+            "GET",
+            "POST",
+            "PATCH",
+            "PUT",
+            "DELETE"
+          ]
+        }
+      ]
+    },
+    "windows": true,
+    "application": true,
+    "openUrl": true,
+    "notifications": true,
+    "clipboard": true,
+    "picker": true,
+    "process": {
+      "execute": [
+        "/bin/launchctl",
+        "/bin/sh"
+      ]
+    }
+  }
+}

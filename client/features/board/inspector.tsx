@@ -1,0 +1,685 @@
+import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
+import type { ScrollRef } from "nsh";
+import { revealPath } from "nsh/desktop";
+import { Input, MenuButton, Button as BaseButton } from "nsh/base";
+import type { MenuButtonItem } from "nsh/base";
+import { BotAvatar } from "../../ui/avatar";
+import { Button } from "../../ui/button";
+import { Icon } from "../../ui/icon";
+import { StatusBadge } from "../../ui/badge";
+import { Kbd } from "../../ui/kbd";
+import { MarkdownBody } from "../../ui/markdown";
+import { PaperGrain } from "../../ui/paper-grain";
+import { MONO } from "../../ui/type";
+import { ProgressLine } from "../../ui/progress";
+import { springRise, waveDelay } from "../../ui/motion";
+import { hapticSelection } from "../../ui/native";
+import { TaskSession, FailureBlock, ModeSwitch, copied, copyText } from "./session";
+import { RoundtablePanel } from "./deliberation";
+import { QuickTrustRow } from "./quick-trust";
+import { fetchTaskChanges, fetchTaskDiff, type TaskChangesDto } from "../core/api";
+import {
+  approve,
+  botById,
+  cancelTask,
+  continueTask,
+  followUpError,
+  followUpSending,
+  isTaskActive,
+  openRenameTask,
+  rejectWithReason,
+  botFilter,
+  botMood,
+  detailMode,
+  detailOpen,
+  elapsed,
+  formatClock,
+  formatTokens,
+  progressOf,
+  redispatch,
+  reject,
+  selectedTask,
+  taskCancelling,
+  taskCode,
+  toggleArchiveTask,
+  togglePinTask,
+  view,
+  type StepState,
+  type Task,
+} from "../state/store";
+
+/**
+ * 详情画布（v32「清风」）：白瓷浮板上的阅读与决策页。
+ * 动线：任务归属与标题 → 四枚软色指标胶囊 + 青碧进度条 → 待你拍板（审批前置，最先看见）→ 步骤时间线 → 结果。
+ */
+
+type RailStep = { id: string; label: string; state: StepState; at: number | null; note: string | null; last: boolean };
+
+const detailScroll = signal<ScrollRef>();
+
+const STEP_LABEL: Record<StepState, string> = {
+  pending: "待执行",
+  running: "执行中",
+  done: "完成",
+  blocked: "等你批准",
+  skipped: "已跳过",
+  failed: "失败",
+};
+
+const STEP_TEXT: Record<StepState, string> = {
+  pending: "text-faint",
+  running: "text-signal-ink font-medium",
+  done: "text-muted-foreground",
+  blocked: "text-approval font-medium",
+  skipped: "text-faint",
+  failed: "text-failed",
+};
+
+function StepNode(props: { state: StepState }) {
+  const s = props.state;
+  return (
+    <View class="w-5 shrink-0 items-center">
+      <If
+        when={s === "done"}
+        else={
+          <If
+            when={s === "running"}
+            else={
+              <If
+                when={s === "blocked"}
+                else={
+                  <If
+                    when={s === "failed"}
+                    else={<View class="mt-1.5 size-2.5 rounded-full border border-faint/60 bg-transparent" />}
+                  >
+                    <View class="mt-1.5 size-2.5 rounded-full bg-destructive" />
+                  </If>
+                }
+              >
+                <View class="mt-1.5 size-2.5 rounded-full bg-approval" />
+              </If>
+            }
+          >
+            <View class="mt-1.5 size-2.5 rounded-full bg-signal animate-pulse" />
+          </If>
+        }
+      >
+        <Icon name="breeze-check" class="mt-1 size-3.5 tint-muted-foreground" />
+      </If>
+    </View>
+  );
+}
+
+function TimelineRow(props: { step: () => RailStep; index: number }) {
+  const step = () => props.step();
+  const state = () => step().state;
+  const dim = () => state() === "pending" || state() === "skipped";
+  const enter = springRise({ delay: waveDelay(props.index, 24), distance: 8 });
+  return (
+    <View class="flex-row items-start gap-2.5 py-2.5" style={enter.style}>
+      <StepNode state={state()} />
+      <View class="min-w-0 flex-1 gap-1 pt-0.5">
+        <Text class={`text-body leading-5 ${dim() ? "text-muted-foreground" : "font-medium text-foreground"}`}>
+          {step().label}
+        </Text>
+        <If when={step().note !== null}>
+          <Text class="text-caption leading-4 text-muted-foreground" style={{ fontFamily: MONO }}>
+            {step().note ?? ""}
+          </Text>
+        </If>
+      </View>
+      <View class="shrink-0 flex-row items-center gap-2.5 pt-1">
+        <If when={step().at !== null}>
+          <Text class="text-caption leading-4 tabular-nums text-faint" style={{ fontFamily: MONO }}>
+            {formatClock(step().at ?? 0)}
+          </Text>
+        </If>
+        <Text class={`w-12 text-end text-caption leading-4 ${STEP_TEXT[state()]}`}>{STEP_LABEL[state()]}</Text>
+      </View>
+    </View>
+  );
+}
+
+function Spec(props: { label: string; value: string }) {
+  return (
+    <View class="min-w-0 flex-1 flex-row items-baseline gap-2">
+      <Text class="shrink-0 text-caption text-muted-foreground">{props.label}</Text>
+      <Text class="truncate text-small font-semibold tabular-nums text-foreground">{props.value}</Text>
+    </View>
+  );
+}
+
+function ApprovalCard(props: { task: () => Task }) {
+  const task = () => props.task();
+  const reasonOpen = signal(false);
+  const reasonText = signal("");
+  const enter = springRise({ distance: 10 });
+  return (
+    <View
+      class="gap-4 rounded-2xl border border-approval/25 bg-approval/[0.05] p-5"
+      style={enter.style}
+    >
+      <View class="flex-row items-center gap-2">
+        <View class="size-2 rounded-full bg-approval" />
+        <Text class="text-body font-semibold text-approval">需要你批准</Text>
+        <View class="flex-1" />
+        <Kbd label="⌘⏎" />
+      </View>
+
+      <Each of={task().pending} key={(a) => a.id}>
+        {(approval) => (
+          <View class="gap-2.5">
+            <Text class="text-subhead font-semibold leading-snug text-foreground">{approval().action}</Text>
+            <If when={approval().command === undefined && approval().detail.length > 0}>
+              <Text class="text-small leading-relaxed text-muted-foreground">{approval().detail}</Text>
+            </If>
+            <If when={approval().command !== undefined}>
+              <View class="gap-1.5 rounded-2xl bg-card/90 px-3.5 py-3 border border-border/50">
+                <View class="flex-row items-start gap-2">
+                  <Text class="shrink-0 text-small leading-5 text-signal-ink" style={{ fontFamily: MONO }}>
+                    $
+                  </Text>
+                  <Text
+                    class="min-w-0 flex-1 text-small leading-5 text-foreground"
+                    style={{ fontFamily: MONO, numberOfLines: 3 }}
+                  >
+                    {approval().command ?? ""}
+                  </Text>
+                </View>
+                <If when={(approval().cwd ?? "").length > 0}>
+                  <View class="flex-row items-center gap-2">
+                    <Text class="shrink-0 text-caption text-faint">cwd</Text>
+                    <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground" style={{ fontFamily: MONO, numberOfLines: 1 }}>
+                      {approval().cwd ?? ""}
+                    </Text>
+                  </View>
+                </If>
+              </View>
+            </If>
+          </View>
+        )}
+      </Each>
+
+      <View class="flex-row items-center gap-2 pt-0.5">
+        <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground">批准后继续执行挂起的那一步</Text>
+        <Button label="拒绝" variant="secondary" size="sm" onPress={() => reject(task().id)} />
+        <Button label="批准" size="sm" onPress={() => approve(task().id)} />
+      </View>
+
+      <QuickTrustRow task={task} />
+
+      <If when={reasonOpen()} else={
+        <View class="flex-row justify-end">
+          <BaseButton testID="reject-reason-toggle" onPress={() => reasonOpen.set(true)} class="rounded-md px-1.5 py-0.5 hover:bg-secondary/60">
+            <Text class="text-caption text-muted-foreground">不想这么办？附修改意见退回</Text>
+          </BaseButton>
+        </View>
+      }>
+        <View class="gap-2 rounded-xl bg-card/80 p-3 border border-border/50">
+          <Input
+            testID="reject-reason-input"
+            value={reasonText()}
+            onChange={({ value }) => reasonText.set(value)}
+            placeholder="哪里不对、希望怎么改？模型续跑会读到这句意见"
+            class="h-9 bg-transparent text-small text-foreground placeholder:text-faint"
+          />
+          <View class="flex-row items-center justify-between">
+            <Text class="text-caption text-faint">退回后会以「拒绝原因」回传给模型重新规划，不是原地重试</Text>
+            <Button
+              testID="reject-with-reason"
+              label="按意见退回"
+              size="xs"
+              disabled={reasonText().trim().length === 0}
+              onPress={() => {
+                rejectWithReason(task().id, reasonText());
+                reasonText.set("");
+                reasonOpen.set(false);
+              }}
+            />
+          </View>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+function FollowUpBar(props: { task: () => Task }) {
+  const text = signal("");
+  let lastId = "";
+  effect(() => {
+    const id = props.task().id;
+    if (id === lastId) return;
+    lastId = id;
+    text.set("");
+    followUpError.set(null);
+  });
+  const send = () => {
+    const q = text().trim();
+    if (!q || followUpSending()) return;
+    void continueTask(props.task(), q);
+  };
+  return (
+    <View testID="followup-bar" class="gap-2 rounded-2xl border border-border/70 bg-secondary/25 p-4">
+      <View class="flex-row items-baseline gap-2">
+        <Text class="text-small font-semibold text-foreground">接着交代</Text>
+        <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground">带着当前任务的前因与结果继续，不用重说背景</Text>
+      </View>
+      <View class="flex-row items-center gap-2">
+        <Input
+          testID="followup-input"
+          value={text()}
+          onChange={({ value }) => {
+            text.set(value);
+            if (followUpError() !== null) followUpError.set(null);
+          }}
+          onSubmit={send}
+          submitBehavior="submit"
+          returnKeyType="send"
+          placeholder="比如：把第二点再展开，改成给客户看的口吻…"
+          class="h-10 min-w-0 flex-1 rounded-xl border border-border/70 bg-card px-3 text-small text-foreground placeholder:text-faint"
+        />
+        <Button testID="followup-send" label={followUpSending() ? "派出中…" : "接着交代"} size="sm" disabled={followUpSending() || text().trim().length === 0} onPress={send} />
+      </View>
+      <If when={followUpError() !== null}>
+        <Text testID="followup-error" class="text-caption text-destructive">{followUpError() ?? ""}</Text>
+      </If>
+    </View>
+  );
+}
+
+function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy: () => void }) {
+  const task = () => props.task();
+  const bot = () => botById(task().botId);
+  const enter = springRise({ distance: 10 });
+  return (
+    <View
+      class="gap-3 border-t border-border pt-5"
+      style={enter.style}
+    >
+      <View class="flex-row items-center">
+        <Text class="flex-1 text-body font-semibold text-foreground">结果</Text>
+        <Button
+          testID="copy-result"
+          label={props.copied() ? "已复制" : "复制"}
+          variant="ghost"
+          size="xs"
+          onPress={props.onCopy}
+        />
+      </View>
+      <MarkdownBody text={task().resultText} />
+      <View class="flex-row items-center gap-2 pt-1">
+        <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
+          {`由 ${bot()?.name ?? "助手"} 生成 · ${formatClock(task().finishedAt ?? task().createdAt)}`}
+        </Text>
+        <Text class="shrink-0 text-caption tabular-nums text-faint">{`${formatTokens(task().tokens)} tokens`}</Text>
+      </View>
+    </View>
+  );
+}
+
+const changesByTask = signal<Record<string, TaskChangesDto>>({});
+const diffTextByKey = signal<Record<string, string>>({});
+const diffOpenFile = signal<string | null>(null);
+const diffLoadingFile = signal<string | null>(null);
+const finderNotice = signal<string | null>(null);
+const fetchedChangeKeys = new Set<string>();
+let changesLastTaskId = "";
+
+function diffLinesOf(text: string): { id: string; text: string; tone: string }[] {
+  return text.split("\n").slice(0, 400).map((raw, i) => {
+    const line = raw.replace(/^ +/, (s) => s.replace(/ /g, " "));
+    if (raw.startsWith("+") && !raw.startsWith("+++")) return { id: String(i), text: line, tone: "text-done" };
+    if (raw.startsWith("-") && !raw.startsWith("---")) return { id: String(i), text: line, tone: "text-failed" };
+    if (raw.startsWith("@@")) return { id: String(i), text: line, tone: "font-medium text-signal-ink" };
+    return { id: String(i), text: line, tone: "text-muted-foreground" };
+  });
+}
+
+function ChangesCard(props: { task: () => Task }) {
+  const task = () => props.task();
+  const snapshot = () => changesByTask()[task().id];
+  const visible = () => {
+    const s = snapshot();
+    return s !== undefined && s.available && s.files.length > 0;
+  };
+  effect(() => {
+    const t = task();
+    const id = t.id;
+    if (id !== changesLastTaskId) {
+      changesLastTaskId = id;
+      diffOpenFile.set(null);
+      finderNotice.set(null);
+    }
+    const key = `${id}:${t.state}:${t.finishedAt ?? ""}`;
+    if (fetchedChangeKeys.has(key)) return;
+    fetchedChangeKeys.add(key);
+    void fetchTaskChanges(id)
+      .then((res) => {
+        if (res && res.available && res.files && res.files.length > 0) {
+          changesByTask.update((m) => ({ ...m, [id]: res }));
+        }
+      })
+      .catch(() => {});
+  });
+
+  const toggleFile = (path: string) => {
+    const id = task().id;
+    if (diffOpenFile() === path) {
+      diffOpenFile.set(null);
+      return;
+    }
+    diffOpenFile.set(path);
+    const key = `${id}:${path}`;
+    if (diffTextByKey()[key] !== undefined) return;
+    diffLoadingFile.set(path);
+    void fetchTaskDiff(id, path)
+      .then((r) => diffTextByKey.update((m) => ({ ...m, [key]: r.diff || "（没有可显示的文本 diff）" })))
+      .catch(() => diffTextByKey.update((m) => ({ ...m, [key]: "（diff 快照不存在或已被清理）" })))
+      .finally(() => {
+        if (diffLoadingFile() === path) diffLoadingFile.set(null);
+      });
+  };
+
+  const reveal = (file: string) => {
+    const s = snapshot();
+    const cwd = s?.cwd ?? "";
+    const abs = file.startsWith("/") || !cwd ? file : `${cwd.replace(/\/+$/, "")}/${file}`;
+    void revealPath(abs).catch(() => {
+      void Clipboard.writeText(abs)
+        .then(() => finderNotice.set(`未授予 Finder 权限，已复制绝对路径：${abs}`))
+        .catch(() => finderNotice.set(`文件路径：${abs}`));
+    });
+  };
+
+  return (
+    <If when={visible()}>
+      <View testID="changes-card" class="gap-3 rounded-2xl border border-border/70 bg-secondary/20 p-4">
+        <View class="flex-row items-baseline gap-2">
+          <Text class="text-body font-semibold text-foreground">工作区改动</Text>
+          <Text class="text-caption tabular-nums text-faint">{`${snapshot()?.files.length ?? 0} 个文件`}</Text>
+          <View class="flex-1" />
+          <Text class="text-caption text-muted-foreground">git 实测</Text>
+        </View>
+        <Text class="text-caption leading-snug text-faint">
+          {`相对 HEAD 统计，可能包含本次任务之前的未提交改动${snapshot()?.cwd ? ` · ${snapshot()?.cwd}` : ""}`}
+        </Text>
+        <View class="gap-1">
+          <Each of={snapshot()?.files ?? []} key={(f) => f.path}>
+            {(f, i) => {
+              const open = () => diffOpenFile() === f().path;
+              const statusText = () => (f().status === "added" ? "新增" : f().status === "deleted" ? "删除" : "修改");
+              return (
+                <View class="gap-1.5">
+                  <View class="flex-row items-center gap-1">
+                    <BaseButton
+                      testID={`diff-file-${i()}`}
+                      onPress={() => toggleFile(f().path)}
+                      class={`h-9 min-w-0 flex-1 flex-row items-center gap-2 rounded-lg px-2.5 text-left transition-colors ${
+                        open() ? "bg-secondary" : "hover:bg-secondary/70"
+                      }`}
+                    >
+                      <Text class="w-7 shrink-0 text-caption font-medium text-signal-ink">{statusText()}</Text>
+                      <Text class="min-w-0 flex-1 truncate text-small text-foreground" style={{ fontFamily: MONO, numberOfLines: 1 }}>
+                        {f().path}
+                      </Text>
+                      <Text class="shrink-0 text-caption tabular-nums text-muted-foreground" style={{ fontFamily: MONO }}>
+                        {`+${f().added} -${f().removed}`}
+                      </Text>
+                    </BaseButton>
+                    <BaseButton
+                      testID={`diff-reveal-${i()}`}
+                      accessibilityLabel="在 Finder 中显示"
+                      onPress={() => reveal(f().path)}
+                      class="h-9 shrink-0 items-center justify-center rounded-lg px-2 hover:bg-secondary"
+                    >
+                      <Text class="text-caption text-muted-foreground">Finder</Text>
+                    </BaseButton>
+                  </View>
+                  <If when={open()}>
+                    <View class="overflow-hidden rounded-xl border border-border/60 bg-background/80">
+                      <If when={diffLoadingFile() === f().path}>
+                        <Text class="p-3 text-caption text-muted-foreground">读取 diff…</Text>
+                      </If>
+                      <If when={diffTextByKey()[`${task().id}:${f().path}`] !== undefined}>
+                        <Scroll class="max-h-[260px]">
+                          <View class="py-2">
+                            <Each of={diffLinesOf(diffTextByKey()[`${task().id}:${f().path}`] ?? "")} key={(l) => l.id}>
+                              {(line) => (
+                                <Text class={`px-3 text-[11px] leading-4 ${line().tone}`} style={{ fontFamily: MONO }}>
+                                  {line().text.length > 0 ? line().text : " "}
+                                </Text>
+                              )}
+                            </Each>
+                          </View>
+                        </Scroll>
+                      </If>
+                    </View>
+                  </If>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+        <If when={finderNotice() !== null}>
+          <Text testID="diff-finder-notice" class="text-caption leading-snug text-muted-foreground">{finderNotice() ?? ""}</Text>
+        </If>
+      </View>
+    </If>
+  );
+}
+
+export function TaskDetail(props: { task: () => Task }) {
+  const task = () => props.task();
+  const bot = () => botById(task().botId);
+  const running = () => task().state === "running";
+  const queued = () => task().state === "queued";
+  const percent = () => progressOf(task());
+  const steps = (): RailStep[] => {
+    const list = task().steps;
+    return list.map((s, i) => ({ id: s.id, label: s.label, state: s.state, at: s.at, note: s.note, last: i === list.length - 1 }));
+  };
+  const hasResult = () => task().resultText !== null && task().resultText !== "";
+
+  // 入场只落位一次；切换任务不再把整屏打回 opacity 0 重播，避免旧内容淡出与列表行延迟叠出「元素停留」
+  const body = springRise({ distance: 8, preset: "snappy" });
+  let lastId = "";
+  effect(() => {
+    const id = task().id;
+    if (id === lastId) return;
+    lastId = id;
+    detailScroll()?.scrollTo({ y: 0, animated: false });
+  });
+
+  // 系统原生下拉菜单（macOS Menu.popup / iOS UIMenu），iOS 菜单项带 SF Symbols
+  const moreItems = (): MenuButtonItem[] => [
+    ...(task().state === "needs_approval"
+      ? [
+          { id: "approve", label: "批准任务", icon: "checkmark.circle" },
+          { id: "reject", label: "拒绝任务", icon: "xmark.circle", destructive: true },
+        ]
+      : []),
+    ...(task().state === "failed" ? [{ id: "redispatch", label: "再派一次", icon: "arrow.clockwise" }] : []),
+    ...(isTaskActive(task()) ? [{ id: "cancel", label: "取消任务", icon: "xmark.circle", destructive: true }] : []),
+    { id: "pin", label: task().pinned ? "取消置顶" : "置顶", icon: "pin" },
+    { id: "rename", label: "重命名", icon: "pencil" },
+    { id: "archive", label: task().archived ? "取消归档" : "归档", icon: "archivebox" },
+    { id: "copy-result", label: "复制结果", icon: "doc.on.doc", disabled: !task().resultText },
+    { id: "filter-bot", label: bot()?.name ? `只看 ${bot()!.name}` : "筛选这位专员", icon: "person.crop.circle" },
+  ];
+
+  const onMoreSelect = ({ id }: { id: string }) => {
+    if (id === "approve") approve(task().id);
+    else if (id === "reject") reject(task().id);
+    else if (id === "redispatch") void redispatch(task().id);
+    else if (id === "cancel") void cancelTask(task().id);
+    else if (id === "pin") void togglePinTask(task().id);
+    else if (id === "rename") openRenameTask(task().id);
+    else if (id === "archive") void toggleArchiveTask(task().id);
+    else if (id === "copy-result" && task().resultText) copyText(task().resultText ?? "");
+    else if (id === "filter-bot") {
+      hapticSelection();
+      botFilter.set(botFilter() === task().botId ? null : task().botId);
+      if (view() !== "tasks") view.set("tasks");
+    }
+  };
+
+  return (
+    <View class="min-h-0 flex-1 bg-card">
+      <View class="h-[52px] shrink-0 flex-row items-center gap-2.5 border-b border-border/60 px-6">
+        <View
+          testID="back-to-now"
+          onPress={() => detailOpen.set(false)}
+          class="h-7 flex-row items-center gap-0.5 rounded-md pe-2 transition-colors hover:bg-secondary"
+        >
+          <Icon name="breeze-chevron-left" class="size-3.5 tint-muted-foreground" />
+          <Text class="text-small text-muted-foreground">返回</Text>
+        </View>
+        <Text class="shrink-0 text-caption tabular-nums text-faint" style={{ fontFamily: MONO }}>
+          {taskCode(task().id)}
+        </Text>
+        <Text class="min-w-0 flex-1 truncate text-caption tabular-nums text-faint">
+          {`${formatClock(task().createdAt)} 创建`}
+        </Text>
+        <If when={isTaskActive(task())}>
+          <Button
+            testID="task-cancel-detail"
+            label={taskCancelling() === task().id ? "取消中…" : "取消任务"}
+            variant="ghost"
+            size="sm"
+            disabled={taskCancelling() !== null}
+            onPress={() => void cancelTask(task().id)}
+          />
+        </If>
+        <ModeSwitch />
+        <MenuButton
+          testID="task-more"
+          accessibilityLabel="更多任务操作"
+          items={moreItems()}
+          title={task().title}
+          onSelect={onMoreSelect}
+          class="size-8 flex-row items-center justify-center rounded-full border border-border/60 bg-secondary/45 transition-transform active:scale-95"
+        >
+          <Icon name="breeze-more" class="size-4 tint-foreground" />
+        </MenuButton>
+      </View>
+
+      <Scroll testID="detail-scroll" ref={detailScroll} class="min-h-0 flex-1" fadingEdgeLength={12}>
+        <View class="px-8 pb-16 pt-5" style={body.style}>
+          <View class="max-w-[700px]">
+            <If when={detailMode() === "doc"}>
+              <View class="gap-6">
+                <View>
+                  <View class="flex-row items-center gap-2">
+                    <BotAvatar hue={bot()?.hue ?? 1} mood={botMood(task().botId)} name={bot()?.name} botId={bot()?.id} size="sm" />
+                    <Text class="shrink-0 text-small font-semibold text-foreground">{bot()?.name}</Text>
+                    <Text class="truncate text-small text-muted-foreground">{bot()?.role}</Text>
+                    <View class="flex-1" />
+                    <StatusBadge state={task().state} pulse={running()} cancelled={task().cancelled === true} />
+                  </View>
+
+                  <Text
+                    class="mt-3 text-[24px] font-semibold leading-[1.32] tracking-[-0.02em] text-foreground"
+                    style={{ numberOfLines: 3 }}
+                  >
+                    {task().title}
+                  </Text>
+
+                  <View class="mt-5 flex-row items-baseline gap-5 border-y border-border/70 py-3">
+                    <Spec label="用时" value={elapsed(task())} />
+                    <Spec label="进度" value={task().steps.length > 0 ? `${percent()}%` : "—"} />
+                    <Spec label="Tokens" value={formatTokens(task().tokens)} />
+                    <Spec label="费用" value={task().cost > 0 ? `$${task().cost.toFixed(5)}` : "—"} />
+                  </View>
+                  <If when={task().steps.length > 0 && (running() || queued())}>
+                    <View class="mt-2.5">
+                      <ProgressLine percent={percent} live={() => running() || queued()} />
+                    </View>
+                  </If>
+                </View>
+
+                {/* 审批前置：最需要用户拍板的事放在指标带正下方、步骤上方 */}
+                <If when={task().state === "needs_approval"}>
+                  <ApprovalCard task={task} />
+                </If>
+
+                <If when={task().state === "failed"}>
+                  <FailureBlock task={task} />
+                </If>
+
+                <If when={task().deliberation !== undefined}>
+                  <RoundtablePanel task={task} />
+                </If>
+
+                <If when={task().deliberation === undefined && task().steps.length > 0}>
+                  <View>
+                    <View class="mb-1 flex-row items-baseline gap-2">
+                      <Text class="text-body font-semibold text-foreground">步骤</Text>
+                      <Text class="text-caption tabular-nums text-faint">{task().steps.length}</Text>
+                    </View>
+                    <Each of={steps()} key={(s) => s.id}>
+                      {(step, index) => <TimelineRow step={step} index={index()} />}
+                    </Each>
+                  </View>
+                </If>
+
+                <ChangesCard task={task} />
+
+                <If when={hasResult() && task().deliberation === undefined}>
+                  <ResultSection task={task} copied={copied} onCopy={() => copyText(task().resultText ?? "")} />
+                </If>
+
+                <If when={task().deliberation === undefined || task().deliberation?.status === "succeeded"}>
+                  <FollowUpBar task={task} />
+                </If>
+              </View>
+            </If>
+
+            <If when={detailMode() === "session"}>
+              <TaskSession task={task} />
+            </If>
+          </View>
+        </View>
+      </Scroll>
+    </View>
+  );
+}
+
+function KeyHint(props: { keys: string; label: string }) {
+  return (
+    <View class="flex-row items-center gap-1.5 rounded-full bg-secondary/60 px-2.5 py-1">
+      <Kbd label={props.keys} />
+      <Text class="text-small text-muted-foreground">{props.label}</Text>
+    </View>
+  );
+}
+
+function EmptyInspector() {
+  const enter = springRise({ distance: 8 });
+  return (
+    <View class="relative flex-1 items-center justify-center overflow-hidden px-10" style={enter.style}>
+      <PaperGrain />
+      <View class="relative w-full max-w-[360px] items-center px-8 py-10">
+        <Icon name="breeze-spark" class="size-5 tint-faint" />
+        <Text class="mt-3 text-title font-semibold tracking-[-0.02em] text-foreground">挑一件事细看</Text>
+        <Text class="mt-2 text-center text-small leading-relaxed text-muted-foreground">
+          点左边任意一条任务，这里会摊开它的步骤、审批与最终结果。
+        </Text>
+        <View class="mt-6 flex-row items-center gap-2">
+          <KeyHint keys="⌘K" label="命令" />
+          <KeyHint keys="⌘F" label="搜索" />
+          <KeyHint keys="⌘⏎" label="批准" />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+export function Inspector() {
+  return (
+    <View class="min-w-0 flex-1 bg-card">
+      <If when={selectedTask()} else={<EmptyInspector />}>
+        {(task) => <TaskDetail task={task} />}
+      </If>
+    </View>
+  );
+}

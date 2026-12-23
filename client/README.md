@@ -1,0 +1,159 @@
+# SuperBot
+
+**一个入口派活、多 Bot 协作探讨、关键操作由人拍板的原生桌面与手机工作台。**
+
+技术栈为 [NSH（Native Shell）](https://nsh.dev) + TypeScript/TSX + Signals，桌面（macOS）与移动端（iOS）共用同一份视图与状态层，渲染平台原生控件。所有任务数据来自本地常驻后端 **superdesk**（默认 `http://127.0.0.1:8788`，仓库位于同级目录 `../superdesk`）。
+
+---
+
+## 1. 快速开始
+
+```bash
+# 1) 启动本地后端（superdesk）
+cd ../superdesk
+scripts/service.sh start          # 常驻守护（推荐，跑编译产物 dist/main.js，数据在 ~/.superdesk/data）
+# 或者开发模式：AGENTIA_MOCK=1 npm run dev（mock 模型不花 token）
+
+# 2) 前端检查与运行（在本仓库根目录）
+nsh check .                        # TypeScript 类型检查
+nsh run . --target macos           # macOS 桌面开发运行
+nsh test .                         # 全量测试（115 个用例，6 路并行约 50 秒）
+nsh test . --filter 圆桌            # 按名称过滤用例
+
+# 3) 打包并安装到 /Applications
+nsh package --target macos --sign -
+rm -rf /Applications/SuperBot.app && ditto .nsh/out/SuperBot.app /Applications/SuperBot.app
+codesign --verify --deep --strict /Applications/SuperBot.app
+open /Applications/SuperBot.app
+```
+
+---
+
+## 2. 架构分层与数据流
+
+单向依赖：**`App.tsx` → 领域视图（`features/<domain>`）→ 状态层（`features/state`）→ 通信与纯模型（`features/core`）**；`ui/` 是被所有层复用的纯设计系统，不反向引用 `features`。
+
+```
+            ┌─────────────────────────────────────────────┐
+            │ App.tsx（根入口：壳布局、导航、全局快捷键、托盘/菜单挂载） │
+            └───────────────────────┬─────────────────────┘
+                                    │ 挂载
+     ┌──────────┬──────────┬────────┴─────┬────────────┬──────────────┐
+     ▼          ▼          ▼              ▼            ▼              ▼
+  board     dispatch     bots      governance    automations      settings   (+ mobile/phone.tsx)
+     └──────────┴──────────┴────────┬─────┴────────────┴──────────────┘
+                                    │ 读写信号 / 调用 actions
+                      ┌─────────────▼──────────────┐
+                      │ features/state（全局状态）  │
+                      │  store.ts · coder-keys.ts   │
+                      │  remote-push.ts            │
+                      └─────────────┬──────────────┘
+                                    │ 仅依赖纯函数模型与 API 客户端
+                      ┌─────────────▼──────────────┐
+                      │ features/core（数据与模型） │
+                      │  api.ts · task-model.ts     │
+                      │  attachments.ts            │
+                      └─────────────┬──────────────┘
+                                    │ HTTP (127.0.0.1:8788)
+                      ┌─────────────▼──────────────┐
+                      │ superdesk 本地后端服务      │
+                      └────────────────────────────┘
+
+  ui/  纯原子设计系统（按钮、玻璃材质、图标、头像帧动画、Markdown、弹簧动效），不 import 任何 features 模块。
+```
+
+### 关键设计约束
+
+1. **纯模型零副作用**：`features/core/task-model.ts` 只做 `TaskRecord → Task` 投影、会话分组与错误文案翻译，不 import `store`、不持有 signal；需要专员名单时通过参数 `botList` 注入，因此可在毫秒级纯函数测试里直接断言。
+2. **不伪造界面状态**：编程命令预览只对真实 CLI（Claude / Codex）拼装，Kimi / DeepSeek / auto 返回 `null` 并展示模式与目录；`liveSteps` 仅在 trace 步骤尚未落盘时兜底展示；拒绝审批（`skipped`）与执行失败（`failed`）严格分开。
+3. **接口地址与密钥闭环**：服务地址与访问密钥先探测/验证通过后才落盘持久化，网络规则在 `nsh.json` 的 `capabilities.network.http` 放行（`hosts` 不支持通配符）。
+4. **素材路径约定**：`ui/` 内的相对导入写 `../assets/...`；`features/` 内不直接 import 图片，统一走 `ui/icon.tsx` 或 `ui/avatar.tsx`。
+
+---
+
+## 3. 目录导览
+
+```
+.
+├── App.tsx                         # 应用装配入口（NSH 约定保留在仓库根目录）
+├── nsh.json                        # NSH 配置：应用名 SuperBot、bundle id、图标、窗口、网络/通知等能力声明
+├── theme.json                      # 主题令牌（颜色、字阶、圆角）
+├── tsconfig.json                   # 继承 .nsh/tsconfig.json
+│
+├── features/                       # 业务域（按域分包，根下不放散文件）
+│   ├── core/                       # 跨域纯逻辑与后端通信
+│   │   ├── api.ts                  #   DTO 类型与 HTTP 客户端、端点封装、密钥请求头
+│   │   ├── task-model.ts           #   纯函数领域模型：TaskRecord→Task、derive、buildSessions、cleanErrorText
+│   │   └── attachments.ts          #   派活附件选择、读取与编码
+│   ├── state/                      # 全局响应式状态与 actions
+│   │   ├── store.ts                #   主 store（任务、连接、派活、审批、治理、筛选等 signal 与轮询）
+│   │   ├── coder-keys.ts           #   四引擎密钥配置切片（store.ts 兼容 re-export）
+│   │   └── remote-push.ts          #   远程推送设置切片
+│   ├── board/                      # 任务看板与详情
+│   │   ├── now.tsx                 #   「此刻」工作台视图
+│   │   ├── task-list.tsx           #   任务列表（筛选、搜索、批量归档、置顶）
+│   │   ├── inspector.tsx           #   右侧详情面板（审批卡、diff 卡、操作菜单）
+│   │   ├── session.tsx             #   会话模式视图（多 Agent 对话流）
+│   │   ├── deliberation.tsx        #   圆桌交锋视图与定稿卡
+│   │   ├── quick-trust.tsx         #   审批卡「顺手放权」二次确认
+│   │   ├── toolbar.tsx             #   顶部工具栏
+│   │   └── rail.tsx                #   左侧导航栏与底部入口
+│   ├── dispatch/                   # 派活入口
+│   │   ├── composer.tsx            #   主输入框（圆桌开关、附件、草稿、发送）
+│   │   ├── composer-extras.tsx     #   输入框辅助组件
+│   │   ├── quick.tsx               #   ⇧⌘Space 快捷派活弹窗
+│   │   ├── palette.tsx             #   ⌘K 命令面板
+│   │   └── commands.ts             #   命令面板的命令定义与动作分发
+│   ├── bots/                       # 专员与组织
+│   │   ├── hive.tsx                #   蜂巢视图（专员状态总览）
+│   │   ├── bot-form.tsx            #   新建 / 编辑专员表单
+│   │   └── market.tsx              #   助手市场（助手团 / 单个助手安装）
+│   ├── governance/
+│   │   └── index.tsx               # 准则页：长期规矩、审批放权、记忆与审计记录
+│   ├── automations/
+│   │   └── index.tsx               # 自动化视图：自然语言/排期创建、编辑、运行记录
+│   ├── settings/                   # 系统设置弹窗（macOS 双栏形态）
+│   │   ├── index.tsx               #   弹窗外壳与左侧分页栏
+│   │   ├── code-tab.tsx            #   编程引擎页（默认参数、四引擎状态、密钥下钻配置）
+│   │   ├── general-tab.tsx         #   通用页（服务连接、访问密钥、通知权限、快捷键）
+│   │   └── shared.tsx              #   设置页共享样式与小组件
+│   └── mobile/
+│       └── phone.tsx               # 移动端壳（底部 Tab、手机任务/详情/管理/圆桌视图）
+│
+├── ui/                             # 通用设计系统（原子组件，零业务依赖）
+│   ├── glass/                      #   Liquid Glass 材质组件族
+│   ├── avatar.tsx                  #   Bloub 毛绒角色原生帧动画头像
+│   ├── icon.tsx                    #   图标注册表（唯一引用 assets/icons 的地方）
+│   ├── markdown.tsx                #   原生 TextView Markdown 渲染封装
+│   └── …                           #   button / badge / blur / motion / native / progress 等
+│
+├── assets/
+│   ├── avatars/                    # 7 组角色 × 4 状态的原生动画帧图（PNG）
+│   ├── brand/                      # 品牌 Logo 母版与各平台 App 图标
+│   └── icons/                      # 图标 SVG（基础线性图标 + breeze-* + role-*）
+│
+├── tests/                          # 全部测试集中在此（根目录不放测试文件）
+│   ├── harness.ts                  #   共享网络桩 fakeSuperdesk、fixtures、desktop()/phone() 打开器（open("../App.tsx")）
+│   ├── board-tasks.test.tsx        #   看板、审批、取消、搜索、批量归档（26 例）
+│   ├── automation-deliberation.test.tsx # 自动化、快捷派活、圆桌探讨（16 例）
+│   ├── settings-governance.test.tsx#   设置、密钥、接口探测、放权与准则（16 例）
+│   ├── bots-market.test.tsx        #   蜂巢、新建/编辑专员、助手市场（13 例）
+│   ├── coding-engines.test.tsx     #   多引擎与编程参数（12 例）
+│   ├── mobile.test.tsx             #   移动端全流程（12 例）
+│   └── task-model.test.ts          #   task-model 纯函数同步单测（20 例，毫秒级完成）
+│
+└── docs/
+    └── development-log.md          # 历史界面迭代记录归档（原 README 的 v16–v35 版本日志）
+```
+
+---
+
+## 4. 维护约定（新代码放哪里）
+
+- **新增一个业务页面/面板**：放进对应 `features/<domain>/` 目录，文件用短横线小写命名（如 `board/diff-viewer.tsx`）；该域只此一个主文件时用 `index.tsx`（参考 `automations/`）。
+- **跨域共享的纯函数/类型**：放 `features/core/`；需要读写全局 signal 的逻辑放 `features/state/`。
+- **通用 UI 原子组件**：放 `ui/`，不得 import `features/*` 或 `store`。
+- **测试**：所有 `*.test.ts(x)` 放 `tests/` 并按领域命名；涉及界面的复用 `tests/harness.ts` 的 `fakeSuperdesk()` + `desktop()` / `phone()`（入口已写为 `../App.tsx`）；纯逻辑直接同步 `test(...)`，不要为纯函数开 App 引擎。
+- **大文件控制**：单文件接近 800 行时优先按职责拆分子组件或纯函数（`settings/` 与 `task-model.ts` 即按此原则从千行文件拆出）。
+
+更完整的踩坑与版本演进细节见 [`docs/development-log.md`](docs/development-log.md)，后端架构见 [`../superdesk/README.md`](../superdesk/README.md)。
