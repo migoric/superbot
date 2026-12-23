@@ -90,6 +90,114 @@ async function tracked<T>(title: string, detail: string, fn: () => Promise<T> | 
   }
 }
 
+/** 供路由/圆桌直接调用的敏感文件判定（与 read_text_file 同一套护栏） */
+export function isSensitiveFilePath(abs: string): boolean {
+  return isSensitivePath(abs);
+}
+
+function expandHome(input: string): string {
+  const t = input.trim();
+  return t.startsWith('~') ? join(homedir(), t.slice(1)) : t;
+}
+
+/** 读取本地文本文件（拒绝敏感凭据文件、二进制与超大文件；按 maxChars 截断） */
+export function readTextFileSafe(inputPath: string, maxChars = 24_000): string {
+  const expanded = expandHome(inputPath);
+  if (!expanded || !isAbsolute(expanded)) throw new Error('path 必须是文件的绝对路径');
+  const abs = realpathSync(resolve(expanded));
+  if (isSensitivePath(abs)) throw new Error(`为保护凭据安全，不允许读取该文件：${basename(abs)}`);
+  if (!existsSync(abs) || !statSync(abs).isFile()) throw new Error(`文件不存在或不是普通文件：${abs}`);
+  const st = statSync(abs);
+  if (st.size > 2 * 1024 * 1024) throw new Error(`文件过大（${Math.round(st.size / 1024)}KB），请指定更小的文件`);
+  const raw = readFileSync(abs, 'utf8');
+  if (raw.slice(0, 4096).includes('\0')) throw new Error('该文件看起来是二进制文件，无法按文本读取');
+  const cap = Math.max(1_000, Math.min(maxChars, 60_000));
+  return `文件：${abs}（共 ${st.size} 字节）\n${raw.slice(0, cap)}${raw.length > cap ? `\n…（已截断，仅展示前 ${cap} 字符）` : ''}`;
+}
+
+export function listDirectorySafe(inputPath: string): string {
+  const expanded = expandHome(inputPath);
+  if (!isAbsolute(expanded)) throw new Error('path 必须是目录的绝对路径');
+  const abs = realpathSync(resolve(expanded));
+  if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new Error(`目录不存在：${abs}`);
+  const skip = new Set(['node_modules', '.git', 'dist', 'build', '__pycache__', '.venv']);
+  const names = readdirSync(abs)
+    .filter((n) => !n.startsWith('.') && !skip.has(n))
+    .sort()
+    .slice(0, 200);
+  const lines = names.map((n) => {
+    try {
+      const st = statSync(join(abs, n));
+      return st.isDirectory() ? `[目录] ${n}` : `[文件] ${n}（${st.size}B）`;
+    } catch {
+      return `[不可读] ${n}`;
+    }
+  });
+  return `目录：${abs}（显示 ${lines.length} 项）\n${lines.join('\n') || '（空目录）'}`;
+}
+
+export async function gitChangesSafe(input: { cwd: string; days?: number }): Promise<string> {
+  const cwd = resolve(expandHome(input.cwd));
+  if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new Error(`目录不存在：${cwd}`);
+  const opts = { cwd, timeout: 10_000, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' as const };
+  try {
+    await runFile('git', ['-C', cwd, 'rev-parse', '--is-inside-work-tree'], opts);
+  } catch {
+    return `${cwd} 不是一个 git 仓库，读不到 git 提交记录。可用 list_directory / read_text_file 查看其中的说明文件。`;
+  }
+  const days = Math.min(14, Math.max(0.5, Number(input.days) || 1));
+  const [log, status, diffStat] = await Promise.all([
+    runFile('git', ['-C', cwd, 'log', `--since=${days} days ago`, '--pretty=format:%h %ad %an %s', '--date=format:%m-%d %H:%M', '--stat', '-n', '30'], opts).then((r) => r.stdout, () => ''),
+    runFile('git', ['-C', cwd, 'status', '--short'], opts).then((r) => r.stdout, () => ''),
+    runFile('git', ['-C', cwd, 'diff', 'HEAD', '--stat'], opts).then((r) => r.stdout, () => ''),
+  ]);
+  const out = [
+    `仓库：${cwd}（近 ${days} 天提交与当前工作区状态）`,
+    '【近期提交】',
+    log.trim() || '（这段时间没有 git 提交记录）',
+    '【当前未提交改动（git status --short）】',
+    status.trim() || '（工作区干净，没有未提交改动）',
+    '【改动统计（git diff HEAD --stat）】',
+    diffStat.trim() || '（无差异统计）',
+  ].join('\n');
+  return out.slice(0, 22_000);
+}
+
+export async function fetchWebpageSafe(rawInputUrl: string): Promise<string> {
+  let url = rawInputUrl.trim();
+  for (let hop = 0; hop <= 3; hop++) {
+    await assertPublicHttpUrl(url);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    timer.unref?.();
+    try {
+      const res = await fetch(url, {
+        signal: controller.signal,
+        redirect: 'manual',
+        headers: { 'user-agent': 'SuperBot-Research/1.0 (+local assistant)' },
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get('location');
+        if (!loc) throw new Error(`网页返回重定向状态 ${res.status} 但没有 Location`);
+        if (hop === 3) throw new Error('重定向次数过多');
+        url = new URL(loc, url).toString();
+        continue;
+      }
+      if (!res.ok) throw new Error(`网页返回 HTTP ${res.status}`);
+      const ctype = res.headers.get('content-type') ?? '';
+      const raw = (await res.text()).slice(0, 2_000_000);
+      const text = ctype.includes('html') || /^\s*<!doctype html|<html/i.test(raw) ? htmlToText(raw) : raw;
+      return `网页：${url}（HTTP ${res.status}）\n${text.slice(0, 18_000)}${text.length > 18_000 ? '\n…（正文已截断）' : ''}`;
+    } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') throw new Error('抓取网页超时（15 秒），可换来源或稍后重试');
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw new Error('抓取失败');
+}
+
 export class ResearchTools {
   @Tool({
     name: 'read_text_file',
@@ -107,21 +215,7 @@ export class ResearchTools {
     metadata: { risk: 'read', sideEffect: 'none' },
   })
   async read_text_file(input: { path: string }): Promise<string> {
-    return tracked('读取本地材料文件', input.path, () => {
-      const expanded = input.path.trim().startsWith('~')
-        ? join(homedir(), input.path.trim().slice(1))
-        : input.path.trim();
-      if (!expanded || !isAbsolute(expanded)) throw new Error('path 必须是文件的绝对路径');
-      const abs = realpathSync(resolve(expanded));
-      if (isSensitivePath(abs)) throw new Error(`为保护凭据安全，不允许读取该文件：${basename(abs)}`);
-      if (!existsSync(abs) || !statSync(abs).isFile()) throw new Error(`文件不存在或不是普通文件：${abs}`);
-      const st = statSync(abs);
-      if (st.size > 2 * 1024 * 1024) throw new Error(`文件过大（${Math.round(st.size / 1024)}KB），请让主 agent 指定更小的文件`);
-      const raw = readFileSync(abs, 'utf8');
-      if (raw.slice(0, 4096).includes('\0')) throw new Error('该文件看起来是二进制文件，无法按文本读取');
-      const cap = 24_000;
-      return `文件：${abs}（共 ${st.size} 字节）\n${raw.slice(0, cap)}${raw.length > cap ? `\n…（已截断，仅展示前 ${cap} 字符）` : ''}`;
-    });
+    return tracked('读取本地材料文件', input.path, () => readTextFileSafe(input.path));
   }
 
   @Tool({
@@ -139,28 +233,7 @@ export class ResearchTools {
     metadata: { risk: 'read', sideEffect: 'none' },
   })
   async list_directory(input: { path: string }): Promise<string> {
-    return tracked('查看目录内容', input.path, () => {
-      const expanded = input.path.trim().startsWith('~')
-        ? join(homedir(), input.path.trim().slice(1))
-        : input.path.trim();
-      if (!isAbsolute(expanded)) throw new Error('path 必须是目录的绝对路径');
-      const abs = realpathSync(resolve(expanded));
-      if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new Error(`目录不存在：${abs}`);
-      const skip = new Set(['node_modules', '.git', 'dist', 'build', '__pycache__', '.venv']);
-      const names = readdirSync(abs)
-        .filter((n) => !n.startsWith('.') && !skip.has(n))
-        .sort()
-        .slice(0, 200);
-      const lines = names.map((n) => {
-        try {
-          const st = statSync(join(abs, n));
-          return st.isDirectory() ? `[目录] ${n}` : `[文件] ${n}（${st.size}B）`;
-        } catch {
-          return `[不可读] ${n}`;
-        }
-      });
-      return `目录：${abs}（显示 ${lines.length} 项）\n${lines.join('\n') || '（空目录）'}`;
-    });
+    return tracked('查看目录内容', input.path, () => listDirectorySafe(input.path));
   }
 
   @Tool({
@@ -180,32 +253,7 @@ export class ResearchTools {
     metadata: { risk: 'read', sideEffect: 'none' },
   })
   async git_changes(input: { cwd: string; days?: number }): Promise<string> {
-    return tracked('读取 git 工作区改动', `${input.cwd} · 近 ${input.days ?? 1} 天`, async () => {
-      const cwd = resolve(input.cwd.trim().startsWith('~') ? join(homedir(), input.cwd.trim().slice(1)) : input.cwd.trim());
-      if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new Error(`目录不存在：${cwd}`);
-      const opts = { cwd, timeout: 10_000, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' as const };
-      try {
-        await runFile('git', ['-C', cwd, 'rev-parse', '--is-inside-work-tree'], opts);
-      } catch {
-        return `${cwd} 不是一个 git 仓库，读不到 git 提交记录。可用 list_directory / read_text_file 查看其中的说明文件。`;
-      }
-      const days = Math.min(14, Math.max(0.5, Number(input.days) || 1));
-      const [log, status, diffStat] = await Promise.all([
-        runFile('git', ['-C', cwd, 'log', `--since=${days} days ago`, '--pretty=format:%h %ad %an %s', '--date=format:%m-%d %H:%M', '--stat', '-n', '30'], opts).then((r) => r.stdout, () => ''),
-        runFile('git', ['-C', cwd, 'status', '--short'], opts).then((r) => r.stdout, () => ''),
-        runFile('git', ['-C', cwd, 'diff', 'HEAD', '--stat'], opts).then((r) => r.stdout, () => ''),
-      ]);
-      const out = [
-        `仓库：${cwd}（近 ${days} 天提交与当前工作区状态）`,
-        '【近期提交】',
-        log.trim() || '（这段时间没有 git 提交记录）',
-        '【当前未提交改动（git status --short）】',
-        status.trim() || '（工作区干净，没有未提交改动）',
-        '【改动统计（git diff HEAD --stat）】',
-        diffStat.trim() || '（无差异统计）',
-      ].join('\n');
-      return out.slice(0, 22_000);
-    });
+    return tracked('读取 git 工作区改动', `${input.cwd} · 近 ${input.days ?? 1} 天`, () => gitChangesSafe(input));
   }
 
   @Tool({
@@ -223,39 +271,6 @@ export class ResearchTools {
     metadata: { risk: 'read', sideEffect: 'none' },
   })
   async fetch_webpage(input: { url: string }): Promise<string> {
-    return tracked('抓取网页资料', input.url, async () => {
-      let url = input.url.trim();
-      for (let hop = 0; hop <= 3; hop++) {
-        await assertPublicHttpUrl(url);
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 15_000);
-        timer.unref?.();
-        try {
-          const res = await fetch(url, {
-            signal: controller.signal,
-            redirect: 'manual',
-            headers: { 'user-agent': 'SuperBot-Research/1.0 (+local assistant)' },
-          });
-          if (res.status >= 300 && res.status < 400) {
-            const loc = res.headers.get('location');
-            if (!loc) throw new Error(`网页返回重定向状态 ${res.status} 但没有 Location`);
-            if (hop === 3) throw new Error('重定向次数过多');
-            url = new URL(loc, url).toString();
-            continue;
-          }
-          if (!res.ok) throw new Error(`网页返回 HTTP ${res.status}`);
-          const ctype = res.headers.get('content-type') ?? '';
-          const raw = (await res.text()).slice(0, 2_000_000);
-          const text = ctype.includes('html') || /^\s*<!doctype html|<html/i.test(raw) ? htmlToText(raw) : raw;
-          return `网页：${url}（HTTP ${res.status}）\n${text.slice(0, 18_000)}${text.length > 18_000 ? '\n…（正文已截断）' : ''}`;
-        } catch (e) {
-          if (e instanceof Error && e.name === 'AbortError') throw new Error('抓取网页超时（15 秒），可换来源或稍后重试');
-          throw e;
-        } finally {
-          clearTimeout(timer);
-        }
-      }
-      throw new Error('抓取失败');
-    });
+    return tracked('抓取网页资料', input.url, () => fetchWebpageSafe(input.url));
   }
 }

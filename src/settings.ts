@@ -26,16 +26,40 @@ export interface NotificationPrefs {
   scope: NotificationScope;
 }
 
+export type RemoteNotifyEvents = 'attention' | 'all';
+
+export interface RemoteNotifyPrefs {
+  /** 远程推送总开关（手机 Bark / 企业微信机器人 / 通用 Webhook，在后端真实发出 HTTP 请求） */
+  enabled: boolean;
+  /** Bark 完整推送地址（如 https://api.day.app/<你的key>） */
+  barkUrl: string;
+  /** 企业微信群机器人 Webhook 完整地址 */
+  wechatWebhook: string;
+  /** 通用 Webhook（POST JSON { title, body, source, at }） */
+  webhookUrl: string;
+  /** attention=仅待批准与失败；all=连完成也推 */
+  events: RemoteNotifyEvents;
+}
+
 export interface AppSettings {
   codeDefaults: CodeDefaults;
   notifications: NotificationPrefs;
+  remoteNotify: RemoteNotifyPrefs;
 }
 
 const ENGINES: readonly string[] = ['auto', 'claude', 'codex', 'kimi', 'deepseek'];
 const MODES: readonly string[] = ['edit', 'plan'];
 const SCOPES: readonly string[] = ['all', 'approval', 'attention'];
+const REMOTE_EVENTS: readonly string[] = ['attention', 'all'];
 const DEFAULTS: CodeDefaults = { engine: 'auto', mode: 'edit', cwd: '' };
 const NOTIF_DEFAULTS: NotificationPrefs = { enabled: true, scope: 'all' };
+const REMOTE_DEFAULTS: RemoteNotifyPrefs = {
+  enabled: false,
+  barkUrl: '',
+  wechatWebhook: '',
+  webhookUrl: '',
+  events: 'attention',
+};
 
 const TASKS_FILE = process.env.SUPERDESK_TASKS ?? '.superdesk/tasks.jsonl';
 const SETTINGS_FILE =
@@ -64,7 +88,11 @@ function isExistingDir(p: string): boolean {
 }
 
 function clone(value: AppSettings): AppSettings {
-  return { codeDefaults: { ...value.codeDefaults }, notifications: { ...value.notifications } };
+  return {
+    codeDefaults: { ...value.codeDefaults },
+    notifications: { ...value.notifications },
+    remoteNotify: { ...value.remoteNotify },
+  };
 }
 
 function readRawFile(): Record<string, unknown> {
@@ -79,7 +107,11 @@ function readRawFile(): Record<string, unknown> {
 
 function load(): AppSettings {
   if (cache) return cache;
-  const next: AppSettings = { codeDefaults: { ...DEFAULTS }, notifications: { ...NOTIF_DEFAULTS } };
+  const next: AppSettings = {
+    codeDefaults: { ...DEFAULTS },
+    notifications: { ...NOTIF_DEFAULTS },
+    remoteNotify: { ...REMOTE_DEFAULTS },
+  };
   const raw = readRawFile();
   // 兼容早期文件直接以 codeDefaults 字段平铺的写法
   const savedCode = (raw.codeDefaults as Record<string, unknown> | undefined) ?? raw;
@@ -93,6 +125,16 @@ function load(): AppSettings {
     if (typeof savedNotif.enabled === 'boolean') next.notifications.enabled = savedNotif.enabled;
     if (isScope(savedNotif.scope)) next.notifications.scope = savedNotif.scope;
   }
+  const savedRemote = raw.remoteNotify as Record<string, unknown> | undefined;
+  if (savedRemote && typeof savedRemote === 'object') {
+    if (typeof savedRemote.enabled === 'boolean') next.remoteNotify.enabled = savedRemote.enabled;
+    if (isOptionalHttpUrl(savedRemote.barkUrl)) next.remoteNotify.barkUrl = savedRemote.barkUrl.trim();
+    if (isOptionalHttpUrl(savedRemote.wechatWebhook)) next.remoteNotify.wechatWebhook = savedRemote.wechatWebhook.trim();
+    if (isOptionalHttpUrl(savedRemote.webhookUrl)) next.remoteNotify.webhookUrl = savedRemote.webhookUrl.trim();
+    if (typeof savedRemote.events === 'string' && REMOTE_EVENTS.includes(savedRemote.events)) {
+      next.remoteNotify.events = savedRemote.events as RemoteNotifyEvents;
+    }
+  }
   cache = next;
   return next;
 }
@@ -101,7 +143,12 @@ function persist(value: AppSettings): void {
   if (!SETTINGS_FILE) return;
   mkdirSync(dirname(SETTINGS_FILE), { recursive: true });
   const existing = readRawFile();
-  const merged = { ...existing, codeDefaults: value.codeDefaults, notifications: value.notifications };
+  const merged = {
+    ...existing,
+    codeDefaults: value.codeDefaults,
+    notifications: value.notifications,
+    remoteNotify: value.remoteNotify,
+  };
   const tmp = `${SETTINGS_FILE}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`, 'utf8');
   renameSync(tmp, SETTINGS_FILE);
@@ -161,12 +208,62 @@ export function updateAppSettings(body: Record<string, unknown>): AppSettings {
     notifBody = body.notifications as Record<string, unknown>;
   }
 
+  if (body.remoteNotify !== undefined) {
+    if (!body.remoteNotify || typeof body.remoteNotify !== 'object' || Array.isArray(body.remoteNotify)) {
+      throw new Error('remoteNotify 必须是对象');
+    }
+    applyRemotePatch(cur.remoteNotify, body.remoteNotify as Record<string, unknown>);
+  }
+
   applyCodePatch(cur.codeDefaults, codeBody);
   if (notifBody) applyNotifPatch(cur.notifications, notifBody);
 
   persist(cur);
   cache = cur;
   return clone(cur);
+}
+
+function isOptionalHttpUrl(v: unknown): v is string {
+  return typeof v === 'string' && isValidHttpUrl(v.trim());
+}
+
+function isValidHttpUrl(s: string): boolean {
+  if (s === '') return true;
+  if (s.length > 500) return false;
+  try {
+    const u = new URL(s);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function applyRemotePatch(target: RemoteNotifyPrefs, body: Record<string, unknown>): void {
+  if ('enabled' in body) {
+    if (typeof body.enabled !== 'boolean') throw new Error('remoteNotify.enabled 必须是布尔值');
+    target.enabled = body.enabled;
+  }
+  for (const k of ['barkUrl', 'wechatWebhook', 'webhookUrl'] as const) {
+    if (k in body) {
+      if (!isOptionalHttpUrl(body[k])) {
+        throw new Error(`remoteNotify.${k} 必须是 http(s) 链接（留空表示不配置）且长度不超过 500`);
+      }
+      target[k] = (body[k] as string).trim();
+    }
+  }
+  if ('events' in body) {
+    if (typeof body.events !== 'string' || !REMOTE_EVENTS.includes(body.events)) {
+      throw new Error(`remoteNotify.events 必须是 ${REMOTE_EVENTS.join(' / ')} 之一`);
+    }
+    target.events = body.events as RemoteNotifyEvents;
+  }
+}
+
+/** 校验外部直接传入的一份 remoteNotify 草稿（用于未保存先测试推送） */
+export function validateRemoteNotifyDraft(input: Record<string, unknown>): RemoteNotifyPrefs {
+  const base = getRemoteNotify();
+  applyRemotePatch(base, input);
+  return base;
 }
 
 export function getCodeDefaults(): CodeDefaults {
@@ -179,4 +276,8 @@ export function updateCodeDefaults(body: Record<string, unknown>): CodeDefaults 
 
 export function getNotificationPrefs(): NotificationPrefs {
   return getAppSettings().notifications;
+}
+
+export function getRemoteNotify(): RemoteNotifyPrefs {
+  return getAppSettings().remoteNotify;
 }

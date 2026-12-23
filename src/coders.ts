@@ -15,6 +15,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { ModelClient } from '@migor/agentia';
 import { apiCoderSpec, effortBudgetOf, runApiCodingAgent, type ApiCoderId, type EffortLevel } from './code-agent.js';
+import { enrichedPath, resolveExecutable } from './cli-path.js';
 import type { CodingSessionTurn } from './coding-sessions.js';
 
 export type CoderId = 'claude' | 'codex' | 'kimi' | 'deepseek';
@@ -153,14 +154,14 @@ function runProc(
 
 /** 给 claude 子进程的环境：清掉「自己是从 Claude Code 里被拉起来的」标记，免得嵌套检测 */
 function claudeEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  const env: NodeJS.ProcessEnv = { ...process.env, PATH: enrichedPath() };
   delete env.CLAUDECODE;
   delete env.CLAUDE_CODE_ENTRYPOINT;
   return env;
 }
 
 function claudeBin(): string {
-  return process.env.SUPERDESK_CLAUDE_BIN?.trim() || 'claude';
+  return resolveExecutable('claude', process.env.SUPERDESK_CLAUDE_BIN);
 }
 
 // ---------------------------------------------------------------- 检测
@@ -199,7 +200,7 @@ async function probeClaude(): Promise<CoderInfo> {
 }
 
 function codexBin(): string {
-  return process.env.SUPERDESK_CODEX_BIN?.trim() || 'codex';
+  return resolveExecutable('codex', process.env.SUPERDESK_CODEX_BIN);
 }
 
 async function probeCodex(): Promise<CoderInfo> {
@@ -559,7 +560,7 @@ export async function runCodexCli(input: ClaudeCodeInput): Promise<ClaudeCodeRes
 
   const startedAt = Date.now();
   try {
-    const res = await runProc(bin, args, { cwd, timeoutMs, ...(input.signal ? { signal: input.signal } : {}) });
+    const res = await runProc(bin, args, { cwd, timeoutMs, env: { ...process.env, PATH: enrichedPath() }, ...(input.signal ? { signal: input.signal } : {}) });
     const r = interpretCodex(res, lastFile, bin, timeoutMs);
     const durationMs = Date.now() - startedAt;
     const sandboxLabel = mode === 'plan' ? '只读沙箱' : '工作区沙箱';

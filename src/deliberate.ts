@@ -4,9 +4,10 @@
  * 与 Router 普通派活的区别：
  * - 普通派活是星型星花：Router 分别把子任务塞给 @SubAgent，子 agent 互相看不到，
  *   最后由 Router 合并；子 agent 手里也没有呼叫别的 bot 的工具。
- * - 圆桌探讨由这里的确定性编排器统一传话：每位专员仍是**独立上下文的纯文本单次调用**
- *   （无工具、无副作用、永不挂起审批，天然绕开 @SubAgent 内部挂起不冒泡的限制），
- *   但第 2 轮会把其他专员的发言**原样**放进它的输入里，让它点名挑错、回应质疑、修正立场。
+ * - 圆桌探讨由这里的确定性编排器统一传话：每位专员在**独立上下文**里发言，
+ *   真实模型下可调用受限的只读查证工具（读文件 / 列目录 / git 只读状态 / 抓公开网页，
+ *   绝不写文件、不点界面、无写副作用、永不挂起审批，天然绕开 @SubAgent 内部挂起不冒泡的限制），
+ *   第 2 轮会把其他专员的发言**原样**放进它的输入里，让它点名挑错、回应质疑、修正立场。
  *
  * 流程（轮次与人数都有硬上限，防无限互聊烧钱）：
  *   第 1 轮 propose    独立提案：N 位专员并行各出一案，互不影响（保多样性）
@@ -32,6 +33,7 @@ import {
 } from '@migor/agentia';
 import { findBot, listBots, type BotDef } from './bots.js';
 import { rulesOf } from './rules.js';
+import { fetchWebpageSafe, gitChangesSafe, listDirectorySafe, readTextFileSafe } from './workers/research-tools.js';
 
 export type DeliberationPhase = 'propose' | 'critique' | 'synthesize';
 export type SpeechState = 'queued' | 'running' | 'done' | 'failed';
@@ -51,6 +53,8 @@ export interface DeliberationSpeech {
   at: number;
   finishedAt: number | null;
   error?: string;
+  /** 发言前用只读工具查证过的来源（文件路径 / 目录 / URL / git 目录），空数组表示纯凭模型知识发言 */
+  sources?: string[];
 }
 
 export interface DeliberationRound {
@@ -213,14 +217,17 @@ export function deliberationViewForRecord(rec: unknown): DeliberationView | unde
 const NO_FLAIR =
   '直接说正事，不要寒暄、不要「大家好」、不要复述题目、不要夸别人观点好。说大白话但保持专业，不要喊口号、不要堆排比。';
 
-function personaSystem(bot: BotDef): string {
+function personaSystem(bot: BotDef, factTools = false): string {
   const lines = [
     `你是${bot.name}（${bot.role}），在用户的超级工作台里担任专员。职责：${bot.brief}`,
     '你现在被拉进一个多专员圆桌讨论，和其他几位专员一起帮用户把一个问题想透。',
     `在这场讨论里你的上桌视角是：${participantAngle(bot)}。不要被你的日常职责窄化话题，不要硬把话题拉成你的日常业务。`,
     NO_FLAIR,
-    '只输出你的发言正文（纯文本，不要用 markdown 代码块包裹整段）。信息不足时明说哪里不确定，不要编造数字或来源。',
-  ];
+    factTools
+      ? '如果议题里给了网址、本地文件路径、目录或 git 仓库路径，先用提供的只读工具查证再发言（最多查 3 次，别为了查而查）；没给具体材料就直接发言。只读工具之外没有任何写操作权限。'
+      : '',
+    '只输出你的发言正文（纯文本，不要用 markdown 代码块包裹整段）。信息不足时明说哪里不确定，不要编造数字或来源；查证过的来源在正文里用「（来源：…）」简短标注。',
+  ].filter(Boolean);
   const rules = rulesOf(bot.id);
   if (rules.length > 0) {
     lines.push('用户给你定的长期规矩（必须遵守）：');
@@ -484,6 +491,173 @@ function finishRoundtableText(rawText: string, usage: MessageUsageLike | undefin
   return { text, ...(usageOfMessage(usage) ? { usage: usageOfMessage(usage)! } : {}) };
 }
 
+// ---------------------------------------------------------------- 只读查证工具循环
+
+interface AnthropicToolDef {
+  name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+}
+
+const FACT_TOOLS: AnthropicToolDef[] = [
+  {
+    name: 'read_text_file',
+    description: '只读读取本地文本/代码/Markdown/日志文件内容（拒绝 .env/密钥/二进制等敏感文件）',
+    input_schema: { type: 'object', properties: { path: { type: 'string', description: '文件绝对路径或 ~ 开头路径' } }, required: ['path'] },
+  },
+  {
+    name: 'list_directory',
+    description: '只读列出一个本地目录下的文件与子目录名及大小',
+    input_schema: { type: 'object', properties: { path: { type: 'string', description: '目录路径' } }, required: ['path'] },
+  },
+  {
+    name: 'git_changes',
+    description: '只读查看一个 git 仓库近期的提交摘要与 git status（只读 git 命令，不执行任何写操作）',
+    input_schema: {
+      type: 'object',
+      properties: { cwd: { type: 'string', description: '仓库目录' }, days: { type: 'number', description: '最近几天，默认 1' } },
+      required: ['cwd'],
+    },
+  },
+  {
+    name: 'fetch_webpage',
+    description: '只读抓取公开网页正文文本（自动拦截内网/本机地址防 SSRF，超长截断）',
+    input_schema: { type: 'object', properties: { url: { type: 'string', description: 'http(s) 网址' } }, required: ['url'] },
+  },
+];
+
+async function runFactTool(name: string, rawInput: unknown): Promise<{ content: string; isError: boolean; sourceLabel?: string }> {
+  const input = (rawInput && typeof rawInput === 'object' ? rawInput : {}) as Record<string, unknown>;
+  try {
+    if (name === 'read_text_file') {
+      const p = String(input.path ?? '').slice(0, 512);
+      return { content: readTextFileSafe(p, 12_000), isError: false, sourceLabel: `文件 ${p}` };
+    }
+    if (name === 'list_directory') {
+      const p = String(input.path ?? '').slice(0, 512);
+      return { content: listDirectorySafe(p), isError: false, sourceLabel: `目录 ${p}` };
+    }
+    if (name === 'git_changes') {
+      const cwd = String(input.cwd ?? '').slice(0, 512);
+      const days = typeof input.days === 'number' ? input.days : 1;
+      return { content: await gitChangesSafe({ cwd, days }), isError: false, sourceLabel: `git ${cwd}` };
+    }
+    if (name === 'fetch_webpage') {
+      const url = String(input.url ?? '').slice(0, 1024);
+      const out = await fetchWebpageSafe(url);
+      return { content: out, isError: /HTTP (4|5)\d\d/.test(out), sourceLabel: `网页 ${url}` };
+    }
+    return { content: `不支持的只读工具：${name}`, isError: true };
+  } catch (e) {
+    return { content: `读取失败：${e instanceof Error ? e.message : String(e)}`, isError: true };
+  }
+}
+
+interface FactLoopResult {
+  out: CallModelOutput;
+  sources: string[];
+  factToolCalls: number;
+}
+
+/**
+ * 非流式 Anthropic Messages + tool_use 循环（最多 3 轮工具，最后一轮强制纯文本收尾）。
+ * 任何 HTTP 错误或格式不符直接抛错，由调用方回退到纯文本 SSE 发言，保证圆桌绝不因查证挂掉。
+ */
+async function runFactToolLoop(
+  model: string,
+  system: string,
+  prompt: string,
+  maxTokens: number,
+  signal?: AbortSignal,
+): Promise<FactLoopResult> {
+  const baseURL = (process.env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com').replace(/\/+$/, '');
+  const apiKey = process.env.ANTHROPIC_API_KEY ?? '';
+  const temperature = Number(process.env.SUPERDESK_ROUNDTABLE_TEMPERATURE ?? '0.6');
+  const usageAcc: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 };
+  let sawUsage = false;
+  const sources = new Set<string>();
+  let factToolCalls = 0;
+
+  const post = async (body: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 120_000);
+    const onAbort = (): void => ctrl.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      const res = await fetch(`${baseURL}/v1/messages`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: {
+          'content-type': 'application/json',
+          'anthropic-version': '2023-06-01',
+          ...(apiKey ? { 'x-api-key': apiKey, authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: JSON.stringify({ model, stream: false, temperature: Number.isFinite(temperature) ? temperature : 0.6, ...body }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) {
+        const detail = (await res.text().catch(() => '')).slice(0, 200);
+        throw new Error(`fact-tool HTTP ${res.status}: ${detail}`);
+      }
+      return (await res.json()) as Record<string, unknown>;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    }
+  };
+
+  const absorbUsage = (body: Record<string, unknown>): void => {
+    const u = body.usage as MessageUsageLike | undefined;
+    if (!u) return;
+    sawUsage = true;
+    usageAcc.inputTokens = (usageAcc.inputTokens ?? 0) + (u.input_tokens ?? 0);
+    usageAcc.outputTokens = (usageAcc.outputTokens ?? 0) + (u.output_tokens ?? 0);
+    usageAcc.cacheReadTokens = (usageAcc.cacheReadTokens ?? 0) + (u.cache_read_input_tokens ?? 0);
+    usageAcc.cacheCreationTokens = (usageAcc.cacheCreationTokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+  };
+
+  const messages: Array<Record<string, unknown>> = [{ role: 'user', content: prompt }];
+  for (let turn = 0; turn < 4; turn++) {
+    const lastChance = turn >= 3;
+    const body = await post({
+      max_tokens: maxTokens,
+      thinking: { type: 'disabled' },
+      system,
+      ...(lastChance ? {} : { tools: FACT_TOOLS }),
+      messages: lastChance
+        ? [...messages, { role: 'user', content: '查证到此为止，请基于已读到的材料直接给出最终发言正文，不要再调用工具。' }]
+        : messages,
+    });
+    absorbUsage(body);
+    const content = Array.isArray(body.content) ? (body.content as Array<Record<string, unknown>>) : [];
+    const text = content
+      .filter((b) => b.type === 'text' && typeof b.text === 'string')
+      .map((b) => String(b.text))
+      .join('\n');
+    const toolUses = content.filter((b) => b.type === 'tool_use' && typeof b.id === 'string' && typeof b.name === 'string');
+
+    if (body.stop_reason !== 'tool_use' || toolUses.length === 0 || lastChance) {
+      if (!text.trim()) throw new Error(`fact-tool 空正文（stop_reason=${String(body.stop_reason ?? '')}）`);
+      return {
+        out: { text: cleanSpeechText(text), ...(sawUsage ? { usage: usageAcc } : {}) },
+        sources: [...sources],
+        factToolCalls,
+      };
+    }
+
+    messages.push({ role: 'assistant', content });
+    const results: Array<Record<string, unknown>> = [];
+    for (const tu of toolUses.slice(0, 3)) {
+      const r = await runFactTool(String(tu.name), tu.input);
+      factToolCalls++;
+      if (!r.isError && r.sourceLabel) sources.add(r.sourceLabel);
+      results.push({ type: 'tool_result', tool_use_id: tu.id, content: r.content, is_error: r.isError });
+    }
+    messages.push({ role: 'user', content: results });
+  }
+  throw new Error('fact-tool 循环超出上限');
+}
+
 /** MOCK 模式（AGENTIA_MOCK=1）下不花 token 的确定性圆桌发言，供 verify 门禁与本地演示 */
 export function mockRoundtableModel(input: CallModelInput): Promise<CallModelOutput> {
   const isSynthesize = input.prompt.includes('你是小助');
@@ -534,6 +708,8 @@ export async function runRoundtable(input: RunRoundtableInput): Promise<AgentRun
 
   const model = resolveDefaultModel();
   const callModel = input.callModel ?? directAnthropicCall(model);
+  // 只在真实默认模型路径（非注入 callModel、非 MOCK）开启只读查证，测试桩与离线验证完全走原路
+  const enableFactTools = !input.callModel && process.env.AGENTIA_MOCK !== '1';
 
   const recorder = new TraceRecorder();
   const rootId = recorder.begin('run', 'superdesk-deliberate', null);
@@ -618,10 +794,11 @@ export async function runRoundtable(input: RunRoundtableInput): Promise<AgentRun
     speech.at = now();
     view.updatedAt = now();
 
+    const useFactLoop = enableFactTools && round.phase !== 'synthesize';
     const system =
       round.phase === 'synthesize'
         ? '你是小助，用户超级工作台里的统一入口与圆桌主持人。请客观、简洁、负责任地定稿，不和稀泥。'
-        : personaSystem(effectiveBot);
+        : personaSystem(effectiveBot, useFactLoop);
     const maxTokens = round.phase === 'synthesize' ? 2400 : 1800;
 
     const capSpan = recorder.begin('capability', 'delegate', rootId);
@@ -638,13 +815,35 @@ export async function runRoundtable(input: RunRoundtableInput): Promise<AgentRun
       recorder.setAttribute(llmSpan, 'model', model);
       let out: CallModelOutput;
       try {
-        out = await callModel({
-          system,
-          prompt,
-          maxTokens,
-          ...(input.signal ? { signal: input.signal } : {}),
-        });
+        let factMeta: { sources: string[]; factToolCalls: number } | null = null;
+        if (useFactLoop) {
+          try {
+            const fl = await runFactToolLoop(
+              model,
+              system,
+              prompt,
+              maxTokens,
+              input.signal ? input.signal : undefined,
+            );
+            out = fl.out;
+            factMeta = { sources: fl.sources, factToolCalls: fl.factToolCalls };
+          } catch (factErr) {
+            console.warn(`[deliberate] ${speech.name} 只读查证回退为纯文本：`, factErr instanceof Error ? factErr.message : factErr);
+            out = await callModel({ system, prompt, maxTokens, ...(input.signal ? { signal: input.signal } : {}) });
+          }
+        } else {
+          out = await callModel({
+            system,
+            prompt,
+            maxTokens,
+            ...(input.signal ? { signal: input.signal } : {}),
+          });
+        }
         out = { ...out, text: cleanSpeechText(out.text) };
+        if (factMeta) {
+          recorder.setAttribute(llmSpan, 'factToolCalls', factMeta.factToolCalls);
+          if (factMeta.sources.length > 0) speech.sources = factMeta.sources;
+        }
       } catch (err) {
         const spanErr = errorSpan(err);
         recorder.end(llmSpan, { status: 'error', error: spanErr });

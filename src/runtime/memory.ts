@@ -55,39 +55,70 @@ export function filterCandidates(candidates: MemoryEntry[], minConfidence = 0.5)
   return { kept, dropped, needConfirm };
 }
 
+function shortHash(s: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(36);
+}
+
 /**
- * 「偏好靠窗」「预算 1.2 万」这类示例事实的确定性提炼器。
- * 真跑时把它换成 LLM 抽取（同一个接口），demo 保持零 key 可断言。
+ * 通用显式事实提炼器（零模型调用、确定可断言）：不写死任何个人领域词，
+ * 抽「我的 X 是 Y」「我偏好 / 我习惯 / 我喜欢 …」「预算 …」以及会被敏感过滤器拦下的证件/密钥候选。
+ * 更自由的偏好由 POST /memory（writeFact）直接显式写入。
  */
 export class RuleExtractor implements ExtractStrategy {
-  private readonly patterns: Array<{ re: RegExp; key: string; tier: MemoryTier }> = [
-    { re: /偏好靠窗|喜欢靠窗|要靠窗/, key: 'seat.preference', tier: 'semantic' },
-    { re: /预算\s*(?:改成|改为|调到|不超过)?\s*(?:[\d.]+\s*万|\d{4,6})/, key: 'trip.budgetCny', tier: 'semantic' },
-    { re: /常住酒店|常住(.{2,8}酒店)/, key: 'hotel.preference', tier: 'semantic' },
-    { re: /下周二去东京|去东京出差/, key: 'trip.destination', tier: 'episodic' },
-    // 下面两条是「提炼器会抽出、但过滤器必须拦掉」的候选：
-    // 真实的 LLM 提炼器确实会把「身份证号是 xxx」抽成事实，敏感过滤发生在下一站。
-    { re: /身份证\s*\d{17}[\dXx]/, key: 'identity.document', tier: 'episodic' },
-    { re: /密钥\s*sk-[A-Za-z0-9_-]{12,}/, key: 'credential.key', tier: 'episodic' },
-  ];
-
   extract(text: string, origin: MemoryEntry['origin'], source: string, at: number): MemoryEntry[] {
     const out: MemoryEntry[] = [];
-    for (const p of this.patterns) {
-      const m = text.match(p.re);
-      if (!m) continue;
-      out.push({
-        key: p.key,
-        value: m[0],
-        tier: p.tier,
-        origin,
-        source,
-        at,
-        confidence: 0.92,
-      });
+    const push = (key: string, value: string, tier: MemoryTier): void => {
+      if (out.some((e) => e.key === key)) return;
+      out.push({ key, value: value.trim(), tier, origin, source, at, confidence: 0.92 });
+    };
+    for (const m of text.matchAll(/我的([^，。,.\n]{1,16}?)(?:是|为)([^，。,\n]{1,40})/g)) {
+      const topic = m[1]!.trim();
+      push(`fact.${shortHash(topic)}`, `${topic}是${m[2]!.trim()}`, 'semantic');
     }
+    for (const m of text.matchAll(/(?:我偏好|我喜欢|我习惯)([^，。,\n]{2,30})/g)) {
+      push(`pref.${shortHash(m[1]!.trim())}`, m[0].trim(), 'semantic');
+    }
+    const budget = text.match(/预算(?:改成|改为|调到|不超过|是|为)?\s*([\d.]+\s*(?:万|千|元|块|k|w)?)/i);
+    if (budget) push('pref.budget', budget[0], 'semantic');
+    // 故意产出会被 filterCandidates 拦下的敏感候选：验证「提炼不等于入库」
+    const idm = text.match(/身份证\s*\d{17}[\dXx]/);
+    if (idm) push('identity.document', idm[0], 'episodic');
+    const skm = text.match(/sk-[A-Za-z0-9_-]{12,}/);
+    if (skm) push('credential.key', skm[0], 'episodic');
     return out;
   }
+}
+
+const QUERY_STOPWORDS =
+  /帮我|请帮|告诉我|告诉我一下|一下|这个|那个|什么|怎么|为什么|能不能|可以不可以|有没有|我们|你们|还是|或者|以及|如果|现在|今天|明天|昨天|我想|我要|给我|看看|查一下|请问|相关|有关|关于|的|了|吗|呢|吧|和|跟|与|把|被|在|是|有|去|来|到|用|按|从/g;
+
+/** 通用查询改写：提取英文标识符 + 切掉停用词后的中文片段及其二字词（不做领域硬编码） */
+export function extractQueryTokens(query: string): string[] {
+  const tokens: string[] = [];
+  const seen = new Set<string>();
+  const add = (t: string): void => {
+    const clean = t.trim();
+    if (clean.length < 2 || clean.length > 24) return;
+    const lower = clean.toLowerCase();
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      tokens.push(lower);
+    }
+  };
+  for (const m of query.matchAll(/[a-zA-Z0-9_][a-zA-Z0-9_.-]{1,}/g)) add(m[0]);
+  const segments = query.replace(QUERY_STOPWORDS, ' ').split(/[^\u4e00-\u9fa5]+/);
+  for (const seg of segments) {
+    const s = seg.trim();
+    if (s.length < 2) continue;
+    add(s);
+    for (let i = 0; i < s.length - 1; i++) add(s.slice(i, i + 2));
+  }
+  return tokens;
 }
 
 export interface WritePathResult {
@@ -207,23 +238,27 @@ export class MemorySystem {
     const halfLifeMs = opts.halfLifeMs ?? 30 * 24 * 60 * 60 * 1000;
     const now = this.now();
 
-    // 查询改写：把「订东京机票」补成 城市 / 意图 / 用户 三路检索词（demo 用规则）
-    const rewritten = [query];
-    if (/东京/.test(query)) rewritten.push('东京');
-    if (/机票|航班/.test(query)) rewritten.push('seat.preference', 'trip.budgetCny');
-    if (/酒店/.test(query)) rewritten.push('hotel.preference');
+    // 查询改写：通用关键词抽取（不做领域硬编码）。没有检索词则绝不注入。
+    const rewritten = extractQueryTokens(query);
+    if (rewritten.length === 0) {
+      return { injected: [], citations: [], rewritten, ranked: [] };
+    }
 
-    // 混合检索（关键词命中 key/value/source）+ 时效衰减 + 分层权重
+    // 只把「真实命中至少一个检索词」的条目放进 rank —— 未命中项绝不靠基础分混进 injected
     const rank = this.entries
-      .filter((e) => !e.revoked)
+      .filter((e) => {
+        if (e.revoked) return false;
+        const hay = `${e.key}\n${e.value}`.toLowerCase();
+        return rewritten.some((r) => hay.includes(r));
+      })
       .map((e) => {
-        const hit = rewritten.some(
-          (r) => e.key.includes(r) || e.value.includes(r) || e.source.includes(r),
-        );
+        const hay = `${e.key}\n${e.value}`.toLowerCase();
+        const hits = rewritten.filter((r) => hay.includes(r)).length;
+        const coverage = hits / Math.min(rewritten.length, 8);
         const age = Math.max(0, now - e.at);
         const freshness = 0.5 ** (age / halfLifeMs);
         const tierWeight = { working: 0.6, episodic: 0.8, semantic: 1, profile: 1.2 }[e.tier];
-        const score = (hit ? 1 : 0.15) * freshness * tierWeight * e.confidence;
+        const score = (0.4 + 0.6 * coverage) * freshness * tierWeight * e.confidence;
         return { entry: e, score };
       })
       .sort((a, b) => b.score - a.score);

@@ -11,6 +11,7 @@
     "verify": "tsx test/verify.ts",
     "verify:runtime": "tsx test/verify-runtime.ts",
     "verify:trust": "tsx test/trust-policy.ts",
+    "verify:product": "tsx test/productization.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "verify:code-agent": "tsx test/code-agent.ts",
     "verify:bridge": "tsx test/bridge-mac.ts"

@@ -60,6 +60,8 @@ export interface RoutePlan {
   automation?: RouteAutomation;
   /** 开工查重：和正在跑 / 等批准的哪条任务很像 */
   duplicateOf?: RouteDuplicate;
+  /** 建议先开圆桌权衡：不擅自开（避免多烧 token），给界面一键采纳 */
+  deliberateSuggestion?: { botIds: string[]; names: string[]; reason: string };
 }
 
 const ACTION: Record<string, string> = {
@@ -205,8 +207,42 @@ function planCore(text: string, bots: BotDef[]): RoutePlan {
   return plan(text, [], 'research');
 }
 
+const TRADEOFF_RE =
+  /靠不靠谱|值不值|要不要|该不该|怎么选|选哪个|哪个更|纠结|利弊|权衡|方案对比|评审一下|挑.{0,4}毛病|帮我看看.{0,8}风险|该不该做/i;
+
 /** 按任务文本预判分工（与 Router 的判断顺序、mock 的 pickFlow 一致） */
 export function planRoute(
+  task: string,
+  bots: BotDef[],
+  targetBotId?: string,
+  activeTasks?: Array<{ taskId: string; title: string; status: string }>,
+  deliberateForce = false,
+  deliberateBotIds?: string[],
+): RoutePlan {
+  const result = planRouteCore(task, bots, targetBotId, activeTasks, deliberateForce, deliberateBotIds);
+  const text = task.trim();
+  const hasExplicitTarget = Boolean((targetBotId && targetBotId !== 'assistant') || resolveMention(text, bots));
+  if (
+    !hasExplicitTarget &&
+    result.intent !== 'rule' &&
+    result.intent !== 'automate' &&
+    result.intent !== 'deliberate' &&
+    result.intent !== 'ops' &&
+    TRADEOFF_RE.test(text)
+  ) {
+    const parts = pickDeliberateFromBots(bots).slice(0, 3);
+    if (parts.length >= 2) {
+      result.deliberateSuggestion = {
+        botIds: parts.map((b) => b.id),
+        names: parts.map((b) => b.name),
+        reason: '这题涉及取舍和权衡，直接给答案容易偏一边；适合先让几位从不同视角交锋再定稿。',
+      };
+    }
+  }
+  return result;
+}
+
+function planRouteCore(
   task: string,
   bots: BotDef[],
   targetBotId?: string,

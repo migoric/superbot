@@ -26,22 +26,24 @@ ok('装配六模块', Boolean(rt.audit && rt.gateway && rt.memory && rt.trust &&
 ok('行为记录初始为空', rt.behaviorRecord() === '');
 
 // ---- 图 3/6：记忆系统 ----
-const w1 = rt.memory.writePath('我偏好靠窗，预算 1.2 万', 'user', 'msg#1');
-ok('写入：提炼出偏好靠窗 + 预算', w1.written.length === 2);
+const w1 = rt.memory.writePath('我的汇报语言是中文，我偏好简洁直接，预算 1.2 万', 'user', 'msg#1');
+ok('写入：通用提炼出多条事实', w1.written.length === 3);
 ok('写入：tier 是 semantic', w1.written.every((e) => e.tier === 'semantic'));
-const w2 = rt.memory.writePath('其实预算改成 2 万，还是靠窗，身份证 110101199001011234', 'user', 'msg#2');
+const w2 = rt.memory.writePath('其实预算改成 2 万，身份证 110101199001011234', 'user', 'msg#2');
 ok('写入：敏感证件号被过滤', w2.dropped.some((d) => d.why.includes('敏感信息')));
-ok('写入：预算旧值被撤销保留历史', w2.superseded.some((e) => e.key === 'trip.budgetCny'));
-const recall = rt.memory.recallPath('订东京机票', { maxEntries: 3 });
-ok('召回：查询改写补出检索词', recall.rewritten.includes('trip.budgetCny'));
-ok('召回：注入条目带来源标注', recall.citations.every((c) => Boolean(c.key && c.source)));
-ok('召回：撤销的旧值不再出现', !recall.injected.some((e) => e.key === 'trip.budgetCny' && e.value.includes('1.2')));
+ok('写入：预算旧值被撤销保留历史', w2.superseded.some((e) => e.key === 'pref.budget'));
+const recall = rt.memory.recallPath('汇报预算控制在多少', { maxEntries: 3 });
+ok('召回：查询改写提取关键词', recall.rewritten.some((t) => t.includes('预算')));
+ok('召回：注入条目带来源标注', recall.citations.length > 0 && recall.citations.every((c) => Boolean(c.key && c.source)));
+ok('召回：只注入命中的预算且不混入撤销旧值', recall.injected.some((e) => e.key === 'pref.budget') && !recall.injected.some((e) => e.value.includes('1.2')));
+const unrelatedRecall = rt.memory.recallPath('kubernetes ingress tls', { maxEntries: 3 });
+ok('召回：无关查询不硬塞无关记忆', unrelatedRecall.injected.length === 0);
 const before = rt.memory.snapshot().length;
 rt.memory.consolidate();
 ok('生命周期：高置信条目晋升 tier', rt.memory.snapshot().some((e) => e.tier === 'profile' || e.tier === 'semantic'));
 ok('生命周期：晋升不增条目数', rt.memory.snapshot().length === before);
-const revoked = rt.memory.revoke('seat.preference');
-ok('撤销入口可用', revoked && !rt.memory.snapshot().find((e) => e.key === 'seat.preference')?.revoked === false);
+const revoked = rt.memory.revoke('pref.budget');
+ok('撤销入口可用', revoked && !rt.memory.snapshot().find((e) => e.key === 'pref.budget')?.revoked === false);
 
 // 过滤器：低置信 / 敏感 / 密钥
 const candidates: MemoryEntry[] = [
