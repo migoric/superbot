@@ -30,6 +30,27 @@ Mac 快捷输入 / 手机 / 待办面板
 
 ## 3 分钟跑起来
 
+### 多 Bot 圆桌探讨（deliberate）
+
+不只是「小助拆活分给专员」：圆桌上多个专员围绕同一个议题**真交锋**——
+
+1. **独立提案**（第 1 轮）：上桌专员各自独立成文，彼此看不到对方草稿，避免随大流；
+2. **交叉质询**（第 2 轮起，`critiqueRounds` 默认 1、最多 2）：每位专员拿到其他席位的完整发言原文，点名挑错、回应质疑、也可以明确修正自己上一轮的立场；
+3. **小助定稿**（最后一轮）：小助（`assistant`）汇总全部交锋原文，固定按 `## 共识` / `## 分歧与取舍` / `## 建议行动` 三节输出，如实摆清未收敛的分歧。
+
+触发方式（三选一）：
+- 正文带强讨论词（如「圆桌探讨」「头脑风暴」「开个圆桌」「辩论一下」），`/route` 与 `/dispatch` 自动识别；
+- `POST /route` 传 `{ task, deliberate: true }` 强制预判圆桌分工；
+- `POST /dispatch` 传 `{ task, deliberate: true, botIds?: [...], critiqueRounds?: 1|2 }` 指定上桌席位（默认小研、小墨、小翻；点名 `botId` 会把你点的那位一起带上）。
+
+接口与数据：
+- `POST /dispatch` 返回 `{ taskId, deliberate: true, deliberationId, participantIds }`；
+- `GET /board` 与 `GET /tasks/:id` 在记录上附带 `deliberation`（轮次、每位发言的 `queued/running/done/failed` 状态与原文、进度、`finalText`）；历史任务从 trace 根 span 的 `deliberation` 属性回放，重启不丢；
+- 每次发言同时写 `delegate` 的 `tool.input` / `tool.output` 与 `llm.turn` 用量 span，所以现有「会话」视图与 tokens 统计零改动可用；
+- 单个席位失败记为 `failed` 不拖垮全场（首轮提案全灭才判任务失败）；`AGENTIA_MOCK=1` 走内置 mock 发言脚本。
+
+模型通道：圆桌直连 Anthropic 兼容 `/v1/messages` SSE，并默认带 `thinking: { type: "disabled" }` 与 `temperature: 0.6`（可用 `SUPERDESK_ROUNDTABLE_TEMPERATURE` 覆盖；若网关报 400 自动去掉这两个参数重试），避免思考块吃光 `max_tokens` 导致空正文、单轮耗时过长。
+
 ```bash
 npm install
 AGENTIA_MOCK=1 npm run dev      # mock 模式，不花 token、不碰真实 Mac

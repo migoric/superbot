@@ -13,6 +13,7 @@
 import type { BotDef } from './bots.js';
 import { extractRule, resolveMention, stripMention } from './rules.js';
 import { parseAutomation, type AutomationSchedule } from './automations.js';
+import { isDeliberateText, participantAngle, pickDeliberateFromBots } from './deliberate.js';
 
 export interface RouteStep {
   botId: string;
@@ -44,8 +45,8 @@ export interface RouteDuplicate {
 
 export interface RoutePlan {
   task: string;
-  /** 预判的意图：本机操作 / coding / 调研 / 写稿 / 翻译 / 多步 / 并行 / 自建专员 / 点名 / 长期规矩 / 自动化 */
-  intent: 'ops' | 'coding' | 'research' | 'writer' | 'translate' | 'multi' | 'swarm' | 'custom' | 'direct' | 'rule' | 'automate';
+  /** 预判的意图：本机操作 / coding / 调研 / 写稿 / 翻译 / 多步 / 并行 / 自建专员 / 点名 / 长期规矩 / 自动化 / 圆桌探讨 */
+  intent: 'ops' | 'coding' | 'research' | 'writer' | 'translate' | 'multi' | 'swarm' | 'custom' | 'direct' | 'rule' | 'automate' | 'deliberate';
   steps: RouteStep[];
   /** 预计会停下来等你拍板的次数（小操 / 小码 各算 1） */
   approvals: number;
@@ -207,6 +208,7 @@ export function planRoute(
   bots: BotDef[],
   targetBotId?: string,
   activeTasks?: Array<{ taskId: string; title: string; status: string }>,
+  deliberateForce = false,
 ): RoutePlan {
   const text = task.trim();
   const mention = resolveMention(text, bots);
@@ -268,6 +270,31 @@ export function planRoute(
     };
   }
 
+  // 圆桌探讨：显式开关（deliberateForce）或明确讨论措辞触发；点名的专员若可讨论优先请上桌
+  if (deliberateForce || isDeliberateText(text)) {
+    const parts = pickDeliberateFromBots(bots, explicit ? [explicit] : undefined);
+    const steps: RouteStep[] = parts.map((b) => ({
+      botId: b.id,
+      name: b.name,
+      role: b.role,
+      action: `第 1 轮独立提案 → 第 2 轮交叉质询（${participantAngle(b)}）`,
+      needsApproval: false,
+    }));
+    const result: RoutePlan = {
+      task: text,
+      intent: 'deliberate',
+      steps,
+      approvals: 0,
+      summary: `圆桌探讨 · ${parts.length} 位专员交锋 · 最后小助定稿`,
+      heuristic: true,
+    };
+    if (activeTasks) {
+      const dup = findDuplicate(stripMention(text, mention), activeTasks);
+      if (dup) result.duplicateOf = dup;
+    }
+    return result;
+  }
+
   const forced = explicit ? planForBot(text, bots, explicit) : null;
   const result = forced ?? planCore(text, bots);
   if (activeTasks) {
@@ -291,6 +318,7 @@ export const TEMPLATES: Template[] = [
   { id: 'research', label: '调研对比', prompt: '帮我对比一下 MCP 和 A2A 的差异，给出结论和三条建议', botIds: ['research'] },
   { id: 'multi', label: '调研成稿', prompt: '帮我调研 NSH 的动效写法，再整理成一份周报', botIds: ['research', 'writer'] },
   { id: 'swarm', label: '并行调研', prompt: '同时帮我查一下 MCP 和 A2A 两个方向，并行对比后给我结论', botIds: ['research'] },
+  { id: 'deliberate', label: '圆桌探讨', prompt: '圆桌探讨一下：团队做新产品，该先做精一个核心场景还是快速铺全功能？请各位给出不同立场并交锋', botIds: ['research', 'writer', 'translator'] },
   { id: 'translate', label: '翻译润色', prompt: '把“今天天气不错，适合出去走走。”翻译成地道的英文', botIds: ['translator'] },
   { id: 'bug', label: '修个 bug', prompt: '在 botfloor 里修一个示例 bug', botIds: ['coder'] },
   { id: 'ops', label: '本机操作', prompt: '帮我打开邮件写一封测试邮件', botIds: ['ops'] },

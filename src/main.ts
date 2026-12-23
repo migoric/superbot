@@ -43,6 +43,15 @@ import { addRule, allRules, extractRule, removeRule, resolveMention, rulesOf } f
 import { addAutomation, dueAutomations, findAutomation, listAutomations, parseAutomation, recordAutomationRun, removeAutomation, setAutomationEnabled } from './automations.js';
 import { installMarket, listMarket } from './market.js';
 import { runtime } from './runtime/index.js';
+import {
+  buildDeliberateSeed,
+  deliberationViewForRecord,
+  isDeliberateText,
+  mockRoundtableModel,
+  readDeliberateSeed,
+  runRoundtable,
+  type DeliberateSeed,
+} from './deliberate.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8788);
@@ -62,7 +71,25 @@ async function boot() {
   // AppCallable 把 client 补进每次 run 的 opts（createApp 本身不接受 client）
   const callable: AppCallable = {
     name: app.name,
-    run: (messages, opts) => {
+    run: async (messages, opts) => {
+      const deliberateSeed = readDeliberateSeed(opts?.blackboard?.deliberate);
+      if (deliberateSeed) {
+        const rawTopic = messages
+          .map((m) => (typeof m.content === 'string' ? m.content : ''))
+          .filter(Boolean)
+          .join('\n');
+        const topic = rawTopic.replace(/^@\S+\s+/, '') || rawTopic;
+        const result = await runRoundtable({
+          seed: deliberateSeed,
+          topic,
+          ...(opts?.signal ? { signal: opts.signal } : {}),
+          ...(MOCK ? { callModel: mockRoundtableModel } : {}),
+        });
+        return {
+          run: { runId: result.trace.traceId, status: result.stopReason === 'end_turn' ? 'succeeded' : 'failed' },
+          result,
+        };
+      }
       const bridge = MOCK ? mockBridge : undefined;
       return app.run(messages, {
         ...opts,
@@ -117,21 +144,22 @@ async function boot() {
    */
   function submitTask(
     task: string,
-    opts: { source: string; botId?: string; contextId?: string; idempotencyKey?: string },
+    opts: { source: string; botId?: string; contextId?: string; idempotencyKey?: string; deliberateSeed?: DeliberateSeed },
   ) {
     const target = opts.botId && opts.botId !== 'assistant' ? findBot(opts.botId) : undefined;
-    if (MOCK) {
+    if (MOCK && !opts.deliberateSeed) {
       const forced = target ? flowForBot(target.id) ?? 'delegate' : null;
       resetMockScript(0, task, forced, target?.id);
     }
     return runner.submit(
-      [{ role: 'user', content: target && !MOCK ? `@${target.name} ${task}` : task }],
+      [{ role: 'user', content: target && !MOCK && !opts.deliberateSeed ? `@${target.name} ${task}` : task }],
       {
         source: opts.source,
         idempotencyKey: opts.idempotencyKey,
         options: {
           ...(opts.contextId ? { sessionId: `ctx#${opts.contextId}` } : {}),
-          ...(MOCK ? { client: mockClient } : {}),
+          ...(MOCK && !opts.deliberateSeed ? { client: mockClient } : {}),
+          ...(opts.deliberateSeed ? { blackboard: { deliberate: opts.deliberateSeed } } : {}),
         },
       },
     );
@@ -217,7 +245,31 @@ async function boot() {
           return;
         }
 
-        // 3) 普通派活
+        // 3) 圆桌探讨：前端「圆桌探讨」开关（deliberate: true）或明确讨论措辞触发
+        const forceDeliberate = body.deliberate === true || body.mode === 'deliberate';
+        if (forceDeliberate || (isDeliberateText(task) && !explicit)) {
+          const rawBotIds = Array.isArray(body.botIds)
+            ? (body.botIds as unknown[]).filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 5)
+            : undefined;
+          const participantSeed = rawBotIds ?? (target ? [target.id] : undefined);
+          const seed = buildDeliberateSeed(
+            `rt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+            participantSeed,
+            body.critiqueRounds,
+          );
+          const record = submitTask(task, { source, botId: target?.id, contextId, idempotencyKey, deliberateSeed: seed });
+          json(res, 202, {
+            taskId: record.taskId,
+            status: record.status,
+            accepted: true,
+            deliberate: true,
+            deliberationId: seed.id,
+            participantIds: seed.botIds,
+          });
+          return;
+        }
+
+        // 4) 普通派活
         const record = submitTask(task, { source, botId: target?.id, contextId, idempotencyKey });
         json(res, 202, {
           taskId: record.taskId,
@@ -234,7 +286,9 @@ async function boot() {
         const rec = await runner.poll(taskMatch[1]);
         if (!rec) return json(res, 404, { error: '任务不存在' });
         const full = url.searchParams.get('full') === '1';
-        json(res, 200, full ? (rec as unknown as Record<string, unknown>) : stripTrace(rec as unknown as Record<string, unknown>));
+        const base = full ? (rec as unknown as Record<string, unknown>) : stripTrace(rec as unknown as Record<string, unknown>);
+        const delib = deliberationViewForRecord(rec);
+        json(res, 200, delib ? { ...base, deliberation: delib } : base);
         return;
       }
 
@@ -441,7 +495,7 @@ async function boot() {
         const active = records
           .filter((r) => r.status === 'queued' || r.status === 'running' || r.status === 'suspended')
           .map((r) => ({ taskId: String(r.taskId ?? ''), title: titleOfRecord(r), status: String(r.status ?? '') }));
-        json(res, 200, planRoute(task, listBots(), botId, active));
+        json(res, 200, planRoute(task, listBots(), botId, active, body.deliberate === true));
         return;
       }
 
@@ -457,8 +511,13 @@ async function boot() {
       }
 
       // ---- 待办面板数据 ----
-      if (pathname === '/board' && req.method === 'GET') {        const records = await runner.list();
-        const all = records.map((r) => stripTrace(r as unknown as Record<string, unknown>));
+      if (pathname === '/board' && req.method === 'GET') {
+        const records = await runner.list();
+        const all = records.map((r) => {
+          const clean = stripTrace(r as unknown as Record<string, unknown>);
+          const delib = deliberationViewForRecord(r);
+          return delib ? { ...clean, deliberation: delib } : clean;
+        });
         const needsAction = all.filter((r) => r.status === 'suspended');
         json(res, 200, {
           summary: {
