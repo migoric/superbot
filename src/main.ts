@@ -664,6 +664,8 @@ async function boot() {
         const rawOffset = Number(url.searchParams.get('offset') ?? 0);
         const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, Math.floor(rawLimit)) : 30;
         const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+        // 分页必须按 createdAt 从新到旧切：第一页是最新 limit 条，offset 翻更早的历史，避免把最新任务截在页外
+        const pool = [...all].sort((a, b) => Number(b.createdAt ?? 0) - Number(a.createdAt ?? 0));
         json(res, 200, {
           summary: {
             total: all.length,
@@ -671,8 +673,8 @@ async function boot() {
             needsAction: needsAction.length,
           },
           needsAction,
-          recent: all.slice(offset, offset + limit),
-          hasMore: offset + limit < all.length,
+          recent: pool.slice(offset, offset + limit),
+          hasMore: offset + limit < pool.length,
         });
         return;
       }

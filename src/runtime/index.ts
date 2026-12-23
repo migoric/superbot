@@ -10,7 +10,7 @@
  *
  * 设计纪律：现有端点返回结构、testID、verify 门禁一行不改；策略层是叠加，不是替换。
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { RunContext } from '@migor/agentia';
 import { AuditLog, LEVEL_WHY } from './audit.js';
@@ -39,19 +39,28 @@ class PersistentAuditLog extends AuditLog {
     this.file = file;
     if (file !== ':memory:') {
       mkdirSync(dirname(file), { recursive: true });
-      // 启动回放磁盘 JSONL：重启后内存里的行为记录不丢（超类 append 会展开传入对象的 seq/at）
+      // 启动回放磁盘 JSONL：重启后内存里的行为记录不丢。
+      // 注意超类 append 是 `{ seq: len+1, at: now, ...e }`——若把 saved.seq 展开进去会保留历史上多次进程各从 1 写的重复 seq。
+      // 这里只恢复原始 at（保留事件发生时间），seq 交给超类按顺序编为 1..N，并原子重写一次磁盘文件保证内存/磁盘 seq 完全一致。
       if (existsSync(file)) {
         try {
           const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
           for (const line of lines) {
             try {
               const saved = JSON.parse(line) as AuditEvent;
-              if (saved && typeof saved.seq === 'number' && typeof saved.action === 'string') {
-                super.append(saved);
+              if (saved && typeof saved.action === 'string') {
+                const { seq: _oldSeq, ...rest } = saved;
+                super.append(rest);
               }
             } catch {
               // 跳过崩溃写一半的单行
             }
+          }
+          if (this.size > 0) {
+            const normalized = this.snapshot().map((e) => JSON.stringify(e)).join('\n') + '\n';
+            const tmp = `${file}.normalize.tmp`;
+            writeFileSync(tmp, normalized, 'utf8');
+            renameSync(tmp, file);
           }
         } catch {
           // 读失败按空历史启动，不阻塞服务

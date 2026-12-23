@@ -89,23 +89,23 @@ Mac 快捷入口：
 
 | 路径 | 用途 |
 |---|---|
-| `POST /dispatch` | 统一派活：`{task, source?, contextId?, idempotencyKey?, botId?}` → `{taskId, status}`；带 `botId` 是点名某位专员（绕过关键词预判），mock 下选对应的专员脚本，真模型加 `@名字` 前缀；文本里 `@名字` 等同点名；**「以后 / 记住……」开头 → 记成长期规矩**（返回 `rule:{botId,name,id,text,createdAt}`）；**「每天 / 每周X + 时间……」→ 建定时自动化**（返回 `automation`） |
-| `GET /tasks/:id` | 查状态、结果、待审批、trace；`?full=1` 保留完整 trace |
-| `POST /tasks/:id/approve` | `{decisions:{工具id:true/false}, decidedBy}` 续跑 |
+| `POST /dispatch` | 统一派活：`{task, source?, contextId?, idempotencyKey?, botId?, deliberate?, botIds?}` → `{taskId, status}`；带 `botId` 是点名某位专员（绕过关键词预判），mock 下选对应的专员脚本，真模型加 `@名字` 前缀；文本里 `@名字` 等同点名；**规矩与定时优先于 `deliberate`**；带 `contextId` 时把同一承接链最近 4 条已交付结果拼进上下文（圆桌经 `contextText` 进各轮背景，普通任务直接附在消息后），落盘 `blackboard.contextId` 并透出顶层 `contextId`；**「以后 / 记住……」开头 → 记成长期规矩**；**「每天 / 每周X / 周一至周五 / 每个工作日 + 时间……」→ 建定时自动化**，听出定时但没听出几点返回 **400 请补时间**（不再默认 09:00） |
+| `GET /tasks/:id` | 查状态、结果、待审批、`contextId`、`source`、完整 `result.trace` 与 `deliberation`；`?full=1` 保留完整 trace |
+| `POST /tasks/:id/approve` | `{decisions:{工具id:true/false}, decidedBy, reason?}` 续跑；拒绝项带 `reason` 时会作为「审批被拒绝：原因」回传给模型重新规划，并记审计 |
 | `GET /bots` | bot 名单：内置 `research / writer / ops / coder / translator` + 用户新建的纯文本专员；每位带 `skills` / `agent` / `effort` / `quota` / `workspace` / `canCall` / `rules` |
 | `POST /bots` | 新建纯文本专员 `{name, role?, brief, hue?, skills?, agent?, effort?, workspace?}` → 写 `.superdesk/bots.json` 并重建 Router（自建 `kind:"ops"` / `kind:"code"` 返回 400；`skills` 数组或逗号 / 顿号分隔，去重、≤6 个、每个 ≤8 字，缺省 `[role]`） |
 | `PATCH /bots/:id` | 改自建专员的设置（`name/role/brief/hue/skills/agent/effort/quota/workspace/canCall`，缺省字段保持原样）→ 写盘并重建 Router；内置专员 400「内置专员的设置写死在代码里；新建的专员可以随时改」，不存在 404 |
 | `POST /bots/:id/rules` · `DELETE /bots/:id/rules/:ruleId` | 给某位专员加 / 删一条长期规矩 `{text}`（同文本去重、每位最多 12 条）→ `.superdesk/rules.json` |
 | `GET /market` · `POST /market/install` | 助手市场：`{teams:[{id,name,tagline,bots,installed}], singles:[{id,name,role,tagline,brief,skills,installed}]}`；安装 `{kind:"team"\|"single", id}` → 逐个建进 `.superdesk/bots.json`（同名跳过，组长补 `canCall`；全已存在 400「「X」已经在蜂巢里了」） |
-| `GET /automations` · `POST /automations` | 定时自动化列表 / 一句话建 `{text, botId?}`（`parseAutomation` 认每天 / 每周X + 时间；听不出 400 带说明）→ `.superdesk/automations.json` |
+| `GET /automations` · `POST /automations` | 定时自动化列表（每条附 `lastStatus`：按 `lastTaskId` 查出的上次执行状态）/ 一句话建 `{text, botId?}`（`parseAutomation` 认每天 / 每周X / 每周一到周五（`days` 数组）/ 每个工作日 + 时间；听不出时间 400 带说明）→ `.superdesk/automations.json` |
 | `POST /automations/:id/run` · `POST /automations/:id/toggle` · `DELETE /automations/:id` | 立即跑一次（走同一条 `submitTask` 链路，返回 `taskId` 并记 `lastRunAt/lastTaskId`）/ 暂停或启用 `{enabled}` / 删除 |
 | `GET /hive` | 蜂巢投影：小助（router）+ 每位专员（`skills` / `tools` / `trust` / `status` / `currentTask` / `stats` / `agent` / `effort` / `quota` / `workspace` / `canCall` / `rules`）+ `summary`（在飞、待你拍板、在忙 / 空闲、tokens、成本）+ `recent` |
 | `POST /route` | 分工预判（不调模型）：`{task, botId?}` → `{task, intent, steps:[{botId,name,role,action,needsApproval}], approvals, summary, heuristic:true}`；v17 新增 `intent:"rule"`（带 `rule`）、`intent:"automate"`（带 `automation`）、文本 `@名字` 点名，以及和在飞任务很像时的 `duplicateOf:{taskId,title,status}` |
 | `GET /suggestions` | 快捷派活：`templates`（8 条起手式，v17 加「记一条规矩」「定时自动化」）+ `recent`（最近 4 条真实任务，按 createdAt 倒序） |
 | `GET /coders` | 本机 coding CLI 检测：`claude` 装了没（`available`/`version`）、登录了没（`ready`/`note`）；10 秒缓存 |
-| `GET /board` | 待办视图：`summary` + `needsAction` + `recent` |
-| `GET /gateway/policy` | 六图策略层：L0–L3 工具网关分级说明 + 各工具等级 |
-| `GET /memory` · `POST /memory/recall` | 记忆系统：条目（tier/origin/source）/ 按 `{query}` 召回（注入 + 来源标注 + 查询改写） |
+| `GET /board` | 待办视图：`summary` + `needsAction` + `recent`（`?limit=` 默认 30 上限 100、`?offset=`，`recent` 按 `createdAt` **从新到旧**切页并附 `hasMore`；列表项剥离 `result.trace` 减负，另附 `contextId` 与 `source`；`deliberation` 保留） |
+| `GET /gateway/policy` | 六图策略层：`levels` 直接取真实 `LEVEL_WHY`，`tools` 由真实 `TOOL_RULES` 动态生成（带 `level` 与 `why`） |
+| `GET /memory` · `POST /memory/recall` · `POST /memory/revoke` | 记忆系统：条目（tier/origin/source）/ 按 `{query}` 召回 / `{key}` 撤销一条记忆（若是 `rule:{botId}:{ruleId}` 规矩记忆，同步删除 `rules.json` 真值并记审计） |
 | `GET /audit` | append-only 行为记录：`events` + 落盘条数 + 人可读 `record` |
 | `POST /proactive/channel` | 打扰决策 `{importance, urgency, quietHours}` → `{channel, score, why}` |
 | `GET /healthz` | 活着 + 在飞/挂起读数 + `bots` 数（免鉴权） |
@@ -228,6 +228,13 @@ v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 
 **接入点**（叠加，不替换）：`/dispatch` 入口挂信任边界（仅外部 source 生效，用户直接派活原样）；「以后……」分支写 profile 记忆 + 审计；`buildRouter` 挂 gateway middleware；automations 到点挂 `proactiveGate`。
 
 **验证**：`npm run verify` **74/74**（原门禁零回归）、`npm run verify:runtime` **37/37**（逐图断言）、`typecheck` 0 错、`build` ✓。两个真实适配缺口在移植时修掉：规矩文本不该再过领域提炼器（加 `writeFact`）；信任边界的「不可冒充」按 source 判定而非调用方自称。
+
+### 评审修复：审计回放与真实入账、记忆持久化、上下文续接（v36）
+
+- **审计回放与 seq 归一化**：`PersistentAuditLog` 启动回放 `audit.jsonl` 时只恢复原始 `at` 等字段，`seq` 按文件顺序由超类重新编为 `1..N` 并原子重写一次磁盘文件（历史上多次进程各从 `seq=1` 写出的重复序号不再混进内存，前端按 `seq` 作列表 key 不会撞车）。`POST /dispatch`（普通派活 / 建规矩 / 建定时 / 开圆桌）、`POST /tasks/:id/approve`（批准 / 拒绝附 `reason`）、新建 / 删除规矩、撤销记忆都会写审计。`TaskInputError` 与带 `status` 的业务错误按对应 4xx 返回（如 400），其余 500。
+- **记忆持久化与规矩真值联动**：`MemorySystem` 支持文件持久化（默认跟随 `tasks.jsonl` 目录下的 `memory.json`，tmp 写后 rename 原子替换，构造时回放，`:memory:` 不落盘）。每条规矩的记忆 key 为独立的 `rule:${botId}:${ruleId}`（同一位专员多条规矩不再共用 key 互相覆盖），启动时 `rules.json` 幂等同步进记忆；撤销记忆、增删规矩双向同步。
+- **上下文续接不用假 sessionId**：agentia 在未配 `sessionStore` 时传 `options.sessionId` 会当场抛 `TaskInputError`。`src/context.ts` 改为按 `blackboard.contextId` 从 `FileTaskStore` 找同一链最近 4 条有 `finalText` 的记录（含根任务本身），按预算截断拼成【承接上下文】块；普通任务附在用户消息后，圆桌作为 `contextText` 传给 `runRoundtable` 进各轮 prompt 背景而不污染议题标题。定稿后 `submitTask` 结果落盘，重启后仍能承接。
+- **测试**：`npx tsx test/review-fixes.ts` 覆盖上下文纯函数、定时区间 / 工作日 / 无时间标记、审计落账与重启回放（含 seq 连续唯一与后续入账不撞号）、记忆持久化与撤销联动、无时间 400 拦截、`/board` 剥 `result.trace` 与按最新优先分页（第一页第一条即最新任务、两页不重叠）。
 
 ## 与 DeepSeek super-agent 的对照
 

@@ -194,6 +194,10 @@ try {
   const boardSlim = await req('/board?limit=2&offset=0');
   const recent = boardSlim.body.recent as Array<Record<string, unknown>>;
   assert.equal(recent.length, 2);
+  assert.equal(recent[0]?.taskId, f1Id, '/board 分页第一页第一条必须是最新任务，不能切到最旧的记录');
+  const boardPage2 = await req('/board?limit=2&offset=2');
+  const recent2 = boardPage2.body.recent as Array<{ taskId: string }>;
+  assert.ok(recent2.every((r) => !recent.some((x) => x.taskId === r.taskId)), '第二页与第一页不重叠');
   assert.equal(typeof boardSlim.body.hasMore, 'boolean');
   for (const item of recent) {
     const res = item.result as Record<string, unknown> | undefined;
@@ -211,6 +215,13 @@ try {
   const auditAfter = await req('/audit');
   assert.equal(auditAfter.body.count, auditAfter.body.onDisk);
   assert.equal((auditAfter.body.events as unknown[]).length, auditBeforeRestart.length, '重启后审计内存回放与磁盘一致');
+  const seqs = (auditAfter.body.events as Array<{ seq: number }>).map((e) => e.seq);
+  assert.deepEqual(seqs, Array.from({ length: seqs.length }, (_, i) => i + 1), '回放后 seq 连续唯一，前端 key 不撞车');
+  // 重启后再写一条审计，seq 继续递增不重复
+  await req('/dispatch', 'POST', { task: '重启后验证审计序号' });
+  const auditMore = await req('/audit');
+  const seqsAfterAppend = (auditMore.body.events as Array<{ seq: number }>).map((e) => e.seq);
+  assert.equal(new Set(seqsAfterAppend).size, seqsAfterAppend.length, '重启后新入账 seq 不与历史重复');
   const memAfter = await req('/memory');
   const activeAfter = (memAfter.body.entries as Array<{ key: string; revoked?: boolean }>).filter((e) => !e.revoked && e.key.startsWith('rule:'));
   assert.equal(activeAfter.length, activeAfter.filter((e) => e.key !== shortRule!.key).length);
