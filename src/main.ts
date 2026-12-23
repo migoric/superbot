@@ -36,7 +36,13 @@ import {
 import { buildRouter } from './app.js';
 import { createBot, findBot, listBots, updateBot } from './bots.js';
 import { mockClient, mockBridge, mockContinue, resetMockScript, flowForBot } from './mock.js';
-import { detectCoders, listProjects } from './coders.js';
+import { detectCoders, listProjects, resetCoderCache } from './coders.js';
+import {
+  clearCoderCredential,
+  getCoderCredentialsStatus,
+  initCoderCredentials,
+  saveCoderCredential,
+} from './coder-credentials.js';
 import { planRoute, TEMPLATES } from './routing.js';
 import { buildHive, titleOfRecord } from './hive.js';
 import { addRule, allRules, extractRule, removeRule, resolveMention, rulesOf } from './rules.js';
@@ -63,6 +69,7 @@ const MOCK = process.env.AGENTIA_MOCK === '1';
 const RUN_TIMEOUT_MS = Number(process.env.RUN_TIMEOUT_MS ?? 900_000);
 
 if (TASKS_FILE !== ':memory:') mkdirSync(dirname(TASKS_FILE), { recursive: true });
+initCoderCredentials();
 
 async function boot() {
   // 装配期固定菜单：新建 bot 后要重新 createApp，Router 的 system 名单才会带上新助手
@@ -673,9 +680,54 @@ async function boot() {
         return;
       }
 
-      // ---- 本机 coding CLI：装了没 / 登录了没 ----
+      // ---- 编程引擎状态（CLI 检测 + API 密钥状态）与密钥配置（明文不落响应，保存即生效） ----
       if (pathname === '/coders' && req.method === 'GET') {
-        json(res, 200, { coders: await detectCoders() });
+        json(res, 200, { coders: await detectCoders(), credentials: getCoderCredentialsStatus() });
+        return;
+      }
+      if (pathname === '/coders/credentials' && req.method === 'POST') {
+        const body = await readBody(req);
+        try {
+          saveCoderCredential(body);
+          resetCoderCache();
+          const engine = body.engine as 'deepseek' | 'kimi';
+          const status = getCoderCredentialsStatus()[engine];
+          runtime().audit.append({
+            traceId: `coder-keys:${engine}`,
+            actor: 'human',
+            action: `配置编程引擎密钥：${engine === 'deepseek' ? 'DeepSeek' : 'Kimi Code'}`,
+            decision: 'record',
+            level: 'L2',
+            detail: {
+              reason: '在准则页保存 API 编程引擎密钥到本机 coder-keys.json（0600），立即生效；响应与审计只记脱敏尾号',
+              engine,
+              preview: status.preview,
+              model: status.model,
+            },
+          });
+          json(res, 200, { ok: true, credentials: getCoderCredentialsStatus(), coders: await detectCoders(true) });
+        } catch (err) {
+          json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+      if (pathname.startsWith('/coders/credentials/') && req.method === 'DELETE') {
+        const engine = decodeURIComponent(pathname.slice('/coders/credentials/'.length)).trim();
+        try {
+          clearCoderCredential(engine);
+          resetCoderCache();
+          runtime().audit.append({
+            traceId: `coder-keys:${engine}`,
+            actor: 'human',
+            action: `清除编程引擎已存密钥：${engine === 'deepseek' ? 'DeepSeek' : 'Kimi Code'}`,
+            decision: 'record',
+            level: 'L2',
+            detail: { reason: '清除本机 coder-keys.json 中该引擎的密钥；若原本由环境变量提供密钥则回退到环境变量', engine },
+          });
+          json(res, 200, { ok: true, credentials: getCoderCredentialsStatus(), coders: await detectCoders(true) });
+        } catch (err) {
+          json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
         return;
       }
 

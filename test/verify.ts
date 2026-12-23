@@ -13,7 +13,7 @@
  * 7. 重启后任务仍在（FileTaskStore 持久化）
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -159,6 +159,8 @@ function startServer(): ChildProcess {
       KIMI_API_KEY: '',
       MOONSHOT_API_KEY: '',
       DEEPSEEK_API_KEY: '',
+      SUPERDESK_KIMI_API_KEY: '',
+      SUPERDESK_CODER_KEYS: join(TEMP_DIR, 'coder-keys.json'),
       SUPERDESK_MOCK_CWD: PROJECT_DIR,
       SUPERDESK_PROJECT_ROOTS: PROJECTS_ROOT,
       SUPERDESK_CODING_TIMEOUT_MS: '15000',
@@ -168,6 +170,15 @@ function startServer(): ChildProcess {
   child.stdout?.on('data', (d) => process.stdout.write(`[server] ${d}`));
   child.stderr?.on('data', (d) => process.stderr.write(`[server:err] ${d}`));
   return child;
+}
+
+function getDeepseekSaved(jsonText: string): string | undefined {
+  try {
+    const d = JSON.parse(jsonText) as { deepseek?: { apiKey?: string } };
+    return d.deepseek?.apiKey;
+  } catch {
+    return undefined;
+  }
 }
 
 function hbs(b: Record<string, unknown> | undefined): boolean {
@@ -366,6 +377,69 @@ async function main(): Promise<void> {
     checks.push(['SUPERDESK_CODE_ENGINES 限定后 auto 只挑被启用且就绪的引擎', onlyCodexAuto.engine === 'codex']);
     delete process.env.SUPERDESK_CODE_ENGINES;
     resetCoderCache();
+
+    // 5.7c 密钥配置接口：保存即生效、0600 落盘、脱敏不回传明文、审计不含明文、清除恢复、非法参数 400
+    const DS_FAKE_KEY = 'sk-ds-verify-9f8e7d6c5b4a3210';
+    const KEY_FILE = join(TEMP_DIR, 'coder-keys.json');
+    const beforeKeyStatus = await api('/coders') as { credentials?: { deepseek: { configured: boolean } } };
+    const savedKeyRes = await api('/coders/credentials', {
+      method: 'POST',
+      body: JSON.stringify({ engine: 'deepseek', apiKey: DS_FAKE_KEY }),
+    }) as {
+      ok?: boolean;
+      credentials?: { deepseek: { configured: boolean; source: string; preview: string | null; model: string } };
+      coders?: Array<{ id: string; ready: boolean }>;
+    };
+    const dsAfterSave = (await api('/coders')) as { coders: Array<{ id: string; ready: boolean }> };
+    checks.push([
+      'POST /coders/credentials 保存 DeepSeek 密钥后无需重启立刻 ready=true 且 source=saved',
+      beforeKeyStatus.credentials?.deepseek.configured === false &&
+        savedKeyRes.ok === true && savedKeyRes.credentials?.deepseek.source === 'saved' &&
+        savedKeyRes.coders?.find((c) => c.id === 'deepseek')?.ready === true &&
+        dsAfterSave.coders.find((c) => c.id === 'deepseek')?.ready === true,
+    ]);
+    checks.push([
+      '密钥接口只回脱敏尾号不回明文，落盘文件权限 0600，审计与 /coders 不含完整明文',
+      savedKeyRes.credentials?.deepseek.preview === '••••3210' &&
+        !JSON.stringify(savedKeyRes).includes(DS_FAKE_KEY) &&
+        !JSON.stringify(await api('/coders')).includes(DS_FAKE_KEY) &&
+        !JSON.stringify(await api('/audit')).includes(DS_FAKE_KEY) &&
+        readFileSync(KEY_FILE, 'utf8').includes(DS_FAKE_KEY) &&
+        (statSync(KEY_FILE).mode & 0o777) === 0o600,
+    ]);
+    const badKeyRes = await api('/coders/credentials', {
+      method: 'POST',
+      body: JSON.stringify({ engine: 'unknown', apiKey: 'x' }),
+    });
+    const badBaseRes = await api('/coders/credentials', {
+      method: 'POST',
+      body: JSON.stringify({ engine: 'deepseek', apiKey: 'sk-x', baseUrl: 'ftp://bad' }),
+    });
+    checks.push([
+      '非法 engine 或非法 baseUrl 保存密钥返回明确 400 错误文案且不覆盖已存密钥',
+      typeof badKeyRes.error === 'string' && typeof badBaseRes.error === 'string' &&
+        getDeepseekSaved(readFileSync(KEY_FILE, 'utf8')) === DS_FAKE_KEY,
+    ]);
+    const clearKeyRes = await api('/coders/credentials/deepseek', { method: 'DELETE' }) as {
+      credentials?: { deepseek: { configured: boolean } };
+      coders?: Array<{ id: string; ready: boolean }>;
+    };
+    checks.push([
+      'DELETE /coders/credentials/deepseek 清除后立即恢复未就绪',
+      clearKeyRes.credentials?.deepseek.configured === false &&
+        clearKeyRes.coders?.find((c) => c.id === 'deepseek')?.ready === false,
+    ]);
+    const kimiKeyRes = await api('/coders/credentials', {
+      method: 'POST',
+      body: JSON.stringify({ engine: 'kimi', apiKey: 'sk-kimi-verify-abcdef987654' }),
+    }) as { credentials?: { kimi: { configured: boolean; preview: string | null } }; coders?: Array<{ id: string; ready: boolean }> };
+    const clearKimiRes = await api('/coders/credentials/kimi', { method: 'DELETE' }) as { coders?: Array<{ id: string; ready: boolean }> };
+    checks.push([
+      'Kimi 密钥同样支持界面保存立即启用与清除关闭（保存只覆盖 SUPERDESK_KIMI_API_KEY）',
+      kimiKeyRes.credentials?.kimi.preview === '••••7654' &&
+        kimiKeyRes.coders?.find((c) => c.id === 'kimi')?.ready === true &&
+        clearKimiRes.coders?.find((c) => c.id === 'kimi')?.ready === false,
+    ]);
 
     // 5.8 多 agent 会话：一次派活里 researcher → writer 各开一段独立会话
     const multiDispatch = await api('/dispatch', {

@@ -74,7 +74,7 @@ curl -s -X POST localhost:8788/tasks/<taskId>/approve \
 一键验证（自起服务、跑完整链路、断言、关掉）：
 
 ```bash
-npm run verify    # 80/80（含用假 claude/codex 脚本跑的 code_agent 多引擎审批链与 auto/不偷换断言、多专员会话 trace、/route、/hive、translator、规矩 / 市场 / 自动化 / 查重与重启持久化；不花真实额度）
+npm run verify    # 85/85（含用假 claude/codex 脚本跑的 code_agent 多引擎审批链与 auto/不偷换断言、多引擎密钥配置接口闭环、多专员会话 trace、/route、/hive、translator、规矩 / 市场 / 自动化 / 查重与重启持久化；不花真实额度）
 npm run verify:code-agent   # 内置 API 编程 Agent 离线验证（写文件 / 跑命令 / plan 只读 / 路径沙箱，假 ModelClient 零网络）
 npm run verify:trust        # 信任梯度与按目录放权专项（含旧 claudeCodeCwds 迁移）
 ```
@@ -104,7 +104,8 @@ Mac 快捷入口：
 | `GET /hive` | 蜂巢投影：小助（router）+ 每位专员（`skills` / `tools` / `trust` / `status` / `currentTask` / `stats` / `agent` / `effort` / `quota` / `workspace` / `canCall` / `rules`）+ `summary`（在飞、待你拍板、在忙 / 空闲、tokens、成本）+ `recent` |
 | `POST /route` | 分工预判（不调模型）：`{task, botId?}` → `{task, intent, steps:[{botId,name,role,action,needsApproval}], approvals, summary, heuristic:true}`；v17 新增 `intent:"rule"`（带 `rule`）、`intent:"automate"`（带 `automation`）、文本 `@名字` 点名，以及和在飞任务很像时的 `duplicateOf:{taskId,title,status}` |
 | `GET /suggestions` | 快捷派活：`templates`（8 条起手式，v17 加「记一条规矩」「定时自动化」）+ `recent`（最近 4 条真实任务，按 createdAt 倒序） |
-| `GET /coders` | 四个编程引擎就绪状态（10 秒缓存）：`claude`（CLI）、`codex`（CLI）、`kimi`（内置 API Agent，默认模型 `kimi-k2.5`）、`deepseek`（内置 API Agent，默认模型 `deepseek-chat`）；每项带 `id / label / kind("cli"\|"api") / model? / available / version / ready / note`，未就绪的 `note` 写明具体原因（没装 CLI、未登录或缺哪个 Key） |
+| `GET /coders` | 四个编程引擎就绪状态（10 秒缓存）：`claude`（CLI）、`codex`（CLI）、`kimi`（内置 API Agent，默认模型 `kimi-k2.5`）、`deepseek`（内置 API Agent，默认模型 `deepseek-chat`）；每项带 `id / label / kind("cli"\|"api") / model? / available / version / ready / note`，未就绪的 `note` 写明具体原因；同时返回 `credentials`（`deepseek` / `kimi` 各自的 `{ configured, source: "saved"\|"env"\|null, preview: "••••尾4位"\|null, baseUrl, model }`，**永不回传完整明文**） |
+| `POST /coders/credentials` · `DELETE /coders/credentials/:engine` | 保存 / 清除界面配置的 API 编程引擎密钥（body `{ engine: "deepseek"\|"kimi", apiKey?, baseUrl?, model? }`；`apiKey` 留空表示只改模型或接口地址、沿用已存密钥）：落盘 `coder-keys.json`（0600、tmp+rename 原子写），立即写入 `process.env` 并 `resetCoderCache()` 无需重启即生效；非法 `engine`、非 http(s) `baseUrl`、缺 Key 一律 400；操作落审计且只记脱敏尾号，响应与审计均不含完整明文 |
 | `GET /board` | 待办视图：`summary` + `needsAction` + `recent`（`?limit=` 默认 30 上限 100、`?offset=`，`recent` 按 `createdAt` **从新到旧**切页并附 `hasMore`；列表项剥离 `result.trace` 减负，另附 `contextId` 与 `source`；`deliberation` 保留） |
 | `GET /gateway/policy` | 六图策略层：`levels` 直接取真实 `LEVEL_WHY`，`tools` 由真实 `TOOL_RULES` 动态生成（带 `level` 与 `why`），`trust` 返回按工具放权清单（`autoApprove` + `codeCwds`（兼容别名 `claudeCodeCwds`）+ `projects` + `candidates`，其中 `code_agent` 候选带 `cwds`） |
 | `POST /gateway/trust` | 按工具逐项显式放权 / 收回：`{ tool, enabled, cwd? }` → 只允许三类真实 `approval: 'required'` 的 L2 工具（`screen_click` / `screen_set_text` / `code_agent`），其余工具与非法 `enabled` 一律 400；`code_agent` 必须带绝对路径 `cwd`（精确目录放权，不带 `cwd` 一律 400，且对该目录下所有编程引擎一视同仁），其他工具不带 `cwd`；开启与收回都落审计（带 `cwd`），开启后立即扫一轮当前挂起任务 |
@@ -282,7 +283,7 @@ v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 
    - Codex：装 `codex` CLI 并 `codex login`，`engine:"codex"`；
    - Kimi：不用装 CLI，给 superdesk 进程环境配 `KIMI_API_KEY`（或 `MOONSHOT_API_KEY`，如走自建网关另配 `KIMI_CODE_BASE_URL`）即可，`engine:"kimi"`；
    - DeepSeek：不用装 CLI，给 superdesk 进程环境配 `DEEPSEEK_API_KEY` 即可（可选 `DEEPSEEK_MODEL` 默认 `deepseek-chat`、`DEEPSEEK_BASE_URL`），`engine:"deepseek"`。
-   `GET /coders` 实时返回四个引擎的 `kind / model / available / version / ready / note`；不配 `engine` 或传 `auto` 时按 Claude → Codex → Kimi → DeepSeek 顺序自动挑第一个已就绪的。
+   `GET /coders` 实时返回四个引擎的 `kind / model / available / version / ready / note`；不配 `engine` 或传 `auto` 时按 Claude → Codex → Kimi → DeepSeek 顺序自动挑第一个已就绪的。DeepSeek / Kimi 的 Key 也可以直接在 SuperBot「准则 → 编程引擎」卡里粘贴保存（`src/coder-credentials.ts`，落盘 `coder-keys.json` 0600，保存立即生效；清除时精确恢复进程原本的环境变量，不会误删 shell 环境变量提供的密钥）。
 2. **本地执行**：把 `mockBridge` 换成真 DuoRemote 客户端——它已经实现了 `snapshot()/press(id:)/setText(id:value:)`，协议是 JSON Lines + Ed25519 握手，agentia 作为 DuoRemote host 的一个新客户端接入，DuoRemote 一行代码不用改。
 3. **手机**：用 iOS Shortcuts 打 `/dispatch` 和 `/approve`，或做进 DuoRemote / AgentBox 的对话 tab。
 4. **鉴权**：设 `API_KEY`，手机和面板都带 `x-api-key`。
@@ -298,6 +299,7 @@ src/
 ├── automations.ts      定时自动化：.superdesk/automations.json + parseAutomation / nextOccurrence / dueAutomations
 ├── market.ts           助手市场：TEAMS / SINGLES + listMarket / installMarket
 ├── coders.ts           多引擎适配（claude/codex CLI + kimi/deepseek API）：就绪检测 / 项目扫描 / engine 路由与执行
+├── coder-credentials.ts 界面配置的 API 密钥存取：0600 落盘、脱敏预览、进程 env 热更新与精确还原、审计脱敏
 ├── code-agent.ts       内置 API 编程 Agent：list/read/search（+edit 模式 write/edit/run_command）、realpath 路径沙箱
 ├── registry.ts         显式装配
 ├── main.ts             HTTP 服务 + AsyncRunner 持久化 + /bots(+PATCH/rules) + /coders + /hive + /route + /suggestions + /market + /automations + 自动化到点派活 + 重建 Router；/dispatch 挂信任边界、规矩分支写记忆+审计；新增 /gateway/policy /memory /audit /proactive/channel
@@ -320,10 +322,14 @@ src/
 │   └── coding.ts       code_agent @Tool（带审批闸，按 engine 参数调度四引擎）
 └── web/index.html      待办面板
 scripts/dispatch.sh     Mac 快捷入口
-test/verify.ts          一键端到端验证（80 条）
+test/verify.ts          一键端到端验证（85 条，含 5 条密钥配置接口闭环用例）
 test/verify-runtime.ts  六图策略层专项验证（37 条，零网络/零副作用）
 test/code-agent.ts      内置 API 编程 Agent 离线验证（路径沙箱 / plan 只读隔离 / 写文件与命令执行，npm run verify:code-agent）
 ```
+
+### v40：界面密钥配置接口（2026-12-23）
+
+新增 `src/coder-credentials.ts` 与 `POST /coders/credentials`、`DELETE /coders/credentials/:engine` 路由，并在 `GET /coders` 返回 `credentials` 脱敏状态。文件默认存 `join(dirname(SUPERDESK_TASKS), "coder-keys.json")`（`SUPERDESK_CODER_KEYS` 可覆盖；`SUPERDESK_TASKS=":memory:"` 时只存内存），保存后立即更新 `process.env` 并 `resetCoderCache()`。验证：`npm run typecheck` 0 错、`npm run verify` **85/85**（新增 5 条覆盖保存即 ready、脱敏与 0600 权限及审计无明文、非法参数 400 且不覆盖已存密钥、清除恢复未就绪、Kimi 保存与清除）、`verify:runtime` **37/37**、`verify:trust`、`verify:code-agent` 全过；线上 8788 实测保存→`ready:true`→清除→`ready:false` 且环境变量的 Kimi Key 不受影响。
 
 ## 许可
 
