@@ -104,8 +104,8 @@ Mac 快捷入口：
 | `GET /suggestions` | 快捷派活：`templates`（8 条起手式，v17 加「记一条规矩」「定时自动化」）+ `recent`（最近 4 条真实任务，按 createdAt 倒序） |
 | `GET /coders` | 本机 coding CLI 检测：`claude` 装了没（`available`/`version`）、登录了没（`ready`/`note`）；10 秒缓存 |
 | `GET /board` | 待办视图：`summary` + `needsAction` + `recent`（`?limit=` 默认 30 上限 100、`?offset=`，`recent` 按 `createdAt` **从新到旧**切页并附 `hasMore`；列表项剥离 `result.trace` 减负，另附 `contextId` 与 `source`；`deliberation` 保留） |
-| `GET /gateway/policy` | 六图策略层：`levels` 直接取真实 `LEVEL_WHY`，`tools` 由真实 `TOOL_RULES` 动态生成（带 `level` 与 `why`），`trust` 返回按工具放权清单（`autoApprove` + `candidates`） |
-| `POST /gateway/trust` | 按工具逐项显式放权 / 收回：`{ tool, enabled }` → 只允许三类真实 `approval: 'required'` 的 L2 工具（`screen_click` / `screen_set_text` / `claude_code`），其余工具与非法 `enabled` 一律 400；开启与收回都落审计，开启后立即扫一轮当前挂起任务 |
+| `GET /gateway/policy` | 六图策略层：`levels` 直接取真实 `LEVEL_WHY`，`tools` 由真实 `TOOL_RULES` 动态生成（带 `level` 与 `why`），`trust` 返回按工具放权清单（`autoApprove` + `claudeCodeCwds` + `projects` + `candidates`，其中 `claude_code` 候选带 `cwds`） |
+| `POST /gateway/trust` | 按工具逐项显式放权 / 收回：`{ tool, enabled, cwd? }` → 只允许三类真实 `approval: 'required'` 的 L2 工具（`screen_click` / `screen_set_text` / `claude_code`），其余工具与非法 `enabled` 一律 400；`claude_code` 必须带绝对路径 `cwd`（精确目录放权，不带 `cwd` 一律 400），其他工具不带 `cwd`；开启与收回都落审计（带 `cwd`），开启后立即扫一轮当前挂起任务 |
 | `GET /memory` · `POST /memory/recall` · `POST /memory/revoke` | 记忆系统：条目（tier/origin/source）/ 按 `{query}` 召回 / `{key}` 撤销一条记忆（若是 `rule:{botId}:{ruleId}` 规矩记忆，同步删除 `rules.json` 真值并记审计） |
 | `GET /audit` | append-only 行为记录：`events` + 落盘条数 + 人可读 `record` |
 | `POST /proactive/channel` | 打扰决策 `{importance, urgency, quietHours}` → `{channel, score, why}` |
@@ -248,6 +248,11 @@ v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 
   - **绝不代批陌生项**：找不到对应 `tool_use` 名称的 id 一律不碰。
 - **审计诚实可追溯**：放权开启、收回、以及每一次自动批准（**仅在 `runner.approve` 成功返回后**，与人工并发批准冲突时不记假账）都会写入 append-only 审计。任务详情 trace 的 `approval.decided` 事件携带 `decidedBy: "trust-policy"` 与原因，前端会话步骤显示「已批准 · 放权自动批准」，而不是冒充「你」。
 - **验证**：`npm run verify:trust`（`test/trust-policy.ts`）覆盖纯函数白名单校验与混合挂起只批放权子集、默认未放权挂起不偷跑、挂起中开启立即放行并落 `trust-policy`、审计记录、重启后放权持久化、收回后恢复人工；`npm run verify` **74/74**、`npm run verify:runtime` **37/37** 保持全过。
+- **v38 收紧：`claude_code` 升级为按项目目录精确放权**：
+  - `TrustPolicyStore` 除 `autoApprove`（`screen_click` / `screen_set_text`）外单独维护 `claudeCodeCwds`（`resolve()` 归一化绝对路径集合），落盘字段 `claudeCodeCwds`。`setAutoApprove('claude_code', true, cwd)` 缺 `cwd` 或非绝对路径直接抛错（接口 400），不支持不带目录的全局裸开；加载旧文件时裸 `claude_code` 不迁移。
+  - `isAutoApproved('claude_code', input)` 仅当 `input.cwd` 为绝对路径且 `resolve(cwd)` 精确命中白名单才放行：子目录不连带、`..` 越界不命中、尾斜杠归一。`planAutoApprovals` 的谓词改为 `(toolName, input)` 传入工具入参，命中目录时 reason 为 `命中你的免审批放权：claude_code（限定目录 <path>）`。
+  - `policyPayload({ projects })` 额外返回 `claudeCodeCwds` 与 `projects`（`main.ts` 传入 `listProjects()` 的真实本机项目），`candidates` 中 `claude_code` 带 `cwds` 数组、`autoApprove = claudeCodeCwds.length > 0`。审计 detail 记录 `cwd`。
+  - `test/trust-policy.ts` 补齐无 cwd / 相对路径抛错、子目录不连带、`..` 不越界、同回合只批已放权目录那条、HTTP 无 cwd 400、按目录开启与收回及重启持久化用例；`npm run verify:trust`、`npm run verify`（74/74）、`npm run verify:runtime`（37/37）、`npm run typecheck` 全过。
 
 ## 与 DeepSeek super-agent 的对照
 

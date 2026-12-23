@@ -26,7 +26,7 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync, mkdirSync, existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   AsyncRunner,
@@ -36,7 +36,7 @@ import {
 import { buildRouter } from './app.js';
 import { createBot, findBot, listBots, updateBot } from './bots.js';
 import { mockClient, mockBridge, mockContinue, resetMockScript, flowForBot } from './mock.js';
-import { detectCoders } from './coders.js';
+import { detectCoders, listProjects } from './coders.js';
 import { planRoute, TEMPLATES } from './routing.js';
 import { buildHive, titleOfRecord } from './hive.js';
 import { addRule, allRules, extractRule, removeRule, resolveMention, rulesOf } from './rules.js';
@@ -239,6 +239,10 @@ async function boot() {
       }
     }
     return out;
+  }
+
+  function projectRefs(): Array<{ name: string; path: string }> {
+    return listProjects().map((p) => ({ name: p.name, path: p.path }));
   }
 
   const server = createServer(async (req, res) => {
@@ -466,37 +470,47 @@ async function boot() {
       }
       if (pathname === '/gateway/policy' && req.method === 'GET') {
         trustApprover.poke();
-        json(res, 200, gatewayPolicyView());
+        json(res, 200, gatewayPolicyView(projectRefs()));
         return;
       }
-      // 按工具逐项显式放权：开启前由前端二次确认；收回立即生效
+      // 按工具逐项显式放权（claude_code 按项目目录 cwd 精确放权）：开启前由前端二次确认；收回立即生效
       if (pathname === '/gateway/trust' && req.method === 'POST') {
         const body = await readBody(req);
         const tool = typeof body.tool === 'string' ? body.tool.trim() : '';
+        const cwd = typeof body.cwd === 'string' && body.cwd.trim().length > 0 ? body.cwd.trim() : undefined;
         if (typeof body.enabled !== 'boolean') {
           return json(res, 400, { error: 'enabled 必须是布尔值（true 开启免审批，false 收回放权）' });
         }
         try {
-          const before = runtime().trustPolicy.isAutoApproved(tool);
-          const snap = runtime().trustPolicy.setAutoApprove(tool, body.enabled);
+          const before =
+            tool === 'claude_code'
+              ? cwd !== undefined && runtime().trustPolicy.isAutoApproved(tool, { cwd })
+              : runtime().trustPolicy.isAutoApproved(tool);
+          runtime().trustPolicy.setAutoApprove(tool, body.enabled, cwd);
           if (before !== body.enabled) {
-            const label = snap && (gatewayPolicyView().trust.candidates.find((c) => c.name === tool)?.label ?? tool);
+            const baseLabel = gatewayPolicyView().trust.candidates.find((c) => c.name === tool)?.label ?? tool;
+            const label = tool === 'claude_code' && cwd ? `${baseLabel} · 目录 ${resolve(cwd)}` : baseLabel;
             runtime().audit.append({
-              traceId: `trust:${tool}`,
+              traceId: cwd ? `trust:${tool}:${resolve(cwd)}` : `trust:${tool}`,
               actor: 'human',
               action: body.enabled ? `放权免审批：${label}（${tool}）` : `收回放权：${label}（${tool}）`,
               decision: body.enabled ? 'allow' : 'record',
               level: 'L2',
               detail: {
-                reason: body.enabled ? '你显式确认开启，之后该工具调用将按规则自动批准；每次自动批准仍会单独记入审计' : '已恢复每次调用都需你亲自批准',
+                reason: body.enabled
+                  ? tool === 'claude_code'
+                    ? '你显式确认对该目录开启免审批，仅精确匹配此目录的 Claude Code 调用自动批准，其他目录仍需你批准'
+                    : '你显式确认开启，之后该工具调用将按规则自动批准；每次自动批准仍会单独记入审计'
+                  : '已恢复每次调用都需你亲自批准',
                 tool,
+                ...(tool === 'claude_code' && cwd ? { cwd: resolve(cwd) } : {}),
                 autoApprove: body.enabled,
               },
             });
           }
-          // 开启后立即扫一遍：当前正挂起等这批工具的任务马上接着跑
+          // 开启后立即扫一遍：当前正挂起等这批工具/目录的任务马上接着跑
           void trustApprover.tick().catch(() => undefined);
-          return json(res, 200, { ok: true, trust: runtime().trustPolicy.policyPayload() });
+          return json(res, 200, { ok: true, trust: gatewayPolicyView(projectRefs()).trust });
         } catch (e) {
           return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
         }

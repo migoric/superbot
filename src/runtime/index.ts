@@ -101,7 +101,7 @@ export const TOOL_RULES: Record<string, RiskLevel> = {
   translator: 'L1',
 };
 
-export function gatewayPolicyView(): {
+export function gatewayPolicyView(projects?: Array<{ name: string; path: string }>): {
   levels: typeof LEVEL_WHY;
   tools: Array<{ name: string; level: RiskLevel; why: string }>;
   trust: ReturnType<TrustPolicyStore['policyPayload']>;
@@ -109,7 +109,7 @@ export function gatewayPolicyView(): {
   return {
     levels: LEVEL_WHY,
     tools: Object.entries(TOOL_RULES).map(([name, level]) => ({ name, level, why: LEVEL_WHY[level] })),
-    trust: runtime().trustPolicy.policyPayload(),
+    trust: runtime().trustPolicy.policyPayload(projects ? { projects } : {}),
   };
 }
 
