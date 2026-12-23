@@ -86,7 +86,7 @@ export function apiCoderSpec(id: ApiCoderId): ApiCoderSpec {
     apiKey,
     baseURL,
     protocol: 'openai',
-    ...(apiKey ? {} : { note: '未配置 DEEPSEEK_API_KEY：在 superdesk 环境变量里配上 DeepSeek 密钥即可启用，无需安装 CLI' }),
+    ...(apiKey ? {} : { note: '未配置 DEEPSEEK_API_KEY：在 SuperBot 本地服务环境变量里配上 DeepSeek 密钥即可启用，无需安装 CLI' }),
   };
 }
 
@@ -510,7 +510,7 @@ export async function runApiCodingAgent(
   const startedAt = Date.now();
   const modeLabel = input.mode === 'plan' ? '只读分析（严禁修改任何文件）' : '直接修改（可改文件并跑验证命令）';
   const system = [
-    `你是一名严谨的高级软件工程师，通过 superdesk 工作台接手 coding 任务（引擎：${spec.label} · ${spec.model}）。`,
+    `你是一名严谨的高级软件工程师，通过 SuperBot 工作台接手 coding 任务（引擎：${spec.label} · ${spec.model}）。`,
     `工作方式：${modeLabel}（推理预算档位：${budget.label}）。`,
     `你的所有文件操作都被限制在项目根目录 ${input.cwd} 内，越界访问会被工具直接拒绝。`,
     '纪律：',

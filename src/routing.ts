@@ -362,7 +362,7 @@ export const TEMPLATES: Template[] = [
   { id: 'swarm', label: '并行调研', prompt: '同时帮我查一下 MCP 和 A2A 两个方向，并行对比后给我结论', botIds: ['research'] },
   { id: 'deliberate', label: '圆桌探讨', prompt: '圆桌探讨一下：团队做新产品，该先做精一个核心场景还是快速铺全功能？请各位给出不同立场并交锋', botIds: ['research', 'writer', 'translator'] },
   { id: 'translate', label: '翻译润色', prompt: '把“今天天气不错，适合出去走走。”翻译成地道的英文', botIds: ['translator'] },
-  { id: 'bug', label: '修个 bug', prompt: '在 botfloor 里修一个示例 bug', botIds: ['coder'] },
+  { id: 'bug', label: '修个 bug', prompt: '在 SuperBot 项目里修一个示例 bug', botIds: ['coder'] },
   { id: 'ops', label: '本机操作', prompt: '帮我打开邮件写一封测试邮件', botIds: ['ops'] },
   { id: 'rule', label: '记一条规矩', prompt: '以后翻译都保留术语，不要意译', botIds: ['translator'] },
   { id: 'automate', label: '定时自动化', prompt: '每天早上 9 点，把昨天的工作区改动汇总成几句话发给我', botIds: ['assistant'] },

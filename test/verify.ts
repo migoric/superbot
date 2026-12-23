@@ -298,7 +298,7 @@ async function main(): Promise<void> {
     checks.push(['cwd 落在项目目录', fakeLog.includes(`cwd=${realpathSync(PROJECT_DIR)}`)]);
     checks.push([
       'prompt 带上任务与交付要求',
-      fakeLog.includes('把用户提的问题修好') && fakeLog.includes('superdesk 统一工作台派给你的 coding 任务'),
+      fakeLog.includes('把用户提的问题修好') && fakeLog.includes('SuperBot 统一工作台派给你的 coding 任务'),
     ]);
     const full = await api(`/tasks/${codeTaskId}?full=1`);
     checks.push(['trace 里能归因到 code_agent', JSON.stringify(full).includes('code_agent')]);

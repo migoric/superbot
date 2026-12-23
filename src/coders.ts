@@ -416,7 +416,7 @@ function interpret(r: ProcResult, bin: string, timeoutMs: number): ClaudeCodeRes
     const failed = parsed.is_error === true || r.code !== 0;
     if (failed) {
       if (/not logged in|please run \/login|invalid api key|authentication/i.test(resultText) || /not logged in|please run \/login/i.test(r.stderr)) {
-        throw new Error('本机的 Claude Code 还没登录。在终端运行 claude，输入 /login 完成登录（或给 superdesk 进程配好 ANTHROPIC_API_KEY 等环境变量），再派一次。');
+        throw new Error('本机的 Claude Code 还没登录。在终端运行 claude，输入 /login 完成登录（或给 SuperBot 本地服务进程配好 ANTHROPIC_API_KEY 等环境变量），再派一次。');
       }
       const denials = Array.isArray(parsed.permission_denials) && parsed.permission_denials.length > 0
         ? `（被权限拒绝 ${parsed.permission_denials.length} 项）`
@@ -480,7 +480,7 @@ export async function runClaudeCode(input: ClaudeCodeInput): Promise<ClaudeCodeR
   const prompt = [
     task,
     '',
-    '（这是 superdesk 统一工作台派给你的 coding 任务，工作目录就是当前项目。',
+    '（这是 SuperBot 统一工作台派给你的 coding 任务，工作目录就是当前项目。',
     `推理预算档位：${budget.label}。做完后用中文用几行说清：改了哪些文件、跑过什么验证、还有什么没做或有风险。）`,
   ].join('\n');
 
@@ -550,7 +550,7 @@ export async function runCodexCli(input: ClaudeCodeInput): Promise<ClaudeCodeRes
   const prompt = [
     `${task}${historyText}`,
     '',
-    `（这是 superdesk 统一工作台派给你的 coding 任务，工作目录就是当前项目 ${cwd}。`,
+    `（这是 SuperBot 统一工作台派给你的 coding 任务，工作目录就是当前项目 ${cwd}。`,
     mode === 'plan' ? '本次是只读分析模式：不要修改任何文件。' : '本次是修改模式：修改代码后请运行最相关的测试或检查验证。',
     `推理预算档位：${budget.label}。做完后用中文用几行说清：改了哪些文件、跑过什么验证、还有什么没做或有风险。）`,
   ].join('\n');
@@ -627,7 +627,7 @@ export async function resolveCoderEngine(preference?: string): Promise<CoderInfo
     if (info?.ready) return info;
   }
   const reasons = all.map((c) => `${c.label}：${c.note ?? '未就绪'}`).join('；');
-  throw new Error(`当前没有就绪的编程引擎（${reasons}）。可在 superdesk 环境配置 KIMI_API_KEY 或 DEEPSEEK_API_KEY（免装 CLI），或安装并登录 claude / codex CLI。`);
+  throw new Error(`当前没有就绪的编程引擎（${reasons}）。可在 SuperBot 本地服务环境变量中配置 KIMI_API_KEY 或 DEEPSEEK_API_KEY（免装 CLI），或安装并登录 claude / codex CLI。`);
 }
 
 export interface CodingTaskExtra {
