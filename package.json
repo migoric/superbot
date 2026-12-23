@@ -1,0 +1,21 @@
+{
+  "name": "superbot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SuperBot monorepo：NSH 原生客户端（client/）+ 本地多 Agent 后端（server/）",
+  "scripts": {
+    "service:start": "server/scripts/service.sh start",
+    "service:restart": "server/scripts/service.sh restart",
+    "service:status": "server/scripts/service.sh status",
+    "dev:server": "npm --prefix server run dev",
+    "build:server": "npm --prefix server run build",
+    "check:client": "cd client && nsh check .",
+    "test:client": "cd client && nsh test .",
+    "test:server": "npm --prefix server run verify:all",
+    "package:macos": "cd client && nsh package --target macos --sign -",
+    "verify": "npm run check:client && npm run test:client && npm run test:server"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

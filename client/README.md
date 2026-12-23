@@ -2,15 +2,15 @@
 
 **一个入口派活、多 Bot 协作探讨、关键操作由人拍板的原生桌面与手机工作台。**
 
-技术栈为 [NSH（Native Shell）](https://nsh.dev) + TypeScript/TSX + Signals，桌面（macOS）与移动端（iOS）共用同一份视图与状态层，渲染平台原生控件。所有任务数据来自本地常驻后端 **superdesk**（默认 `http://127.0.0.1:8788`，仓库位于同级目录 `../superdesk`）。
+技术栈为 [NSH（Native Shell）](https://nsh.dev) + TypeScript/TSX + Signals，桌面（macOS）与移动端（iOS）共用同一份视图与状态层，渲染平台原生控件。所有任务数据来自本地常驻后端（默认 `http://127.0.0.1:8788`，服务端代码在本 monorepo 的 `server/` 目录）。
 
 ---
 
 ## 1. 快速开始
 
 ```bash
-# 1) 启动本地后端（superdesk）
-cd ../superdesk
+# 1) 启动本地后端（在 monorepo 根目录也可用 npm run service:start）
+cd ../server
 scripts/service.sh start          # 常驻守护（推荐，跑编译产物 dist/main.js，数据在 ~/.superdesk/data）
 # 或者开发模式：AGENTIA_MOCK=1 npm run dev（mock 模型不花 token）
 
@@ -156,4 +156,4 @@ open /Applications/SuperBot.app
 - **测试**：所有 `*.test.ts(x)` 放 `tests/` 并按领域命名；涉及界面的复用 `tests/harness.ts` 的 `fakeSuperdesk()` + `desktop()` / `phone()`（入口已写为 `../App.tsx`）；纯逻辑直接同步 `test(...)`，不要为纯函数开 App 引擎。
 - **大文件控制**：单文件接近 800 行时优先按职责拆分子组件或纯函数（`settings/` 与 `task-model.ts` 即按此原则从千行文件拆出）。
 
-更完整的踩坑与版本演进细节见 [`docs/development-log.md`](docs/development-log.md)，后端架构见 [`../superdesk/README.md`](../superdesk/README.md)。
+更完整的踩坑与版本演进细节见 [`docs/development-log.md`](docs/development-log.md)，后端架构见 [`../server/README.md`](../server/README.md)，全局总览见 [`../README.md`](../README.md)。
