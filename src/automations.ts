@@ -15,8 +15,10 @@ export interface AutomationSchedule {
   freq: 'daily' | 'weekly';
   hour: number;
   minute: number;
-  /** 仅 weekly：1=周一 … 7=周日 */
+  /** 仅 weekly 单周几：1=周一 … 7=周日 */
   weekday?: number;
+  /** weekly 多星期区间（如周一至周五 [1,2,3,4,5]），优先级高于 weekday */
+  days?: number[];
 }
 
 export interface Automation {
@@ -39,6 +41,8 @@ export interface ParsedAutomation {
   title: string;
   schedule: AutomationSchedule;
   human: string;
+  /** 原句里有没有明确听出几点（没有时 /dispatch 不静默按 09:00 建） */
+  hasTime: boolean;
 }
 
 const FILE = process.env.SUPERDESK_AUTOMATIONS ?? '.superdesk/automations.json';
@@ -93,7 +97,14 @@ export function findAutomation(id: string): Automation | undefined {
 
 export function humanOf(s: AutomationSchedule): string {
   const hm = `${String(s.hour).padStart(2, '0')}:${String(s.minute).padStart(2, '0')}`;
-  if (s.freq === 'weekly') return `每周${WEEK_NAMES[(s.weekday ?? 1) - 1]} ${hm}`;
+  if (s.freq === 'weekly') {
+    if (s.days && s.days.length > 0) {
+      const isWorkdays = s.days.length === 5 && [1, 2, 3, 4, 5].every((d, i) => s.days![i] === d);
+      if (isWorkdays) return `周一至周五 ${hm}`;
+      return `${s.days.map((d) => `周${WEEK_NAMES[(d - 1) % 7]}`).join('、')} ${hm}`;
+    }
+    return `每周${WEEK_NAMES[(s.weekday ?? 1) - 1]} ${hm}`;
+  }
   return `每天 ${hm}`;
 }
 
@@ -105,6 +116,16 @@ export function nextOccurrence(s: AutomationSchedule, from: number): number {
   if (s.freq === 'daily') {
     if (target.getTime() <= from) target.setDate(target.getDate() + 1);
     return target.getTime();
+  }
+  if (s.days && s.days.length > 0) {
+    for (let i = 0; i < 14; i++) {
+      const cand = new Date(from);
+      cand.setSeconds(0, 0);
+      cand.setDate(cand.getDate() + i);
+      cand.setHours(s.hour, s.minute, 0, 0);
+      const cnWd = cand.getDay() === 0 ? 7 : cand.getDay();
+      if (s.days.includes(cnWd) && cand.getTime() > from) return cand.getTime();
+    }
   }
   const jsWd = (s.weekday ?? 1) === 7 ? 0 : (s.weekday ?? 1);
   let diff = jsWd - target.getDay();
@@ -122,12 +143,34 @@ export function nextOccurrence(s: AutomationSchedule, from: number): number {
 export function parseAutomation(text: string): ParsedAutomation | null {
   const raw = text.trim();
   if (!raw) return null;
-  const freqMatch = raw.match(/^(?:每天|每日|天天|每个?工作日|每(?:周|星期|礼拜)[一二三四五六日天])/);
+  const rangeMatch = raw.match(/^(?:每)?(?:周|星期|礼拜)([一二三四五六日天])(?:到|至)(?:周|星期|礼拜)?([一二三四五六日天])/);
+  const freqMatch = rangeMatch?.[0] ?? raw.match(/^(?:每天|每日|天天|每个?工作日|每(?:周|星期|礼拜)[一二三四五六日天])/)?.[0];
   if (!freqMatch) return null;
-  const freqWord = freqMatch[0];
-  const weekly = freqWord.match(/^每(?:周|星期|礼拜)([一二三四五六日天])$/);
-  const freq: AutomationSchedule['freq'] = weekly ? 'weekly' : 'daily';
-  const weekday = weekly ? CN_WEEKDAY[weekly[1]] : undefined;
+  const freqWord = freqMatch;
+  let freq: AutomationSchedule['freq'] = 'daily';
+  let weekday: number | undefined;
+  let days: number[] | undefined;
+  if (rangeMatch) {
+    const start = CN_WEEKDAY[rangeMatch[1]];
+    const end = CN_WEEKDAY[rangeMatch[2]];
+    days = [];
+    let cur = start;
+    for (let n = 0; n < 7; n++) {
+      days.push(cur);
+      if (cur === end) break;
+      cur = (cur % 7) + 1;
+    }
+    freq = 'weekly';
+  } else {
+    const weekly = freqWord.match(/^每(?:周|星期|礼拜)([一二三四五六日天])$/);
+    if (weekly) {
+      freq = 'weekly';
+      weekday = CN_WEEKDAY[weekly[1]];
+    } else if (/^每个?工作日$/.test(freqWord)) {
+      freq = 'weekly';
+      days = [1, 2, 3, 4, 5];
+    }
+  }
 
   // 时间只在前半句里找（第一个逗号 / 句号之前，或前 24 个字），避免把任务正文里的数字当时间
   const stopAt = raw.search(/[，,。；;\n]/);
@@ -147,8 +190,14 @@ export function parseAutomation(text: string): ParsedAutomation | null {
   const cutEnd = tm ? (tm.index ?? freqWord.length) + tm[0].length : freqWord.length;
   const title = raw.slice(cutEnd).replace(/^[，,。；;：:\s]+/, '').trim();
   if (title.length < 2) return null;
-  const schedule: AutomationSchedule = { freq, hour, minute, ...(weekday !== undefined ? { weekday } : {}) };
-  return { title, schedule, human: humanOf(schedule) };
+  const schedule: AutomationSchedule = {
+    freq,
+    hour,
+    minute,
+    ...(weekday !== undefined ? { weekday } : {}),
+    ...(days ? { days } : {}),
+  };
+  return { title, schedule, human: humanOf(schedule), hasTime: tm !== null };
 }
 
 export function addAutomation(input: {

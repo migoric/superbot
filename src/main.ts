@@ -42,7 +42,8 @@ import { buildHive, titleOfRecord } from './hive.js';
 import { addRule, allRules, extractRule, removeRule, resolveMention, rulesOf } from './rules.js';
 import { addAutomation, dueAutomations, findAutomation, listAutomations, parseAutomation, recordAutomationRun, removeAutomation, setAutomationEnabled } from './automations.js';
 import { installMarket, listMarket } from './market.js';
-import { runtime } from './runtime/index.js';
+import { gatewayPolicyView, runtime } from './runtime/index.js';
+import { buildContextText, contextIdOfRecord } from './context.js';
 import {
   buildDeliberateSeed,
   deliberationViewForRecord,
@@ -67,6 +68,14 @@ async function boot() {
   // 装配期固定菜单：新建 bot 后要重新 createApp，Router 的 system 名单才会带上新助手
   let app = await buildRouter();
 
+  // 长期规矩（rules.json 为真值）幂等同步进画像记忆，保证重启后准则页看到的与专员实际携带的一致
+  const rtBoot = runtime();
+  for (const [botId, list] of Object.entries(allRules())) {
+    for (const r of list) {
+      rtBoot.memory.writeFact(`rule:${botId}:${r.id}`, r.text, 'user', `rule:${botId}:${r.id}`);
+    }
+  }
+
   // client 注入：mock 用全局共享的单例 client；真实走框架默认（读 ANTHROPIC_API_KEY）
   // AppCallable 把 client 补进每次 run 的 opts（createApp 本身不接受 client）
   const callable: AppCallable = {
@@ -79,11 +88,20 @@ async function boot() {
           .filter(Boolean)
           .join('\n');
         const topic = rawTopic.replace(/^@\S+\s+/, '') || rawTopic;
+        const contextText = typeof opts?.blackboard?.contextText === 'string' ? opts.blackboard.contextText : undefined;
         const result = await runRoundtable({
           seed: deliberateSeed,
           topic,
+          ...(contextText ? { contextText } : {}),
           ...(opts?.signal ? { signal: opts.signal } : {}),
           ...(MOCK ? { callModel: mockRoundtableModel } : {}),
+        });
+        runtime().audit.append({
+          traceId: result.trace.traceId,
+          actor: 'agent',
+          action: result.stopReason === 'end_turn' ? `圆桌定稿：${topic.slice(0, 48)}` : `圆桌未收敛（${result.stopReason}）：${topic.slice(0, 40)}`,
+          decision: 'record',
+          detail: { participants: deliberateSeed.botIds.length, rounds: deliberateSeed.critiqueRounds + 2 },
         });
         return {
           run: { runId: result.trace.traceId, status: result.stopReason === 'end_turn' ? 'succeeded' : 'failed' },
@@ -142,7 +160,12 @@ async function boot() {
    * 派活的唯一提交口：/dispatch、手动跑自动化、到点自动跑都走这里。
    * MOCK 下按点名专员选脚本（flowForBot），真模型下在内容前加 @名字 提示 Router 点名。
    */
-  function submitTask(
+  async function buildContextBlock(contextId: string): Promise<string | undefined> {
+    const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
+    return buildContextText(records, contextId);
+  }
+
+  async function submitTask(
     task: string,
     opts: { source: string; botId?: string; contextId?: string; idempotencyKey?: string; deliberateSeed?: DeliberateSeed },
   ) {
@@ -151,24 +174,54 @@ async function boot() {
       const forced = target ? flowForBot(target.id) ?? 'delegate' : null;
       resetMockScript(0, task, forced, target?.id);
     }
+    const contextBlock = opts.contextId ? await buildContextBlock(opts.contextId) : undefined;
+    const prefix = target && !MOCK && !opts.deliberateSeed ? `@${target.name} ` : '';
+    const content =
+      contextBlock && !opts.deliberateSeed
+        ? `${prefix}${task}\n\n${contextBlock}`
+        : `${prefix}${task}`;
     return runner.submit(
-      [{ role: 'user', content: target && !MOCK && !opts.deliberateSeed ? `@${target.name} ${task}` : task }],
+      [{ role: 'user', content }],
       {
         source: opts.source,
         idempotencyKey: opts.idempotencyKey,
         options: {
-          ...(opts.contextId ? { sessionId: `ctx#${opts.contextId}` } : {}),
           ...(MOCK && !opts.deliberateSeed ? { client: mockClient } : {}),
-          ...(opts.deliberateSeed ? { blackboard: { deliberate: opts.deliberateSeed } } : {}),
+          ...(!MOCK || opts.deliberateSeed || opts.contextId
+            ? {
+                blackboard: {
+                  ...(opts.deliberateSeed ? { deliberate: opts.deliberateSeed } : {}),
+                  ...(opts.contextId ? { contextId: opts.contextId } : {}),
+                  ...(contextBlock && opts.deliberateSeed ? { contextText: contextBlock } : {}),
+                },
+              }
+            : {}),
         },
       },
     );
   }
 
-  function stripTrace(record: Record<string, unknown>): Record<string, unknown> {
-    // 面板/手机只需摘要，trace 太大；?full=1 时保留
+  function withMeta(record: Record<string, unknown>): Record<string, unknown> {
     const out = { ...record };
+    const spec = record.spec as { options?: { blackboard?: Record<string, unknown> }; source?: string } | undefined;
+    const cid = spec?.options?.blackboard?.contextId;
+    if (typeof cid === 'string' && cid) out.contextId = cid;
+    if (typeof spec?.source === 'string') out.source = spec.source;
+    return out;
+  }
+
+  function stripTrace(record: Record<string, unknown>, stripResultTrace = false): Record<string, unknown> {
+    // /board 列表剥掉 result.trace 瘦身；/tasks/:id 保持原有返回契约（含 result.trace 供归因与步骤展示）
+    const out = withMeta(record);
     if (Array.isArray(out.trace)) out.trace = `[${(out.trace as unknown[]).length} spans]`;
+    if (stripResultTrace) {
+      const result = out.result as Record<string, unknown> | undefined;
+      if (result && typeof result === 'object' && 'trace' in result) {
+        const rest = { ...result };
+        delete rest.trace;
+        out.result = rest;
+      }
+    }
     return out;
   }
 
@@ -217,7 +270,7 @@ async function boot() {
           // 图 3/6 记忆层：长期规矩直接写成 profile 层记忆（规矩是已提炼好的事实，不再过领域提炼器）
           // 与 rules.ts 双写但不改它的返回结构 —— rules.json 仍是规矩真值
           const rt = runtime();
-          rt.memory.writeFact(`rule:${ownerId}`, ruleText, 'user', `rule:${ownerId}:${rule.id}`);
+          rt.memory.writeFact(`rule:${ownerId}:${rule.id}`, ruleText, 'user', `rule:${ownerId}:${rule.id}`);
           rt.audit.append({
             traceId: `rule:${rule.id}`,
             actor: 'human',
@@ -226,7 +279,7 @@ async function boot() {
             detail: { botId: ownerId, source: 'rule' },
           });
           // 不按点名专员强制脚本：规矩 / 自动化的确认在 mock 里各有自己的脚本（pickFlow 先认它们）
-          const record = submitTask(task, { source, contextId, idempotencyKey });
+          const record = await submitTask(task, { source, contextId, idempotencyKey });
           json(res, 202, {
             taskId: record.taskId,
             status: record.status,
@@ -239,8 +292,18 @@ async function boot() {
         // 2) 「每天 / 每周X + 时间……」→ 建一条定时自动化（对照 Mira：说一句就建，到点自己开工）
         const parsedAuto = parseAutomation(task);
         if (parsedAuto) {
+          if (!parsedAuto.hasTime) {
+            return json(res, 400, { error: '听出了定时，但没听出几点执行。补个时间（比如「早上 9 点」）我再建，不会默认按 9 点。' });
+          }
           const automation = addAutomation({ title: parsedAuto.title, schedule: parsedAuto.schedule, botId: target?.id ?? null });
-          const record = submitTask(task, { source: 'automation-setup', contextId, idempotencyKey });
+          runtime().audit.append({
+            traceId: automation.id,
+            actor: 'human',
+            action: `建定时任务：${automation.human} · ${automation.title}`,
+            decision: 'record',
+            detail: { automationId: automation.id },
+          });
+          const record = await submitTask(task, { source: 'automation-setup', contextId, idempotencyKey });
           json(res, 202, { taskId: record.taskId, status: record.status, accepted: true, automation });
           return;
         }
@@ -257,7 +320,14 @@ async function boot() {
             participantSeed,
             body.critiqueRounds,
           );
-          const record = submitTask(task, { source, botId: target?.id, contextId, idempotencyKey, deliberateSeed: seed });
+          const record = await submitTask(task, { source, botId: target?.id, contextId, idempotencyKey, deliberateSeed: seed });
+          runtime().audit.append({
+            traceId: record.taskId,
+            actor: 'human',
+            action: `开圆桌：${task.slice(0, 60)}`,
+            decision: 'record',
+            detail: { participants: seed.botIds, source, ...(contextId ? { contextId } : {}) },
+          });
           json(res, 202, {
             taskId: record.taskId,
             status: record.status,
@@ -270,7 +340,14 @@ async function boot() {
         }
 
         // 4) 普通派活
-        const record = submitTask(task, { source, botId: target?.id, contextId, idempotencyKey });
+        const record = await submitTask(task, { source, botId: target?.id, contextId, idempotencyKey });
+        runtime().audit.append({
+          traceId: record.taskId,
+          actor: 'human',
+          action: `派活：${task.slice(0, 60)}`,
+          decision: 'record',
+          detail: { ...(target ? { botId: target.id } : {}), source, ...(contextId ? { contextId } : {}) },
+        });
         json(res, 202, {
           taskId: record.taskId,
           status: record.status,
@@ -286,7 +363,7 @@ async function boot() {
         const rec = await runner.poll(taskMatch[1]);
         if (!rec) return json(res, 404, { error: '任务不存在' });
         const full = url.searchParams.get('full') === '1';
-        const base = full ? (rec as unknown as Record<string, unknown>) : stripTrace(rec as unknown as Record<string, unknown>);
+        const base = full ? withMeta(rec as unknown as Record<string, unknown>) : stripTrace(rec as unknown as Record<string, unknown>);
         const delib = deliberationViewForRecord(rec);
         json(res, 200, delib ? { ...base, deliberation: delib } : base);
         return;
@@ -298,11 +375,26 @@ async function boot() {
         const body = await readBody(req);
         // 面板/手机传 { "tu_1": true }；转成 agentia 的 { approved: boolean }
         const raw = (body.decisions ?? {}) as Record<string, boolean>;
-        const decisions: Record<string, { approved: boolean }> = {};
-        for (const [id, allow] of Object.entries(raw)) decisions[id] = { approved: Boolean(allow) };
+        const reason = typeof body.reason === 'string' && body.reason.trim().length > 0 ? body.reason.trim() : undefined;
+        const decisions: Record<string, { approved: boolean; reason?: string }> = {};
+        for (const [id, allow] of Object.entries(raw)) {
+          decisions[id] = { approved: Boolean(allow), ...(!allow && reason ? { reason } : {}) };
+        }
+        const before = await runner.poll(approveMatch[1]);
         if (MOCK) mockContinue(); // 续跑直接给终局回复（脚本最后一项）
         const rec = await runner.approve(approveMatch[1], decisions, {
           decidedBy: typeof body.decidedBy === 'string' ? body.decidedBy : 'phone',
+        });
+        const decidedBy = typeof body.decidedBy === 'string' ? body.decidedBy : 'phone';
+        const approvedCount = Object.values(decisions).filter((d) => d.approved).length;
+        const rejectedCount = Object.values(decisions).filter((d) => !d.approved).length;
+        const decidedIds = Object.entries(decisions).map(([id, d]) => `${id}:${d.approved ? 'yes' : 'no'}`).join(',');
+        runtime().audit.append({
+          traceId: approveMatch[1],
+          actor: 'human',
+          action: `${approvedCount > 0 ? `批准 ${approvedCount} 项` : ''}${approvedCount > 0 && rejectedCount > 0 ? '、' : ''}${rejectedCount > 0 ? `拒绝 ${rejectedCount} 项` : ''}操作${reason ? `（附意见：${reason}）` : ''}`,
+          decision: rejectedCount > 0 ? 'deny' : 'allow',
+          detail: { decidedBy, decidedIds, taskBeforeStatus: before?.status ?? 'unknown' },
         });
         json(res, 200, stripTrace(rec as unknown as Record<string, unknown>));
         return;
@@ -320,6 +412,34 @@ async function boot() {
         json(res, 200, { entries, count: entries.length });
         return;
       }
+      if (pathname === '/memory/revoke' && req.method === 'POST') {
+        const body = await readBody(req);
+        const key = typeof body.key === 'string' ? body.key : '';
+        const rt = runtime();
+        const entry = rt.memory.snapshot().find((e) => e.key === key && !e.revoked);
+        if (!entry) return json(res, 404, { error: '这条记忆不存在或已经撤销' });
+        rt.memory.revoke(key);
+        // 画像记忆与长期规矩真值（rules.json）联动：规矩记忆撤销时同步删掉对应规矩，不再注入 prompt
+        let removedRule = false;
+        if (key.startsWith('rule:')) {
+          const rest = key.slice(5);
+          const sep = rest.lastIndexOf(':');
+          if (sep > 0) {
+            const botId = rest.slice(0, sep);
+            const ruleId = rest.slice(sep + 1);
+            removedRule = removeRule(botId, ruleId);
+          }
+        }
+        rt.audit.append({
+          traceId: `memory:${key}`,
+          actor: 'human',
+          action: `${removedRule || key.startsWith('rule:') ? '撤销规矩记忆' : '撤销记忆'}：${entry.value.slice(0, 48)}`,
+          decision: 'record',
+          detail: { key, removedRule },
+        });
+        json(res, 200, { ok: true, removedRule, entries: rt.memory.snapshot() });
+        return;
+      }
       if (pathname === '/memory/recall' && req.method === 'POST') {
         const body = await readBody(req);
         const query = typeof body.query === 'string' ? body.query : '';
@@ -328,24 +448,7 @@ async function boot() {
         return;
       }
       if (pathname === '/gateway/policy' && req.method === 'GET') {
-        json(res, 200, {
-          levels: {
-            L0: '只读：自动放行，结果写入日志',
-            L1: '草稿/可撤销：自动放行，留撤销点',
-            L2: '花钱/对外发送：必须本人确认（走框架审批闸）',
-            L3: '禁止：永不自动执行，拒绝并记入审计',
-          },
-          tools: [
-            { name: 'screen_snapshot', level: 'L0' },
-            { name: 'screen_click', level: 'L2' },
-            { name: 'screen_set_text', level: 'L2' },
-            { name: 'claude_code', level: 'L2' },
-            { name: 'delegate', level: 'L1' },
-            { name: 'researcher', level: 'L0' },
-            { name: 'writer', level: 'L1' },
-            { name: 'translator', level: 'L1' },
-          ],
-        });
+        json(res, 200, gatewayPolicyView());
         return;
       }
       if (pathname === '/proactive/channel' && req.method === 'POST') {
@@ -400,13 +503,34 @@ async function boot() {
         const body = await readBody(req);
         const text = typeof body.text === 'string' ? body.text.trim() : '';
         if (text.length < 3) return json(res, 400, { error: '规矩太短了，写清楚以后要照做的那句' });
-        json(res, 201, { rule: addRule(botId, text) });
+        const rule = addRule(botId, text);
+        const rt = runtime();
+        rt.memory.writeFact(`rule:${botId}:${rule.id}`, rule.text, 'user', `rule:${botId}:${rule.id}`);
+        rt.audit.append({
+          traceId: `rule:${rule.id}`,
+          actor: 'human',
+          action: `记住规矩：${rule.text}`,
+          decision: 'record',
+          detail: { botId, source: 'profile' },
+        });
+        json(res, 201, { rule });
         return;
       }
       const ruleDelMatch = pathname.match(/^\/bots\/([^/]+)\/rules\/([^/]+)$/);
       if (ruleDelMatch && req.method === 'DELETE') {
-        const ok = removeRule(decodeURIComponent(ruleDelMatch[1]), decodeURIComponent(ruleDelMatch[2]));
+        const botId = decodeURIComponent(ruleDelMatch[1]);
+        const ruleId = decodeURIComponent(ruleDelMatch[2]);
+        const ok = removeRule(botId, ruleId);
         if (!ok) return json(res, 404, { error: '没有这条规矩' });
+        const rt = runtime();
+        rt.memory.revoke(`rule:${botId}:${ruleId}`);
+        rt.audit.append({
+          traceId: `rule:${ruleId}`,
+          actor: 'human',
+          action: `删除规矩（${botId}）`,
+          decision: 'record',
+          detail: { botId, ruleId },
+        });
         json(res, 200, { ok: true });
         return;
       }
@@ -431,7 +555,14 @@ async function boot() {
 
       // ---- 自动化（定时任务）：列表 / 一句话新建 / 立即跑一次 / 暂停启用 / 删除 ----
       if (pathname === '/automations' && req.method === 'GET') {
-        json(res, 200, { automations: listAutomations() });
+        const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
+        const statusById = new Map(records.map((r) => [String(r.taskId ?? ''), String(r.status ?? '')]));
+        json(res, 200, {
+          automations: listAutomations().map((a) => ({
+            ...a,
+            lastStatus: a.lastTaskId ? statusById.get(a.lastTaskId) ?? null : null,
+          })),
+        });
         return;
       }
       if (pathname === '/automations' && req.method === 'POST') {
@@ -451,7 +582,14 @@ async function boot() {
       if (autoRunMatch && req.method === 'POST') {
         const a = findAutomation(autoRunMatch[1]);
         if (!a) return json(res, 404, { error: '自动化不存在' });
-        const record = submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined });
+        const record = await submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined });
+        runtime().audit.append({
+          traceId: record.taskId,
+          actor: 'human',
+          action: `手动触发定时：${a.title.slice(0, 48)}`,
+          decision: 'record',
+          detail: { automationId: a.id },
+        });
         json(res, 202, { taskId: record.taskId, automation: recordAutomationRun(a.id, record.taskId, false) });
         return;
       }
@@ -517,11 +655,15 @@ async function boot() {
       if (pathname === '/board' && req.method === 'GET') {
         const records = await runner.list();
         const all = records.map((r) => {
-          const clean = stripTrace(r as unknown as Record<string, unknown>);
+          const clean = stripTrace(r as unknown as Record<string, unknown>, true);
           const delib = deliberationViewForRecord(r);
           return delib ? { ...clean, deliberation: delib } : clean;
         });
         const needsAction = all.filter((r) => r.status === 'suspended');
+        const rawLimit = Number(url.searchParams.get('limit') ?? 30);
+        const rawOffset = Number(url.searchParams.get('offset') ?? 0);
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, Math.floor(rawLimit)) : 30;
+        const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
         json(res, 200, {
           summary: {
             total: all.length,
@@ -529,7 +671,8 @@ async function boot() {
             needsAction: needsAction.length,
           },
           needsAction,
-          recent: all.slice(0, 30),
+          recent: all.slice(offset, offset + limit),
+          hasMore: offset + limit < all.length,
         });
         return;
       }
@@ -555,12 +698,16 @@ async function boot() {
       json(res, 404, { error: 'not found' });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      json(res, 500, { error: msg });
+      const rawStatus = (err as { status?: unknown })?.status;
+      const status = typeof rawStatus === 'number' && rawStatus >= 400 && rawStatus < 600
+        ? rawStatus
+        : (err as Error)?.name === 'TaskInputError' ? 400 : 500;
+      json(res, status, { error: msg });
     }
   });
 
   // 自动化调度：每 30 秒看一次谁到点了，到点就派活并推进 nextRunAt（unref：不拖住进程退出）
-  const automationTick = setInterval(() => {
+  const automationTick = setInterval(async () => {
     try {
       for (const a of dueAutomations()) {
         // 图 5/6 主动调度：去重 + 打扰决策（审计 + 日志）；到点仍照常派活，不改现有行为
@@ -570,7 +717,7 @@ async function boot() {
           { importance: 0.8, urgency: 0.6, quietHours: false },
           `automation:${a.id}:${Date.now().toString(36)}`,
         );
-        const rec = submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined });
+        const rec = await submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined });
         recordAutomationRun(a.id, rec.taskId, true);
         console.log(`[automation] ${a.human} 到点开工：${a.title} → ${rec.taskId}（通知 ${gate.channel}${gate.accept ? '' : '·去重'}）`);
       }

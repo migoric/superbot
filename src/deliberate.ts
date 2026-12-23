@@ -266,12 +266,15 @@ function buildSpeechPrompt(
   rounds: DeliberationRound[],
   roundIndex: number,
   botOrder: BotDef[],
+  contextText?: string,
 ): { prompt: string; ask: string } {
+  const ctxBlock = contextText ? `【承接的上文与定稿（参考背景，本轮围绕议题继续交锋）】\n${contextText}` : '';
   if (phase === 'propose') {
     return {
       ask: `从你的视角独立给出方案与判断`,
       prompt: [
         `圆桌议题：\n${topic}`,
+        ctxBlock,
         othersLine(self.id, participants),
         `你的圆桌视角：${participantAngle(self)}`,
         [
@@ -296,6 +299,7 @@ function buildSpeechPrompt(
       ask: `回应其他专员的质疑，挑错、补充或修正立场`,
       prompt: [
         `圆桌议题：\n${topic}`,
+        ctxBlock,
         `你的圆桌视角：${participantAngle(self)}`,
         `以下是此前各轮其他专员的原始发言（没有改写）：\n\n${history}`,
         ownLast ? `你上一轮的发言原文是：\n${ownLast}` : '',
@@ -317,6 +321,7 @@ function buildSpeechPrompt(
     ask: '汇总大家的交锋，给出共识、分歧与建议行动',
     prompt: [
       `你是小助，这场圆桌的主持人与定稿人。议题是：\n${topic}`,
+      ctxBlock,
       `各位专员的全部发言记录如下：\n\n${history}`,
       [
         '现在所有人已经发言完毕，轮到你定稿。请严格按下面三个二级标题组织（标题原样写，别加别的标题）：',
@@ -500,6 +505,8 @@ export function mockRoundtableModel(input: CallModelInput): Promise<CallModelOut
 export interface RunRoundtableInput {
   seed: DeliberateSeed;
   topic: string;
+  /** 追问/再辩一轮时承接的上文（只进 prompt，不污染面板上的议题标题） */
+  contextText?: string;
   signal?: AbortSignal;
   callModel?: RoundtableCallModel;
   now?: () => number;
@@ -590,7 +597,7 @@ export async function runRoundtable(input: RunRoundtableInput): Promise<AgentRun
   for (const r of view.rounds) {
     for (const s of r.speeches) {
       const bot = botOrder.find((b) => b.id === s.botId) ?? botOrder[0]!;
-      s.ask = buildSpeechPrompt(r.phase, input.topic, bot, botOrder, view.rounds, r.index, botOrder).ask;
+      s.ask = buildSpeechPrompt(r.phase, input.topic, bot, botOrder, view.rounds, r.index, botOrder, input.contextText).ask;
     }
   }
 
@@ -604,6 +611,7 @@ export async function runRoundtable(input: RunRoundtableInput): Promise<AgentRun
       view.rounds,
       round.index,
       botOrder,
+      input.contextText,
     );
     speech.ask = ask;
     speech.state = 'running';

@@ -10,6 +10,8 @@
  * 提炼器在 demo 里是**确定性的规则抽取**（零 key）；生产换成 LLM 抽取时，接口不变，
  * 只要实现 `ExtractStrategy` 即可 —— 这正是「记忆是可审计的数据，不是模型权重」的好处。
  */
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { MemoryEntry, MemoryTier, StrategyOptions } from './types.js';
 
 /** 提炼策略：从一段对话/任务结果里抽出候选事实 */
@@ -111,10 +113,35 @@ export class MemorySystem {
   private readonly entries: MemoryEntry[] = [];
   private readonly now: () => number;
   private readonly extractor: ExtractStrategy;
+  private readonly file?: string;
 
-  constructor(opts: StrategyOptions & { extractor?: ExtractStrategy } = {}) {
+  constructor(opts: StrategyOptions & { extractor?: ExtractStrategy; file?: string } = {}) {
     this.now = opts.now ?? Date.now;
     this.extractor = opts.extractor ?? new RuleExtractor();
+    this.file = opts.file && opts.file !== ':memory:' ? opts.file : undefined;
+    if (this.file && existsSync(this.file)) {
+      try {
+        const raw = JSON.parse(readFileSync(this.file, 'utf8')) as unknown;
+        const list = Array.isArray(raw) ? raw : (raw as { entries?: unknown })?.entries;
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            if (item && typeof item === 'object' && typeof (item as MemoryEntry).key === 'string' && typeof (item as MemoryEntry).value === 'string') {
+              this.entries.push(item as MemoryEntry);
+            }
+          }
+        }
+      } catch {
+        // 损坏的本地记忆文件不清空盘，只以空内存启动；下次写入时重写
+      }
+    }
+  }
+
+  private persist(): void {
+    if (!this.file) return;
+    mkdirSync(dirname(this.file), { recursive: true });
+    const tmp = `${this.file}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify({ entries: this.entries }, null, 2)}\n`, 'utf8');
+    renameSync(tmp, this.file);
   }
 
   /**
@@ -145,6 +172,7 @@ export class MemorySystem {
       this.entries.push(e);
       written.push(e);
     }
+    this.persist();
     return { written, dropped: filtered.dropped, needConfirm: filtered.needConfirm, superseded };
   }
 
@@ -165,6 +193,7 @@ export class MemorySystem {
       this.entries.push(e);
       written.push(e);
     }
+    this.persist();
     return { written, dropped: filtered.dropped, needConfirm: filtered.needConfirm, superseded };
   }
 
@@ -241,6 +270,7 @@ export class MemorySystem {
     const e = this.entries.find((x) => x.key === key && !x.revoked);
     if (!e) return false;
     e.revoked = true;
+    this.persist();
     return true;
   }
 

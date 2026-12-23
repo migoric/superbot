@@ -13,7 +13,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { RunContext } from '@migor/agentia';
-import { AuditLog } from './audit.js';
+import { AuditLog, LEVEL_WHY } from './audit.js';
 import { CheckpointLog } from './checkpoint.js';
 import { ToolGateway } from './gateway.js';
 import { MemorySystem } from './memory.js';
@@ -26,6 +26,9 @@ const TASKS_FILE = process.env.SUPERDESK_TASKS ?? '.superdesk/tasks.jsonl';
 const AUDIT_FILE =
   process.env.SUPERDESK_AUDIT ??
   (TASKS_FILE === ':memory:' ? ':memory:' : join(dirname(TASKS_FILE), 'audit.jsonl'));
+const MEMORY_FILE =
+  process.env.SUPERDESK_MEMORY ??
+  (TASKS_FILE === ':memory:' ? ':memory:' : join(dirname(TASKS_FILE), 'memory.json'));
 
 /** 审计落盘：每次 append 立即写一行 JSONL；重启后可回放。框架 TraceSink 是引擎账，这是业务账。 */
 class PersistentAuditLog extends AuditLog {
@@ -34,7 +37,27 @@ class PersistentAuditLog extends AuditLog {
   constructor(file: string) {
     super();
     this.file = file;
-    if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
+    if (file !== ':memory:') {
+      mkdirSync(dirname(file), { recursive: true });
+      // 启动回放磁盘 JSONL：重启后内存里的行为记录不丢（超类 append 会展开传入对象的 seq/at）
+      if (existsSync(file)) {
+        try {
+          const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
+          for (const line of lines) {
+            try {
+              const saved = JSON.parse(line) as AuditEvent;
+              if (saved && typeof saved.seq === 'number' && typeof saved.action === 'string') {
+                super.append(saved);
+              }
+            } catch {
+              // 跳过崩溃写一半的单行
+            }
+          }
+        } catch {
+          // 读失败按空历史启动，不阻塞服务
+        }
+      }
+    }
   }
 
   override append(e: Omit<AuditEvent, 'seq' | 'at'>): AuditEvent {
@@ -57,7 +80,7 @@ class PersistentAuditLog extends AuditLog {
 }
 
 /** 工具 → 风险等级（superdesk 的显式覆盖；其余按 metadata 判定） */
-const TOOL_RULES: Record<string, RiskLevel> = {
+export const TOOL_RULES: Record<string, RiskLevel> = {
   screen_snapshot: 'L0',
   screen_click: 'L2',
   screen_set_text: 'L2',
@@ -68,8 +91,16 @@ const TOOL_RULES: Record<string, RiskLevel> = {
   translator: 'L1',
 };
 
+export function gatewayPolicyView(): { levels: typeof LEVEL_WHY; tools: Array<{ name: string; level: RiskLevel; why: string }> } {
+  return {
+    levels: LEVEL_WHY,
+    tools: Object.entries(TOOL_RULES).map(([name, level]) => ({ name, level, why: LEVEL_WHY[level] })),
+  };
+}
+
 export interface SuperdeskRuntimeOptions {
   auditFile?: string;
+  memoryFile?: string;
   workflowVersion?: string;
 }
 
@@ -85,7 +116,7 @@ export class SuperdeskRuntime {
   constructor(opts: SuperdeskRuntimeOptions = {}) {
     this.audit = new PersistentAuditLog(opts.auditFile ?? AUDIT_FILE);
     this.gateway = new ToolGateway({ audit: this.audit, rules: TOOL_RULES });
-    this.memory = new MemorySystem();
+    this.memory = new MemorySystem({ file: opts.memoryFile ?? MEMORY_FILE });
     this.trust = new TrustBoundary(this.audit);
     this.trigger = new TriggerRouter(this.audit);
     this.checkpoints = new CheckpointLog(this.audit);

@@ -69,7 +69,7 @@ export function ROUTER_SYSTEM(): string {
         const calls = (b.canCall ?? [])
           .map((id) => all.find((x) => x.id === id)?.name)
           .filter((n): n is string => Boolean(n));
-        const extra = calls.length > 0 ? `；可以调用：${calls.join('、')}` : '';
+        const extra = calls.length > 0 ? `；优先把相关环节转交给他们配合（由你统筹分派）：${calls.join('、')}` : '';
         return `- ${b.name}（${b.role}）botId=${b.id}：${b.brief}${extra}`;
       })
       .join('\n');
