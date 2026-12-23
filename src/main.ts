@@ -42,7 +42,7 @@ import { buildHive, titleOfRecord } from './hive.js';
 import { addRule, allRules, extractRule, removeRule, resolveMention, rulesOf } from './rules.js';
 import { addAutomation, dueAutomations, findAutomation, listAutomations, parseAutomation, recordAutomationRun, removeAutomation, setAutomationEnabled } from './automations.js';
 import { installMarket, listMarket } from './market.js';
-import { gatewayPolicyView, runtime } from './runtime/index.js';
+import { TrustAutoApprover, gatewayPolicyView, runtime } from './runtime/index.js';
 import { buildContextText, contextIdOfRecord } from './context.js';
 import {
   buildDeliberateSeed,
@@ -124,8 +124,24 @@ async function boot() {
     runTimeoutMs: RUN_TIMEOUT_MS,
   });
 
+  // 信任梯度：按工具逐项显式放权后的自动批准（默认空集，绝不隐式放权）
+  const trustApprover = new TrustAutoApprover({
+    store: store as unknown as ConstructorParameters<typeof TrustAutoApprover>[0]['store'],
+    approve: (taskId, decisions, opts) =>
+      runner.approve(taskId, decisions as Record<string, { approved: boolean; reason?: string }>, opts) as Promise<unknown>,
+    policy: rtBoot.trustPolicy,
+    audit: rtBoot.audit,
+  });
+  const trustTick = setInterval(() => {
+    void trustApprover.tick().catch(() => undefined);
+  }, 1200);
+  trustTick.unref?.();
+
   const resumed = await runner.resumePending();
-  if (resumed) console.log(`[boot] 续跑 ${resumed} 个未完成任务`);
+  if (resumed) {
+    console.log(`[boot] 续跑 ${resumed} 个未完成任务`);
+    void trustApprover.tick().catch(() => undefined);
+  }
 
   // ---- HTTP helpers ----
   function json(res: ServerResponse, status: number, body: unknown): void {
@@ -360,6 +376,7 @@ async function boot() {
       // ---- 查任务 ----
       const taskMatch = pathname.match(/^\/tasks\/([^/]+)$/);
       if (taskMatch && req.method === 'GET') {
+        trustApprover.poke();
         const rec = await runner.poll(taskMatch[1]);
         if (!rec) return json(res, 404, { error: '任务不存在' });
         const full = url.searchParams.get('full') === '1';
@@ -448,8 +465,41 @@ async function boot() {
         return;
       }
       if (pathname === '/gateway/policy' && req.method === 'GET') {
+        trustApprover.poke();
         json(res, 200, gatewayPolicyView());
         return;
+      }
+      // 按工具逐项显式放权：开启前由前端二次确认；收回立即生效
+      if (pathname === '/gateway/trust' && req.method === 'POST') {
+        const body = await readBody(req);
+        const tool = typeof body.tool === 'string' ? body.tool.trim() : '';
+        if (typeof body.enabled !== 'boolean') {
+          return json(res, 400, { error: 'enabled 必须是布尔值（true 开启免审批，false 收回放权）' });
+        }
+        try {
+          const before = runtime().trustPolicy.isAutoApproved(tool);
+          const snap = runtime().trustPolicy.setAutoApprove(tool, body.enabled);
+          if (before !== body.enabled) {
+            const label = snap && (gatewayPolicyView().trust.candidates.find((c) => c.name === tool)?.label ?? tool);
+            runtime().audit.append({
+              traceId: `trust:${tool}`,
+              actor: 'human',
+              action: body.enabled ? `放权免审批：${label}（${tool}）` : `收回放权：${label}（${tool}）`,
+              decision: body.enabled ? 'allow' : 'record',
+              level: 'L2',
+              detail: {
+                reason: body.enabled ? '你显式确认开启，之后该工具调用将按规则自动批准；每次自动批准仍会单独记入审计' : '已恢复每次调用都需你亲自批准',
+                tool,
+                autoApprove: body.enabled,
+              },
+            });
+          }
+          // 开启后立即扫一遍：当前正挂起等这批工具的任务马上接着跑
+          void trustApprover.tick().catch(() => undefined);
+          return json(res, 200, { ok: true, trust: runtime().trustPolicy.policyPayload() });
+        } catch (e) {
+          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
       }
       if (pathname === '/proactive/channel' && req.method === 'POST') {
         const body = await readBody(req);

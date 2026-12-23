@@ -17,6 +17,7 @@ import { AuditLog, LEVEL_WHY } from './audit.js';
 import { CheckpointLog } from './checkpoint.js';
 import { ToolGateway } from './gateway.js';
 import { MemorySystem } from './memory.js';
+import { TrustPolicyStore } from './trust-policy.js';
 import { TriggerRouter, decideChannel, auditChannel } from './proactive.js';
 import { TrustBoundary } from './trust.js';
 import type { AuditEvent, DisturbanceSignal, RiskLevel } from './types.js';
@@ -100,16 +101,22 @@ export const TOOL_RULES: Record<string, RiskLevel> = {
   translator: 'L1',
 };
 
-export function gatewayPolicyView(): { levels: typeof LEVEL_WHY; tools: Array<{ name: string; level: RiskLevel; why: string }> } {
+export function gatewayPolicyView(): {
+  levels: typeof LEVEL_WHY;
+  tools: Array<{ name: string; level: RiskLevel; why: string }>;
+  trust: ReturnType<TrustPolicyStore['policyPayload']>;
+} {
   return {
     levels: LEVEL_WHY,
     tools: Object.entries(TOOL_RULES).map(([name, level]) => ({ name, level, why: LEVEL_WHY[level] })),
+    trust: runtime().trustPolicy.policyPayload(),
   };
 }
 
 export interface SuperdeskRuntimeOptions {
   auditFile?: string;
   memoryFile?: string;
+  trustFile?: string;
   workflowVersion?: string;
 }
 
@@ -118,6 +125,7 @@ export class SuperdeskRuntime {
   readonly gateway: ToolGateway;
   readonly memory: MemorySystem;
   readonly trust: TrustBoundary;
+  readonly trustPolicy: TrustPolicyStore;
   readonly trigger: TriggerRouter;
   readonly checkpoints: CheckpointLog;
   readonly workflowVersion: string;
@@ -127,6 +135,13 @@ export class SuperdeskRuntime {
     this.gateway = new ToolGateway({ audit: this.audit, rules: TOOL_RULES });
     this.memory = new MemorySystem({ file: opts.memoryFile ?? MEMORY_FILE });
     this.trust = new TrustBoundary(this.audit);
+    this.trustPolicy = new TrustPolicyStore(
+      opts.trustFile !== undefined
+        ? { file: opts.trustFile }
+        : opts.auditFile === ':memory:'
+          ? { file: ':memory:' }
+          : {},
+    );
     this.trigger = new TriggerRouter(this.audit);
     this.checkpoints = new CheckpointLog(this.audit);
     this.workflowVersion = opts.workflowVersion ?? 'superdesk-v1';
@@ -212,4 +227,5 @@ export { ToolGateway, classifyTool } from './gateway.js';
 export { MemorySystem, RuleExtractor, filterCandidates } from './memory.js';
 export { TriggerRouter, decideChannel, auditChannel } from './proactive.js';
 export { TrustBoundary } from './trust.js';
+export { TrustPolicyStore, TrustAutoApprover, planAutoApprovals, APPROVAL_TOOL_CATALOG } from './trust-policy.js';
 export type * from './types.js';

@@ -10,6 +10,7 @@
     "dev": "tsx src/main.ts",
     "verify": "tsx test/verify.ts",
     "verify:runtime": "tsx test/verify-runtime.ts",
+    "verify:trust": "tsx test/trust-policy.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

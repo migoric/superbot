@@ -104,7 +104,8 @@ Mac 快捷入口：
 | `GET /suggestions` | 快捷派活：`templates`（8 条起手式，v17 加「记一条规矩」「定时自动化」）+ `recent`（最近 4 条真实任务，按 createdAt 倒序） |
 | `GET /coders` | 本机 coding CLI 检测：`claude` 装了没（`available`/`version`）、登录了没（`ready`/`note`）；10 秒缓存 |
 | `GET /board` | 待办视图：`summary` + `needsAction` + `recent`（`?limit=` 默认 30 上限 100、`?offset=`，`recent` 按 `createdAt` **从新到旧**切页并附 `hasMore`；列表项剥离 `result.trace` 减负，另附 `contextId` 与 `source`；`deliberation` 保留） |
-| `GET /gateway/policy` | 六图策略层：`levels` 直接取真实 `LEVEL_WHY`，`tools` 由真实 `TOOL_RULES` 动态生成（带 `level` 与 `why`） |
+| `GET /gateway/policy` | 六图策略层：`levels` 直接取真实 `LEVEL_WHY`，`tools` 由真实 `TOOL_RULES` 动态生成（带 `level` 与 `why`），`trust` 返回按工具放权清单（`autoApprove` + `candidates`） |
+| `POST /gateway/trust` | 按工具逐项显式放权 / 收回：`{ tool, enabled }` → 只允许三类真实 `approval: 'required'` 的 L2 工具（`screen_click` / `screen_set_text` / `claude_code`），其余工具与非法 `enabled` 一律 400；开启与收回都落审计，开启后立即扫一轮当前挂起任务 |
 | `GET /memory` · `POST /memory/recall` · `POST /memory/revoke` | 记忆系统：条目（tier/origin/source）/ 按 `{query}` 召回 / `{key}` 撤销一条记忆（若是 `rule:{botId}:{ruleId}` 规矩记忆，同步删除 `rules.json` 真值并记审计） |
 | `GET /audit` | append-only 行为记录：`events` + 落盘条数 + 人可读 `record` |
 | `POST /proactive/channel` | 打扰决策 `{importance, urgency, quietHours}` → `{channel, score, why}` |
@@ -236,6 +237,18 @@ v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 
 - **上下文续接不用假 sessionId**：agentia 在未配 `sessionStore` 时传 `options.sessionId` 会当场抛 `TaskInputError`。`src/context.ts` 改为按 `blackboard.contextId` 从 `FileTaskStore` 找同一链最近 4 条有 `finalText` 的记录（含根任务本身），按预算截断拼成【承接上下文】块；普通任务附在用户消息后，圆桌作为 `contextText` 传给 `runRoundtable` 进各轮 prompt 背景而不污染议题标题。定稿后 `submitTask` 结果落盘，重启后仍能承接。
 - **测试**：`npx tsx test/review-fixes.ts` 覆盖上下文纯函数、定时区间 / 工作日 / 无时间标记、审计落账与重启回放（含 seq 连续唯一与后续入账不撞号）、记忆持久化与撤销联动、无时间 400 拦截、`/board` 剥 `result.trace` 与按最新优先分页（第一页第一条即最新任务、两页不重叠）。
 
+### 按工具逐项显式放权：信任梯度（v37）
+
+不做「开启越多就整体放开」的黑盒信任分，而是**按工具类型逐项显式放权**——只有你亲手开启并确认过的工具，才允许免审批自动批准；未开启的工具一律照常挂起等你批。
+
+- **默认空集与可放权白名单**：`TrustPolicyStore`（`src/runtime/trust-policy.ts`）默认 `autoApprove = []`。只有三类在代码里声明了 `approval: 'required'` 的 L2 工具在可放权目录里：`screen_click`、`screen_set_text`、`claude_code`。未知工具名、L3 禁止工具或拼错的工具名一律 400 拒写，绝不会因为配置一个名字就改变它的网关风险等级。
+- **落盘持久化与收回无摩擦**：放权清单保存在 `trust-policy.json`（默认与 `tasks.jsonl` 同目录，可用 `SUPERDESK_TRUST` 覆盖；`TASKS_FILE === ':memory:'` 或测试 `auditFile: ':memory:'` 时自动走内存不落盘）。写盘采用 tmp + rename 原子替换。开启需要前端二次确认；收回立即生效。
+- **原生 approve 通道自动放行，身份可区分**：`TrustAutoApprover` 每 1.2s 扫一次 `store.list()` 中 `suspended` 且 `suspendedReason === 'approval'` 的任务，`/tasks/:id` 与 `/gateway/policy` 读取时也会轻推（500ms 节流）触发即时扫描，开启放权后立刻扫一轮。单任务在飞锁防并发重复批准。
+  - **只批已放权的子集**：同一回合混有已放权与未放权工具时（agentia 审批是回合级全有或全无），利用 `AsyncRunner.approve` 支持部分决定的特性，只把已放权的 `tool_use_id` 以 `{ approved: true, reason: "命中你的免审批放权：<tool>" }` 传入，`decidedBy` 固定为 `'trust-policy'`；未放权项继续留在 `pendingApprovals` 里等人工。
+  - **绝不代批陌生项**：找不到对应 `tool_use` 名称的 id 一律不碰。
+- **审计诚实可追溯**：放权开启、收回、以及每一次自动批准（**仅在 `runner.approve` 成功返回后**，与人工并发批准冲突时不记假账）都会写入 append-only 审计。任务详情 trace 的 `approval.decided` 事件携带 `decidedBy: "trust-policy"` 与原因，前端会话步骤显示「已批准 · 放权自动批准」，而不是冒充「你」。
+- **验证**：`npm run verify:trust`（`test/trust-policy.ts`）覆盖纯函数白名单校验与混合挂起只批放权子集、默认未放权挂起不偷跑、挂起中开启立即放行并落 `trust-policy`、审计记录、重启后放权持久化、收回后恢复人工；`npm run verify` **74/74**、`npm run verify:runtime` **37/37** 保持全过。
+
 ## 与 DeepSeek super-agent 的对照
 
 | 模块 | 本文状态 |
@@ -278,6 +291,7 @@ src/
 │   ├── memory.ts       写入/召回/分层/撤销 + 敏感过滤 + writeFact（规矩直写）
 │   ├── proactive.ts    触发去重/租约/心跳静默 + 打扰决策四通道
 │   ├── trust.ts        注入剥离 + origin=web 不可冒充（按 source 判定）
+│   ├── trust-policy.ts 按工具显式放权白名单落盘 + 部分挂起只批放权子集（decidedBy=trust-policy）+ 审计
 │   └── checkpoint.ts   步骤级检查点回放 + 非确定性边界报错
 ├── workers/
 │   ├── index.ts        纯文本 @SubAgent（researcher / writer / translator / delegate）
