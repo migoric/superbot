@@ -19,7 +19,9 @@ export interface Rule {
   createdAt: number;
 }
 
-const RULES_FILE = process.env.SUPERDESK_RULES ?? '.superdesk/rules.json';
+import { siblingDataPath } from './paths.js';
+
+const RULES_FILE = siblingDataPath('SUPERDESK_RULES', 'rules.json');
 const MAX_PER_BOT = 12;
 const MAX_RULE_LEN = 120;
 

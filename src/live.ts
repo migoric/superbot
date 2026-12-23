@@ -140,6 +140,9 @@ function summaryInput(input: unknown): string {
   if (typeof o.cwd === 'string' && typeof o.task === 'string') return `${o.cwd} · ${o.task}`;
   if (typeof o.task === 'string') return o.task;
   if (typeof o.why === 'string') return o.why;
+  if (typeof o.question === 'string') return o.question;
+  if (typeof o.brief === 'string') return o.brief;
+  if (typeof o.text === 'string') return o.text;
   if (typeof o.path === 'string') return o.path;
   return '';
 }
@@ -149,9 +152,13 @@ const TRACKED_TOP_TOOLS: Record<string, string> = {
   screen_snapshot: '读取 Mac 屏幕界面',
   screen_click: '点击界面元素',
   screen_set_text: '在输入框写入文本',
+  researcher: '调研专员正在分析与推理',
+  writer: '写作专员正在组织正文',
+  translator: '翻译专员正在翻译润色',
+  delegate: '专员正在处理交付',
 };
 
-/** 只追踪顶层重工具；子代理内部步骤由 onStep / 研究工具自报，避免重复刷屏 */
+/** 追踪顶层重工具与子代理整体阶段（思考间隙也有明确进度）；子代理内部只读工具步骤由 research-tools 自报 */
 export function liveStepMiddleware(): CapabilityMiddleware {
   return async (call, next) => {
     const title = TRACKED_TOP_TOOLS[call.capability.name];

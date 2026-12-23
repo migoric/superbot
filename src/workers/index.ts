@@ -44,7 +44,7 @@ function delegateSystem(task: Record<string, unknown>): string {
     `职责：${bot.brief}`,
     ...(bot.skills?.length ? [`擅长：${bot.skills.join('、')}`] : []),
     '你在独立上下文里执行交来的活：直接产出成品文本交回主 agent，不解释你的过程，也不要转述任务。',
-    '你可以使用只读工具（read_text_file / list_directory / git_changes / fetch_webpage）读取用户给的本地材料、查看 git 仓库真实改动、抓取公开网页；需要真实数据时先调用工具，绝不编造。拿不到材料时明确说缺什么。',
+    '你可以使用只读工具（read_text_file / list_directory / git_changes / fetch_webpage）读取用户给的本地材料、查看 git 仓库真实改动、抓取公开网页；需要真实数据时先调用工具，绝不编造。拿不到材料时明确说缺什么。最多调用 5 次工具，拿够材料立即交付成品。',
     '中文默认简洁书面语；信息不足时明确说缺什么，不要编造事实。',
     effortLine(bot.effort),
   ];
@@ -85,12 +85,14 @@ export class Workers {
       additionalProperties: false,
     },
     tools: ['research-tools'],
+    maxIterations: 8,
     system: () =>
       builtinSystem(
         'research',
         [
           '你是调研专员。就给定问题给出结构化、可执行的结论。',
           '先列关键事实（注明来自网页、文件或 git 记录等真实来源），再给判断，最后给建议。不要复述问题。',
+          '工具预算：最多调用 5 次只读工具（能一次并行发起的不要拆成多轮），优先精准路径与权威来源；拿到够用的材料立即收口写结论，不要反复换关键词空转。',
         ],
         true,
       ),
@@ -109,6 +111,7 @@ export class Workers {
       additionalProperties: false,
     },
     tools: ['research-tools'],
+    maxIterations: 6,
     system: () =>
       builtinSystem(
         'writer',
@@ -136,6 +139,7 @@ export class Workers {
       additionalProperties: false,
     },
     tools: ['research-tools'],
+    maxIterations: 8,
     system: (task) => delegateSystem(task),
   })
   delegate(_input: { botId: string; task: string }): void {}
@@ -153,6 +157,7 @@ export class Workers {
       additionalProperties: false,
     },
     tools: ['research-tools/read_text_file'],
+    maxIterations: 4,
     system: () =>
       builtinSystem(
         'translator',

@@ -61,7 +61,7 @@ const REMOTE_DEFAULTS: RemoteNotifyPrefs = {
   events: 'attention',
 };
 
-const TASKS_FILE = process.env.SUPERDESK_TASKS ?? '.superdesk/tasks.jsonl';
+import { TASKS_FILE } from './paths.js';
 const SETTINGS_FILE =
   process.env.SUPERDESK_SETTINGS ?? (TASKS_FILE === ':memory:' ? undefined : join(dirname(TASKS_FILE), 'settings.json'));
 

@@ -23,7 +23,7 @@ import { TrustBoundary } from './trust.js';
 import type { AuditEvent, DisturbanceSignal, RiskLevel } from './types.js';
 
 /** 审计跟随 tasks 的目录：verify 用临时 tasks 文件时审计也落临时目录，不污染项目 */
-const TASKS_FILE = process.env.SUPERDESK_TASKS ?? '.superdesk/tasks.jsonl';
+import { TASKS_FILE } from '../paths.js';
 const AUDIT_FILE =
   process.env.SUPERDESK_AUDIT ??
   (TASKS_FILE === ':memory:' ? ':memory:' : join(dirname(TASKS_FILE), 'audit.jsonl'));

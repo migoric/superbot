@@ -7,6 +7,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { TASKS_FILE } from './paths.js';
 
 export type CredentialEngine = 'deepseek' | 'kimi';
 export const CREDENTIAL_ENGINES: readonly CredentialEngine[] = ['deepseek', 'kimi'];
@@ -42,7 +43,7 @@ const prevEnv = new Map<string, string | undefined>();
 function keysFile(): string | null {
   const explicit = process.env.SUPERDESK_CODER_KEYS?.trim();
   if (explicit) return explicit;
-  const tasksFile = process.env.SUPERDESK_TASKS ?? '.superdesk/tasks.jsonl';
+  const tasksFile = TASKS_FILE;
   if (tasksFile === ':memory:') return null;
   return join(dirname(tasksFile), 'coder-keys.json');
 }

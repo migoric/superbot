@@ -50,8 +50,8 @@ do_build() {
   (cd "$PROJECT_DIR" && "$NODE_BIN" "$PROJECT_DIR/node_modules/typescript/bin/tsc" -p tsconfig.json)
 }
 
-do_install() {
-  do_build
+# 统一生成 run-service.sh 与 plist：install / restart / start 都会刷新，杜绝「脚本改了但线上还跑旧 tsx」脱节
+write_service_files() {
   mkdir -p "$SVC_DIR" "$LOG_DIR" "$HOME_DIR/Library/LaunchAgents"
   chmod 700 "$SVC_DIR"
   NODE_BIN="$(pick_node)"
@@ -88,8 +88,10 @@ export AGENTIA_MOCK="\${AGENTIA_MOCK:-0}"
 export PORT="\${PORT:-8788}"
 export SUPERDESK_HOST="\${SUPERDESK_HOST:-127.0.0.1}"
 export AGENTIA_MODEL="\${AGENTIA_MODEL:-kimi-k2.5}"
-cd "$PROJECT_DIR"
-exec "$NODE_BIN" dist/main.js
+export SUPERDESK_DATA_DIR="\${SUPERDESK_DATA_DIR:-$SVC_DIR/data}"
+# 工作目录放在 ~/.superdesk（避开 macOS TCC 保护的 ~/Documents，消除 launchd getcwd Operation not permitted）
+cd "$SVC_DIR"
+exec "$NODE_BIN" "$PROJECT_DIR/dist/main.js"
 EOF
   chmod 700 "$RUN_SCRIPT"
 
@@ -106,7 +108,7 @@ EOF
     <string>$RUN_SCRIPT</string>
   </array>
   <key>WorkingDirectory</key>
-  <string>$PROJECT_DIR</string>
+  <string>$SVC_DIR</string>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
@@ -120,6 +122,20 @@ EOF
 </dict>
 </plist>
 EOF
+}
+
+reload_launchd() {
+  # kickstart 不会重读磁盘上的 plist；改 plist 后必须 bootout + bootstrap 才会生效
+  if is_loaded; then
+    launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true
+    sleep 1
+  fi
+  launchctl bootstrap "$DOMAIN" "$PLIST_PATH"
+}
+
+do_install() {
+  do_build
+  write_service_files
 
   # 若 8788 上有手动起的旧进程，先温和停掉，避免端口冲突导致新服务反复重启
   if lsof -nP -iTCP:8788 -sTCP:LISTEN >/dev/null 2>&1; then
@@ -131,11 +147,7 @@ EOF
     fi
   fi
 
-  if is_loaded; then
-    launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true
-    sleep 1
-  fi
-  launchctl bootstrap "$DOMAIN" "$PLIST_PATH"
+  reload_launchd
   echo "已加载并启动 launchd 服务 $LABEL（开机自启 + 崩溃自动拉起）"
   do_status
 }
@@ -149,6 +161,7 @@ do_start() {
       do_install
       return $?
     fi
+    write_service_files
     launchctl bootstrap "$DOMAIN" "$PLIST_PATH"
   fi
   echo "已发送启动指令"
@@ -165,12 +178,11 @@ do_stop() {
 
 do_restart() {
   do_build
-  if is_loaded; then
-    launchctl kickstart -k "$DOMAIN/$LABEL"
-    echo "已重启 $LABEL"
-  else
-    do_start
-  fi
+  write_service_files
+  reload_launchd
+  echo "已重启 $LABEL（已同步刷新 run-service.sh 与 plist，运行 dist/main.js）"
+  sleep 1.5
+  do_status
 }
 
 do_status() {

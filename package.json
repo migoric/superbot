@@ -14,7 +14,8 @@
     "verify:product": "tsx test/productization.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "verify:code-agent": "tsx test/code-agent.ts",
-    "verify:bridge": "tsx test/bridge-mac.ts"
+    "verify:bridge": "tsx test/bridge-mac.ts",
+    "verify:resilience": "tsx test/resilience.ts"
   },
   "dependencies": {
     "@migor/agentia": "file:/Users/migor/Documents/development/ai/agentia"

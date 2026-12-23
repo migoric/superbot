@@ -66,7 +66,9 @@ export interface ParsedAutomation {
   hasTime: boolean;
 }
 
-const FILE = process.env.SUPERDESK_AUTOMATIONS ?? '.superdesk/automations.json';
+import { siblingDataPath } from './paths.js';
+
+const FILE = siblingDataPath('SUPERDESK_AUTOMATIONS', 'automations.json');
 const WEEK_NAMES = ['一', '二', '三', '四', '五', '六', '日'];
 const CN_WEEKDAY: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 };
 

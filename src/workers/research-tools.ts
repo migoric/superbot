@@ -101,7 +101,7 @@ function expandHome(input: string): string {
 }
 
 /** 读取本地文本文件（拒绝敏感凭据文件、二进制与超大文件；按 maxChars 截断） */
-export function readTextFileSafe(inputPath: string, maxChars = 24_000): string {
+export function readTextFileSafe(inputPath: string, maxChars = 14_000): string {
   const expanded = expandHome(inputPath);
   if (!expanded || !isAbsolute(expanded)) throw new Error('path 必须是文件的绝对路径');
   const abs = realpathSync(resolve(expanded));
@@ -111,7 +111,7 @@ export function readTextFileSafe(inputPath: string, maxChars = 24_000): string {
   if (st.size > 2 * 1024 * 1024) throw new Error(`文件过大（${Math.round(st.size / 1024)}KB），请指定更小的文件`);
   const raw = readFileSync(abs, 'utf8');
   if (raw.slice(0, 4096).includes('\0')) throw new Error('该文件看起来是二进制文件，无法按文本读取');
-  const cap = Math.max(1_000, Math.min(maxChars, 60_000));
+  const cap = Math.max(1_000, Math.min(maxChars, 30_000));
   return `文件：${abs}（共 ${st.size} 字节）\n${raw.slice(0, cap)}${raw.length > cap ? `\n…（已截断，仅展示前 ${cap} 字符）` : ''}`;
 }
 
@@ -160,7 +160,7 @@ export async function gitChangesSafe(input: { cwd: string; days?: number }): Pro
     '【改动统计（git diff HEAD --stat）】',
     diffStat.trim() || '（无差异统计）',
   ].join('\n');
-  return out.slice(0, 22_000);
+  return out.slice(0, 14_000);
 }
 
 export async function fetchWebpageSafe(rawInputUrl: string): Promise<string> {
@@ -187,7 +187,7 @@ export async function fetchWebpageSafe(rawInputUrl: string): Promise<string> {
       const ctype = res.headers.get('content-type') ?? '';
       const raw = (await res.text()).slice(0, 2_000_000);
       const text = ctype.includes('html') || /^\s*<!doctype html|<html/i.test(raw) ? htmlToText(raw) : raw;
-      return `网页：${url}（HTTP ${res.status}）\n${text.slice(0, 18_000)}${text.length > 18_000 ? '\n…（正文已截断）' : ''}`;
+      return `网页：${url}（HTTP ${res.status}）\n${text.slice(0, 12_000)}${text.length > 12_000 ? '\n…（正文已截断）' : ''}`;
     } catch (e) {
       if (e instanceof Error && e.name === 'AbortError') throw new Error('抓取网页超时（15 秒），可换来源或稍后重试');
       throw e;

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path';
 import type { GitChangesSnapshot } from './git-inspect.js';
 
-const TASKS_FILE = process.env.SUPERDESK_TASKS ?? '.superdesk/tasks.jsonl';
+import { TASKS_FILE } from './paths.js';
 const FILE =
   process.env.SUPERDESK_CODING_RUNS ??
   (TASKS_FILE === ':memory:' ? ':memory:' : join(dirname(TASKS_FILE), 'coding-runs.json'));

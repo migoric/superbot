@@ -1,3 +1,5 @@
+import { TASKS_FILE } from '../paths.js';
+
 /**
  * 按工具逐项显式放权（信任梯度）—— 只有用户亲手确认开启的工具/目录，才允许免审批自动批准。
  *
@@ -77,7 +79,7 @@ export class TrustPolicyStore {
   private updatedAt = 0;
 
   constructor(opts: { file?: string; now?: () => number } = {}) {
-    const tasksFile = process.env.SUPERDESK_TASKS ?? '.superdesk/tasks.jsonl';
+    const tasksFile = TASKS_FILE;
     this.file =
       opts.file ??
       process.env.SUPERDESK_TRUST ??

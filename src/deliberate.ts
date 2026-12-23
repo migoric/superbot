@@ -34,6 +34,7 @@ import {
 import { findBot, listBots, type BotDef } from './bots.js';
 import { rulesOf } from './rules.js';
 import { fetchWebpageSafe, gitChangesSafe, listDirectorySafe, readTextFileSafe } from './workers/research-tools.js';
+import { fallbackModelsFor } from './model-chain.js';
 
 export type DeliberationPhase = 'propose' | 'critique' | 'synthesize';
 export type SpeechState = 'queued' | 'running' | 'done' | 'failed';
@@ -377,12 +378,12 @@ export function cleanSpeechText(raw: string): string {
  * - 若上游（如官方 Anthropic 或自定义网关）不认这两个参数返回 400，自动去掉这两个字段回退一次（maxTokens 提到 8192 防思考吃额度）。
  */
 function directAnthropicCall(model: string): RoundtableCallModel {
+  const modelsToTry = [model, ...fallbackModelsFor(model)];
   return async ({ system, prompt, maxTokens, signal }) => {
     const baseURL = (process.env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com').replace(/\/+$/, '');
     const apiKey = process.env.ANTHROPIC_API_KEY ?? '';
     const temperature = Number(process.env.SUPERDESK_ROUNDTABLE_TEMPERATURE ?? '0.6');
     const baseBody: Record<string, unknown> = {
-      model,
       max_tokens: maxTokens,
       stream: true,
       system,
@@ -394,8 +395,8 @@ function directAnthropicCall(model: string): RoundtableCallModel {
       thinking: { type: 'disabled' },
     };
 
-    const post = async (body: Record<string, unknown>): Promise<Response> => {
-      const res = await fetch(`${baseURL}/v1/messages`, {
+    const post = async (m: string, body: Record<string, unknown>): Promise<Response> =>
+      fetch(`${baseURL}/v1/messages`, {
         method: 'POST',
         redirect: 'manual',
         headers: {
@@ -403,33 +404,51 @@ function directAnthropicCall(model: string): RoundtableCallModel {
           'anthropic-version': '2023-06-01',
           ...(apiKey ? { 'x-api-key': apiKey, authorization: `Bearer ${apiKey}` } : {}),
         },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, model: m }),
         ...(signal ? { signal } : {}),
       });
-      return res;
-    };
 
-    let res = await post(withExtra);
-    if (res.status === 400) {
-      // 上游可能不接受 temperature 或 thinking 参数：去掉扩展字段重试，并放宽 token 上限给思考留空间
-      await res.arrayBuffer().catch(() => undefined);
-      res = await post({ ...baseBody, max_tokens: Math.max(maxTokens, 8192) });
-    }
-    if (!res.ok) {
-      const detail = (await res.text().catch(() => '')).slice(0, 300);
-      throw new Error(`模型请求失败（HTTP ${res.status}）：${detail || res.statusText}`);
-    }
+    let lastErr: unknown = null;
+    for (let idx = 0; idx < modelsToTry.length; idx++) {
+      if (signal?.aborted) break;
+      const m = modelsToTry[idx]!;
+      try {
+        let res = await post(m, withExtra);
+        if (res.status === 400) {
+          // 上游可能不接受 temperature 或 thinking 参数：去掉扩展字段重试，并放宽 token 上限给思考留空间
+          await res.arrayBuffer().catch(() => undefined);
+          res = await post(m, { ...baseBody, max_tokens: Math.max(maxTokens, 8192) });
+        }
+        if (!res.ok) {
+          const status = res.status;
+          const detail = (await res.text().catch(() => '')).slice(0, 300);
+          const httpErr = new Error(`模型请求失败（HTTP ${status}）：${detail || res.statusText}`);
+          if (idx + 1 < modelsToTry.length && [401, 403, 429, 500, 502, 503, 529].includes(status) && !signal?.aborted) {
+            lastErr = httpErr;
+            console.warn(`[roundtable] 模型 ${m} 返回 HTTP ${status}，切换备用模型 ${modelsToTry[idx + 1]}`);
+            continue;
+          }
+          throw httpErr;
+        }
 
-    if ((res.headers.get('content-type') ?? '').includes('text/event-stream')) {
-      return readSseRoundtable(res);
+        if ((res.headers.get('content-type') ?? '').includes('text/event-stream')) {
+          return await readSseRoundtable(res);
+        }
+        // 少数网关忽略 stream=true 直接回 JSON
+        const body = (await res.json()) as { content?: Array<{ type?: string; text?: string }>; usage?: MessageUsageLike; stop_reason?: string };
+        const text = (body.content ?? [])
+          .map((b) => (b.type === 'text' && typeof b.text === 'string' ? b.text : ''))
+          .filter(Boolean)
+          .join('\n');
+        return finishRoundtableText(text, body.usage, body.stop_reason);
+      } catch (e) {
+        lastErr = e;
+        if (signal?.aborted || idx + 1 >= modelsToTry.length) throw e;
+        if (e instanceof Error && /模型请求失败（HTTP (400|404)）/.test(e.message)) throw e;
+        console.warn(`[roundtable] 模型 ${m} 调用异常，尝试备用模型 ${modelsToTry[idx + 1]}：${e instanceof Error ? e.message : String(e)}`);
+      }
     }
-    // 少数网关忽略 stream=true 直接回 JSON
-    const body = (await res.json()) as { content?: Array<{ type?: string; text?: string }>; usage?: MessageUsageLike; stop_reason?: string };
-    const text = (body.content ?? [])
-      .map((b) => (b.type === 'text' && typeof b.text === 'string' ? b.text : ''))
-      .filter(Boolean)
-      .join('\n');
-    return finishRoundtableText(text, body.usage, body.stop_reason);
+    throw lastErr ?? new Error('圆桌模型调用失败');
   };
 }
 
@@ -617,8 +636,8 @@ async function runFactToolLoop(
   };
 
   const messages: Array<Record<string, unknown>> = [{ role: 'user', content: prompt }];
-  for (let turn = 0; turn < 4; turn++) {
-    const lastChance = turn >= 3;
+  for (let turn = 0; turn < 3; turn++) {
+    const lastChance = turn >= 2;
     const body = await post({
       max_tokens: maxTokens,
       thinking: { type: 'disabled' },

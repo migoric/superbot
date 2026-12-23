@@ -77,6 +77,8 @@ import { installMarket, listMarket } from './market.js';
 import { TrustAutoApprover, gatewayPolicyView, runtime } from './runtime/index.js';
 import { buildContextText, contextIdOfRecord } from './context.js';
 import { authorizeRequest, canMutateTrust } from './auth.js';
+import { TASKS_FILE, migrateLegacyDataDir } from './paths.js';
+import { fallbackModelsFor, isSideEffectFreeFailure, nativeFallbackLinks } from './model-chain.js';
 import { markMockTask, mockTaskIdSet, taskMetaView, updateTaskMeta } from './task-meta.js';
 import { abortChildrenForTask, abortChildrenForToken, bindRunToken, liveStepsFor } from './live.js';
 import { getCodingRun } from './coding-runs.js';
@@ -94,7 +96,6 @@ import {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8788);
 const HOST = process.env.SUPERDESK_HOST ?? '127.0.0.1';
-const TASKS_FILE = process.env.SUPERDESK_TASKS ?? '.superdesk/tasks.jsonl';
 const API_KEY = process.env.API_KEY;
 const MOCK = process.env.AGENTIA_MOCK === '1';
 const MISSED_GRACE_MS = Number(process.env.SUPERDESK_AUTOMATION_MISS_GRACE_MS ?? 10 * 60_000);
@@ -105,6 +106,10 @@ const RUN_TIMEOUT_MS = Number(process.env.RUN_TIMEOUT_MS ?? 900_000);
 installEnrichedProcessPath();
 
 if (TASKS_FILE !== ':memory:') mkdirSync(dirname(TASKS_FILE), { recursive: true });
+const bootMigration = migrateLegacyDataDir();
+if (bootMigration.copied.length > 0) {
+  console.log(`[superbot] 已将 ${bootMigration.copied.length} 个数据文件从代码目录迁移到 ${bootMigration.targetDir}（旧文件保留备份）`);
+}
 initCoderCredentials();
 
 async function boot() {
@@ -120,16 +125,6 @@ async function boot() {
   }
 
   // client 注入：mock 用全局共享的单例 client；真实走框架默认（读 ANTHROPIC_API_KEY）
-  // AppCallable 把 client 补进每次 run 的 opts（createApp 本身不接受 client）
-  const isFirstTurn403 = (out: Awaited<ReturnType<typeof app.run>>): boolean => {
-    const r = out.result as { stopReason?: string; error?: unknown; trace?: { spans?: Array<{ kind?: string }> } };
-    if (r.stopReason !== 'error' && !r.error) return false;
-    const text = JSON.stringify(r.error ?? {}) + ' ' + (r.stopReason ?? '');
-    if (!/403|Request not allowed/i.test(text)) return false;
-    // 仅当还没执行过任何工具/子代理（纯首发请求失败）时重试才无副作用
-    return (r.trace?.spans ?? []).every((s) => s.kind !== 'capability');
-  };
-
   const macBridge = new MacBridge();
   const callable: AppCallable = {
     name: app.name,
@@ -169,20 +164,46 @@ async function boot() {
           };
         }
         const bridge = MOCK ? mockBridge : localBridgeAvailable() ? macBridge : undefined;
-        const runOnce = () =>
-          app.run(messages, {
+        const primaryModel = process.env.AGENTIA_MODEL?.trim() || 'kimi-k2.5';
+        const modelCandidates = MOCK ? [primaryModel] : [primaryModel, ...fallbackModelsFor(primaryModel)].slice(0, 3);
+        const routerMaxIters = Number(process.env.SUPERDESK_ROUTER_MAX_ITERS) || 16;
+        let out: Awaited<ReturnType<typeof app.run>> | undefined;
+        let usedFallbackFrom: string | undefined;
+        for (let i = 0; i < modelCandidates.length; i++) {
+          const m = modelCandidates[i]!;
+          if (opts?.signal?.aborted) break;
+          out = await app.run(messages, {
             ...opts,
+            model: m,
+            maxIterations: opts?.maxIterations ?? routerMaxIters,
             ...(MOCK ? { client: mockClient } : {}),
+            ...(!MOCK ? { fallbacks: nativeFallbackLinks(m) } : {}),
             blackboard: { ...(opts?.blackboard ?? {}), ...(bridge ? { bridge } : {}) },
           });
-        let out = await runOnce();
-        for (let attempt = 1; !MOCK && attempt <= 2 && isFirstTurn403(out); attempt++) {
-          if (opts?.signal?.aborted) break;
-          console.warn(`[router] 首发模型请求遇到 403（网关偶发拒绝），未执行任何工具，安全重试第 ${attempt} 次`);
-          await new Promise((r) => setTimeout(r, attempt === 1 ? 900 : 2200));
-          out = await runOnce();
+          if (i + 1 < modelCandidates.length && !opts?.signal?.aborted && isSideEffectFreeFailure(out)) {
+            const nextModel = modelCandidates[i + 1]!;
+            console.warn(`[router] 模型 ${m} 通道失败（未执行有副作用工具），自动降级到备用模型 ${nextModel}`);
+            usedFallbackFrom = primaryModel;
+            try {
+              runtime().audit.append({
+                traceId: out.result?.trace?.traceId ?? runToken ?? 'router-fallback',
+                actor: 'system',
+                action: `模型自动降级：${m} 调用失败，切换备用模型 ${nextModel}`,
+                decision: 'record',
+                detail: { from: m, to: nextModel },
+              });
+            } catch {
+              // 审计落盘失败不阻断主流程降级
+            }
+            await new Promise((r) => setTimeout(r, 500));
+            continue;
+          }
+          break;
         }
-        return out;
+        if (out && usedFallbackFrom && out.result && out.result.stopReason === 'end_turn') {
+          (out.result as unknown as Record<string, unknown>).modelFallbackFrom = usedFallbackFrom;
+        }
+        return out!;
       } finally {
         opts?.signal?.removeEventListener('abort', onAbort);
       }
@@ -190,6 +211,23 @@ async function boot() {
   };
 
   const store = new FileTaskStore(TASKS_FILE);
+  // 压实 append-only 快照日志（仅保留每个任务最新一条快照，临时文件 + rename 原子替换）
+  try {
+    store.compact();
+  } catch {
+    // 降级态下 FileTaskStore 内部有保护，不阻断启动
+  }
+  const storeCompactTimer = setInterval(
+    () => {
+      try {
+        store.compact();
+      } catch {
+        /* ignore */
+      }
+    },
+    30 * 60_000,
+  );
+  storeCompactTimer.unref?.();
 
   // ---- 远程推送统一出口（终态由 taskSinks 即时触发，审批挂起由 3s 巡检发现，按状态键去重）----
   const pushedRemoteKeys = new Set<string>();
@@ -463,10 +501,42 @@ async function boot() {
     if (Array.isArray(out.trace)) out.trace = `[${(out.trace as unknown[]).length} spans]`;
     if (stripResultTrace) {
       const result = out.result as Record<string, unknown> | undefined;
-      if (result && typeof result === 'object' && 'trace' in result) {
+      if (result && typeof result === 'object') {
         const rest = { ...result };
         delete rest.trace;
+        // 看板轮询不消费 suspendedMessages（挂起详情由 /tasks/:id 拉全量），剔除以减小高频轮询载荷
+        delete rest.suspendedMessages;
         out.result = rest;
+      }
+      // 列表只需要标题与预览：把首条用户消息超长内联上下文截断到 4000 字符，详情页仍走 /tasks/:id 全量
+      const spec = out.spec as { messages?: Array<{ role?: string; content?: unknown }> } | undefined;
+      if (spec && Array.isArray(spec.messages)) {
+        out.spec = {
+          ...spec,
+          messages: spec.messages.map((m) => {
+            if (typeof m.content === 'string' && m.content.length > 4000) {
+              return { ...m, content: `${m.content.slice(0, 4000)}…` };
+            }
+            if (Array.isArray(m.content)) {
+              return {
+                ...m,
+                content: m.content.map((b) => {
+                  if (b && typeof b === 'object') {
+                    const blk = b as Record<string, unknown>;
+                    if (blk.type === 'text' && typeof blk.text === 'string' && blk.text.length > 4000) {
+                      return { ...blk, text: `${blk.text.slice(0, 4000)}…` };
+                    }
+                    if (blk.type === 'tool_result' && typeof blk.content === 'string' && blk.content.length > 1200) {
+                      return { ...blk, content: `${blk.content.slice(0, 1200)}…` };
+                    }
+                  }
+                  return b;
+                }),
+              };
+            }
+            return m;
+          }),
+        };
       }
     }
     return out;

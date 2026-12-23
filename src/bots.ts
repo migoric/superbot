@@ -60,7 +60,9 @@ export interface BotDef {
   createdAt?: number;
 }
 
-const BOTS_FILE = process.env.SUPERDESK_BOTS ?? '.superdesk/bots.json';
+import { siblingDataPath } from './paths.js';
+
+const BOTS_FILE = siblingDataPath('SUPERDESK_BOTS', 'bots.json');
 const OVERRIDES_FILE =
   process.env.SUPERDESK_BOT_OVERRIDES ?? join(dirname(BOTS_FILE), 'bot-overrides.json');
 
