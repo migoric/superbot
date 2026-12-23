@@ -270,6 +270,8 @@ export interface ProjectRef {
 }
 
 const PROJECT_MARKERS = ['.git', 'package.json', 'nsh.json', 'Cargo.toml', 'pyproject.toml', 'go.mod'];
+/** 磁盘目录改名前，先让产品显示名（列表、放权卡、模型提示词）统一用新品牌名 */
+const PROJECT_DISPLAY_NAMES: Record<string, string> = { botfloor: 'SuperBot' };
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '.git', '.superdesk', '.nsh', '.workbuddy', 'target', 'out']);
 
 function isProjectDir(dir: string): boolean {
@@ -318,7 +320,7 @@ export function listProjects(limit = 24): ProjectRef[] {
       if (seen.has(full)) continue;
       if (isProjectDir(full)) {
         seen.add(full);
-        out.push({ name, path: full, mtime: st.mtimeMs });
+        out.push({ name: PROJECT_DISPLAY_NAMES[name] ?? name, path: full, mtime: st.mtimeMs });
       } else if (depth > 0) {
         visit(full, depth - 1);
       }
