@@ -35,6 +35,7 @@ import {
   type AppCallable,
 } from '@migor/agentia';
 import { buildRouter } from './app.js';
+import { getCodeDefaults, updateCodeDefaults } from './settings.js';
 import { MacBridge, localBridgeAvailable } from './bridge/mac.js';
 import { createBot, findBot, listBots, updateBot } from './bots.js';
 import { mockClient, mockBridge, mockContinue, resetMockScript, flowForBot } from './mock.js';
@@ -587,6 +588,17 @@ async function boot() {
       }
       if (pathname === '/projects' && req.method === 'GET') {
         return json(res, 200, { projects: projectRefs() });
+      }
+      if (pathname === '/settings/code-defaults' && req.method === 'GET') {
+        return json(res, 200, { codeDefaults: getCodeDefaults() });
+      }
+      if (pathname === '/settings/code-defaults' && req.method === 'PATCH') {
+        const body = await readBody(req);
+        try {
+          return json(res, 200, { codeDefaults: updateCodeDefaults(body) });
+        } catch (e) {
+          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
       }
 
       // ---- 审批续跑 ----

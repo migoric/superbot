@@ -784,6 +784,41 @@ async function main(): Promise<void> {
         typeof hLead?.quota === 'string',
     ]);
 
+    // 5.9 默认编程参数：读取默认值、400 校验、部分合并与重启落盘
+    const defBefore = (await api('/settings/code-defaults')).codeDefaults as Record<string, unknown>;
+    checks.push([
+      '默认编程参数初始为 auto / edit / 自动目录',
+      defBefore?.engine === 'auto' && defBefore?.mode === 'edit' && defBefore?.cwd === '',
+    ]);
+    const badEngRes = await fetch(`${BASE}/settings/code-defaults`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ engine: 'gpt5' }),
+    });
+    checks.push(['默认编程参数拒绝未知引擎并返回 400', badEngRes.status === 400]);
+    const badCwdRes = await fetch(`${BASE}/settings/code-defaults`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ cwd: join(TEMP_DIR, 'no-such-dir') }),
+    });
+    checks.push(['默认编程参数拒绝不存在的目录并返回 400', badCwdRes.status === 400]);
+    const savedDef = (await api('/settings/code-defaults', {
+      method: 'PATCH',
+      body: JSON.stringify({ engine: 'kimi', mode: 'plan', cwd: PROJECT_DIR }),
+    })).codeDefaults as Record<string, unknown>;
+    checks.push([
+      '保存默认编程参数并合并返回',
+      savedDef?.engine === 'kimi' && savedDef?.mode === 'plan' && savedDef?.cwd === PROJECT_DIR,
+    ]);
+    const partialDef = (await api('/settings/code-defaults', {
+      method: 'PATCH',
+      body: JSON.stringify({ mode: 'edit' }),
+    })).codeDefaults as Record<string, unknown>;
+    checks.push([
+      '部分更新只改模式，引擎与目录保持不变',
+      partialDef?.engine === 'kimi' && partialDef?.mode === 'edit' && partialDef?.cwd === PROJECT_DIR,
+    ]);
+
     // 6. 重启持久化（任务 + bot 定义 + 规矩 + 自动化）
     proc?.kill('SIGTERM');
     await sleep(500);
@@ -801,6 +836,11 @@ async function main(): Promise<void> {
     ]);
     const autosAfterRestart = await api('/automations');
     checks.push(['重启后自动化仍在', ((autosAfterRestart.automations ?? []) as Array<Record<string, unknown>>).length === 1]);
+    const defAfterRestart = (await api('/settings/code-defaults')).codeDefaults as Record<string, unknown>;
+    checks.push([
+      '重启后默认编程参数仍在',
+      defAfterRestart?.engine === 'kimi' && defAfterRestart?.mode === 'edit' && defAfterRestart?.cwd === PROJECT_DIR,
+    ]);
   } finally {
     proc?.kill('SIGTERM');
     await sleep(200);
