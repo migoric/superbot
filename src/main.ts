@@ -495,7 +495,10 @@ async function boot() {
         const active = records
           .filter((r) => r.status === 'queued' || r.status === 'running' || r.status === 'suspended')
           .map((r) => ({ taskId: String(r.taskId ?? ''), title: titleOfRecord(r), status: String(r.status ?? '') }));
-        json(res, 200, planRoute(task, listBots(), botId, active, body.deliberate === true));
+        const routeBotIds = Array.isArray(body.botIds)
+          ? (body.botIds as unknown[]).filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 5)
+          : undefined;
+        json(res, 200, planRoute(task, listBots(), botId, active, body.deliberate === true, routeBotIds));
         return;
       }
 

@@ -40,8 +40,8 @@ Mac 快捷输入 / 手机 / 待办面板
 
 触发方式（三选一）：
 - 正文带强讨论词（如「圆桌探讨」「头脑风暴」「开个圆桌」「辩论一下」），`/route` 与 `/dispatch` 自动识别；
-- `POST /route` 传 `{ task, deliberate: true }` 强制预判圆桌分工；
-- `POST /dispatch` 传 `{ task, deliberate: true, botIds?: [...], critiqueRounds?: 1|2 }` 指定上桌席位（默认小研、小墨、小翻；点名 `botId` 会把你点的那位一起带上）。
+- `POST /route` 传 `{ task, deliberate: true, botIds?: [...] }` 强制预判圆桌分工，并支持按自选席位预览；
+- `POST /dispatch` 传 `{ task, deliberate: true, botIds?: [...], critiqueRounds?: 1|2 }` 指定上桌席位（默认小研、小墨、小翻；自选席位优先于点名 `botId`；显式席位少于 2 位或全是非纯文本席位时自动用默认三席补齐；`ops`/`code` 类需审批专员不参与纯文本圆桌）。
 
 接口与数据：
 - `POST /dispatch` 返回 `{ taskId, deliberate: true, deliberationId, participantIds }`；

@@ -209,6 +209,7 @@ export function planRoute(
   targetBotId?: string,
   activeTasks?: Array<{ taskId: string; title: string; status: string }>,
   deliberateForce = false,
+  deliberateBotIds?: string[],
 ): RoutePlan {
   const text = task.trim();
   const mention = resolveMention(text, bots);
@@ -270,9 +271,11 @@ export function planRoute(
     };
   }
 
-  // 圆桌探讨：显式开关（deliberateForce）或明确讨论措辞触发；点名的专员若可讨论优先请上桌
+  // 圆桌探讨：显式开关（deliberateForce）或明确讨论措辞触发；自选席位 > 点名专员 > 默认三席
   if (deliberateForce || isDeliberateText(text)) {
-    const parts = pickDeliberateFromBots(bots, explicit ? [explicit] : undefined);
+    const seats =
+      deliberateBotIds && deliberateBotIds.length > 0 ? deliberateBotIds : explicit ? [explicit] : undefined;
+    const parts = pickDeliberateFromBots(bots, seats);
     const steps: RouteStep[] = parts.map((b) => ({
       botId: b.id,
       name: b.name,

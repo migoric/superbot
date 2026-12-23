@@ -39,6 +39,12 @@ assert.equal(planRoute('帮我写一篇关于团队讨论文化的文章', bots)
   const auto = planRoute('圆桌探讨一下：先补全还是直接做自动执行？', bots);
   assert.equal(auto.intent, 'deliberate');
 }
+{
+  const custom = planRoute('先做信任还是先做市场？', bots, 'research', undefined, true, ['translator', 'writer']);
+  assert.deepEqual(custom.steps.map((s) => s.botId), ['translator', 'writer'], '自选席位优先于点名且顺序保留');
+  const nonText = planRoute('先做信任还是先做市场？', bots, undefined, undefined, true, ['ops', 'coder']);
+  assert.ok(nonText.steps.every((s) => ['research', 'writer', 'translator'].includes(s.botId)), '本机/代码类非纯文本席位自动回落默认三席');
+}
 
 // 2) 编排语义：prompt 隔离与交叉可见性
 const calls: Array<{ index: number; prompt: string; system: string }> = [];
@@ -204,9 +210,23 @@ try {
   });
   const autoBody = (await autoRes.json()) as { deliberate?: boolean };
   assert.equal(autoBody.deliberate, true);
+
+  // /route 预判支持自选席位
+  const customRouteRes = await fetch(`${base}/route`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ task: '先做信任还是先做市场？', deliberate: true, botIds: ['translator', 'writer'] }),
+  });
+  const customRoute = (await customRouteRes.json()) as { intent: string; steps: Array<{ botId: string }> };
+  assert.equal(customRoute.intent, 'deliberate');
+  assert.deepEqual(customRoute.steps.map((s) => s.botId), ['translator', 'writer']);
 } finally {
-  if (child) child.kill('SIGTERM');
-  rmSync(tempDir, { recursive: true, force: true });
+  if (child && child.exitCode === null) {
+    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    child.kill('SIGTERM');
+    await Promise.race([exited, new Promise<void>((r) => setTimeout(() => { child.kill('SIGKILL'); r(); }, 2000))]);
+  }
+  rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
 console.log('✓ deliberate 测试全部通过（意图预判 / 提案隔离与质询交叉可见 / trace 与用量 / 容错 / HTTP 端到端）');
