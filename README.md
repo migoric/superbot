@@ -87,6 +87,32 @@ npm run verify
 
 macOS 公证凭据三选一：`APPLE_NOTARY_PROFILE`（`notarytool` keychain profile）、`APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`、或 `APP_STORE_CONNECT_KEY_ID` + `APP_STORE_CONNECT_ISSUER_ID` + `APP_STORE_CONNECT_PRIVATE_KEY_PATH`。缺凭据时正式脚本直接报错退出，绝不把 ad hoc 包冒充正式发行包。**两条 macOS 发布路径（`package:macos:integrated` 与 `release:macos`）都把后端运行时（自包含 arm64 Node、预构建 `dist`、预装生产 `node_modules`）打进 `SuperBot.app/Contents/Resources/backend`**：用户只需把 App 拖入 Applications 打开，正式打包版 App（非 `nsh run`/`nsh test` 开发包）且接口指向本机回环时会自动检测 `/healthz`，在缺失、未启动或 `runtimeBuild` 不一致时调用内嵌 `install-bundled.sh` 离线安装/热更新到 `~/.superdesk/runtime` 并托管到 launchd（无需系统 Node/npm/网络，`~/.superdesk/data` 与 `env.sh` 原样保留）。
 
+#### GitHub Actions 自动出 Developer ID 公证包（彻底免右键 / xattr 放行）
+
+工作流：`.github/workflows/release-macos.yml`，跑在 GitHub `macos-latest`（arm64）runner 上，流程为：后端全量回归 + 前端 UI 测试 → Developer ID 签名（内嵌后端同签、保留各自 entitlements 并开启 hardened runtime）→ Apple `notarytool` 公证并 stapler 贴票 → 单包 DMG 签名公证 → 重打公证后的更新 `tar.gz` 与 `latest.json` → 严格验收（`spctl`、解包后签名票据、内嵌后端临时 `HOME` 离线安装验证）→ 自动创建/更新 GitHub Release 上传 5 个产物。
+
+触发方式（推 tag 时 tag 必须与 `client/nsh.json` 的 `version` 一致）：
+```bash
+# 1. 版本号升到 0.0.2（同时更新 client/nsh.json 与根 package.json 的 version）
+# 2. 提交并打 tag 推送即自动签名、公证并发布：
+git tag -a v0.0.2 -m "SuperBot 0.0.2" && git push origin main v0.0.2
+```
+也可在 GitHub「Actions → release-macos → Run workflow」手动触发（可自定义 tag）；**手动运行时勾选 `adhoc` 演练模式无需任何 Apple 密钥**，会完整跑测试与单包打包并上传 workflow 构建产物（不触碰 Release），适合在配证书前先验证流水线。
+
+需要在仓库 **Settings → Secrets and variables → Actions → Repository secrets** 配置的密钥：
+
+| Secret | 是否必填 | 说明与生成方式 |
+|---|---|---|
+| `APPLE_CERTIFICATE_BASE64` | 正式必填 | Developer ID Application 证书+私钥导出的 `.p12` 的 base64：`base64 -i DeveloperID.p12 \| pbcopy` |
+| `APPLE_CERTIFICATE_PASSWORD` | 正式建议填 | 导出 `.p12` 时设置的密码（无密码可留空或不设） |
+| `APPLE_SIGNING_IDENTITY` | 可选 | 形如 `Developer ID Application: Your Name (TEAMID)`；不配则从导入证书自动识别 |
+| `APP_STORE_CONNECT_KEY_ID` | 公证二选一 | App Store Connect → Users and Access → Integrations 创建的 API Key ID（推荐方式） |
+| `APP_STORE_CONNECT_ISSUER_ID` | 公证二选一 | 同页顶部的 Issuer ID |
+| `APP_STORE_CONNECT_PRIVATE_KEY` | 公证二选一 | 下载的 `.p8` 文件全文（也可用 `APP_STORE_CONNECT_PRIVATE_KEY_BASE64`） |
+| `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID` | 公证二选一 | 若不使用 App Store Connect API Key，可改用 Apple ID + 应用专用密码（appleid.apple.com 生成）+ 10 位 Team ID |
+
+前置条件：需要加入 Apple Developer Program（个人/组织开发者账号，$99/年），并在 Xcode / developer.apple.com 申请到 **Developer ID Application** 证书导出 `.p12`。证书与密钥只进 GitHub Actions 临时钥匙串与临时目录，任务结束 `always()` 清理，不写入仓库。本机已有证书和公证凭据时也可直接本地跑 `npm run release:macos` 产出相同的公证单包。
+
 ### 应用内自动更新
 
 `client/nsh.json` 已配置 NSH 官方 `updater`（源为 GitHub `migoric/superbot` Releases），设置「通用 → 应用更新」可发起检查，使用 `nsh/updater` 原生向导校验哈希与代码签名后下载替换。发布时把 `release:macos` 生成的 `tar.gz`、`feed/latest.json`（以及配置了 `UPDATE_MANIFEST_KEY` 时的 `latest.json.sig`）和 DMG 一起上传到对应 GitHub Release（正式/非草稿 Release 才会被 `releases/latest` 发现）。**首次运行 `nsh package` 生成的 tar.gz 是公证前的，发布脚本已按官方要求用 stapled 后的 `.app` 重新打包再生成清单。** 更新源指向真实 GitHub 仓库，但实际端到端自动更新替换需在首个正式签名 Release 发布后验证。

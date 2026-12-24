@@ -132,6 +132,7 @@ if [ -n "${UPDATE_MANIFEST_KEY:-}" ]; then
   MANIFEST_ARGS+=(--key "$UPDATE_MANIFEST_KEY")
 fi
 nsh update-manifest "${MANIFEST_ARGS[@]}"
+cp "$FEED_DIR/latest.json" "$OUT/latest.json"
 
 echo "==> 7/7 生成校验哈希与发布元数据"
 (
@@ -144,7 +145,7 @@ const path = require("path");
 const out = process.argv[1], version = process.argv[2];
 const sha = (f) => require("crypto").createHash("sha256").update(fs.readFileSync(path.join(out, f))).digest("hex");
 fs.writeFileSync(path.join(out, "release-manifest.json"), JSON.stringify({
-  version, builtAt: new Date().toISOString(), notarized: process.env.SKIP_NOTARIZATION !== "1",
+  version, builtAt: new Date().toISOString(), bundledBackend: true, notarized: process.env.SKIP_NOTARIZATION !== "1",
   artifacts: { dmg: sha(process.argv[3]), updateArchive: sha(process.argv[4]) },
   feedDir: path.join(out, "feed"),
 }, null, 2) + "\n");

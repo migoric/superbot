@@ -96,5 +96,11 @@
         "/bin/sh"
       ]
     }
+  },
+  "macos": {
+    "entitlements": {
+      "com.apple.security.cs.allow-jit": true,
+      "com.apple.security.cs.allow-unsigned-executable-memory": true
+    }
   }
 }

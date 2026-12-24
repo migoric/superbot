@@ -19,6 +19,9 @@ if [ -z "$NODE_SRC" ]; then
   NODE_SRC="$(ls -d "$HOME"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -V | tail -n 1 || true)"
 fi
 if [ -z "$NODE_SRC" ] || [ ! -x "$NODE_SRC" ]; then
+  NODE_SRC="$(command -v node 2>/dev/null || true)"
+fi
+if [ -z "$NODE_SRC" ] || [ ! -x "$NODE_SRC" ]; then
   echo "找不到可用的干净 Node 二进制，请设置 SUPERDESK_BUNDLE_NODE。" >&2
   exit 1
 fi
@@ -57,6 +60,8 @@ cp "$ROOT/server/package.json" "$ROOT/server/package-lock.json" "$BACKEND_DIR/"
 cp "$ROOT/server/scripts/service.sh" "$ROOT/server/scripts/install-bundled.sh" "$BACKEND_DIR/"
 chmod 755 "$BACKEND_DIR/service.sh" "$BACKEND_DIR/install-bundled.sh"
 cp -R "$PRE_DIR/node_modules" "$BACKEND_DIR/node_modules"
+NODE_ENT_SRC="$(mktemp /tmp/superbot-node-ent.XXXXXX.plist)"
+codesign -d --entitlements :- "$NODE_SRC" > "$NODE_ENT_SRC" 2>/dev/null || true
 ditto "$NODE_SRC" "$BACKEND_DIR/bin/node"
 chmod 755 "$BACKEND_DIR/bin/node"
 
@@ -89,6 +94,40 @@ cat > "$BACKEND_DIR/runtime-build.json" <<EOF
 EOF
 
 echo "==> 内嵌后端 buildId=$BUILD_ID（Node $NODE_VER），以 $IDENTITY 重签 .app"
-codesign --force --deep --sign "$IDENTITY" "$APP_PATH"
+if [ "$IDENTITY" = "-" ]; then
+  # ad hoc 本地自分发：直接深度重签即可
+  codesign --force --deep --sign - "$APP_PATH"
+else
+  # Developer ID 公证级签名：外层与 Node 都开 hardened runtime + 安全时间戳，分别保留各自 entitlements。
+  # Node 原签名带 get-task-allow=true（调试用），发布包移除该权限，保留 JIT / 动态库加载所需权限。
+  NODE_ENT_CLEAN="$PRE_DIR/node-entitlements.plist"
+  node - "$NODE_ENT_SRC" "$NODE_ENT_CLEAN" <<'NODEEOF'
+const fs = require('fs');
+const [src, dst] = process.argv.slice(2);
+let xml = fs.existsSync(src) ? fs.readFileSync(src, 'utf8') : '';
+if (!xml.includes('<dict>')) {
+  xml = '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict/></plist>';
+}
+xml = xml.replace(/\s*<key>com\.apple\.security\.get-task-allow<\/key>\s*<true\/>/g, '');
+fs.writeFileSync(dst, xml);
+NODEEOF
+
+  APP_ENT_SRC="$PRE_DIR/app-entitlements-src.plist"
+  codesign -d --entitlements :- "$APP_PATH" > "$APP_ENT_SRC" 2>/dev/null || true
+  APP_ENT_ARGS=()
+  if [ -s "$APP_ENT_SRC" ] && grep -q "<dict>" "$APP_ENT_SRC"; then
+    APP_ENT_ARGS=(--entitlements "$APP_ENT_SRC")
+  fi
+
+  # 先签内层可执行文件，再签外层 Bundle（不使用 --deep，避免抹掉各组件独立 entitlements）
+  find "$BACKEND_DIR" -name "*.node" -type f | while read -r addon; do
+    codesign --force --sign "$IDENTITY" --options runtime --timestamp "$addon"
+  done
+  codesign --force --sign "$IDENTITY" --options runtime --timestamp \
+    --entitlements "$NODE_ENT_CLEAN" "$BACKEND_DIR/bin/node"
+  codesign --force --sign "$IDENTITY" --options runtime --timestamp \
+    ${APP_ENT_ARGS[@]+"${APP_ENT_ARGS[@]}"} "$APP_PATH"
+fi
 codesign --verify --deep --strict "$APP_PATH"
 "$BACKEND_DIR/bin/node" -v >/dev/null
+rm -f "$NODE_ENT_SRC"
