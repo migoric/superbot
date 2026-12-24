@@ -1,10 +1,11 @@
 {
   "name": "SuperBot",
   "id": "com.superbot.app",
-  "version": "0.0.2",
-  "build": 2,
+  "version": "0.0.3",
+  "build": 3,
   "updater": {
-    "github": "migoric/superbot"
+    "url": "https://migoric.github.io/superbot-releases/latest.json",
+    "publicKey": "+r+xg4liblqKRI5d/ppLGHJqpQ2pIQF7d5uTvRbPMik="
   },
   "icon": {
     "macos": "assets/brand/app-icon-macos.png",

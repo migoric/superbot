@@ -1,6 +1,6 @@
 {
   "name": "superbot",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "description": "SuperBot monorepo：NSH 原生客户端（client/）+ 本地多 Agent 后端（server/）",
   "scripts": {

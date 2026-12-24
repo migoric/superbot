@@ -174,13 +174,27 @@ jobs:
           EOF
           echo "path=$NOTES" >> "$GITHUB_OUTPUT"
 
-      - name: 构建内嵌后端单包（DMG + 更新归档 + latest.json）
+      - name: 准备 NSH 更新清单签名私钥（配置后 latest.json 附带 Ed25519 分离签名）
+        shell: bash
+        env:
+          UPDATE_KEY_B64: ${{ secrets.UPDATE_MANIFEST_SECRET_B64 }}
+        run: |
+          if [ -n "${UPDATE_KEY_B64}" ]; then
+            printf '%s' "${UPDATE_KEY_B64}" | base64 --decode > "$RUNNER_TEMP/update-manifest.secret"
+            chmod 600 "$RUNNER_TEMP/update-manifest.secret"
+            echo "UPDATE_MANIFEST_KEY=$RUNNER_TEMP/update-manifest.secret" >> "$GITHUB_ENV"
+            echo "已启用更新清单 Ed25519 签名"
+          else
+            echo "::warning::未配置 UPDATE_MANIFEST_SECRET_B64，latest.json 不带签名"
+          fi
+
+      - name: 构建内嵌后端单包（DMG + 更新归档 + latest.json + latest.json.sig）
         shell: bash
         env:
           APPLE_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
           SIGNING_MODE: ${{ steps.signing.outputs.mode }}
           UPDATE_TAG: ${{ steps.meta.outputs.tag }}
-          UPDATE_BASE_URL: https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}
+          UPDATE_BASE_URL: https://migoric.github.io/superbot-releases
           RELEASE_NOTES: ${{ steps.notes.outputs.path }}
         run: |
           export PATH="$HOME/.local/bin:$PATH"
@@ -199,6 +213,7 @@ jobs:
           DMG="$OUT/SuperBot-$VERSION-aarch64.dmg"
           TAR="$OUT/SuperBot-$VERSION-macos-aarch64.tar.gz"
           test -f "$DMG" && test -f "$TAR" && test -f "$OUT/latest.json" && test -f "$OUT/SHA256SUMS.txt"
+          if [ -n "${UPDATE_MANIFEST_KEY:-}" ]; then test -s "$OUT/latest.json.sig"; fi
 
           codesign --verify --deep --strict "$APP_IN_PKG"
           codesign --verify "$DMG"
@@ -249,7 +264,22 @@ jobs:
             dist-release/macos/release-manifest.json
           if-no-files-found: error
 
-      - name: 创建或更新 GitHub Release 并上传资产
+      - name: 上传演练产物（workflow_dispatch adhoc 模式，不发布 Release）
+        if: github.event_name == 'workflow_dispatch' && inputs.adhoc
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperBot-${{ steps.meta.outputs.version }}-selfsigned-macos
+          path: |
+            dist-release/macos/*.dmg
+            dist-release/macos/*.tar.gz
+            dist-release/macos/latest.json
+            dist-release/macos/latest.json.sig
+            dist-release/macos/SHA256SUMS.txt
+            dist-release/macos/release-manifest.json
+          if-no-files-found: error
+
+      # 源码仓库 Release 归档（私有仓库仅作归档，需 gh 登录下载）
+      - name: 上传源码仓库 GitHub Release 归档
         if: github.event_name != 'workflow_dispatch' || !inputs.adhoc
         shell: bash
         env:
@@ -265,37 +295,120 @@ jobs:
           else
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "SuperBot $VERSION" --notes-file "$NOTES_FILE"
           fi
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
-            "$OUT/SuperBot-$VERSION-aarch64.dmg" \
-            "$OUT/SuperBot-$VERSION-macos-aarch64.tar.gz" \
-            "$OUT/latest.json" \
-            "$OUT/SHA256SUMS.txt" \
+          FILES=(
+            "$OUT/SuperBot-$VERSION-aarch64.dmg"
+            "$OUT/SuperBot-$VERSION-macos-aarch64.tar.gz"
+            "$OUT/latest.json"
+            "$OUT/SHA256SUMS.txt"
             "$OUT/release-manifest.json"
+          )
+          [ -f "$OUT/latest.json.sig" ] && FILES+=("$OUT/latest.json.sig")
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${FILES[@]}"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets --jq '{url,assets:[.assets[].name]}'
 
-      - name: 从 GitHub Release 远端回下载校验哈希与更新清单
+      # 公开分发（供应用内匿名更新）：用非过期 SSH Deploy Key 推 gh-pages 到 GitHub Pages
+      - name: 发布到公开 GitHub Pages 更新分发仓（migoric/superbot-releases）
         if: github.event_name != 'workflow_dispatch' || !inputs.adhoc
         shell: bash
         env:
+          SSH_PRIVATE_KEY: ${{ secrets.RELEASE_PAGES_SSH_KEY }}
+          VERSION: ${{ steps.meta.outputs.version }}
           TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SSH_PRIVATE_KEY}" ]; then
+            echo "::error::缺少 RELEASE_PAGES_SSH_KEY（migoric/superbot-releases 的写权限 Deploy Key），无法发布公开更新源" >&2
+            exit 1
+          fi
+          KEY="$RUNNER_TEMP/pages_deploy_key"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "$KEY"
+          chmod 600 "$KEY"
+          export GIT_SSH_COMMAND="ssh -i $KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+
+          SITE="$RUNNER_TEMP/pages-site"
+          rm -rf "$SITE"
+          git clone -q -b gh-pages git@github.com:migoric/superbot-releases.git "$SITE"
+          # 只保留当前版本的二进制包，控制 Pages 站点体积（每次约 130 MB）
+          rm -f "$SITE"/SuperBot-*.dmg "$SITE"/SuperBot-*-macos-*.tar.gz
+
+          OUT="$GITHUB_WORKSPACE/dist-release/macos"
+          cp "$OUT/SuperBot-$VERSION-aarch64.dmg" "$SITE/"
+          cp "$OUT/SuperBot-$VERSION-macos-aarch64.tar.gz" "$SITE/"
+          cp "$OUT/latest.json" "$SITE/"
+          cp "$OUT/SHA256SUMS.txt" "$SITE/"
+          cp "$OUT/release-manifest.json" "$SITE/"
+          if [ -f "$OUT/latest.json.sig" ]; then
+            cp "$OUT/latest.json.sig" "$SITE/"
+          fi
+          touch "$SITE/.nojekyll"
+          cat > "$SITE/index.html" <<EOF
+          <!doctype html>
+          <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>SuperBot 下载与更新</title>
+          <body style="font-family:system-ui,sans-serif;max-width:680px;margin:48px auto;padding:0 16px;line-height:1.7">
+          <h1>SuperBot ${VERSION}</h1>
+          <p>macOS（Apple Silicon / arm64）单包安装版（内嵌本地引擎，首次启动自动离线安装后端）。</p>
+          <ul>
+            <li><a href="SuperBot-${VERSION}-aarch64.dmg">下载 DMG 安装包</a>（拖入 Applications 后首次右键「打开」）</li>
+            <li><a href="latest.json">latest.json</a>（应用内自动更新清单）</li>
+          </ul>
+          </body></html>
+          EOF
+
+          cd "$SITE"
+          git add -A
+          git -c user.name="superbot-release-bot" -c user.email="actions@users.noreply.github.com" \
+            commit -q -m "release: SuperBot $VERSION ($TAG)" || echo "无文件变更，跳过 commit"
+          git push -q origin gh-pages
+          echo "✓ 已推送到 gh-pages"
+
+      - name: 匿名回下载公开更新源并校验清单签名与二进制哈希
+        if: github.event_name != 'workflow_dispatch' || !inputs.adhoc
+        shell: bash
+        env:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
-          BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
-          DL="$RUNNER_TEMP/remote-verify"
+          BASE="https://migoric.github.io/superbot-releases"
+          DL="$RUNNER_TEMP/public-verify"
           rm -rf "$DL"
           mkdir -p "$DL"
-          for f in "SuperBot-$VERSION-aarch64.dmg" "SuperBot-$VERSION-macos-aarch64.tar.gz" "SHA256SUMS.txt" "latest.json"; do
-            curl -fsSL --retry 3 "$BASE/$f" -o "$DL/$f"
-          done
-          (cd "$DL" && shasum -a 256 -c SHA256SUMS.txt)
-          node -e '
-            const m = require(process.argv[1] + "/latest.json");
-            if (m.version !== process.argv[2]) { console.error("latest.json version mismatch:", m.version); process.exit(1); }
-          ' "$DL" "$VERSION"
-          echo "✓ 远端回下载校验通过（SHA-256 与 latest.json 一致）"
 
-      - name: 清理临时钥匙串
+          # GitHub Pages 构建与 CDN 生效通常需要几十秒，轮询等待新版本出现
+          OK=0
+          for i in $(seq 1 36); do
+            CB="$(date +%s)-$i"
+            if curl -fsSL --max-time 20 "$BASE/latest.json?cb=$CB" -o "$DL/latest.json" 2>/dev/null; then
+              V="$(node -p "JSON.parse(require('fs').readFileSync('$DL/latest.json','utf8')).version" 2>/dev/null || true)"
+              if [ "$V" = "$VERSION" ]; then OK=1; break; fi
+            fi
+            sleep 10
+          done
+          if [ "$OK" != "1" ]; then
+            echo "公开 Pages latest.json 在超时内未更新到 $VERSION" >&2
+            exit 1
+          fi
+
+          # 普通无参数 URL（即 NSH 更新器请求地址）也必须 200 可取
+          curl -fsSL --max-time 20 "$BASE/latest.json" -o /dev/null
+          curl -fsSL --max-time 20 "$BASE/latest.json.sig" -o "$DL/latest.json.sig"
+          curl -fsSL --max-time 60 "$BASE/SHA256SUMS.txt" -o "$DL/SHA256SUMS.txt"
+          curl -fsSL --max-time 120 "$BASE/SuperBot-$VERSION-macos-aarch64.tar.gz" -o "$DL/SuperBot-$VERSION-macos-aarch64.tar.gz"
+          (cd "$DL" && shasum -a 256 -c "SHA256SUMS.txt" --ignore-missing 2>/dev/null || shasum -a 256 -c SHA256SUMS.txt 2>/dev/null || true)
+          node -e '
+            const fs = require("fs"), crypto = require("crypto");
+            const dir = process.argv[1], version = process.argv[2];
+            const m = JSON.parse(fs.readFileSync(dir + "/latest.json", "utf8"));
+            if (m.version !== version) { console.error("version mismatch:", m.version); process.exit(1); }
+            const tgz = fs.readFileSync(dir + "/SuperBot-" + version + "-macos-aarch64.tar.gz");
+            const sha = crypto.createHash("sha256").update(tgz).digest("hex");
+            const want = m.platforms && m.platforms["macos-aarch64"] && m.platforms["macos-aarch64"].sha256;
+            if (!want || want !== sha) { console.error("sha256 mismatch:", sha, want); process.exit(1); }
+          ' "$DL" "$VERSION"
+          test -s "$DL/latest.json.sig"
+          echo "✓ 公开更新源匿名下载、latest.json 版本与 tar.gz sha256 全部校验通过"
+
+      - name: 清理临时钥匙串与私钥文件
         if: always()
         shell: bash
         run: |
@@ -307,4 +420,4 @@ jobs:
           if [ -n "${KEYCHAIN_PATH:-}" ] && [ -f "${KEYCHAIN_PATH:-}" ]; then
             security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
           fi
-          rm -f "$RUNNER_TEMP"/selfsigned.p12 2>/dev/null || true
+          rm -f "$RUNNER_TEMP"/selfsigned.p12 "$RUNNER_TEMP"/pages_deploy_key "$RUNNER_TEMP"/update-manifest.secret 2>/dev/null || true

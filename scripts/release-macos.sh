@@ -133,6 +133,7 @@ if [ -n "${UPDATE_MANIFEST_KEY:-}" ]; then
 fi
 nsh update-manifest "${MANIFEST_ARGS[@]}"
 cp "$FEED_DIR/latest.json" "$OUT/latest.json"
+if [ -f "$FEED_DIR/latest.json.sig" ]; then cp "$FEED_DIR/latest.json.sig" "$OUT/latest.json.sig"; fi
 
 echo "==> 7/7 生成校验哈希与发布元数据"
 (

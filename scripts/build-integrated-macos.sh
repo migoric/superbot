@@ -92,8 +92,14 @@ if [ -z "$NOTES_FILE" ]; then
   printf 'SuperBot %s 更新（内嵌本地引擎，自动安装与热更新后端）\n' "$VERSION" > "$NOTES_FILE"
 fi
 MANIFEST_ARGS=("$UPDATE_TAR" --entry "$ROOT/client" --notes "$NOTES_FILE" --base-url "$BASE_URL" -o "$FEED_DIR")
+if [ -n "${UPDATE_MANIFEST_KEY:-}" ]; then
+  MANIFEST_ARGS+=(--key "$UPDATE_MANIFEST_KEY")
+fi
 nsh update-manifest "${MANIFEST_ARGS[@]}"
 cp "$FEED_DIR/latest.json" "$OUT/latest.json"
+if [ -f "$FEED_DIR/latest.json.sig" ]; then
+  cp "$FEED_DIR/latest.json.sig" "$OUT/latest.json.sig"
+fi
 
 # 5. 生成校验哈希与发布元数据
 (

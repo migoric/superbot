@@ -89,7 +89,7 @@ macOS 公证凭据三选一：`APPLE_NOTARY_PROFILE`（`notarytool` keychain pro
 
 #### GitHub Actions 默认发布：自签证书单包（参考 Meditor，无需付费开发者账号）
 
-默认发版走 `.github/workflows/release.yml`（`name: Release`），推 `v*` tag（须等于 `client/nsh.json` 的 `version` 加 `v` 前缀）自动执行：前后端全量测试 → 导入自签代码签名证书（若配置了 `MACOS_SIGNING_CERT_P12_BASE64` Secret）→ 内嵌后端单包打包 → 强校验证书锚 designated requirement、DMG、更新包解包签名与临时 `HOME` 离线安装 → 上传 GitHub Release 5 个资产 → 远端回下载核对 SHA-256 与 `latest.json`。
+默认发版走 `.github/workflows/release.yml`（`name: Release`），推 `v*` tag（须等于 `client/nsh.json` 的 `version` 加 `v` 前缀）自动执行：前后端全量测试 → 导入自签代码签名证书（若配置了 `MACOS_SIGNING_CERT_P12_BASE64` Secret）→ 内嵌后端单包打包 → 强校验证书锚 designated requirement、DMG、更新包解包签名与临时 `HOME` 离线安装 → 上传源码仓 GitHub Release 归档并发布到公开 GitHub Pages 更新源 → 远端回下载核对 SHA-256 与 `latest.json`。
 
 - **为什么用自签证书而不是 ad hoc**：ad hoc 的 designated requirement 是 `cdhash`（每次构建都变），升级后 macOS TCC 文件夹权限和钥匙串 ACL 会失配；自签证书的 DR 是 `certificate leaf = H"…"`，App（`com.superbot.app`）与内嵌后端 Node（`node`）跨版本稳定。
 - **签名身份查找**：自签证书未受系统信任，`security find-identity -v` 会过滤掉；流水线与本地测试均使用证书 **SHA-1 指纹**（`security find-identity -p codesigning` 不加 `-v` 提取）传给 `codesign`，不写系统信任库。
@@ -101,6 +101,14 @@ security import ~/.superbot-signing/cs.p12 -k ~/Library/Keychains/login.keychain
 FP="$(openssl x509 -in ~/.superbot-signing/cs.crt -outform DER | shasum | awk '{print toupper($1)}')"
 APPLE_SIGNING_IDENTITY="$FP" SIGNING_MODE="self-signed" npm run package:macos:integrated
 ```
+
+#### 应用内自动更新的公开更新源（源码仓库私有也能匿名更新）
+
+NSH 的 `github` 更新源请求的是 `https://github.com/<repo>/releases/latest/download/latest.json`（匿名请求）。由于 `migoric/superbot` 是 **private** 仓库，匿名访问会 404，因此 SuperBot 采用与源码仓库解耦的公开更新分发：
+
+- **更新源地址**：`client/nsh.json` 配 `updater.url = "https://migoric.github.io/superbot-releases/latest.json"` 和 `updater.publicKey`（Ed25519 公钥），托管在公开仓库 `migoric/superbot-releases` 的 GitHub Pages（`gh-pages` 分支根目录），匿名 HTTPS 可直接访问，只存放当前版本的 DMG、更新 `tar.gz`、`latest.json`、`latest.json.sig` 等产物（约 130 MB）。
+- **防篡改签名**：每次 `Release` 工作流用 NSH 私钥（GitHub Secret `UPDATE_MANIFEST_SECRET_B64`）生成 `latest.json` 与分离签名 `latest.json.sig`；App 内置 `publicKey` 验签后才安装更新包，同时校验 `sha256` 与 `codesign --verify --deep`。
+- **非过期发布凭据**：CI 通过 `RELEASE_PAGES_SSH_KEY`（公开分发仓的写权限 SSH Deploy Key，不会因 OAuth 过期失效）`git push` 到 `gh-pages`，不依赖任何 8 小时过期的会话 token。源码仓库自身的 GitHub Release 也会同步上传一份归档（需 GitHub 登录下载）。
 
 #### GitHub Actions 自动出 Developer ID 公证包（彻底免右键 / xattr 放行）
 
