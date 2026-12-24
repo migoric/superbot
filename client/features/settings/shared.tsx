@@ -1,7 +1,7 @@
 import { Text, View, signal } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon, type IconName } from "../../ui/icon";
-import { settingsTab } from "../state/store";
+import { settingsTab, isCollabOwner } from "../state/store";
 
 export const FIELD =
   "h-9 w-full rounded-xl border border-border/70 bg-background/70 px-3 text-small text-foreground transition-colors duration-200 placeholder:text-faint focus:border-signal/40 focus:bg-card";
@@ -21,12 +21,12 @@ export const ENGINE_FALLBACK: Array<{ id: string; label: string; kind: "cli" | "
   { id: "deepseek", label: "DeepSeek", kind: "api" },
 ];
 
-export function NavItem(props: { id: "code" | "general"; label: string; icon: IconName; tileClass: string; iconTint: string }) {
+export function NavItem(props: { id: "code" | "general" | "collab"; label: string; icon: IconName; tileClass: string; iconTint: string }) {
   const on = () => settingsTab() === props.id;
   return (
     <BaseButton
       testID={`settings-tab-${props.id}`}
-      onPress={() => settingsTab.set(props.id)}
+      onPress={() => settingsTab.set(props.id === "code" && !isCollabOwner() ? "collab" : props.id)}
       class={`h-10 w-full flex-row items-center gap-2.5 rounded-xl px-2.5 transition-all duration-150 ${
         on() ? "bg-card shadow-[0_1px_3px_rgba(22,28,25,0.07)]" : "hover:bg-foreground/[0.04]"
       }`}

@@ -56,6 +56,10 @@ export interface Automation {
   lastError?: string | null;
   missedCount?: number;
   lastMissedAt?: number | null;
+  /** 创建人实名（多人空间共享资产，但标明谁建的） */
+  createdByName?: string;
+  /** 所属协作空间 ID，缺省归入 default */
+  spaceId?: string;
 }
 
 export interface ParsedAutomation {
@@ -294,6 +298,8 @@ export function addAutomation(input: {
   schedule: AutomationSchedule;
   botId?: string | null;
   now?: number;
+  createdByName?: string;
+  spaceId?: string;
 }): Automation {
   const now = input.now ?? Date.now();
   const schedule = normalizeSchedule(input.schedule);
@@ -303,6 +309,8 @@ export function addAutomation(input: {
     id: `auto_${randomUUID().replace(/-/g, '').slice(0, 8)}`,
     title,
     botId: input.botId ?? null,
+    spaceId: input.spaceId && input.spaceId.trim() ? input.spaceId.trim() : 'default',
+    ...(input.createdByName ? { createdByName: input.createdByName.slice(0, 24) } : {}),
     schedule,
     human: humanOf(schedule),
     enabled: true,

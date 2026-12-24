@@ -4,6 +4,7 @@ import { Button as BaseButton, TitleBar } from "nsh/base";
 import hexagonIcon from "./assets/icons/hexagon.svg";
 import { API_BASE } from "./features/core/api";
 import { refreshRouterConfig, routerConfig } from "./features/state/router-config";
+import { startCollabEventLoop } from "./features/state/collab";
 import { AutomationsView } from "./features/automations/index";
 import { BotForm } from "./features/bots/bot-form";
 import { installCommands } from "./features/dispatch/commands";
@@ -42,6 +43,7 @@ import {
   paletteOpen,
   settingsOpen,
   quickOpen,
+  authError,
   refresh,
   startSearchSync,
   tasks,
@@ -103,6 +105,19 @@ function OfflineBanner() {
       <If when={wakeMsg() !== null}>
         <Text testID="offline-wake-msg" class="text-caption leading-snug text-muted-foreground">{wakeMsg() ?? ""}</Text>
       </If>
+    </View>
+  );
+}
+
+function AuthErrorBanner() {
+  return (
+    <View testID="auth-error-banner" class="mx-5 mb-2 shrink-0 flex-row items-center gap-3 rounded-xl border border-approval/30 bg-approval/[0.08] px-3.5 py-2.5">
+      <View class="size-2 shrink-0 rounded-full bg-approval" />
+      <View class="min-w-0 flex-1 gap-0.5">
+        <Text class="text-small font-medium text-foreground">访问凭据已失效或权限不足（服务在线）</Text>
+        <Text class="text-caption text-muted-foreground">成员令牌可能已被轮换或停用，请到「通用 → 访问密钥」重新粘贴负责人发给你的令牌。</Text>
+      </View>
+      <Button testID="auth-error-open-settings" label="重新填写凭据" size="sm" onPress={() => openSettings("general")} />
     </View>
   );
 }
@@ -381,6 +396,9 @@ function DesktopApp() {
         <If when={connection() === "offline"}>
           <OfflineBanner />
         </If>
+        <If when={authError() !== null}>
+          <AuthErrorBanner />
+        </If>
         <If when={connection() === "online" && routerConfig()?.configured === false}>
           <RouterSetupBanner />
         </If>
@@ -460,6 +478,12 @@ export function Root() {
       if (timer) clearTimeout(timer);
       clearInterval(clock);
     });
+  });
+
+  // 协作事件长轮询：其他成员改动任务/审批/备注后秒级唤醒刷新（自适应轮询继续兜底）
+  effect(() => {
+    const stop = startCollabEventLoop();
+    cleanup(stop);
   });
 
   return IS_PHONE ? <PhoneApp /> : <DesktopApp />;

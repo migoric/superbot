@@ -73,6 +73,21 @@ import {
   type FilterId,
   type StepState,
   type Task,
+  approvalBlockReason,
+  assignTaskTo,
+  authError,
+  canApproveTask,
+  claimTaskByMe,
+  collabState,
+  identityViaLabel,
+  isViewer,
+  loadTaskDetail,
+  refreshCollabState,
+  roleLabel,
+  submitTaskNote,
+  taskCollabBusy,
+  taskCollabError,
+  taskDetails,
 } from "../state/store";
 import { ModeSwitch, TaskSession } from "../board/session";
 import { QuickPanel } from "../dispatch/quick";
@@ -177,17 +192,17 @@ function PhoneCard(props: { task: () => Task; index: number }) {
   const enter = riseIn({ delay: waveDelay(props.index, 30), distance: 6, duration: 380 });
 
   const menuItems = (): MenuButtonItem[] => [
-    ...(task().state === "needs_approval"
+    ...(task().state === "needs_approval" && canApproveTask(task())
       ? [
           { id: "approve", label: "批准", icon: "checkmark.circle" },
           { id: "reject", label: "拒绝", icon: "xmark.circle", destructive: true },
         ]
       : []),
-    ...(task().state === "failed" ? [{ id: "redispatch", label: "再派一次", icon: "arrow.clockwise" }] : []),
-    ...(task().state === "running" || task().state === "queued" || task().state === "needs_approval"
+    ...(task().state === "failed" && !isViewer() ? [{ id: "redispatch", label: "再派一次", icon: "arrow.clockwise" }] : []),
+    ...( (task().state === "running" || task().state === "queued" || task().state === "needs_approval") && !isViewer()
       ? [{ id: "cancel", label: "取消任务", icon: "xmark.circle", destructive: true }]
       : []),
-    { id: "pin", label: task().pinned ? "取消置顶" : "置顶", icon: "pin" },
+    ...(!isViewer() ? [{ id: "pin", label: task().pinned ? "取消置顶" : "置顶", icon: "pin" }] : []),
     { id: "detail", label: "查看详情", icon: "doc.text.magnifyingglass" },
   ];
 
@@ -220,7 +235,12 @@ function PhoneCard(props: { task: () => Task; index: number }) {
         >
           {task().title}
         </Text>
-        <Text class="text-small tabular-nums text-faint">{metaLine(task())}</Text>
+        <View class="flex-row flex-wrap items-center gap-2">
+          <Text class="text-small tabular-nums text-faint">{metaLine(task())}</Text>
+          <If when={(task().collab?.assigneeName ?? "") !== ""}>
+            <Text testID={`phone-assignee-${task().id}`} class="text-caption text-primary">{`负责人：${task().collab?.assigneeName ?? ""}`}</Text>
+          </If>
+        </View>
       </View>
 
       <If when={task().state === "needs_approval" && firstPending() !== undefined}>
@@ -228,10 +248,12 @@ function PhoneCard(props: { task: () => Task; index: number }) {
           <Text class="text-xs leading-relaxed text-muted-foreground">
             {`${firstPending()?.action ?? ""}${firstPending()?.detail ? ` · ${firstPending()?.detail}` : ""}`}
           </Text>
-          <View class="flex-row gap-2">
-            <Button label="批准" size="lg" class="flex-1" onPress={() => approve(task().id)} />
-            <Button label="拒绝" size="lg" variant="secondary" class="flex-1" onPress={() => reject(task().id)} />
-          </View>
+          <If when={canApproveTask(task())} else={<Text class="text-xs text-muted-foreground">{approvalBlockReason(task())}</Text>}>
+            <View class="flex-row gap-2">
+              <Button label="批准" size="lg" class="flex-1" onPress={() => approve(task().id)} />
+              <Button label="拒绝" size="lg" variant="secondary" class="flex-1" onPress={() => reject(task().id)} />
+            </View>
+          </If>
         </View>
       </If>
     </View>
@@ -246,7 +268,7 @@ function PhoneCard(props: { task: () => Task; index: number }) {
       presentation="sheet"
       trigger={card}
     >
-      <If when={task().state === "needs_approval"}>
+      <If when={task().state === "needs_approval" && canApproveTask(task())}>
         <MenuItem class="h-11 flex-row items-center px-4 text-body text-foreground" onSelect={() => approve(task().id)}>
           <Text>批准</Text>
         </MenuItem>
@@ -321,13 +343,13 @@ function PhoneDetail(props: { task: () => Task }) {
           testID="phone-task-more"
           accessibilityLabel="更多任务操作"
           items={[
-            ...(task().state === "needs_approval"
+            ...(task().state === "needs_approval" && canApproveTask(task())
               ? [
                   { id: "approve", label: "批准", icon: "checkmark.circle" },
                   { id: "reject", label: "拒绝", icon: "xmark.circle", destructive: true },
                 ]
               : []),
-            ...(task().state === "failed" ? [{ id: "redispatch", label: "再派一次", icon: "arrow.clockwise" }] : []),
+            ...(task().state === "failed" && !isViewer() ? [{ id: "redispatch", label: "再派一次", icon: "arrow.clockwise" }] : []),
           ]}
           onSelect={({ id }) => {
             if (id === "approve") approve(task().id);
@@ -382,7 +404,7 @@ function PhoneDetail(props: { task: () => Task }) {
                 <View class="gap-2.5">
                   <View class="flex-row items-center gap-1.5">
                     <View class="size-1.5 animate-pulse rounded-full bg-approval" />
-                    <Text class="text-small font-medium text-foreground">需要你批准</Text>
+                    <Text class="text-small font-medium text-foreground">{canApproveTask(task()) ? "需要你批准" : "等待有权限的成员批准"}</Text>
                   </View>
                   <Each of={task().pending} key={(a) => a.id}>
                     {(approval) => (
@@ -395,13 +417,17 @@ function PhoneDetail(props: { task: () => Task }) {
                     )}
                   </Each>
                 </View>
-                <View class="flex-row gap-2">
-                  <Button label="批准" size="lg" class="h-11 flex-1 text-subhead" onPress={() => approve(task().id)} />
-                  <Button label="拒绝" size="lg" variant="secondary" class="h-11 flex-1 text-subhead" onPress={() => reject(task().id)} />
-                </View>
-                <Text class="text-xs text-faint">批准后继续执行挂起的那一步</Text>
+                <If when={canApproveTask(task())} else={<Text class="text-xs text-muted-foreground">{approvalBlockReason(task())}</Text>}>
+                  <View class="flex-row gap-2">
+                    <Button label="批准" size="lg" class="h-11 flex-1 text-subhead" onPress={() => approve(task().id)} />
+                    <Button label="拒绝" size="lg" variant="secondary" class="h-11 flex-1 text-subhead" onPress={() => reject(task().id)} />
+                  </View>
+                  <Text class="text-xs text-faint">批准后继续执行挂起的那一步</Text>
+                </If>
               </View>
             </If>
+
+            <PhoneCollabSection task={task} />
 
             <If when={task().resultText !== null && task().resultText !== "" && task().deliberation === undefined}>
               <View class="gap-2">
@@ -447,7 +473,108 @@ function PhoneDetail(props: { task: () => Task }) {
         </If>
       </Scroll>
 
-      <PhoneFollowUp task={task} />
+      <If when={!isViewer()}>
+        <PhoneFollowUp task={task} />
+      </If>
+    </View>
+  );
+}
+
+function PhoneCollabSection(props: { task: () => Task }) {
+  const task = () => props.task();
+  const noteText = signal("");
+  const claimArmed = signal(false);
+  let lastId = "";
+  effect(() => {
+    const id = task().id;
+    if (id === lastId) return;
+    lastId = id;
+    noteText.set("");
+    claimArmed.set(false);
+    void loadTaskDetail(id);
+  });
+
+  const summary = () => taskDetails()[task().id]?.collab ?? task().collab;
+  const notes = () => taskDetails()[task().id]?.collab?.notes ?? [];
+  const assignable = () => (collabState()?.members ?? []).filter((m) => m.active);
+  const myId = () => collabState()?.me.id ?? "host-owner";
+  const assignedToMe = () => summary()?.assigneeId === myId();
+
+  const sendNote = async () => {
+    const text = noteText().trim();
+    if (!text || taskCollabBusy()) return;
+    if (await submitTaskNote(task().id, text)) noteText.set("");
+  };
+
+  return (
+    <View testID="phone-collab-card" class="gap-3 rounded-2xl border border-border/60 bg-card/70 p-3.5">
+      <View class="flex-row items-center gap-2">
+        <Text class="text-small font-semibold text-foreground">协作与跟进</Text>
+        <View class="flex-1" />
+        <If when={isViewer()}>
+          <Text class="text-xs text-faint">只读 · 可评论</Text>
+        </If>
+      </View>
+      <View class="gap-1">
+        <Text class="text-xs text-muted-foreground">{`发起人：${summary()?.requesterName ?? (task().source === "automation" ? "定时调度" : "未记录")}`}</Text>
+        <Text class="text-xs text-muted-foreground">{`负责人：${summary()?.assigneeName ?? "未指派"}`}</Text>
+      </View>
+      <If when={!isViewer()}>
+        <View class="flex-row flex-wrap items-center gap-1.5">
+          <Button
+            testID="phone-task-claim-btn"
+            size="xs"
+            variant={assignedToMe() ? "primary" : claimArmed() ? "primary" : "secondary"}
+            disabled={taskCollabBusy() !== null || assignedToMe()}
+            label={assignedToMe() ? "已由我负责" : claimArmed() ? `确认从 ${summary()?.assigneeName ?? "他人"} 接手` : summary()?.assigneeId ? "接手负责" : "我来跟进"}
+            onPress={() => {
+              if (summary()?.assigneeId && !assignedToMe() && !claimArmed()) {
+                claimArmed.set(true);
+                return;
+              }
+              claimArmed.set(false);
+              void claimTaskByMe(task().id);
+            }}
+          />
+          <Each of={assignable()} key={(m) => m.id}>
+            {(m) => (
+              <Button
+                testID={`phone-task-assign-${m().id}`}
+                label={m().name}
+                size="xs"
+                variant={summary()?.assigneeId === m().id ? "primary" : "ghost"}
+                disabled={taskCollabBusy() !== null}
+                onPress={() => void assignTaskTo(task().id, m().id)}
+              />
+            )}
+          </Each>
+        </View>
+      </If>
+      <View testID="phone-task-notes-list" class="gap-2">
+        <Each of={notes()} key={(n) => n.id}>
+          {(n) => (
+            <View class="gap-0.5 rounded-xl bg-background/70 px-3 py-2">
+              <Text class="text-xs font-medium text-foreground">{n().authorName}</Text>
+              <Text class="text-small leading-relaxed text-foreground">{n().text}</Text>
+            </View>
+          )}
+        </Each>
+      </View>
+      <View class="flex-row items-center gap-2">
+        <Input
+          testID="phone-task-note-input"
+          value={noteText()}
+          onChange={({ value }) => noteText.set(value)}
+          onSubmit={() => void sendNote()}
+          submitBehavior="submit"
+          placeholder="写一条协作备注…"
+          class="h-9 min-w-0 flex-1 rounded-xl bg-secondary/60 px-3 text-small text-foreground placeholder:text-faint"
+        />
+        <Button testID="phone-task-note-submit" label="发送" size="sm" variant="secondary" disabled={noteText().trim().length === 0 || taskCollabBusy() !== null} onPress={() => void sendNote()} />
+      </View>
+      <If when={taskCollabError() !== null}>
+        <Text testID="phone-task-collab-error" class="text-xs text-destructive">{taskCollabError()}</Text>
+      </If>
     </View>
   );
 }
@@ -586,6 +713,7 @@ const phoneConnectionRequested = signal(false);
 function PhoneHeader() {
   const online = () => connection() === "online";
   const summary = () => {
+    if (authError()) return "凭据失效";
     if (connection() === "connecting") return "连接中";
     if (!online()) return "未连接";
     const c = counts();
@@ -724,6 +852,7 @@ function PhoneConnectionPanel() {
       await setApiBase(target);
       feedback.set("");
       failed.set(false);
+      await refreshCollabState();
       await refresh();
       feedback.set(`已连接 ${target}，地址和密钥已保存在这台手机。`);
     } catch (error) {
@@ -739,8 +868,16 @@ function PhoneConnectionPanel() {
       <View class="gap-2 rounded-2xl border border-border/50 bg-card p-4">
         <Text class="text-body font-semibold text-foreground">连接 Mac 上的 SuperBot</Text>
         <Text class="text-caption leading-relaxed text-muted-foreground">
-          在 Mac 的「设置 → 通用 → 手机局域网配对」开启配对，复制局域网地址和访问密钥。手机和 Mac 需在同一 Wi-Fi；外网建议使用 Tailscale。
+          在 Mac 的「设置 → 通用 → 手机局域网配对」开启配对，复制局域网地址和访问密钥。多人协同时，粘贴负责人发给你的成员令牌（sbt_…）即可按自己的角色接入；手机与 Mac 需在同一 Wi-Fi，外网建议用 Tailscale。
         </Text>
+        <If when={collabState() !== null}>
+          <View testID="phone-collab-identity" class="flex-row items-center gap-2 rounded-xl bg-secondary/50 px-3 py-2">
+            <Text class="min-w-0 flex-1 text-small font-medium text-foreground">
+              {`${collabState()?.me.name ?? ""} · ${roleLabel(collabState()?.me.role ?? "owner")}`}
+            </Text>
+            <Text class="text-caption text-muted-foreground">{identityViaLabel(collabState()?.me.via ?? "loopback")}</Text>
+          </View>
+        </If>
         <Text class="pt-1 text-small font-medium text-foreground">Mac 服务地址</Text>
         <Input
           testID="phone-api-base-input"
@@ -761,6 +898,9 @@ function PhoneConnectionPanel() {
           class="h-10 rounded-xl bg-secondary/60 px-3 text-small text-foreground"
         />
         <Button testID="phone-connection-save" label={busy() ? "正在测试连接…" : "测试并保存连接"} disabled={busy()} onPress={() => void save()} />
+        <If when={authError() !== null}>
+          <Text testID="phone-auth-error-hint" class="text-caption leading-snug text-destructive">{`当前已保存凭据未通过验证：${authError() ?? ""}`}</Text>
+        </If>
         <If when={feedback().length > 0}>
           <Text testID="phone-connection-feedback" class={`text-caption leading-snug ${failed() ? "text-destructive" : "text-done"}`}>{feedback()}</Text>
         </If>

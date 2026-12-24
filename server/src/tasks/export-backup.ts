@@ -32,6 +32,7 @@ export const EXCLUDED_SECRET_FILES = [
   '.env',
   'env.sh',
   'webhooks.json',
+  'collab.json',
 ] as const;
 
 function cleanText(value: unknown): string {

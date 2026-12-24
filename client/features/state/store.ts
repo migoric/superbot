@@ -98,6 +98,8 @@ import {
 } from "./coder-keys";
 export * from "./coder-keys";
 export * from "./router-config";
+import { approvalBlockReason, authError, canApproveTask, collabState, isCollabOwner, isViewer, refreshCollabState } from "./collab";
+export * from "./collab";
 
 export const bots = signal<Bot[]>([ROUTER_BOT]);
 function toTask(rec: TaskRecord): Task {
@@ -365,6 +367,7 @@ function effectiveDeliberate(q: string): boolean {
 /** 调 superdesk 的 /route 预判分工；本地 routePreview 立即先给结果，远端结果回来再替换 */
 export function previewRouteSoon(text: string, botId: string | null): void {
   if (routeTimer) clearTimeout(routeTimer);
+  if (isViewer()) return;
   const q = text.trim();
   if (!q) {
     routeSeq++;
@@ -570,6 +573,19 @@ export function resetRefreshCaches(): void {
   taskObjCache.clear();
 }
 
+/** 切换协作空间时调用：清空当前看板、详情、个人归档与分页缓存，防止 A 空间数据残留在 B 空间视图里 */
+export function resetSpaceViewCaches(): void {
+  resetRefreshCaches();
+  loadedExtraRecords = new Map();
+  loadedRecentCount = 0;
+  didInitialExtras = false;
+  lastSlowFetchAt = 0;
+  taskDetails.set({});
+  tasks.set([]);
+  archivedCache.set([]);
+  selectedId.set(null);
+}
+
 function isHttpClientError(e: unknown): boolean {
   const status = (e as { status?: unknown } | null)?.status;
   return typeof status === "number" && status >= 400 && status < 500;
@@ -609,6 +625,7 @@ export async function refresh(): Promise<void> {
     const wantAutos = view() === "automations" || phoneManageOpen() || !didInitialExtras;
     const wantGov = view() === "governance";
     const wantSlow = !didInitialExtras || Date.now() - lastSlowFetchAt > 30_000;
+    void refreshCollabState();
 
     const [board, serverBots, hive, autos, serverCoders, suggestions, slowGateway] = await Promise.all([
       fetchBoard(),
@@ -684,6 +701,7 @@ export async function refresh(): Promise<void> {
     if (!tasksUnchanged) tasks.set(mapped);
     connection.set("online");
     syncError.set(null);
+    if (authError()) authError.set(null);
     trackTaskNotifications(mapped);
 
     if (wantGov) void refreshGovernance();
@@ -698,13 +716,20 @@ export async function refresh(): Promise<void> {
         (rawSel !== undefined &&
           (cached.status !== rawSel.status ||
             cached.finishedAt !== rawSel.finishedAt ||
-            cached.deliberation?.updatedAt !== rawSel.deliberation?.updatedAt)) ||
+            cached.deliberation?.updatedAt !== rawSel.deliberation?.updatedAt ||
+            cached.collab?.version !== rawSel.collab?.version)) ||
         sel.deliberation?.status === "running";
       if (stale) void loadTaskDetail(sel.id);
     }
   } catch (e) {
-    connection.set("offline");
-    syncError.set(messageOf(e));
+    const status = (e as { status?: unknown } | null)?.status;
+    if (status === 401 || status === 403) {
+      authError.set(messageOf(e));
+      syncError.set(messageOf(e));
+    } else {
+      connection.set("offline");
+      syncError.set(messageOf(e));
+    }
   } finally {
     inflight = false;
     if (again) {
@@ -735,6 +760,10 @@ export async function loadOlderTasks(): Promise<void> {
 export const archivingFailed = signal(false);
 /** 批量归档当前已加载列表里所有未归档的失败任务（每批并发 8 条，完成后统一刷新） */
 export async function archiveFailedTasks(): Promise<number> {
+  if (isViewer()) {
+    actionError.set("当前是只读角色，不能归档任务");
+    return 0;
+  }
   if (archivingFailed()) return 0;
   const targets = tasks().filter((t) => t.state === "failed" && !t.archived);
   if (targets.length === 0) return 0;
@@ -1068,6 +1097,7 @@ function withDetail(base: Task): Task {
     resultText: base.state === "done" ? (full.resultText ?? base.resultText) : base.resultText,
     pending: base.state === "needs_approval" ? (full.pending.length > 0 ? full.pending : base.pending) : [],
     deliberation: rec.deliberation ?? base.deliberation,
+    collab: full.collab ?? base.collab,
   };
 }
 
@@ -1077,7 +1107,14 @@ export async function loadTaskDetail(taskId: string): Promise<void> {
   detailInflight.add(taskId);
   try {
     const rec = await fetchTask(taskId);
-    taskDetails.update((m) => ({ ...m, [taskId]: rec }));
+    taskDetails.update((m) => {
+      const cur = m[taskId];
+      // 防旧包覆盖新协作状态：在途详情响应回来时若已有更新的协作版本，保留新版协作字段
+      if (cur && (cur.collab?.version ?? 0) > (rec.collab?.version ?? 0)) {
+        return { ...m, [taskId]: { ...rec, collab: cur.collab } };
+      }
+      return { ...m, [taskId]: rec };
+    });
   } catch {
     // 详情接口暂时不可用时用列表数据兜底，不打断页面
   } finally {
@@ -1161,6 +1198,10 @@ function draftAttachmentSnapshot(): Array<{ name: string; text: string; path?: s
 export async function dispatch(): Promise<void> {
   const text = draft().trim();
   if (!text || sending()) return;
+  if (isViewer()) {
+    dispatchError.set("当前是只读角色，不能派活；你可以在任务详情里添加协作备注");
+    return;
+  }
   sending.set(true);
   try {
     const botId = targetBotId();
@@ -1208,6 +1249,10 @@ export async function continueTask(
 ): Promise<void> {
   const q = text.trim();
   if (!q || followUpSending()) return;
+  if (isViewer()) {
+    followUpError.set("当前是只读角色，不能派活或续派；可添加协作备注");
+    return;
+  }
   followUpSending.set(true);
   followUpError.set(null);
   try {
@@ -1242,6 +1287,10 @@ export async function continueTask(
 export async function redispatch(id: string): Promise<void> {
   const t = tasks().find((x) => x.id === id);
   if (!t || sending()) return;
+  if (isViewer()) {
+    actionError.set("当前是只读角色，不能再派一次");
+    return;
+  }
   sending.set(true);
   try {
     const res = await postDispatch(t.title, t.contextId ? { contextId: t.contextId } : undefined);
@@ -1262,6 +1311,18 @@ export async function redispatch(id: string): Promise<void> {
 async function decide(id: string, allow: boolean, reason?: string): Promise<void> {
   const task = tasks().find((t) => t.id === id);
   if (!task || task.pending.length === 0) return;
+  if (isViewer()) {
+    const msg = "只读成员不能审批任务，可在任务详情里添加协作备注";
+    syncError.set(msg);
+    actionError.set(msg);
+    return;
+  }
+  if (!canApproveTask(task)) {
+    const msg = approvalBlockReason(task);
+    syncError.set(msg);
+    actionError.set(msg);
+    return;
+  }
   const decisions: Record<string, boolean> = {};
   for (const p of task.pending) decisions[p.id] = allow;
   try {
@@ -1568,7 +1629,7 @@ export async function removeAutomation(id: string): Promise<void> {
 // ---------------------------------------------------------------- 设置弹窗与默认编程参数（引擎 / 模式 / 项目目录）
 
 export const settingsOpen = signal(false);
-export const settingsTab = signal<"code" | "general">("code");
+export const settingsTab = signal<"code" | "general" | "collab">("code");
 export const codeEngine = signal("auto");
 export const codeMode = signal("edit");
 export const codeCwd = signal("");
@@ -1584,9 +1645,11 @@ export async function loadProjectsOnce(): Promise<void> {
   projectOptions.set(list);
 }
 
-export function openSettings(tab: "code" | "general" = "code"): void {
-  settingsTab.set(tab);
+export function openSettings(tab?: "code" | "general" | "collab"): void {
+  const target = tab ?? (isCollabOwner() ? "code" : "collab");
+  settingsTab.set(target === "code" && !isCollabOwner() ? "collab" : target);
   settingsOpen.set(true);
+  void refreshCollabState();
   void loadProjectsOnce();
   void refreshCodersNow();
 }
@@ -1756,6 +1819,10 @@ export async function cancelTask(id: string): Promise<void> {
   if (taskCancelling()) return;
   const t = tasks().find((x) => x.id === id);
   if (!t || !isTaskActive(t)) return;
+  if (isViewer()) {
+    actionError.set("当前是只读角色，不能取消任务");
+    return;
+  }
   taskCancelling.set(id);
   actionError.set(null);
   try {
@@ -1796,6 +1863,10 @@ function applyLocalMeta(id: string, patch: Partial<Task>): void {
 }
 
 export async function togglePinTask(id: string): Promise<void> {
+  if (isViewer()) {
+    actionError.set("当前是只读角色，不能置顶或取消置顶任务");
+    return;
+  }
   const t = tasks().find((x) => x.id === id);
   if (!t) return;
   const next = !t.pinned;
@@ -1810,6 +1881,10 @@ export async function togglePinTask(id: string): Promise<void> {
 }
 
 export async function toggleArchiveTask(id: string): Promise<void> {
+  if (isViewer()) {
+    actionError.set("当前是只读角色，不能归档或取消归档任务");
+    return;
+  }
   const t = tasks().find((x) => x.id === id);
   if (!t) return;
   const next = !t.archived;
@@ -1832,6 +1907,10 @@ export async function toggleArchiveTask(id: string): Promise<void> {
 }
 
 export function openRenameTask(id: string): void {
+  if (isViewer()) {
+    actionError.set("当前是只读角色，不能重命名任务");
+    return;
+  }
   const t = tasks().find((x) => x.id === id) ?? (taskDetails()[id] ? toTask(taskDetails()[id]) : undefined);
   if (!t) return;
   taskRenameDraft.set(t.customTitle?.trim() || t.title);
@@ -1845,6 +1924,10 @@ export function closeRenameTask(): void {
 }
 
 export async function submitRenameTask(): Promise<void> {
+  if (isViewer()) {
+    actionError.set("当前是只读角色，不能重命名任务");
+    return;
+  }
   const id = taskRenamingId();
   const title = taskRenameDraft().trim();
   if (!id || taskRenameSaving()) return;
@@ -2036,6 +2119,7 @@ export function toggleAutomationRuns(id: string): void {
 // ---------------------------------------------------------------- 系统通知：待拍板与跑完横幅（首轮只记状态不轰炸）
 
 const lastNotifStatus = new Map<string, TaskState>();
+const lastNotifAssignee = new Map<string, string | null>();
 let notifBooted = false;
 let notifListenerBound = false;
 
@@ -2056,20 +2140,28 @@ function notifyBanner(key: string, title: string, body: string, kind: BannerKind
 function trackTaskNotifications(list: Task[]): void {
   const cur = new Map<string, TaskState>();
   for (const t of list) cur.set(t.id, t.state);
+  const meId = collabState()?.me.id ?? "host-owner";
   if (!notifBooted) {
     for (const [id, st] of cur) lastNotifStatus.set(id, st);
+    for (const t of list) lastNotifAssignee.set(t.id, t.collab?.assigneeId ?? null);
     notifBooted = true;
     return;
   }
   for (const t of list) {
     const prev = lastNotifStatus.get(t.id);
-    if (t.state === "needs_approval" && prev !== "needs_approval") {
+    if (t.state === "needs_approval" && prev !== "needs_approval" && canApproveTask(t)) {
       notifyBanner(`task-${t.id}`, "SuperBot · 等你拍板", t.title, "approval");
     } else if ((prev === "running" || prev === "queued" || prev === "needs_approval") && (t.state === "done" || t.state === "failed")) {
       const title = t.cancelled ? "SuperBot · 任务已取消" : t.state === "done" ? "SuperBot · 任务已完成" : "SuperBot · 任务执行失败";
       const kind: BannerKind = t.cancelled ? "cancelled" : t.state === "done" ? "done" : "failed";
       notifyBanner(`task-${t.id}`, title, t.title, kind);
     }
+    const prevAssignee = lastNotifAssignee.get(t.id);
+    const nextAssignee = t.collab?.assigneeId ?? null;
+    if (prevAssignee !== undefined && prevAssignee !== nextAssignee && nextAssignee === meId) {
+      notifyBanner(`assign-${t.id}-${t.collab?.version ?? 0}`, "SuperBot · 有任务指派给你", t.title, "approval");
+    }
+    lastNotifAssignee.set(t.id, nextAssignee);
     lastNotifStatus.set(t.id, t.state);
   }
   if (lastNotifStatus.size > 600) {

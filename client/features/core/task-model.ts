@@ -1,4 +1,4 @@
-import { type BotDto, type ContentBlock, type DeliberationViewDto, type RuleDto, type TaskRecord, type TraceEvent, type TraceSpan } from "./api";
+import { type BotDto, type ContentBlock, type DeliberationViewDto, type RuleDto, type TaskCollabSummaryDto, type TaskRecord, type TraceEvent, type TraceSpan } from "./api";
 
 export type TaskState = "queued" | "running" | "needs_approval" | "done" | "failed";
 export type StepState = "pending" | "running" | "done" | "blocked" | "skipped" | "failed";
@@ -91,6 +91,7 @@ export interface Task {
   archived?: boolean;
   pinned?: boolean;
   cancelled?: boolean;
+  collab?: TaskCollabSummaryDto;
 }
 
 export interface Bot {
@@ -722,6 +723,7 @@ export function toTask(rec: TaskRecord, botList: Bot[] = []): Task {
     deliberation: rec.deliberation,
     contextId: rec.contextId,
     source: rec.source,
+    collab: rec.collab,
   };
 }
 

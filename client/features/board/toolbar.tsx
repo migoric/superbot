@@ -3,7 +3,8 @@ import { Button as BaseButton, Input, Tab, Tabs } from "nsh/base";
 import { Icon } from "../../ui/icon";
 import { CSS_SPRING } from "../../ui/motion";
 import { hapticSelection } from "../../ui/native";
-import { archivingFailed, archiveFailedTasks, botById, botFilter, filter, query, refresh, searchRef, setFilter, tasks, visibleTasks, type FilterId } from "../state/store";
+import { archivingFailed, archiveFailedTasks, botById, botFilter, collabState, filter, isViewer, query, refresh, searchRef, setFilter, tasks, visibleTasks, type FilterId } from "../state/store";
+import { onlyMine } from "./task-list";
 
 /**
  * 筛选与搜索（v32「清风」）：原生 Tabs 弹簧滑动的白瓷分段胶囊 + 柔雾圆角搜索框。
@@ -18,14 +19,18 @@ const FILTERS: { id: FilterId; label: string }[] = [
 ];
 
 export function Toolbar() {
-  const count = () => {
-    const n = visibleTasks().length;
-    return query().trim() ? `${n} 个结果` : `${n} 个任务`;
+  const listMineCount = () => {
+    const myId = collabState()?.me.id ?? "host-owner";
+    return visibleTasks().filter((t) => (t.collab?.assigneeId ?? null) === myId).length;
   };
   const spin = createMotion({});
   const confirmArchive = signal(false);
   let confirmTimer: ReturnType<typeof setTimeout> | null = null;
   const failedCount = () => tasks().filter((t) => t.state === "failed" && !t.archived).length;
+  const count = () => {
+    const n = onlyMine() ? listMineCount() : visibleTasks().length;
+    return query().trim() ? `${n} 个结果` : `${n} 个任务`;
+  };
 
   return (
     <View class="shrink-0 px-4 pb-2.5">
@@ -79,11 +84,18 @@ export function Toolbar() {
       <View class="mt-2 flex-row items-center justify-between gap-2 px-0.5">
         <View class="flex-row items-center gap-2">
           <Text class="text-caption tabular-nums text-faint">{count()}</Text>
-          <If when={filter() !== "all" || botFilter() !== null}>
+          <BaseButton
+            testID="filter-only-mine"
+            onPress={() => onlyMine.set(!onlyMine())}
+            class={`h-5 flex-row items-center rounded-md px-2 transition-colors ${onlyMine() ? "bg-primary/15" : "hover:bg-secondary"}`}
+          >
+            <Text class={`text-caption leading-4 ${onlyMine() ? "font-semibold text-primary" : "text-muted-foreground"}`}>我负责</Text>
+          </BaseButton>
+          <If when={filter() !== "all" || botFilter() !== null || onlyMine()}>
             <Text class="text-caption text-muted-foreground">· 筛选中</Text>
           </If>
         </View>
-        <If when={failedCount() > 0}>
+        <If when={failedCount() > 0 && !isViewer()}>
           <View class="flex-row items-center gap-1.5">
             <If when={confirmArchive()}>
               <BaseButton

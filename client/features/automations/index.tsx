@@ -100,6 +100,9 @@ function ScheduleRow(props: { item: () => AutomationDto; index: number }) {
           </Text>
           <View class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
             <Text class="text-caption text-muted-foreground">{targetLabel(a())}</Text>
+            <If when={a().createdByName !== undefined && a().createdByName !== ""}>
+              <Text class="text-caption text-faint">· 创建人 {a().createdByName}</Text>
+            </If>
             <Text class="text-caption text-faint">·</Text>
             <Text class={`text-caption tabular-nums ${on() ? "text-muted-foreground" : "text-approval"}`}>
               {on() ? `下次 ${formatWhen(a().nextRunAt)}` : "已暂停"}

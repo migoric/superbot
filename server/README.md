@@ -92,7 +92,13 @@ Mac 快捷入口：
 | 路径 | 用途 |
 |---|---|
 | `POST /dispatch` | 统一派活：`{task, source?, contextId?, idempotencyKey?, botId?, deliberate?, botIds?}` → `{taskId, status}`；带 `botId` 是点名某位专员（绕过关键词预判），mock 下选对应的专员脚本，真模型加 `@名字` 前缀；文本里 `@名字` 等同点名；**规矩与定时优先于 `deliberate`**；带 `contextId` 时把同一承接链最近 4 条已交付结果拼进上下文（圆桌经 `contextText` 进各轮背景，普通任务直接附在消息后），落盘 `blackboard.contextId` 并透出顶层 `contextId`；**「以后 / 记住……」开头 → 记成长期规矩**；**「每天 / 每周X / 周一至周五 / 每个工作日 + 时间……」→ 建定时自动化**，听出定时但没听出几点返回 **400 请补时间**（不再默认 09:00） |
-| `GET /tasks/:id` | 查状态、结果、待审批、`contextId`、`source`、完整 `result.trace` 与 `deliberation`；`?full=1` 保留完整 trace |
+| `GET /tasks/:id` | 查状态、结果、待审批、`contextId`、`source`、完整 `result.trace`、`deliberation` 与 `collab`（发起人/负责人/版本/完整备注）；`?full=1` 保留完整 trace |
+| `GET /collab/state` · `PATCH /collab/workspace` | 协作空间快照 `{workspace, me:{id,name,role,via,spaceId}, spaceId, spaces:Space[], myUsage:{month,tokens,cost,limit}, members:PublicMember[]}`（`PublicMember` 另含 `spaceId/spaceName/monthlyTokenLimit/usageTokens/pushConfigured`，绝不含推送 URL）；PATCH `{name?, ownerName?, approvalPolicy}` **仅 owner**（作用于默认空间 `default`） |
+| `GET /collab/spaces` · `POST /collab/spaces` · `PATCH /collab/spaces/:id` · `DELETE /collab/spaces/:id` | 多空间管理：GET 登录成员可读（非 owner 成员只返回自己所在空间）；POST `{name, approvalPolicy?}` 新建（201，重名 400）；PATCH 改名/审批策略；DELETE 默认空间拒删（400）、有成员绑定拒删（400），可删时原空间历史任务回落 `default`。写操作**仅 owner** |
+| `GET /collab/events?since=&timeout=` | 协作事件长轮询：返回 `{seq, events:[{seq,type,taskId?,at}], full}`；不带 `since` 立即返回当前游标；`since` 后有新事件立即唤醒返回，否则挂起至超时（默认 15s，夹紧 0.5–25s）；落后 1000 条 ring buffer 时 `full:true`；客户端断开即取消挂起 |
+| `GET /collab/me/push` · `PATCH /collab/me/push` · `POST /collab/me/push/test` | 本人远程推送（所有角色含 viewer）：PATCH `{enabled?, events?:"attention"\|"all", barkUrl?, wechatWebhook?, webhookUrl?}`（传空字符串清除该渠道，URL 仅接受 http/https）；返回只含 `{enabled, events, bark/wechat/webhook:{configured, host}}`（只回域名不回 key 路径），完整 URL 只落 `collab.json`（0600）且 `collab.json` 被备份排除；`/test` 支持草稿覆盖测试（至少一个地址，每分钟 6 次，全失败返回 502 `{ok:false, results}`） |
+| `POST /collab/members` · `PATCH /collab/members/:id` · `DELETE /collab/members/:id` · `POST /collab/members/:id/rotate` | **仅 owner**：添加 `{name, role}` 返回 201 `{member, token}`（`sbt_` 完整令牌仅此一次返回，落盘只存 SHA-256 哈希，0600）；改姓名/角色/启停/所属空间/月度额度 `{name?, role?, active?, spaceId?, monthlyTokenLimit?}`（`monthlyTokenLimit` 为 `null` 不限或 `>=0` 整数，`0` 表示暂停派活） / 移除 / 轮换令牌（旧 token 立即失效并返回一次新 token）；姓名不可与 `ownerName` 或其他成员重复（400）；`ownerName` 改名同样查重；历史任务发起人/负责人姓名按成员 ID 动态解析；主机负责人 `host-owner` 不可停用或移除 |
+| `POST /tasks/:id/claim` · `POST /tasks/:id/assign` · `POST /tasks/:id/notes` | 任务协作：认领 `{expectedVersion?}`（viewer 403）、指派 `{assigneeId, expectedVersion?}`（`assigneeId` 为同空间启用成员 ID（`host-owner` 任意空间可指派）或 `null` 取消指派；跨空间成员指派返回 400，viewer 403）、添加备注 `{text}`（1–1000 字，**viewer 也可写**）；版本不匹配返回 **409 `{error, current}`**，成功返回 `{ok:true, collab}` |
 | `POST /tasks/:id/approve` | `{decisions:{工具id:true/false}, decidedBy, reason?}` 续跑；拒绝项带 `reason` 时会作为「审批被拒绝：原因」回传给模型重新规划，并记审计 |
 | `GET /bots` | bot 名单：内置 `research / writer / ops / coder / translator` + 用户新建的纯文本专员；每位带 `skills` / `agent` / `effort` / `quota` / `workspace` / `canCall` / `rules` |
 | `POST /bots` | 新建纯文本专员 `{name, role?, brief, hue?, skills?, agent?, effort?, workspace?}` → 写 `~/.superdesk/data/bots.json` 并重建 Router（自建 `kind:"ops"` / `kind:"code"` 返回 400；`skills` 数组或逗号 / 顿号分隔，去重、≤6 个、每个 ≤8 字，缺省 `[role]`） |
@@ -118,15 +124,22 @@ Mac 快捷入口：
 | `POST /settings/router/test` | 只测试不保存：`{apiKey?, baseUrl?, model?}`（密钥留空沿用已存配置）→ 真实请求 Anthropic 兼容 `/v1/messages` 返回 `{ok, latencyMs, model}` 或 400 |
 | `GET /settings/remote-access` · `POST /settings/remote-access` | 手机局域网配对：GET 返回 `{enabled, listeningHost, port, preview, urls, bonjourUrl}`（不返回完整密钥）；POST `{enabled, rotateKey?}` **仅限回环来源调用**（非回环即使带有效 API_KEY 也 403），开启时生成/复用 `sbp_` 密钥（0600 写入 `remote-access.json`）、响应一次性返回 `apiKey` 并在 200ms 后动态把监听切到 `0.0.0.0`，关闭时恢复原回环地址和初始环境 `API_KEY` |
 | `POST /tasks/:id/export` · `GET /tasks/:id/export` | 导出任务完整 Markdown（原始需求 + 完整结果/圆桌定稿，0600）：POST 写入 `${SUPERDESK_EXPORT_DIR:-~/Downloads/SuperBot}/exports` 返回 `{path, filename, markdown}`；GET 直接返回 `text/markdown` 附件 |
-| `POST /backup` · `GET /backup` | 不含密钥的数据备份（标准 gzip tar，0600，白名单数据 + `backup-manifest.json`）：POST 写文件到 `~/Downloads/SuperBot/backups` 并记审计，GET 下载附件；明确排除 `router-config.json`、`coder-keys.json`、`remote-access.json`、`webhooks.json`、`.env`、`env.sh` |
+| `POST /backup` · `GET /backup` | 不含密钥的数据备份（标准 gzip tar，0600，白名单数据 + `backup-manifest.json`）：POST 写文件到 `~/Downloads/SuperBot/backups` 并记审计，GET 下载附件；明确排除 `router-config.json`、`coder-keys.json`、`remote-access.json`、`webhooks.json`、`collab.json`、`.env`、`env.sh` |
 | `GET /webhooks` · `POST /webhooks` | Webhook 管理（需全局管理鉴权）：GET 列表只含哈希尾号 preview；POST `{name, task, botId?}` 创建并一次性返回完整 `token`（`whk_...`）与 `path`（`/hooks/wh_...`），持久化只存 SHA-256 哈希（0600） |
 | `PATCH /webhooks/:id` · `DELETE /webhooks/:id` · `POST /webhooks/:id/rotate` | 修改名称/预设指令/启停 `{enabled}` / 删除 / 轮换 token（旧 token 立即失效，返回一次新 token） |
 | `POST /hooks/:id` | **外部事件入站（免管理面 API_KEY，但必须过独立 webhook token）**：头 `x-webhook-token` 或 `Authorization: Bearer`；每 hook 每分钟限 20 次（验证失败/暂停不计额度），请求体上限 256KB、payload 截断 20000 字符；外部内容经防注入剥离并以 `<data origin="web" source="http-webhook">` 标签拼在预设指令后；支持 `x-delivery-id` / `x-github-delivery` 幂等返回同一 `taskId`（202） |
 
-**鉴权规则（`src/auth.ts`）**：
+**鉴权规则（`src/collab/collab-store.ts` 统一鉴权 + `src/auth.ts` 放权闸门）**：
 - `/healthz` 与外部入站 `/hooks/:id` 不走全局鉴权（后者独立校验 webhook token）。
-- 其余端点（含 `GET /`）：配置了 `API_KEY` 时一律要求 `x-api-key` 精确匹配（回环也不例外，否则 401）；未配置 `API_KEY` 时仅允许回环来源，非回环来源一律 403。
-- 额外闸门：`POST /settings/remote-access` 即使鉴权通过也必须来自回环 socket；放权写操作（`/gateway/trust`）配了 `API_KEY` 必须过 `API_KEY`、没配必须来自回环。
+- 其余端点支持三类凭据：主 `API_KEY`（或局域网配对密钥，身份为 `owner`、`via:"master"`）、有效成员令牌 `sbt_...`（身份与角色取成员表）、未设 `API_KEY` 时的本机回环（`owner`、`via:"loopback"`）。
+- **非空错凭据一律 401**：只要带了非空 `x-api-key`，不匹配主 `API_KEY` 也不是有效成员令牌就返回 401（本机回环同样如此，绝不静默升级为 owner）；已停用成员令牌返回 403；未设 `API_KEY` 时非回环且无凭据仍 403。
+- **角色路由矩阵（RBAC）**：`owner` 全通；`member` 不能访问 `/settings*`（含局域网配对开关）、`/collab/workspace` 写、`/collab/members*` 写、`/coders/credentials*`、`/webhooks*` 管理、`/backup`、`/gateway/trust`、`/context/file`、`/audit`、`/memory` 与 `/memory/*`；`GET /collab/spaces` 对登录成员放行；`/collab/me/push*` 对任何角色放行（含 viewer，限本人配置）；`viewer` 其余仅允许 `GET/HEAD`（同样排除 owner-only 项）和 `POST /tasks/:id/notes`，其余写操作一律 403。审批另过 `canApproveByPolicy(identity, taskId)`（按任务所在空间的策略判定）：viewer 恒拒；默认 `owner_only`（旧数据缺省也归一为 `owner_only`）仅 owner；即使空间切到 `members`，`role === "member"` 且本人是任务发起人时仍 403（发起人回避，owner 不受此限）。
+
+**空间隔离、个人视图、额度与成员推送规则**：
+- 成员令牌强制绑定 `member.spaceId`（忽略 `x-space-id` 头）；owner（主密钥/回环/owner 角色）可用 `x-space-id` 头或 `?spaceId=` 切换（空间不存在 400）。任务空间取协作索引 `entry.spaceId` → `blackboard.spaceId` → 空间仍存在则沿用，否则回落 `default`（空间删除后的历史任务自然归入默认空间）。跨空间的 `/board`、`/suggestions`、`/tasks/:id`（详情/审批/取消/meta/认领/指派/备注/changes/diff）与 `/automations` 均过滤或 404；`/dispatch` 的 `contextId` 上下文拼接先按空间过滤记录，跨空间 `contextId` 不带入他空间内容。非 `host-owner` 的 `POST /tasks/:id/meta` 将 `pinned/archived` 写入 `memberViews[memberId]` 个人视图，`title` 仍共享。
+- 月度用量按任务 `usageTotal` 相对已计量的正差值累计（内存幂等游标，重复同步不重复计数），成员派活 `/dispatch` 与手动 `POST /automations/:id/run` 前执行 `checkMemberQuota`（超额 429）；成员自有推送在挂起/完成/失败时按任务发起人/负责人路由、按 `memberId` 独立去重（`pushedMemberKeys`），与全局 `remoteNotify.enabled` 解耦。
+- **服务端路径读文件与发起人归属**：`POST /context/file` 仅 owner 可调用且写审计（记文件名与路径），`research-tools.ts` 的敏感名/目录段黑名单（含 `router-config.json`、`remote-access.json`、`collab.json`、`webhooks.json`、`settings.json`、`env.sh` 与 `.ssh`/`.aws`/`.gnupg`/`.kube`/`.docker` 任意路径段、kubeconfig）对 owner 同样生效返回 400。任务发起人归属：`POST /dispatch` 记调用成员；手动 `POST /automations/:id/run` 记调用成员（写审计 `by`）；定时触发记 `${createdByName}（定时）`；Webhook `/hooks/:id` 记 `Webhook · <名称前20字>`。局域网配对候选 URL 过滤 `utun`/`awdl`/`llw`/`bridge`/`docker`/`vmnet` 等虚拟网卡，私网 IPv4 优先，`bonjourUrl` 单独保留。
+- 额外闸门：`POST /settings/remote-access` 即使鉴权通过也必须来自回环 socket；放权写操作（`/gateway/trust`）配了 `API_KEY` 必须过 `API_KEY`、没配必须来自回环。`auth.ts` 的单主密钥 `authorizeRequest` 仍保留供纯函数测试使用。
 
 ## 关键架构决定（都是踩过的坑）
 
@@ -306,6 +319,9 @@ v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 
 src/
 ├── main.ts                  守护与 HTTP 服务入口（编译产物 dist/main.js）：路由、任务队列、审批、放权与治理端点
 ├── auth.ts                  回环绑定与非回环访问鉴权、放权变更权限
+├── collab/                  轻量多人协作空间
+│   ├── collab-store.ts      成员令牌（SHA-256 + 0600 原子写）、RBAC 路由矩阵、多空间与个人视图、月度额度计量、成员推送配置与路由、认领/指派乐观锁与实名备注
+│   └── collab-events.ts     进程内协作事件总线与长轮询（单调 seq + 1000 条 ring buffer + waiter 唤醒，服务端 close 时 flush）
 ├── paths.ts                 数据目录解析（~/.superdesk/data）、环境隔离与旧 .superdesk 迁移
 ├── mock.ts                  开发/测试共享 mock client 与 pickFlow / flowForBot 脚本
 ├── router/                  派活与模型决策层
@@ -355,7 +371,7 @@ scripts/
 test/                        全部回归套件，一条命令全跑：npm run verify:all
 ```
 
-开发校验：`npm run typecheck` 类型检查；`npm run verify:all` 先 `tsc` 构建再顺序跑完全部离线/隔离回归（verify、runtime、trust、product、code-agent、resilience、router-config、remote-access、export-backup、webhook-triggers、release-features-http 隔离进程 HTTP 端到端、live-acceptance dry-run，以及 completeness-fixes、review-fixes、deliberate），全部使用临时目录与随机端口，不污染 `~/.superdesk` 线上数据。另提供 `npm run acceptance:live`（需显式 `SUPERDESK_LIVE_ACCEPTANCE=1`）跑真实模型 20 条验收并带费用上限。
+开发校验：`npm run typecheck` 类型检查；`npm run verify:all` 先 `tsc` 构建再顺序跑完全部离线/隔离回归（verify、runtime、trust、product、code-agent、resilience、router-config、remote-access、export-backup、webhook-triggers、release-features-http 隔离进程 HTTP 端到端、`verify:collab`（`test/collab-space.ts` 26 项多人协作空间真实 HTTP 鉴权/RBAC/审批归属与回避/重名改名/路径护栏与审计/自动化与手动触发归属/乐观锁/令牌轮换用例）、`verify:collab-arch`（`test/collab-architecture.ts` 21 项协作架构专项：索引防误删淘汰、计量幂等与 429、多空间 CRUD 与防伪造空间头/跨空间 404/contextId 防串数据/跨空间指派 400/空间独立审批策略/自动化空间隔离、个人归档隔离、成员推送 URL 脱敏/viewer 自配/真实 Bark HTTP 送达与按人去重/指派后补推、长轮询秒级唤醒、非回环局域网 IP 双客户端 TCP 联测）、live-acceptance dry-run，以及 completeness-fixes、review-fixes、deliberate），全部使用临时目录与随机端口，不污染 `~/.superdesk` 线上数据。另提供 `npm run acceptance:live`（需显式 `SUPERDESK_LIVE_ACCEPTANCE=1`）跑真实模型 20 条验收并带费用上限。
 
 
 ### v40：界面密钥配置接口（2026-12-23）

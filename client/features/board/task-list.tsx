@@ -1,4 +1,4 @@
-import { Scroll, Text, View } from "nsh";
+import { Scroll, Text, View, signal } from "nsh";
 import type { MenuButtonItem } from "nsh/base";
 import { Button as BaseButton, ContextMenu, Dialog, Input, MenuItem, MenuSeparator } from "nsh/base";
 import { BotAvatar } from "../../ui/avatar";
@@ -11,6 +11,9 @@ import {
   actionError,
   approve,
   botById,
+  canApproveTask,
+  collabState,
+  isViewer,
   botFilter,
   botMood,
   cancelTask,
@@ -59,6 +62,16 @@ const MENU_END = "opacity-0 scale-[0.98]";
 const MENU_ITEM =
   "h-8 flex-row items-center gap-2 rounded-xl px-2.5 text-small text-foreground transition-colors duration-100 hover:bg-accent focus:bg-accent active:bg-selected";
 
+/** 「我负责」本地筛选：跨列表视图保留开关状态 */
+export const onlyMine = signal(false);
+
+const listBaseTasks = (): Task[] => {
+  const mine = onlyMine();
+  if (!mine) return visibleTasks();
+  const myId = collabState()?.me.id ?? "host-owner";
+  return visibleTasks().filter((t) => (t.collab?.assigneeId ?? null) === myId);
+};
+
 function TaskRow(props: { task: () => Task; index: number }) {
   const task = () => props.task();
   const selected = () => view() === "tasks" && selectedTask()?.id === task().id;
@@ -69,18 +82,20 @@ function TaskRow(props: { task: () => Task; index: number }) {
   // iOS / Android 使用系统菜单（iOS 为 UIContextMenuInteraction 长按抬起预览 + SF Symbols）；
   // 桌面端 items 参数自动忽略，走下方带图标的 MenuItem 与 macOS menu 材质浮层。
   const systemItems = (): MenuButtonItem[] => [
-    ...(task().state === "needs_approval"
+    ...(task().state === "needs_approval" && canApproveTask(task())
       ? [
           { id: "approve", label: "批准", icon: "checkmark.circle" },
           { id: "reject", label: "拒绝", icon: "xmark.circle", destructive: true },
         ]
       : []),
-    ...(task().state === "failed" ? [{ id: "redispatch", label: "再派一次", icon: "arrow.clockwise" }] : []),
-    ...(isTaskActive(task()) ? [{ id: "cancel", label: "取消任务", icon: "xmark.circle", destructive: true }] : []),
+    ...(task().state === "failed" && !isViewer() ? [{ id: "redispatch", label: "再派一次", icon: "arrow.clockwise" }] : []),
+    ...(isTaskActive(task()) && !isViewer() ? [{ id: "cancel", label: "取消任务", icon: "xmark.circle", destructive: true }] : []),
     { id: "detail", label: "查看详情", icon: "doc.text.magnifyingglass" },
-    { id: "pin", label: task().pinned ? "取消置顶" : "置顶", icon: "pin" },
-    { id: "rename", label: "重命名", icon: "pencil" },
-    { id: "archive", label: task().archived ? "取消归档" : "归档", icon: "archivebox" },
+    ...(!isViewer() ? [
+      { id: "pin", label: task().pinned ? "取消置顶" : "置顶", icon: "pin" },
+      { id: "rename", label: "重命名", icon: "pencil" },
+      { id: "archive", label: task().archived ? "取消归档" : "归档", icon: "archivebox" },
+    ] : []),
     {
       id: "filter-bot",
       label: bot()?.name ? `只看 ${bot()!.name}` : "只看这位专员",
@@ -143,6 +158,14 @@ function TaskRow(props: { task: () => Task; index: number }) {
                 <Text class="text-[10px] font-medium leading-4 text-signal-ink">定时</Text>
               </View>
             </If>
+            <If when={(task().collab?.assigneeName ?? "") !== ""}>
+              <View class="shrink-0 rounded bg-primary/10 px-1.5 py-px">
+                <Text testID={`task-assignee-badge-${task().id}`} class="text-[10px] font-medium leading-4 text-primary">{task().collab?.assigneeName ?? ""}</Text>
+              </View>
+            </If>
+            <If when={(task().collab?.notesCount ?? 0) > 0}>
+              <Text testID={`task-notes-badge-${task().id}`} class="shrink-0 text-[10px] leading-4 text-muted-foreground">{`备注 ${task().collab?.notesCount ?? 0}`}</Text>
+            </If>
             <Text
               class={`min-w-0 flex-1 truncate text-caption leading-4 ${task().state === "failed" ? "text-muted-foreground" : "text-faint"}`}
               style={{ numberOfLines: 1 }}
@@ -186,7 +209,7 @@ function TaskRow(props: { task: () => Task; index: number }) {
       backdropClass="bg-black/15"
       trigger={row}
     >
-      <If when={task().state === "needs_approval"}>
+      <If when={task().state === "needs_approval" && canApproveTask(task())}>
         <MenuItem
           class={MENU_ITEM}
           onSelect={() => approve(task().id)}
@@ -200,14 +223,14 @@ function TaskRow(props: { task: () => Task; index: number }) {
         </MenuItem>
         <MenuSeparator class="mx-2 my-1 h-px bg-border/70" />
       </If>
-      <If when={task().state === "failed"}>
+      <If when={task().state === "failed" && !isViewer()}>
         <MenuItem class={MENU_ITEM} onSelect={() => void redispatch(task().id)}>
           <Icon name="breeze-refresh" class="size-3.5 tint-muted-foreground" />
           <Text>再派一次</Text>
         </MenuItem>
         <MenuSeparator class="mx-2 my-1 h-px bg-border/70" />
       </If>
-      <If when={isTaskActive(task())}>
+      <If when={isTaskActive(task()) && !isViewer()}>
         <MenuItem testID={`menu-cancel-${task().id}`} class={MENU_ITEM} onSelect={() => void cancelTask(task().id)}>
           <Icon name="breeze-x" class="size-3.5 tint-destructive" />
           <Text class="text-destructive">取消任务</Text>
@@ -217,20 +240,22 @@ function TaskRow(props: { task: () => Task; index: number }) {
         <Icon name="breeze-grid" class="size-3.5 tint-muted-foreground" />
         <Text>查看详情</Text>
       </MenuItem>
-      <MenuSeparator class="mx-2 my-1 h-px bg-border/70" />
-      <MenuItem class={MENU_ITEM} onSelect={() => void togglePinTask(task().id)}>
-        <Icon name="breeze-chevron-down" class="size-3.5 tint-muted-foreground" />
-        <Text>{task().pinned ? "取消置顶" : "置顶"}</Text>
-      </MenuItem>
-      <MenuItem class={MENU_ITEM} onSelect={() => openRenameTask(task().id)}>
-        <Icon name="breeze-grid" class="size-3.5 tint-muted-foreground" />
-        <Text>重命名</Text>
-      </MenuItem>
-      <MenuItem testID={`menu-archive-${task().id}`} class={MENU_ITEM} onSelect={() => void toggleArchiveTask(task().id)}>
-        <Icon name="breeze-check" class="size-3.5 tint-muted-foreground" />
-        <Text>{task().archived ? "取消归档" : "归档"}</Text>
-      </MenuItem>
-      <MenuSeparator class="mx-2 my-1 h-px bg-border/70" />
+      <If when={!isViewer()}>
+        <MenuSeparator class="mx-2 my-1 h-px bg-border/70" />
+        <MenuItem class={MENU_ITEM} onSelect={() => void togglePinTask(task().id)}>
+          <Icon name="breeze-chevron-down" class="size-3.5 tint-muted-foreground" />
+          <Text>{task().pinned ? "取消置顶" : "置顶"}</Text>
+        </MenuItem>
+        <MenuItem class={MENU_ITEM} onSelect={() => openRenameTask(task().id)}>
+          <Icon name="breeze-grid" class="size-3.5 tint-muted-foreground" />
+          <Text>重命名</Text>
+        </MenuItem>
+        <MenuItem testID={`menu-archive-${task().id}`} class={MENU_ITEM} onSelect={() => void toggleArchiveTask(task().id)}>
+          <Icon name="breeze-check" class="size-3.5 tint-muted-foreground" />
+          <Text>{task().archived ? "取消归档" : "归档"}</Text>
+        </MenuItem>
+        <MenuSeparator class="mx-2 my-1 h-px bg-border/70" />
+      </If>
       <MenuItem
         class={MENU_ITEM}
         onSelect={() => {
@@ -245,7 +270,7 @@ function TaskRow(props: { task: () => Task; index: number }) {
 }
 
 function Section(props: { id: string; title: string; match: (t: Task) => boolean }) {
-  const rows = () => visibleTasks().filter(props.match);
+  const rows = () => listBaseTasks().filter(props.match);
   const amber = () => props.id === "approval";
   return (
     <If when={rows().length > 0}>
@@ -289,14 +314,14 @@ function Skeleton() {
 }
 
 function Empty() {
-  const searching = () => query().trim().length > 0;
+  const searching = () => query().trim().length > 0 || onlyMine();
   const enter = springRise({ distance: 6 });
   return (
-    <If when={visibleTasks().length === 0 && connection() !== "connecting"}>
+    <If when={listBaseTasks().length === 0 && connection() !== "connecting"}>
       <View class="items-center px-6 py-14" style={enter.style}>
         <Text class="text-body font-semibold text-foreground">{searching() ? "没有匹配的任务" : "这里还没有任务"}</Text>
         <Text class="mt-1.5 text-center text-small leading-relaxed text-muted-foreground">
-          {searching() ? "换个关键词，或者清空搜索" : "在上面的输入框派一个活，它会出现在这里"}
+          {onlyMine() && !query().trim() ? "「我负责」筛选开启中，还没有指派给你的任务" : searching() ? "换个关键词，或者清空搜索" : "在上面的输入框派一个活，它会出现在这里"}
         </Text>
       </View>
     </If>

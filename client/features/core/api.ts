@@ -11,6 +11,19 @@ import { Storage } from "nsh";
 export const DEFAULT_API_BASE = "http://127.0.0.1:8788";
 const API_BASE_STORAGE_KEY = "superbot.apiBase";
 const API_KEY_STORAGE_KEY = "superbot.apiKey";
+const ACTIVE_SPACE_STORAGE_KEY = "superbot.activeSpaceId";
+
+/** 当前选中的协作空间（default 为默认空间，不带 x-space-id 头） */
+export let ACTIVE_SPACE_ID = "default";
+export function getActiveSpaceId(): string {
+  return ACTIVE_SPACE_ID || "default";
+}
+export async function setActiveSpaceId(id: string | null): Promise<void> {
+  const clean = (id ?? "").trim() || "default";
+  ACTIVE_SPACE_ID = clean;
+  if (clean === "default") await Storage.removeItem(ACTIVE_SPACE_STORAGE_KEY).catch(() => undefined);
+  else await Storage.setItem(ACTIVE_SPACE_STORAGE_KEY, clean).catch(() => undefined);
+}
 
 /** 当前生效的后端地址：所有请求都在调用时读取这个变量，改了立即对新请求生效 */
 export let API_BASE = DEFAULT_API_BASE;
@@ -43,6 +56,7 @@ export async function setApiKey(key: string | null): Promise<void> {
   API_KEY = clean;
   if (clean) await Storage.setItem(API_KEY_STORAGE_KEY, clean);
   else await Storage.removeItem(API_KEY_STORAGE_KEY).catch(() => undefined);
+  await setActiveSpaceId(null);
 }
 
 /** App 启动时恢复上次保存的接口地址与访问密钥（无保存则保持默认本机地址） */
@@ -59,6 +73,12 @@ export async function hydrateApiBase(): Promise<void> {
   } catch {
     // 忽略读取失败
   }
+  try {
+    const sp = await Storage.getItem(ACTIVE_SPACE_STORAGE_KEY);
+    if (sp && sp.trim()) ACTIVE_SPACE_ID = sp.trim();
+  } catch {
+    // 忽略读取失败
+  }
 }
 
 /** 统一请求出口：自动注入 x-api-key，并把 NSH 网络白名单拒绝翻译成人话 */
@@ -66,6 +86,7 @@ export async function apiFetch(url: string, init?: RequestInit): Promise<Respons
   await ensureApiBaseHydrated();
   const headers: Record<string, string> = { ...((init?.headers as Record<string, string> | undefined) ?? {}) };
   if (API_KEY && !headers["x-api-key"]) headers["x-api-key"] = API_KEY;
+  if (ACTIVE_SPACE_ID && ACTIVE_SPACE_ID !== "default" && !headers["x-space-id"]) headers["x-space-id"] = ACTIVE_SPACE_ID;
   try {
     return await globalThis.fetch(url, { ...init, headers });
   } catch (e) {
@@ -96,8 +117,8 @@ export async function probeBackend(
       headers: { accept: "application/json", ...(k ? { "x-api-key": k } : {}) },
       signal: ctrl.signal,
     });
-    if (res.status === 401) return { ok: false, error: "服务要求访问密钥或当前密钥不正确（HTTP 401），请先在下方填写访问密钥" };
-    if (res.status === 403) return { ok: false, error: "服务拒绝了非本机访问（HTTP 403）：后端需在 env.sh 设 SUPERDESK_HOST=0.0.0.0 并配置 API_KEY" };
+    if (res.status === 401) return { ok: false, error: "访问密钥或成员令牌不正确（HTTP 401）：请核对后重填；成员令牌被轮换后需向负责人索取新令牌" };
+    if (res.status === 403) return { ok: false, error: "访问被拒（HTTP 403）：成员可能已被停用，或后端未开启局域网访问（需负责人开启配对）" };
     if (!res.ok) return { ok: false, error: `目标服务返回 HTTP ${res.status}` };
     const body = (await res.json().catch(() => null)) as { summary?: unknown; recent?: unknown } | null;
     if (!body || (!Array.isArray(body.recent) && typeof body.summary !== "object")) {
@@ -177,9 +198,122 @@ export interface LiveStepDto {
   endedAt?: number;
 }
 
+export type MemberRole = "owner" | "member" | "viewer";
+export type ApprovalPolicy = "members" | "owner_only";
+
+export interface CollabWorkspaceDto {
+  name: string;
+  ownerName: string;
+  approvalPolicy: ApprovalPolicy;
+}
+
+export interface CollabIdentityDto {
+  id: string;
+  name: string;
+  role: MemberRole;
+  via: "master" | "loopback" | "member";
+  spaceId?: string;
+}
+
+export interface SpaceDto {
+  id: string;
+  name: string;
+  approvalPolicy: ApprovalPolicy;
+  isDefault: boolean;
+  createdAt: number | null;
+  memberCount: number;
+}
+
+export interface MemberUsageDto {
+  month: string;
+  tokens: number;
+  cost: number;
+  limit: number | null;
+}
+
+export interface PushChannelStatusDto {
+  configured: boolean;
+  host: string | null;
+}
+
+export interface MyPushSettingsDto {
+  enabled: boolean;
+  events: "attention" | "all";
+  bark: PushChannelStatusDto;
+  wechat: PushChannelStatusDto;
+  webhook: PushChannelStatusDto;
+}
+
+export interface MyPushInput {
+  enabled?: boolean;
+  events?: "attention" | "all";
+  barkUrl?: string;
+  wechatWebhook?: string;
+  webhookUrl?: string;
+}
+
+export interface MyPushTestResultDto {
+  ok: boolean;
+  results?: Array<{ channel: string; ok: boolean; status?: number; error?: string }>;
+  error?: string;
+}
+
+export interface CollabEventBatchDto {
+  seq: number;
+  full: boolean;
+  events: Array<{ seq: number; type: string; taskId?: string; at: number }>;
+}
+
+export interface PublicMemberDto {
+  id: string;
+  name: string;
+  role: MemberRole;
+  active: boolean;
+  isHost: boolean;
+  preview: string | null;
+  createdAt: number | null;
+  lastSeenAt: number | null;
+  spaceId?: string;
+  spaceName?: string;
+  monthlyTokenLimit?: number | null;
+  usageTokens?: number;
+  pushConfigured?: boolean;
+}
+
+export interface CollabStateDto {
+  workspace: CollabWorkspaceDto;
+  me: CollabIdentityDto;
+  members: PublicMemberDto[];
+  spaceId?: string;
+  spaces?: SpaceDto[];
+  myUsage?: MemberUsageDto;
+}
+
+export interface TaskCollabNoteDto {
+  id: string;
+  memberId: string;
+  authorName: string;
+  text: string;
+  createdAt: number;
+}
+
+export interface TaskCollabSummaryDto {
+  requesterId: string | null;
+  requesterName: string | null;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  version: number;
+  notesCount: number;
+}
+
+export interface TaskCollabDetailDto extends TaskCollabSummaryDto {
+  notes: TaskCollabNoteDto[];
+}
+
 export interface TaskRecord {
   taskId: string;
   status: string;
+  collab?: TaskCollabSummaryDto & { notes?: TaskCollabNoteDto[] };
   customTitle?: string;
   archived?: boolean;
   pinned?: boolean;
@@ -655,6 +789,172 @@ export async function fetchTask(taskId: string): Promise<TaskRecord> {
   return (await res.json()) as TaskRecord;
 }
 
+const JSON_ACCEPT_HEADERS = { "content-type": "application/json", accept: "application/json" };
+
+export async function fetchCollabState(): Promise<CollabStateDto> {
+  const res = await apiFetch(`${API_BASE}/collab/state`, { headers: { accept: "application/json" } });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as CollabStateDto;
+}
+
+export async function patchCollabWorkspace(input: Partial<CollabWorkspaceDto>): Promise<CollabWorkspaceDto> {
+  const res = await apiFetch(`${API_BASE}/collab/workspace`, {
+    method: "PATCH",
+    headers: JSON_ACCEPT_HEADERS,
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { workspace: CollabWorkspaceDto }).workspace;
+}
+
+export async function createCollabSpace(input: { name: string; approvalPolicy?: ApprovalPolicy }): Promise<SpaceDto> {
+  const res = await apiFetch(`${API_BASE}/collab/spaces`, {
+    method: "POST",
+    headers: JSON_ACCEPT_HEADERS,
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { space: SpaceDto }).space;
+}
+
+export async function updateCollabSpace(id: string, patch: { name?: string; approvalPolicy?: ApprovalPolicy }): Promise<SpaceDto> {
+  const res = await apiFetch(`${API_BASE}/collab/spaces/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: JSON_ACCEPT_HEADERS,
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { space: SpaceDto }).space;
+}
+
+export async function deleteCollabSpace(id: string): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/collab/spaces/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { accept: "application/json" },
+  });
+  if (!res.ok) throw await httpError(res);
+}
+
+export async function fetchMyPush(): Promise<MyPushSettingsDto> {
+  const res = await apiFetch(`${API_BASE}/collab/me/push`, { headers: { accept: "application/json" } });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { push: MyPushSettingsDto }).push;
+}
+
+export async function patchMyPush(input: MyPushInput): Promise<MyPushSettingsDto> {
+  const res = await apiFetch(`${API_BASE}/collab/me/push`, {
+    method: "PATCH",
+    headers: JSON_ACCEPT_HEADERS,
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { push: MyPushSettingsDto }).push;
+}
+
+export async function testMyPush(input: MyPushInput): Promise<MyPushTestResultDto> {
+  const res = await apiFetch(`${API_BASE}/collab/me/push/test`, {
+    method: "POST",
+    headers: JSON_ACCEPT_HEADERS,
+    body: JSON.stringify(input),
+  });
+  const body = (await res.json().catch(() => null)) as MyPushTestResultDto | null;
+  if (body && typeof body.ok === "boolean") return body;
+  if (!res.ok) throw await httpError(res);
+  return { ok: true };
+}
+
+export async function pollCollabEvents(since?: number, timeoutMs = 15000, externalSignal?: AbortSignal): Promise<CollabEventBatchDto> {
+  const ctrl = new AbortController();
+  const onExternalAbort = () => ctrl.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) ctrl.abort();
+    else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs + 8000);
+  try {
+    const qs = since === undefined ? "" : `?since=${encodeURIComponent(String(since))}&timeout=${encodeURIComponent(String(timeoutMs))}`;
+    const res = await apiFetch(`${API_BASE}/collab/events${qs}`, {
+      headers: { accept: "application/json" },
+      signal: ctrl.signal,
+    });
+    if (!res.ok) throw await httpError(res);
+    return (await res.json()) as CollabEventBatchDto;
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  }
+}
+
+export async function createCollabMember(input: { name: string; role: MemberRole; spaceId?: string; monthlyTokenLimit?: number | null }): Promise<{ member: PublicMemberDto; token: string }> {
+  const res = await apiFetch(`${API_BASE}/collab/members`, {
+    method: "POST",
+    headers: JSON_ACCEPT_HEADERS,
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { member: PublicMemberDto; token: string };
+}
+
+export async function updateCollabMember(
+  memberId: string,
+  patch: { name?: string; role?: MemberRole; active?: boolean; spaceId?: string; monthlyTokenLimit?: number | null },
+): Promise<PublicMemberDto> {
+  const res = await apiFetch(`${API_BASE}/collab/members/${encodeURIComponent(memberId)}`, {
+    method: "PATCH",
+    headers: JSON_ACCEPT_HEADERS,
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { member: PublicMemberDto }).member;
+}
+
+export async function rotateCollabMemberToken(memberId: string): Promise<{ member: PublicMemberDto; token: string }> {
+  const res = await apiFetch(`${API_BASE}/collab/members/${encodeURIComponent(memberId)}/rotate`, {
+    method: "POST",
+    headers: { accept: "application/json" },
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { member: PublicMemberDto; token: string };
+}
+
+export async function deleteCollabMember(memberId: string): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/collab/members/${encodeURIComponent(memberId)}`, {
+    method: "DELETE",
+    headers: { accept: "application/json" },
+  });
+  if (!res.ok) throw await httpError(res);
+}
+
+export async function claimTaskCollab(taskId: string, expectedVersion?: number): Promise<TaskCollabDetailDto> {
+  const res = await apiFetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/claim`, {
+    method: "POST",
+    headers: JSON_ACCEPT_HEADERS,
+    body: JSON.stringify(expectedVersion === undefined ? {} : { expectedVersion }),
+  });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { collab: TaskCollabDetailDto }).collab;
+}
+
+export async function assignTaskCollab(taskId: string, assigneeId: string | null, expectedVersion?: number): Promise<TaskCollabDetailDto> {
+  const res = await apiFetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/assign`, {
+    method: "POST",
+    headers: JSON_ACCEPT_HEADERS,
+    body: JSON.stringify({ assigneeId, ...(expectedVersion === undefined ? {} : { expectedVersion }) }),
+  });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { collab: TaskCollabDetailDto }).collab;
+}
+
+export async function addTaskNote(taskId: string, text: string): Promise<TaskCollabDetailDto> {
+  const res = await apiFetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/notes`, {
+    method: "POST",
+    headers: JSON_ACCEPT_HEADERS,
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { collab: TaskCollabDetailDto }).collab;
+}
+
 /** 撤销一条长期记忆（若为规矩记忆会同步删除专员身上的规矩真值） */
 export async function revokeMemory(key: string): Promise<void> {
   const res = await apiFetch(`${API_BASE}/memory/revoke`, {
@@ -867,11 +1167,13 @@ export interface AutomationDto {
   lastTaskId: string | null;
   nextRunAt: number;
   lastStatus?: string | null;
+  createdByName?: string;
   runs?: AutomationRunDto[];
   consecutiveFailures?: number;
   needsAttention?: boolean;
   missedCount?: number;
   lastMissedAt?: number | null;
+  spaceId?: string;
 }
 
 export async function postAutomationStructured(input: {

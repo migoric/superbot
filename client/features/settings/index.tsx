@@ -3,21 +3,22 @@ import { Dialog } from "nsh/base";
 import { SHADOW_FLOAT } from "../../ui/atmosphere";
 import { IconButton } from "../../ui/button";
 import { riseIn } from "../../ui/motion";
-import { closeSettings, connection, settingsOpen, settingsTab } from "../state/store";
+import { closeSettings, connection, isCollabOwner, settingsOpen, settingsTab } from "../state/store";
 import { NavItem } from "./shared";
 import { CodeTab } from "./code-tab";
 import { GeneralTab } from "./general-tab";
+import { CollabTab } from "./collab-tab";
 
 /**
  * 设置弹窗（macOS 系统设置式双栏面板）：
- * 左侧导航（编程引擎 / 通用），右侧分组卡片。
+ * 左侧导航（编程引擎 / 通用 / 协作空间），右侧分组卡片。
  * 把原先塞在派活框里的引擎/模式/目录面板与准则页的密钥卡收拢到这里；
  * 密钥配置用面板内下钻页而不是叠一层 Dialog，层级干净。
  */
 
 export function SettingsPanel() {
   const pop = riseIn({ distance: 8, duration: 300 });
-  const title = () => (settingsTab() === "code" ? "编程引擎" : "通用");
+  const title = () => (settingsTab() === "code" ? "编程引擎" : settingsTab() === "collab" ? "协作空间" : "通用");
   return (
     <Dialog
       open={settingsOpen()}
@@ -37,8 +38,11 @@ export function SettingsPanel() {
         <View class="w-[198px] shrink-0 flex-col border-r border-border/60 bg-secondary/40 px-3 pb-4 pt-5">
           <Text class="px-2.5 pb-3 text-title font-semibold tracking-[-0.02em] text-foreground">设置</Text>
           <View class="gap-1">
-            <NavItem id="code" label="编程引擎" icon="terminal" tileClass="bg-primary/12" iconTint="tint-primary" />
+            <If when={isCollabOwner()}>
+              <NavItem id="code" label="编程引擎" icon="terminal" tileClass="bg-primary/12" iconTint="tint-primary" />
+            </If>
             <NavItem id="general" label="通用" icon="breeze-settings" tileClass="bg-foreground/[0.08]" iconTint="tint-muted-foreground" />
+            <NavItem id="collab" label="协作空间" icon="hexagon" tileClass="bg-primary/12" iconTint="tint-primary" />
           </View>
           <View class="mt-auto flex-row items-center gap-2 px-2.5">
             <View class={`size-1.5 rounded-full ${connection() === "online" ? "bg-done" : connection() === "offline" ? "bg-failed" : "bg-faint"}`} />
@@ -59,8 +63,17 @@ export function SettingsPanel() {
             <IconButton testID="settings-close" icon="x" label="关闭设置" size="sm" onPress={closeSettings} />
           </View>
           <Scroll testID="settings-scroll" class="min-h-0 flex-1" fadingEdgeLength={10}>
-            <If when={settingsTab() === "code"} else={<GeneralTab />}>
-              <CodeTab />
+            <If
+              when={settingsTab() === "code"}
+              else={
+                <If when={settingsTab() === "collab"} else={<GeneralTab />}>
+                  <CollabTab />
+                </If>
+              }
+            >
+              <If when={isCollabOwner()} else={<View testID="code-owner-only" class="p-6 text-small text-muted-foreground"><Text class="text-small text-muted-foreground">编程引擎与模型密钥仅负责人可配置。</Text></View>}>
+                <CodeTab />
+              </If>
             </If>
           </Scroll>
         </View>

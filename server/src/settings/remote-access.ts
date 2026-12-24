@@ -88,14 +88,26 @@ function mask(value: string | undefined): string | null {
   return value ? `••••${value.slice(-4)}` : null;
 }
 
+const VIRTUAL_NIC_PATTERN = /^(utun|awdl|llw|bridge|docker|veth|virbr|vmnet|vboxnet|wg)/i;
+
+function isPrivateLanIpv4(address: string): boolean {
+  return /^192\.168\./.test(address) || /^10\./.test(address) || /^172\.(1[6-9]|2\d|3[01])\./.test(address);
+}
+
 export function getRemoteAccessStatus(listeningHost = currentConfiguredRemoteHost(), port = Number(process.env.PORT ?? 8788)): RemoteAccessStatus {
   const enabled = listeningHost !== '127.0.0.1' && listeningHost !== 'localhost';
   const urls = new Set<string>();
-  for (const list of Object.values(networkInterfaces())) {
+  const addresses: string[] = [];
+  for (const [iface, list] of Object.entries(networkInterfaces())) {
+    // 跳过 VPN 隧道（utun）、隔空投送/接力（awdl/llw）、虚拟机网桥等虚拟网卡，避免把对方连不上的地址放在第一个
+    if (VIRTUAL_NIC_PATTERN.test(iface)) continue;
     for (const item of list ?? []) {
-      if (item.family === 'IPv4' && !item.internal) urls.add(`http://${item.address}:${port}`);
+      if (item.family === 'IPv4' && !item.internal) addresses.push(item.address);
     }
   }
+  // RFC1918 私网 IPv4 排最前，保证邀请复制与「填入」优先拿到真实局域网地址
+  addresses.sort((a, b) => Number(isPrivateLanIpv4(b)) - Number(isPrivateLanIpv4(a)));
+  for (const addr of addresses) urls.add(`http://${addr}:${port}`);
   const rawHost = hostname().replace(/\.local$/i, '');
   const bonjourUrl = rawHost ? `http://${rawHost}.local:${port}` : null;
   if (bonjourUrl) urls.add(bonjourUrl);

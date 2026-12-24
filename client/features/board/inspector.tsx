@@ -44,6 +44,16 @@ import {
   toggleArchiveTask,
   togglePinTask,
   view,
+  approvalBlockReason,
+  canApproveTask,
+  claimTaskByMe,
+  assignTaskTo,
+  collabState,
+  isViewer,
+  submitTaskNote,
+  taskCollabBusy,
+  taskCollabError,
+  taskDetails,
   type StepState,
   type Task,
 } from "../state/store";
@@ -161,9 +171,11 @@ function ApprovalCard(props: { task: () => Task }) {
     >
       <View class="flex-row items-center gap-2">
         <View class="size-2 rounded-full bg-approval" />
-        <Text class="text-body font-semibold text-approval">需要你批准</Text>
+        <Text class="text-body font-semibold text-approval">{canApproveTask(task()) ? "需要你批准" : isViewer() ? "等待有权限的成员批准" : "等待他人拍板"}</Text>
         <View class="flex-1" />
-        <Kbd label="⌘⏎" />
+        <If when={canApproveTask(task())}>
+          <Kbd label="⌘⏎" />
+        </If>
       </View>
 
       <Each of={task().pending} key={(a) => a.id}>
@@ -200,44 +212,181 @@ function ApprovalCard(props: { task: () => Task }) {
         )}
       </Each>
 
-      <View class="flex-row items-center gap-2 pt-0.5">
-        <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground">批准后继续执行挂起的那一步</Text>
-        <Button label="拒绝" variant="secondary" size="sm" onPress={() => reject(task().id)} />
-        <Button label="批准" size="sm" onPress={() => approve(task().id)} />
+      <If
+        when={canApproveTask(task())}
+        else={
+          <Text testID="approval-readonly-hint" class="text-caption leading-relaxed text-muted-foreground">
+            {approvalBlockReason(task())}
+          </Text>
+        }
+      >
+        <View class="flex-row items-center gap-2 pt-0.5">
+          <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground">批准后继续执行挂起的那一步</Text>
+          <Button label="拒绝" variant="secondary" size="sm" onPress={() => reject(task().id)} />
+          <Button label="批准" size="sm" onPress={() => approve(task().id)} />
+        </View>
+
+        <QuickTrustRow task={task} />
+
+        <If when={reasonOpen()} else={
+          <View class="flex-row justify-end">
+            <BaseButton testID="reject-reason-toggle" onPress={() => reasonOpen.set(true)} class="rounded-md px-1.5 py-0.5 hover:bg-secondary/60">
+              <Text class="text-caption text-muted-foreground">不想这么办？附修改意见退回</Text>
+            </BaseButton>
+          </View>
+        }>
+          <View class="gap-2 rounded-xl bg-card/80 p-3 border border-border/50">
+            <Input
+              testID="reject-reason-input"
+              value={reasonText()}
+              onChange={({ value }) => reasonText.set(value)}
+              placeholder="哪里不对、希望怎么改？模型续跑会读到这句意见"
+              class="h-9 bg-transparent text-small text-foreground placeholder:text-faint"
+            />
+            <View class="flex-row items-center justify-between">
+              <Text class="text-caption text-faint">退回后会以「拒绝原因」回传给模型重新规划，不是原地重试</Text>
+              <Button
+                testID="reject-with-reason"
+                label="按意见退回"
+                size="xs"
+                disabled={reasonText().trim().length === 0}
+                onPress={() => {
+                  rejectWithReason(task().id, reasonText());
+                  reasonText.set("");
+                  reasonOpen.set(false);
+                }}
+              />
+            </View>
+          </View>
+        </If>
+      </If>
+    </View>
+  );
+}
+
+function CollabSection(props: { task: () => Task }) {
+  const task = () => props.task();
+  const noteText = signal("");
+  const claimArmed = signal(false);
+  let lastId = "";
+  effect(() => {
+    const id = task().id;
+    if (id === lastId) return;
+    lastId = id;
+    noteText.set("");
+    claimArmed.set(false);
+  });
+
+  const summary = () => taskDetails()[task().id]?.collab ?? task().collab;
+  const notes = () => taskDetails()[task().id]?.collab?.notes ?? [];
+  const assignable = () => (collabState()?.members ?? []).filter((m) => m.active);
+  const myId = () => collabState()?.me.id ?? "host-owner";
+  const assignedToMe = () => summary()?.assigneeId === myId();
+
+  const sendNote = async () => {
+    const text = noteText().trim();
+    if (!text || taskCollabBusy()) return;
+    if (await submitTaskNote(task().id, text)) noteText.set("");
+  };
+
+  return (
+    <View testID="task-collab-card" class="gap-3.5 rounded-2xl border border-border/70 bg-secondary/20 p-5">
+      <View class="flex-row items-center gap-2">
+        <Text class="text-body font-semibold text-foreground">协作与跟进</Text>
+        <View class="flex-1" />
+        <If when={isViewer()}>
+          <Text class="text-caption text-muted-foreground">只读模式 · 可评论</Text>
+        </If>
       </View>
 
-      <QuickTrustRow task={task} />
+      <View class="flex-row flex-wrap items-center gap-x-5 gap-y-1.5" testID="task-collab-people">
+        <Text testID="task-requester-name" class="text-small text-muted-foreground">{`发起人：${summary()?.requesterName ?? (task().source === "automation" ? "定时调度" : "未记录")}`}</Text>
+        <Text testID="task-assignee-name" class="text-small text-muted-foreground">{`负责人：${summary()?.assigneeName ?? "未指派"}`}</Text>
+      </View>
 
-      <If when={reasonOpen()} else={
-        <View class="flex-row justify-end">
-          <BaseButton testID="reject-reason-toggle" onPress={() => reasonOpen.set(true)} class="rounded-md px-1.5 py-0.5 hover:bg-secondary/60">
-            <Text class="text-caption text-muted-foreground">不想这么办？附修改意见退回</Text>
-          </BaseButton>
-        </View>
-      }>
-        <View class="gap-2 rounded-xl bg-card/80 p-3 border border-border/50">
-          <Input
-            testID="reject-reason-input"
-            value={reasonText()}
-            onChange={({ value }) => reasonText.set(value)}
-            placeholder="哪里不对、希望怎么改？模型续跑会读到这句意见"
-            class="h-9 bg-transparent text-small text-foreground placeholder:text-faint"
-          />
-          <View class="flex-row items-center justify-between">
-            <Text class="text-caption text-faint">退回后会以「拒绝原因」回传给模型重新规划，不是原地重试</Text>
+      <If when={!isViewer()}>
+        <View class="gap-2">
+          <View class="flex-row flex-wrap items-center gap-1.5">
             <Button
-              testID="reject-with-reason"
-              label="按意见退回"
+              testID="task-claim-btn"
+              label={assignedToMe() ? "已由我负责" : claimArmed() ? `确认从 ${summary()?.assigneeName ?? "他人"} 接手` : summary()?.assigneeId ? "接手负责" : "我来跟进"}
               size="xs"
-              disabled={reasonText().trim().length === 0}
+              variant={assignedToMe() ? "primary" : claimArmed() ? "primary" : "secondary"}
+              disabled={taskCollabBusy() !== null || assignedToMe()}
               onPress={() => {
-                rejectWithReason(task().id, reasonText());
-                reasonText.set("");
-                reasonOpen.set(false);
+                if (summary()?.assigneeId && !assignedToMe() && !claimArmed()) {
+                  claimArmed.set(true);
+                  return;
+                }
+                claimArmed.set(false);
+                void claimTaskByMe(task().id);
               }}
             />
+            <Text class="px-1 text-caption text-muted-foreground">指派给</Text>
+            <Each of={assignable()} key={(m) => m.id}>
+              {(m) => (
+                <Button
+                  testID={`task-assign-${m().id}`}
+                  label={`${m().name}${m().role === "viewer" ? "（只读）" : ""}`}
+                  size="xs"
+                  variant={summary()?.assigneeId === m().id ? "primary" : "ghost"}
+                  disabled={taskCollabBusy() !== null}
+                  onPress={() => void assignTaskTo(task().id, m().id)}
+                />
+              )}
+            </Each>
+            <If when={summary()?.assigneeId}>
+              <Button
+                testID="task-assign-clear"
+                label="取消指派"
+                size="xs"
+                variant="ghost"
+                disabled={taskCollabBusy() !== null}
+                onPress={() => void assignTaskTo(task().id, null)}
+              />
+            </If>
           </View>
         </View>
+      </If>
+
+      <View testID="task-notes-list" class="gap-2">
+        <If when={notes().length === 0}>
+          <Text class="text-caption text-faint">还没有协作备注，补充背景、排查线索或交接说明都会实名留在这里。</Text>
+        </If>
+        <Each of={notes()} key={(n) => n.id}>
+          {(n) => (
+            <View class="gap-1 rounded-xl bg-card/80 px-3 py-2.5 border border-border/40">
+              <View class="flex-row items-center gap-2">
+                <Text class="text-small font-semibold text-foreground">{n().authorName}</Text>
+                <Text class="text-caption text-faint">{formatClock(n().createdAt)}</Text>
+              </View>
+              <Text class="text-small leading-relaxed text-foreground">{n().text}</Text>
+            </View>
+          )}
+        </Each>
+      </View>
+
+      <View class="flex-row items-center gap-2">
+        <Input
+          testID="task-note-input"
+          value={noteText()}
+          onChange={({ value }) => noteText.set(value)}
+          onSubmit={() => void sendNote()}
+          submitBehavior="submit"
+          placeholder="写一条协作备注（成员都能看见）…"
+          class="h-9 min-w-0 flex-1 rounded-xl border border-border/70 bg-card px-3 text-small text-foreground placeholder:text-faint"
+        />
+        <Button
+          testID="task-note-submit"
+          label="添加备注"
+          size="sm"
+          variant="secondary"
+          disabled={noteText().trim().length === 0 || taskCollabBusy() !== null}
+          onPress={() => void sendNote()}
+        />
+      </View>
+      <If when={taskCollabError() !== null}>
+        <Text testID="task-collab-error" class="text-caption text-destructive">{taskCollabError()}</Text>
       </If>
     </View>
   );
@@ -529,17 +678,19 @@ export function TaskDetail(props: { task: () => Task }) {
 
   // 系统原生下拉菜单（macOS Menu.popup / iOS UIMenu），iOS 菜单项带 SF Symbols
   const moreItems = (): MenuButtonItem[] => [
-    ...(task().state === "needs_approval"
+    ...(task().state === "needs_approval" && canApproveTask(task())
       ? [
           { id: "approve", label: "批准任务", icon: "checkmark.circle" },
           { id: "reject", label: "拒绝任务", icon: "xmark.circle", destructive: true },
         ]
       : []),
-    ...(task().state === "failed" ? [{ id: "redispatch", label: "再派一次", icon: "arrow.clockwise" }] : []),
-    ...(isTaskActive(task()) ? [{ id: "cancel", label: "取消任务", icon: "xmark.circle", destructive: true }] : []),
-    { id: "pin", label: task().pinned ? "取消置顶" : "置顶", icon: "pin" },
-    { id: "rename", label: "重命名", icon: "pencil" },
-    { id: "archive", label: task().archived ? "取消归档" : "归档", icon: "archivebox" },
+    ...(task().state === "failed" && !isViewer() ? [{ id: "redispatch", label: "再派一次", icon: "arrow.clockwise" }] : []),
+    ...(isTaskActive(task()) && !isViewer() ? [{ id: "cancel", label: "取消任务", icon: "xmark.circle", destructive: true }] : []),
+    ...(!isViewer() ? [
+      { id: "pin", label: task().pinned ? "取消置顶" : "置顶", icon: "pin" },
+      { id: "rename", label: "重命名", icon: "pencil" },
+      { id: "archive", label: task().archived ? "取消归档" : "归档", icon: "archivebox" },
+    ] : []),
     { id: "copy-result", label: "复制结果", icon: "doc.on.doc", disabled: !task().resultText },
     { id: "export-md", label: "导出 Markdown 成品", icon: "square.and.arrow.up", disabled: exportBusy() },
     { id: "filter-bot", label: bot()?.name ? `只看 ${bot()!.name}` : "筛选这位专员", icon: "person.crop.circle" },
@@ -579,7 +730,7 @@ export function TaskDetail(props: { task: () => Task }) {
         <Text class="min-w-0 flex-1 truncate text-caption tabular-nums text-faint">
           {`${formatClock(task().createdAt)} 创建`}
         </Text>
-        <If when={isTaskActive(task())}>
+        <If when={isTaskActive(task()) && !isViewer()}>
           <Button
             testID="task-cancel-detail"
             label={taskCancelling() === task().id ? "取消中…" : "取消任务"}
@@ -649,6 +800,8 @@ export function TaskDetail(props: { task: () => Task }) {
                   <RoundtablePanel task={task} />
                 </If>
 
+                <CollabSection task={task} />
+
                 <If when={task().deliberation === undefined && task().steps.length > 0}>
                   <View>
                     <View class="mb-1 flex-row items-baseline gap-2">
@@ -667,7 +820,7 @@ export function TaskDetail(props: { task: () => Task }) {
                   <ResultSection task={task} copied={copied} onCopy={() => copyText(task().resultText ?? "")} />
                 </If>
 
-                <If when={task().deliberation === undefined || task().deliberation?.status === "succeeded"}>
+                <If when={(task().deliberation === undefined || task().deliberation?.status === "succeeded") && !isViewer()}>
                   <FollowUpBar task={task} />
                 </If>
               </View>

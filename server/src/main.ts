@@ -93,7 +93,16 @@ import {
 } from './automations/webhooks.js';
 import { TrustAutoApprover, gatewayPolicyView, runtime } from './runtime/index.js';
 import { buildContextText, contextIdOfRecord } from './tasks/context.js';
-import { authorizeRequest, canMutateTrust, isLoopbackRequest } from './auth.js';
+import { canMutateTrust, isLoopbackRequest } from './auth.js';
+import {
+  addTaskNote, assignTask, authenticateCollabRequest, authorizeCollabRoute, canApproveByPolicy,
+  checkMemberQuota, claimTask, collabSnapshotFor, createMember, createSpace, DEFAULT_SPACE_ID, deleteSpace,
+  draftPushProfileForTest, getMyPushSettings, getSpace, getWorkspace, HOST_OWNER_ID, listSpacesFor,
+  memberMetaFor, memberSpaceId, pushRecipientsForTask, recordTaskRequester, removeMember,
+  rotateMemberToken, syncCollabUsage, taskCollabDetail, taskCollabSpace, taskCollabSummary,
+  updateMember, updateMemberMeta, updateMyPushSettings, updateSpace, updateWorkspace,
+} from './collab/collab-store.js';
+import { flushCollabEventWaiters, publishCollabEvent, waitCollabEvents } from './collab/collab-events.js';
 import {
   activeRemoteApiKey,
   currentConfiguredRemoteHost,
@@ -103,7 +112,7 @@ import {
 } from './settings/remote-access.js';
 import { TASKS_FILE, migrateLegacyDataDir } from './paths.js';
 import { fallbackModelsFor, isSideEffectFreeFailure, nativeFallbackLinks } from './router/model-chain.js';
-import { markMockTask, mockTaskIdSet, updateTaskMeta } from './tasks/task-meta.js';
+import { markMockTask, mockTaskIdSet, taskMetaView, updateTaskMeta } from './tasks/task-meta.js';
 import { abortChildrenForTask, abortChildrenForToken, bindRunToken } from './tasks/live.js';
 import { stripTraceForView, withTaskMeta } from './tasks/board-view.js';
 import { buildTaskMarkdown, createDataBackup, saveTaskExport } from './tasks/export-backup.js';
@@ -118,6 +127,17 @@ import {
   runRoundtable,
   type DeliberateSeed,
 } from './router/deliberate.js';
+
+/** 任务所属空间：优先取协作索引显式空间，其次取提交时写入 blackboard 的持久化 spaceId，空间已删除则回退默认空间。 */
+function taskSpaceOfRecord(rec: Record<string, unknown>): string {
+  const id = String(rec.taskId ?? '');
+  const fromEntry = id ? taskCollabSpace(id) : undefined;
+  if (fromEntry && getSpace(fromEntry)) return fromEntry;
+  const spec = rec.spec as { options?: { blackboard?: Record<string, unknown> } } | undefined;
+  const bb = spec?.options?.blackboard?.spaceId;
+  if (typeof bb === 'string' && getSpace(bb)) return bb;
+  return DEFAULT_SPACE_ID;
+}
 
 initRemoteAccess();
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -256,8 +276,9 @@ async function boot() {
   );
   storeCompactTimer.unref?.();
 
-  // ---- 远程推送统一出口（终态由 taskSinks 即时触发，审批挂起由 3s 巡检发现，按状态键去重）----
+  // ---- 远程推送统一出口（全局通道 + 成员自有通道：各自独立开关与去重，成员通道不要求全局推送开启）----
   const pushedRemoteKeys = new Set<string>();
+  const pushedMemberKeys = new Set<string>();
   const pushTaskNotification = async (
     rec: { taskId?: unknown; status?: unknown; suspendedReason?: unknown; pendingApprovals?: unknown },
   ): Promise<void> => {
@@ -277,30 +298,61 @@ async function boot() {
       if (!kind) return;
       const stateKey = status === 'suspended' ? `${status}:${pendingCount}` : status;
       const dedupeKey = `${id}:${stateKey}`;
-      if (pushedRemoteKeys.has(dedupeKey)) return;
-      pushedRemoteKeys.add(dedupeKey);
-      if (pushedRemoteKeys.size > 3000) {
-        const oldest = pushedRemoteKeys.values().next().value;
-        if (oldest !== undefined) pushedRemoteKeys.delete(oldest);
-      }
-      const cfg = getRemoteNotify();
-      if (!cfg.enabled || !shouldNotifyKind(kind, cfg.events)) return;
-      const full = (await runner.poll(id)) as unknown as Record<string, unknown> | undefined;
-      const title = full ? titleOfRecord(full) : '一项任务';
       const head =
         kind === 'approval' ? 'SuperBot：有任务等你拍板' : kind === 'failed' ? 'SuperBot：任务执行失败' : 'SuperBot：任务已完成';
-      const r = await sendRemoteMessages(head, `${title}\n打开 SuperBot 查看详情`, cfg);
-      runtime().audit.append({
-        traceId: id,
-        actor: 'system',
-        action: `远程推送「${head}」：${r.results.map((x) => `${x.label}${x.ok ? '已送达' : '失败'}`).join('、')}`,
-        decision: r.ok ? 'record' : 'deny',
-        detail: {
-          taskId: id,
-          kind,
-          results: r.results.map((x) => ({ channel: x.channel, ok: x.ok, status: x.status, ...(x.error ? { error: x.error } : {}) })),
-        },
-      });
+
+      if (!pushedRemoteKeys.has(dedupeKey)) {
+        pushedRemoteKeys.add(dedupeKey);
+        if (pushedRemoteKeys.size > 3000) {
+          const oldest = pushedRemoteKeys.values().next().value;
+          if (oldest !== undefined) pushedRemoteKeys.delete(oldest);
+        }
+        const cfg = getRemoteNotify();
+        if (cfg.enabled && shouldNotifyKind(kind, cfg.events)) {
+          const full = (await runner.poll(id)) as unknown as Record<string, unknown> | undefined;
+          const title = full ? titleOfRecord(full) : '一项任务';
+          const r = await sendRemoteMessages(head, `${title}\n打开 SuperBot 查看详情`, cfg);
+          runtime().audit.append({
+            traceId: id,
+            actor: 'system',
+            action: `远程推送「${head}」：${r.results.map((x) => `${x.label}${x.ok ? '已送达' : '失败'}`).join('、')}`,
+            decision: r.ok ? 'record' : 'deny',
+            detail: {
+              taskId: id,
+              kind,
+              results: r.results.map((x) => ({ channel: x.channel, ok: x.ok, status: x.status, ...(x.error ? { error: x.error } : {}) })),
+            },
+          });
+        }
+      }
+
+      // 成员自有推送：按任务负责人/发起人路由到成员自己配置的 Bark/企微/Webhook（同一成员同一状态只推一次）
+      const recipients = pushRecipientsForTask(id, kind).filter((x) => !pushedMemberKeys.has(`${dedupeKey}:${x.memberId}`));
+      if (recipients.length > 0) {
+        const full = (await runner.poll(id)) as unknown as Record<string, unknown> | undefined;
+        const title = full ? titleOfRecord(full) : '一项任务';
+        for (const target of recipients) {
+          const mKey = `${dedupeKey}:${target.memberId}`;
+          pushedMemberKeys.add(mKey);
+          if (pushedMemberKeys.size > 6000) {
+            const oldest = pushedMemberKeys.values().next().value;
+            if (oldest !== undefined) pushedMemberKeys.delete(oldest);
+          }
+          const pr = await sendRemoteMessages(head, `${title}\n打开 SuperBot 查看详情`, target.cfg);
+          runtime().audit.append({
+            traceId: id,
+            actor: 'system',
+            action: `成员远程推送（${target.name}）「${head}」：${pr.results.map((x) => `${x.label}${x.ok ? '已送达' : '失败'}`).join('、')}`,
+            decision: pr.ok ? 'record' : 'deny',
+            detail: {
+              taskId: id,
+              kind,
+              memberId: target.memberId,
+              results: pr.results.map((x) => ({ channel: x.channel, ok: x.ok, status: x.status, ...(x.error ? { error: x.error } : {}) })),
+            },
+          });
+        }
+      }
     } catch (e) {
       console.error('[remote-notify] 发送远程推送失败：', e);
     }
@@ -313,7 +365,11 @@ async function boot() {
     taskSinks: [
       {
         onFinished: (rec) => {
-          if (mockTaskIdSet().has(rec.taskId)) return;
+          if (!MOCK && mockTaskIdSet().has(rec.taskId)) return;
+          try {
+            syncCollabUsage([rec as unknown as Record<string, unknown>]);
+          } catch { /* 计量异常不影响终态通知 */ }
+          publishCollabEvent('board', rec.taskId);
           void pushTaskNotification(rec as unknown as Record<string, unknown>);
         },
       },
@@ -373,9 +429,9 @@ async function boot() {
    * 派活的唯一提交口：/dispatch、手动跑自动化、到点自动跑都走这里。
    * MOCK 下按点名专员选脚本（flowForBot），真模型下在内容前加 @名字 提示 Router 点名。
    */
-  async function buildContextBlock(contextId: string): Promise<string | undefined> {
+  async function buildContextBlock(contextId: string, spaceId = DEFAULT_SPACE_ID): Promise<string | undefined> {
     const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
-    return buildContextText(records, contextId);
+    return buildContextText(records.filter((r) => taskSpaceOfRecord(r) === spaceId), contextId);
   }
 
   interface CodeOptsInput {
@@ -469,6 +525,7 @@ async function boot() {
       deliberateSeed?: DeliberateSeed;
       codeOpts?: CodeOptsInput;
       attachments?: TaskAttachmentInput[];
+      spaceId?: string;
     },
   ) {
     const target = opts.botId && opts.botId !== 'assistant' ? findBot(opts.botId) : undefined;
@@ -476,7 +533,7 @@ async function boot() {
       const forced = target ? flowForBot(target.id) ?? 'delegate' : null;
       resetMockScript(0, task, forced, target?.id);
     }
-    const contextBlock = opts.contextId ? await buildContextBlock(opts.contextId) : undefined;
+    const contextBlock = opts.contextId ? await buildContextBlock(opts.contextId, opts.spaceId ?? DEFAULT_SPACE_ID) : undefined;
     const attachmentBlock = buildAttachmentBlock(opts.attachments ?? []);
     const memoryBlock = buildMemoryBlock(task);
     const prefix = target && !MOCK && !opts.deliberateSeed ? `@${target.name} ` : '';
@@ -498,6 +555,7 @@ async function boot() {
           ...(MOCK && !opts.deliberateSeed ? { client: mockClient } : {}),
           blackboard: {
             runToken,
+            spaceId: opts.spaceId ?? DEFAULT_SPACE_ID,
             ...(opts.deliberateSeed ? { deliberate: opts.deliberateSeed } : {}),
             ...(opts.contextId ? { contextId: opts.contextId } : {}),
             ...(opts.codeOpts ? { codeOpts: opts.codeOpts } : {}),
@@ -511,15 +569,22 @@ async function boot() {
     );
     if (MOCK) markMockTask(rec.taskId);
     bindRunToken(rec.taskId, runToken);
+    publishCollabEvent('board', rec.taskId);
     return rec;
   }
 
-  function withMeta(record: Record<string, unknown>): Record<string, unknown> {
-    return withTaskMeta(record);
+  function applyPersonalMeta(view: Record<string, unknown>, memberId?: string): Record<string, unknown> {
+    if (!memberId || memberId === HOST_OWNER_ID) return view;
+    const m = memberMetaFor(memberId, String(view.taskId ?? ''), { archived: Boolean(view.archived), pinned: Boolean(view.pinned) });
+    return { ...view, archived: m.archived, pinned: m.pinned };
   }
 
-  function stripTrace(record: Record<string, unknown>, stripResultTrace = false): Record<string, unknown> {
-    return stripTraceForView(record, stripResultTrace);
+  function withMeta(record: Record<string, unknown>, memberId?: string): Record<string, unknown> {
+    return applyPersonalMeta(withTaskMeta(record), memberId);
+  }
+
+  function stripTrace(record: Record<string, unknown>, stripResultTrace = false, memberId?: string): Record<string, unknown> {
+    return applyPersonalMeta(stripTraceForView(record, stripResultTrace), memberId);
   }
 
   function projectRefs(): Array<{ name: string; path: string }> {
@@ -528,6 +593,7 @@ async function boot() {
 
   let listeningHost = HOST;
   let rebindingRemote = false;
+  const pushTestTimestamps = new Map<string, number[]>();
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
@@ -564,7 +630,9 @@ async function boot() {
           source: 'http-webhook',
           ...(hook.botId ? { botId: hook.botId } : {}),
           ...(delivery ? { idempotencyKey: `webhook:${hook.id}:${delivery}` } : {}),
+          spaceId: DEFAULT_SPACE_ID,
         });
+        recordTaskRequester(rec.taskId, { id: `webhook:${hook.id}`, name: `Webhook · ${hook.name.slice(0, 20)}`, role: 'member', via: 'member' }, DEFAULT_SPACE_ID);
         const updated = recordWebhookTrigger(hook.id, rec.taskId);
         runtime().audit.append({
           traceId: rec.taskId,
@@ -576,10 +644,215 @@ async function boot() {
         return json(res, 202, { taskId: rec.taskId, status: rec.status, accepted: true, webhook: updated ?? findWebhookDto(hook.id) });
       }
 
-      const auth = authorizeRequest(req, process.env.API_KEY);
+      const rawApiKey = req.headers['x-api-key'];
+      const apiKeyHeader = Array.isArray(rawApiKey) ? rawApiKey[0] : rawApiKey;
+      const auth = authenticateCollabRequest(apiKeyHeader, isLoopbackRequest(req), process.env.API_KEY);
       if (!auth.ok) {
         json(res, auth.status, { error: auth.error });
         return;
+      }
+      let identity = auth.identity;
+      const routeAccess = authorizeCollabRoute(identity, req.method ?? 'GET', pathname);
+      if (!routeAccess.ok) {
+        json(res, routeAccess.status, { error: routeAccess.error });
+        return;
+      }
+      // 空间解析：成员令牌强制绑定本人空间（忽略客户端伪造的 x-space-id）；主密钥/回环可用 x-space-id 或 ?spaceId= 切换空间
+      const rawSpaceHeader = req.headers['x-space-id'];
+      const requestedSpace = String(Array.isArray(rawSpaceHeader) ? rawSpaceHeader[0] : (rawSpaceHeader ?? '')).trim() || (url.searchParams.get('spaceId') ?? '').trim();
+      let spaceId = identity.via === 'member' ? memberSpaceId(identity.id) : DEFAULT_SPACE_ID;
+      if (identity.via !== 'member' && requestedSpace) {
+        if (!getSpace(requestedSpace)) return json(res, 400, { error: `空间不存在：${requestedSpace}` });
+        spaceId = requestedSpace;
+      }
+      identity = { ...identity, spaceId };
+
+      // ---- 多人协作空间：成员、角色、审批策略、多空间与任务认领/备注 ----
+      if (pathname === '/collab/state' && req.method === 'GET') {
+        try {
+          syncCollabUsage((await runner.list()) as unknown as Array<Record<string, unknown>>);
+        } catch { /* 计量快照异常不影响协作状态读取 */ }
+        return json(res, 200, collabSnapshotFor(identity, spaceId));
+      }
+      if (pathname === '/collab/events' && req.method === 'GET') {
+        const batchPromise = waitCollabEvents(url.searchParams.get('since'), url.searchParams.get('timeout'));
+        let onClose: (() => void) | null = null;
+        const closed = new Promise<'closed'>((resolve) => {
+          if (req.closed || res.writableEnded) {
+            resolve('closed');
+            return;
+          }
+          onClose = () => resolve('closed');
+          req.once('close', onClose);
+        });
+        try {
+          const winner = await Promise.race([
+            batchPromise.then((b) => ({ type: 'batch' as const, b })),
+            closed.then(() => ({ type: 'closed' as const })),
+          ]);
+          if (winner.type === 'closed' || res.writableEnded) return;
+          return json(res, 200, winner.b);
+        } finally {
+          if (onClose) req.removeListener('close', onClose);
+        }
+      }
+      if (pathname === '/collab/spaces' && req.method === 'GET') {
+        return json(res, 200, { spaces: listSpacesFor(identity, spaceId), activeSpaceId: spaceId });
+      }
+      if (pathname === '/collab/spaces' && req.method === 'POST') {
+        try {
+          const space = createSpace(await readBody(req));
+          runtime().audit.append({
+            traceId: space.id, actor: 'human', action: `新建协作空间「${space.name}」`, decision: 'record',
+            detail: { spaceId: space.id, by: identity.name, byMemberId: identity.id },
+          });
+          publishCollabEvent('collab');
+          return json(res, 201, { space });
+        } catch (e) {
+          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      const spaceOpMatch = pathname.match(/^\/collab\/spaces\/([^/]+)$/);
+      if (spaceOpMatch && (req.method === 'PATCH' || req.method === 'DELETE')) {
+        const targetSpaceId = decodeURIComponent(spaceOpMatch[1]);
+        try {
+          if (req.method === 'DELETE') {
+            deleteSpace(targetSpaceId);
+            runtime().audit.append({
+              traceId: targetSpaceId, actor: 'human', action: `删除协作空间 ${targetSpaceId}（任务归入默认空间）`, decision: 'deny',
+              detail: { spaceId: targetSpaceId, by: identity.name },
+            });
+            publishCollabEvent('collab');
+            return json(res, 200, { ok: true });
+          }
+          const space = updateSpace(targetSpaceId, await readBody(req));
+          runtime().audit.append({
+            traceId: space.id, actor: 'human', action: `更新协作空间「${space.name}」`, decision: 'record',
+            detail: { spaceId: space.id, approvalPolicy: space.approvalPolicy, by: identity.name },
+          });
+          publishCollabEvent('collab');
+          return json(res, 200, { space });
+        } catch (e) {
+          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      if (pathname === '/collab/me/push' && req.method === 'GET') {
+        return json(res, 200, { push: getMyPushSettings(identity.id) });
+      }
+      if (pathname === '/collab/me/push' && req.method === 'PATCH') {
+        try {
+          const push = updateMyPushSettings(identity.id, await readBody(req));
+          runtime().audit.append({
+            traceId: `push:${identity.id}`, actor: 'human', action: `更新本人远程推送设置（${identity.name}）`, decision: 'record',
+            detail: { memberId: identity.id, enabled: push.enabled, bark: push.bark.configured, wechat: push.wechat.configured, webhook: push.webhook.configured },
+          });
+          return json(res, 200, { ok: true, push });
+        } catch (e) {
+          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      if (pathname === '/collab/me/push/test' && req.method === 'POST') {
+        const nowMs = Date.now();
+        const recentTimes = (pushTestTimestamps.get(identity.id) ?? []).filter((t) => nowMs - t < 60_000);
+        if (recentTimes.length >= 6) return json(res, 429, { error: '测试推送太频繁，请一分钟后再试' });
+        recentTimes.push(nowMs);
+        pushTestTimestamps.set(identity.id, recentTimes);
+        try {
+          const draft = draftPushProfileForTest(identity.id, await readBody(req));
+          if (!draft.barkUrl && !draft.wechatWebhook && !draft.webhookUrl) {
+            return json(res, 400, { error: '请先填写至少一个推送地址再发送测试' });
+          }
+          const r = await sendRemoteMessages('SuperBot：成员推送测试', `${identity.name} 的成员专属推送通道已连通`, draft);
+          runtime().audit.append({
+            traceId: `push-test:${Date.now().toString(36)}`, actor: 'human', action: `测试成员自有远程推送（${identity.name}）`, decision: r.ok ? 'record' : 'deny',
+            detail: { memberId: identity.id, ok: r.ok, results: r.results.map((x) => ({ channel: x.channel, ok: x.ok, status: x.status })) },
+          });
+          return json(res, r.ok ? 200 : 502, { ok: r.ok, results: r.results });
+        } catch (e) {
+          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      if (pathname === '/collab/workspace' && req.method === 'PATCH') {
+        try {
+          const workspace = updateWorkspace(await readBody(req));
+          publishCollabEvent('collab');
+          runtime().audit.append({
+            traceId: `collab:${Date.now().toString(36)}`, actor: 'human', action: '更新协作空间设置', decision: 'record',
+            detail: { workspace: workspace as unknown as Record<string, unknown>, by: identity.name },
+          });
+          return json(res, 200, { ok: true, workspace });
+        } catch (e) {
+          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      if (pathname === '/collab/members' && req.method === 'POST') {
+        try {
+          const created = createMember(await readBody(req));
+          publishCollabEvent('member');
+          runtime().audit.append({
+            traceId: created.member.id, actor: 'human', action: `添加协作成员「${created.member.name}」（${created.member.role}）`, decision: 'record',
+            detail: { memberId: created.member.id, role: created.member.role, by: identity.name },
+          });
+          return json(res, 201, { member: created.member, token: created.token });
+        } catch (e) {
+          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      const memberOpMatch = pathname.match(/^\/collab\/members\/([^/]+)(?:\/(rotate))?$/);
+      if (memberOpMatch && ((req.method === 'PATCH' && !memberOpMatch[2]) || (req.method === 'POST' && memberOpMatch[2] === 'rotate') || (req.method === 'DELETE' && !memberOpMatch[2]))) {
+        const memberId = decodeURIComponent(memberOpMatch[1]);
+        try {
+          if (req.method === 'DELETE') {
+            removeMember(memberId);
+            publishCollabEvent('member');
+            runtime().audit.append({ traceId: memberId, actor: 'human', action: `移除协作成员 ${memberId}`, decision: 'deny', detail: { by: identity.name } });
+            return json(res, 200, { ok: true });
+          }
+          if (memberOpMatch[2] === 'rotate') {
+            const rotated = rotateMemberToken(memberId);
+            publishCollabEvent('member');
+            runtime().audit.append({ traceId: memberId, actor: 'human', action: `轮换协作成员「${rotated.member.name}」令牌`, decision: 'record', detail: { by: identity.name } });
+            return json(res, 200, { member: rotated.member, token: rotated.token });
+          }
+          const member = updateMember(memberId, await readBody(req));
+          publishCollabEvent('member');
+          runtime().audit.append({ traceId: memberId, actor: 'human', action: `更新协作成员「${member.name}」权限（${member.role}）`, decision: 'record', detail: { role: member.role, active: member.active, by: identity.name } });
+          return json(res, 200, { member });
+        } catch (e) {
+          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+
+      const taskCollabMatch = pathname.match(/^\/tasks\/([^/]+)\/(claim|assign|notes)$/);
+      if (taskCollabMatch && req.method === 'POST') {
+        const taskId = decodeURIComponent(taskCollabMatch[1]);
+        const kind = taskCollabMatch[2];
+        const cur = await runner.poll(taskId);
+        if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+        const body = await readBody(req);
+        if (kind === 'claim') {
+          const result = claimTask(taskId, identity, body.expectedVersion);
+          if (!result.ok) return json(res, result.status, { error: result.error, current: result.current });
+          publishCollabEvent('collab', taskId);
+          void pushTaskNotification(cur as unknown as Record<string, unknown>);
+          runtime().audit.append({ traceId: taskId, actor: 'human', action: `认领任务：${identity.name}`, decision: 'record', detail: { memberId: identity.id, memberName: identity.name } });
+          return json(res, 200, { ok: true, collab: result.value });
+        }
+        if (kind === 'assign') {
+          const rawAssignee = body.assigneeId;
+          if (rawAssignee !== null && typeof rawAssignee !== 'string') return json(res, 400, { error: 'assigneeId 必须是成员 ID 或 null' });
+          const result = assignTask(taskId, rawAssignee === undefined ? null : rawAssignee, body.expectedVersion);
+          if (!result.ok) return json(res, result.status, { error: result.error, current: result.current });
+          publishCollabEvent('collab', taskId);
+          void pushTaskNotification(cur as unknown as Record<string, unknown>);
+          runtime().audit.append({ traceId: taskId, actor: 'human', action: `指派任务（负责人 ${result.value.assigneeName ?? '未指派'}）`, decision: 'record', detail: { by: identity.id, assigneeId: result.value.assigneeId } });
+          return json(res, 200, { ok: true, collab: result.value });
+        }
+        const result = addTaskNote(taskId, identity, typeof body.text === 'string' ? body.text : '');
+        if (!result.ok) return json(res, result.status, { error: result.error });
+        publishCollabEvent('collab', taskId);
+        runtime().audit.append({ traceId: taskId, actor: 'human', action: `${identity.name} 添加协作备注`, decision: 'record', detail: { memberId: identity.id, memberName: identity.name } });
+        return json(res, 200, { ok: true, collab: result.value });
       }
 
       // ---- 统一入口：派活 ----
@@ -587,6 +860,11 @@ async function boot() {
         const body = await readBody(req);
         let task = typeof body.task === 'string' ? body.task.trim() : '';
         if (!task) return json(res, 400, { error: '缺少 task' });
+        try {
+          syncCollabUsage((await runner.list()) as unknown as Array<Record<string, unknown>>);
+        } catch { /* 计量快照读取异常不阻断派活 */ }
+        const quota = checkMemberQuota(identity);
+        if (!quota.ok) return json(res, quota.status, { error: quota.error });
         const contextId = typeof body.contextId === 'string' ? body.contextId : undefined;
         const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey : undefined;
         const source = typeof body.source === 'string' ? body.source : 'dispatch';
@@ -630,7 +908,8 @@ async function boot() {
             detail: { botId: ownerId, source: 'rule' },
           });
           // 不按点名专员强制脚本：规矩 / 自动化的确认在 mock 里各有自己的脚本（pickFlow 先认它们）
-          const record = await submitTask(task, { source, contextId, idempotencyKey });
+          const record = await submitTask(task, { source, contextId, idempotencyKey, spaceId });
+          recordTaskRequester(record.taskId, identity, spaceId);
           json(res, 202, {
             taskId: record.taskId,
             status: record.status,
@@ -646,7 +925,7 @@ async function boot() {
           if (!parsedAuto.hasTime) {
             return json(res, 400, { error: '听出了定时，但没听出几点执行。补个时间（比如「早上 9 点」）我再建，不会默认按 9 点。' });
           }
-          const automation = addAutomation({ title: parsedAuto.title, schedule: parsedAuto.schedule, botId: target?.id ?? null });
+          const automation = addAutomation({ title: parsedAuto.title, schedule: parsedAuto.schedule, botId: target?.id ?? null, createdByName: identity.name, spaceId });
           runtime().audit.append({
             traceId: automation.id,
             actor: 'human',
@@ -654,7 +933,8 @@ async function boot() {
             decision: 'record',
             detail: { automationId: automation.id },
           });
-          const record = await submitTask(task, { source: 'automation-setup', contextId, idempotencyKey });
+          const record = await submitTask(task, { source: 'automation-setup', contextId, idempotencyKey, spaceId });
+          recordTaskRequester(record.taskId, identity, spaceId);
           json(res, 202, { taskId: record.taskId, status: record.status, accepted: true, automation });
           return;
         }
@@ -671,7 +951,8 @@ async function boot() {
             participantSeed,
             body.critiqueRounds,
           );
-          const record = await submitTask(task, { source, botId: target?.id, contextId, idempotencyKey, deliberateSeed: seed, attachments });
+          const record = await submitTask(task, { source, botId: target?.id, contextId, idempotencyKey, deliberateSeed: seed, attachments, spaceId });
+          recordTaskRequester(record.taskId, identity, spaceId);
           runtime().audit.append({
             traceId: record.taskId,
             actor: 'human',
@@ -698,13 +979,15 @@ async function boot() {
           idempotencyKey,
           ...(codeOpts ? { codeOpts } : {}),
           attachments,
+          spaceId,
         });
+        recordTaskRequester(record.taskId, identity, spaceId);
         runtime().audit.append({
           traceId: record.taskId,
           actor: 'human',
-          action: `派活：${task.slice(0, 60)}`,
+          action: `派活：${task.slice(0, 60)}${identity.via === 'member' ? `（${identity.name}）` : ''}`,
           decision: 'record',
-          detail: { ...(target ? { botId: target.id } : {}), source, ...(contextId ? { contextId } : {}), ...(codeOpts ? { codeOpts: codeOpts as Record<string, unknown> } : {}) },
+          detail: { memberId: identity.id, memberName: identity.name, ...(target ? { botId: target.id } : {}), source, ...(contextId ? { contextId } : {}), ...(codeOpts ? { codeOpts: codeOpts as Record<string, unknown> } : {}) },
         });
         json(res, 202, {
           taskId: record.taskId,
@@ -722,8 +1005,8 @@ async function boot() {
       if (exportMatch && (req.method === 'GET' || req.method === 'POST')) {
         const id = decodeURIComponent(exportMatch[1]);
         const rec = await runner.poll(id);
-        if (!rec) return json(res, 404, { error: '任务不存在' });
-        const full = withMeta(rec as unknown as Record<string, unknown>) as Record<string, unknown>;
+        if (!rec || taskSpaceOfRecord(rec as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+        const full = withMeta(rec as unknown as Record<string, unknown>, identity.id) as Record<string, unknown>;
         const delib = deliberationViewForRecord(full);
         const view = delib ? { ...full, deliberation: delib } : full;
         if (req.method === 'POST') {
@@ -775,11 +1058,11 @@ async function boot() {
       if (taskMatch && req.method === 'GET') {
         trustApprover.poke();
         const rec = await runner.poll(taskMatch[1]);
-        if (!rec) return json(res, 404, { error: '任务不存在' });
+        if (!rec || taskSpaceOfRecord(rec as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
         const full = url.searchParams.get('full') === '1';
-        const base = full ? withMeta(rec as unknown as Record<string, unknown>) : stripTrace(rec as unknown as Record<string, unknown>);
+        const base = full ? withMeta(rec as unknown as Record<string, unknown>, identity.id) : stripTrace(rec as unknown as Record<string, unknown>, false, identity.id);
         const delib = deliberationViewForRecord(rec);
-        json(res, 200, delib ? { ...base, deliberation: delib } : base);
+        json(res, 200, { ...(delib ? { ...base, deliberation: delib } : base), collab: taskCollabDetail(rec.taskId) });
         return;
       }
 
@@ -788,9 +1071,9 @@ async function boot() {
       if (cancelMatch && req.method === 'POST') {
         const id = decodeURIComponent(cancelMatch[1]);
         const cur = await runner.poll(id);
-        if (!cur) return json(res, 404, { error: '任务不存在' });
+        if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
         if (cur.status === 'succeeded' || cur.status === 'failed' || cur.status === 'cancelled') {
-          return json(res, 200, { ...withMeta(cur as unknown as Record<string, unknown>), alreadyFinished: true });
+          return json(res, 200, { ...withMeta(cur as unknown as Record<string, unknown>, identity.id), alreadyFinished: true });
         }
         try {
           const rec = await runner.cancel(id);
@@ -801,16 +1084,17 @@ async function boot() {
             action: `取消任务：${titleOfRecord(cur as unknown as Record<string, unknown>).slice(0, 48)}`,
             decision: 'deny',
             level: 'L1',
-            detail: { previousStatus: cur.status },
+            detail: { previousStatus: cur.status, memberId: identity.id, memberName: identity.name },
           });
-          return json(res, 200, stripTrace(rec as unknown as Record<string, unknown>));
+          publishCollabEvent('board', id);
+          return json(res, 200, stripTrace(rec as unknown as Record<string, unknown>, false, identity.id));
         } catch (e) {
           const st = (e as { status?: number }).status;
           if (st === 409) {
             // 取消收尾途中任务刚好自己跑完了：回读真实终态，幂等返回
             const again = await runner.poll(id);
             if (again && (again.status === 'succeeded' || again.status === 'failed' || again.status === 'cancelled')) {
-              return json(res, 200, { ...withMeta(again as unknown as Record<string, unknown>), alreadyFinished: true });
+              return json(res, 200, { ...withMeta(again as unknown as Record<string, unknown>, identity.id), alreadyFinished: true });
             }
           }
           throw e;
@@ -822,15 +1106,30 @@ async function boot() {
       if (metaMatch && req.method === 'POST') {
         const id = decodeURIComponent(metaMatch[1]);
         const cur = await runner.poll(id);
-        if (!cur) return json(res, 404, { error: '任务不存在' });
+        if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
         const body = await readBody(req);
-        const meta = updateTaskMeta(id, body);
+        let meta: { customTitle?: string; archived: boolean; pinned: boolean };
+        if (identity.id === HOST_OWNER_ID) {
+          meta = updateTaskMeta(id, body);
+        } else {
+          if (body.title !== undefined) updateTaskMeta(id, { title: body.title });
+          try {
+            const personal = updateMemberMeta(identity.id, id, {
+              ...(body.archived !== undefined ? { archived: body.archived } : {}),
+              ...(body.pinned !== undefined ? { pinned: body.pinned } : {}),
+            });
+            meta = { ...taskMetaView(id), ...personal };
+          } catch (e) {
+            return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+          }
+        }
+        publishCollabEvent('meta', id);
         runtime().audit.append({
           traceId: id,
           actor: 'human',
           action: `${meta.archived ? '归档' : meta.pinned ? '置顶/更新' : '整理'}任务：${titleOfRecord(cur as unknown as Record<string, unknown>).slice(0, 36)}`,
           decision: 'record',
-          detail: { meta: meta as unknown as Record<string, unknown> },
+          detail: { meta: meta as unknown as Record<string, unknown>, memberId: identity.id, memberName: identity.name },
         });
         return json(res, 200, { ok: true, meta });
       }
@@ -838,7 +1137,10 @@ async function boot() {
       // ---- 编程任务的真实 git 改动与快照 diff ----
       const changesMatch = pathname.match(/^\/tasks\/([^/]+)\/changes$/);
       if (changesMatch && req.method === 'GET') {
-        const runRec = getCodingRun(decodeURIComponent(changesMatch[1]));
+        const chId = decodeURIComponent(changesMatch[1]);
+        const chTask = await runner.poll(chId);
+        if (!chTask || taskSpaceOfRecord(chTask as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+        const runRec = getCodingRun(chId);
         if (!runRec) return json(res, 200, { available: false, files: [] });
         json(res, 200, {
           available: true,
@@ -856,7 +1158,10 @@ async function boot() {
         const fileParam = url.searchParams.get('file') ?? '';
         const safe = safeRelativePath(fileParam);
         if (!safe) return json(res, 400, { error: '非法文件路径' });
-        const runRec = getCodingRun(decodeURIComponent(diffMatch[1]));
+        const diffTaskId = decodeURIComponent(diffMatch[1]);
+        const diffTask = await runner.poll(diffTaskId);
+        if (!diffTask || taskSpaceOfRecord(diffTask as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+        const runRec = getCodingRun(diffTaskId);
         if (!runRec) return json(res, 404, { error: '该任务没有保存编程改动快照' });
         return json(res, 200, { file: safe, diff: runRec.git.diffs[safe] ?? '（该文件超出快照容量或未被跟踪为文本，未保存 diff 正文）' });
       }
@@ -969,6 +1274,11 @@ async function boot() {
       // ---- 审批续跑 ----
       const approveMatch = pathname.match(/^\/tasks\/([^/]+)\/approve$/);
       if (approveMatch && req.method === 'POST') {
+        const approveTaskId = decodeURIComponent(approveMatch[1]);
+        const before = await runner.poll(approveTaskId);
+        if (!before || taskSpaceOfRecord(before as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+        const policyCheck = canApproveByPolicy(identity, approveTaskId);
+        if (!policyCheck.ok) return json(res, policyCheck.status, { error: policyCheck.error });
         const body = await readBody(req);
         // 面板/手机传 { "tu_1": true }；转成 agentia 的 { approved: boolean }
         const raw = (body.decisions ?? {}) as Record<string, boolean>;
@@ -977,23 +1287,23 @@ async function boot() {
         for (const [id, allow] of Object.entries(raw)) {
           decisions[id] = { approved: Boolean(allow), ...(!allow && reason ? { reason } : {}) };
         }
-        const before = await runner.poll(approveMatch[1]);
+        const decidedBy = identity.via === 'member' ? identity.name : (typeof body.decidedBy === 'string' ? body.decidedBy : 'phone');
         if (MOCK) mockContinue(); // 续跑直接给终局回复（脚本最后一项）
-        const rec = await runner.approve(approveMatch[1], decisions, {
-          decidedBy: typeof body.decidedBy === 'string' ? body.decidedBy : 'phone',
+        const rec = await runner.approve(approveTaskId, decisions, {
+          decidedBy,
         });
-        const decidedBy = typeof body.decidedBy === 'string' ? body.decidedBy : 'phone';
         const approvedCount = Object.values(decisions).filter((d) => d.approved).length;
         const rejectedCount = Object.values(decisions).filter((d) => !d.approved).length;
         const decidedIds = Object.entries(decisions).map(([id, d]) => `${id}:${d.approved ? 'yes' : 'no'}`).join(',');
         runtime().audit.append({
           traceId: approveMatch[1],
           actor: 'human',
-          action: `${approvedCount > 0 ? `批准 ${approvedCount} 项` : ''}${approvedCount > 0 && rejectedCount > 0 ? '、' : ''}${rejectedCount > 0 ? `拒绝 ${rejectedCount} 项` : ''}操作${reason ? `（附意见：${reason}）` : ''}`,
+          action: `${approvedCount > 0 ? `批准 ${approvedCount} 项` : ''}${approvedCount > 0 && rejectedCount > 0 ? '、' : ''}${rejectedCount > 0 ? `拒绝 ${rejectedCount} 项` : ''}操作${reason ? `（附意见：${reason}）` : ''}（${identity.name}）`,
           decision: rejectedCount > 0 ? 'deny' : 'allow',
-          detail: { decidedBy, decidedIds, taskBeforeStatus: before?.status ?? 'unknown' },
+          detail: { decidedBy, memberId: identity.id, memberName: identity.name, decidedIds, taskBeforeStatus: before?.status ?? 'unknown' },
         });
-        json(res, 200, stripTrace(rec as unknown as Record<string, unknown>));
+        publishCollabEvent('board', approveTaskId);
+        json(res, 200, stripTrace(rec as unknown as Record<string, unknown>, false, identity.id));
         return;
       }
 
@@ -1076,6 +1386,13 @@ async function boot() {
           const abs = resolve(expanded);
           const content = readTextFileSafe(abs, 30_000);
           const bodyText = content.replace(/^文件：[^\n]*\n/, '');
+          runtime().audit.append({
+            traceId: `context-file:${Date.now().toString(36)}`,
+            actor: 'human',
+            action: `读取上下文附件：${basename(abs)}`,
+            decision: 'record',
+            detail: { path: abs, memberId: identity.id, by: identity.name },
+          });
           return json(res, 200, {
             name: basename(abs),
             path: abs,
@@ -1327,7 +1644,7 @@ async function boot() {
         const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
         const statusById = new Map(records.map((r) => [String(r.taskId ?? ''), String(r.status ?? '')]));
         json(res, 200, {
-          automations: listAutomations().map((a) => ({
+          automations: listAutomations().filter((a) => (a.spaceId ?? DEFAULT_SPACE_ID) === spaceId).map((a) => ({
             ...a,
             runs: (a.runs ?? []).map((r) => ({ ...r, status: statusById.get(r.taskId) ?? r.status ?? null })),
             lastStatus: a.lastTaskId ? statusById.get(a.lastTaskId) ?? null : null,
@@ -1344,7 +1661,7 @@ async function boot() {
           if (body.schedule && typeof body.schedule === 'object') {
             const title = typeof body.title === 'string' ? body.title.trim() : '';
             if (title.length < 2) return json(res, 400, { error: '缺少 automation 指令标题（title）' });
-            json(res, 201, { automation: addAutomation({ title, schedule: body.schedule as never, botId: target?.id ?? null }) });
+            json(res, 201, { automation: addAutomation({ title, schedule: body.schedule as never, botId: target?.id ?? null, createdByName: identity.name, spaceId }) });
             return;
           }
           const text = typeof body.text === 'string' ? body.text.trim() : '';
@@ -1352,7 +1669,7 @@ async function boot() {
           if (!parsed) {
             return json(res, 400, { error: '没听出时间：试着说「每天早上 9 点，把昨天的工作区改动汇总成几句话发给我」' });
           }
-          json(res, 201, { automation: addAutomation({ title: parsed.title, schedule: parsed.schedule, botId: target?.id ?? null }) });
+          json(res, 201, { automation: addAutomation({ title: parsed.title, schedule: parsed.schedule, botId: target?.id ?? null, createdByName: identity.name, spaceId }) });
         } catch (e) {
           const status = (e as { statusCode?: number }).statusCode ?? 400;
           json(res, status, { error: e instanceof Error ? e.message : String(e) });
@@ -1361,12 +1678,15 @@ async function boot() {
       }
       const autoPatchMatch = pathname.match(/^\/automations\/([^/]+)$/);
       if (autoPatchMatch && req.method === 'PATCH') {
+        const autoPatchId = decodeURIComponent(autoPatchMatch[1]);
+        const existingAuto = findAutomation(autoPatchId);
+        if (!existingAuto || (existingAuto.spaceId ?? DEFAULT_SPACE_ID) !== spaceId) return json(res, 404, { error: '自动化不存在' });
         const body = await readBody(req);
         try {
           if (typeof body.botId === 'string' && body.botId && body.botId !== 'assistant' && !findBot(body.botId)) {
             return json(res, 400, { error: `没有叫「${body.botId}」的专员` });
           }
-          const updated = updateAutomation(decodeURIComponent(autoPatchMatch[1]), body);
+          const updated = updateAutomation(autoPatchId, body);
           if (!updated) return json(res, 404, { error: '自动化不存在' });
           json(res, 200, { automation: updated });
         } catch (e) {
@@ -1377,16 +1697,19 @@ async function boot() {
       }
       const autoRunMatch = pathname.match(/^\/automations\/([^/]+)\/run$/);
       if (autoRunMatch && req.method === 'POST') {
-        const a = findAutomation(autoRunMatch[1]);
-        if (!a) return json(res, 404, { error: '自动化不存在' });
+        const a = findAutomation(decodeURIComponent(autoRunMatch[1]));
+        if (!a || (a.spaceId ?? DEFAULT_SPACE_ID) !== spaceId) return json(res, 404, { error: '自动化不存在' });
+        const quota = checkMemberQuota(identity);
+        if (!quota.ok) return json(res, quota.status, { error: quota.error });
         if (a.botId === 'ops' && !MOCK && !localBridgeAvailable()) return json(res, 409, { error: '小操的本机界面执行桥当前不可用，无法运行该自动化' });
-        const record = await submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined, contextId: `auto-${a.id}` });
+        const record = await submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined, contextId: `auto-${a.id}`, spaceId });
+        recordTaskRequester(record.taskId, identity, spaceId);
         runtime().audit.append({
           traceId: record.taskId,
           actor: 'human',
           action: `手动触发定时：${a.title.slice(0, 48)}`,
           decision: 'record',
-          detail: { automationId: a.id },
+          detail: { automationId: a.id, by: identity.name, memberId: identity.id },
         });
         json(res, 202, { taskId: record.taskId, automation: recordAutomationRun(a.id, record.taskId, false, Date.now(), 'manual') });
         return;
@@ -1394,7 +1717,7 @@ async function boot() {
       const autoToggleMatch = pathname.match(/^\/automations\/([^/]+)\/toggle$/);
       if (autoToggleMatch && req.method === 'POST') {
         const a = findAutomation(autoToggleMatch[1]);
-        if (!a) return json(res, 404, { error: '自动化不存在' });
+        if (!a || (a.spaceId ?? DEFAULT_SPACE_ID) !== spaceId) return json(res, 404, { error: '自动化不存在' });
         const body = await readBody(req);
         const enabled = typeof body.enabled === 'boolean' ? body.enabled : !a.enabled;
         json(res, 200, { automation: setAutomationEnabled(a.id, enabled) });
@@ -1402,7 +1725,9 @@ async function boot() {
       }
       const autoDelMatch = pathname.match(/^\/automations\/([^/]+)$/);
       if (autoDelMatch && req.method === 'DELETE') {
-        if (!removeAutomation(autoDelMatch[1])) return json(res, 404, { error: '自动化不存在' });
+        const delAuto = findAutomation(decodeURIComponent(autoDelMatch[1]));
+        if (!delAuto || (delAuto.spaceId ?? DEFAULT_SPACE_ID) !== spaceId) return json(res, 404, { error: '自动化不存在' });
+        if (!removeAutomation(delAuto.id)) return json(res, 404, { error: '自动化不存在' });
         json(res, 200, { ok: true });
         return;
       }
@@ -1477,7 +1802,7 @@ async function boot() {
         // 带上在飞 / 等批准的任务，做「开工查重」（duplicateOf）
         const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
         const active = records
-          .filter((r) => r.status === 'queued' || r.status === 'running' || r.status === 'suspended')
+          .filter((r) => (r.status === 'queued' || r.status === 'running' || r.status === 'suspended') && taskSpaceOfRecord(r) === spaceId)
           .map((r) => ({ taskId: String(r.taskId ?? ''), title: titleOfRecord(r), status: String(r.status ?? '') }));
         const routeBotIds = Array.isArray(body.botIds)
           ? (body.botIds as unknown[]).filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 5)
@@ -1491,7 +1816,7 @@ async function boot() {
         const mockSet = MOCK ? new Set<string>() : mockTaskIdSet();
         const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
         const recent = records
-          .filter((r) => !mockSet.has(String(r.taskId ?? '')))
+          .filter((r) => !mockSet.has(String(r.taskId ?? '')) && taskSpaceOfRecord(r) === spaceId)
           .sort((a, b) => Number(b.createdAt ?? 0) - Number(a.createdAt ?? 0))
           .slice(0, 4)
           .map((r) => ({ taskId: String(r.taskId ?? ''), title: titleOfRecord(r), status: String(r.status ?? '') }));
@@ -1506,11 +1831,12 @@ async function boot() {
         const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
         const mockSet = MOCK ? new Set<string>() : mockTaskIdSet();
         const rawRecords = (await runner.list()) as unknown as Array<Record<string, unknown>>;
-        const nonMockRecords = includeMock ? rawRecords : rawRecords.filter((r) => !mockSet.has(String(r.taskId ?? '')));
-        const all = nonMockRecords.map((r) => {
-          const clean = stripTrace(r, true);
+        const nonMockRecords = (includeMock ? rawRecords : rawRecords.filter((r) => !mockSet.has(String(r.taskId ?? '')))).filter((r) => taskSpaceOfRecord(r) === spaceId);
+        const all = nonMockRecords.map((r): Record<string, unknown> => {
+          const clean = stripTrace(r, true, identity.id);
           const delib = deliberationViewForRecord(r);
-          return delib ? { ...clean, deliberation: delib } : clean;
+          const withCollab: Record<string, unknown> = { ...clean, collab: taskCollabSummary(String(r.taskId ?? '')) };
+          return delib ? { ...withCollab, deliberation: delib } : withCollab;
         });
         // 待批提醒不受归档筛选影响（归档里的待批任务也必须冒出来拍板）
         const needsAction = all.filter((r) => r.status === 'suspended');
@@ -1630,7 +1956,9 @@ async function boot() {
           skipMissedAutomation(a.id, now);
           continue;
         }
-        const rec = await submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined, contextId: `auto-${a.id}` });
+        const autoSpace = a.spaceId ?? DEFAULT_SPACE_ID;
+        const rec = await submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined, contextId: `auto-${a.id}`, spaceId: autoSpace });
+        recordTaskRequester(rec.taskId, { id: `automation:${a.id}`, name: a.createdByName ? `${a.createdByName}（定时）` : '定时调度', role: 'member', via: 'member' }, autoSpace);
         recordAutomationRun(a.id, rec.taskId, true, now, 'auto');
         console.log(`[automation] ${a.human} 到点开工：${a.title} → ${rec.taskId}`);
       }
@@ -1648,6 +1976,8 @@ async function boot() {
   // ---- 审批挂起巡检：终态已由 taskSinks 即时推送并去重，这里补齐「进入挂起等你拍板」的通知 ----
   // 首轮只建立基线不推送（防重启把历史待批全推一遍）；只推建完基线后新进入挂起的任务。
   const notifyBaseline = new Map<string, string>();
+  const statusDigest = new Map<string, string>();
+  let statusSeeded = false;
   let notifySeeded = false;
   let notifyBusy = false;
   const remoteNotifyTick = async (): Promise<void> => {
@@ -1655,16 +1985,25 @@ async function boot() {
     notifyBusy = true;
     try {
       const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
-      const mockIds = mockTaskIdSet();
+      try {
+        syncCollabUsage(records);
+      } catch { /* 计量异常忽略 */ }
+      const mockIds = MOCK ? new Set<string>() : mockTaskIdSet();
+      let boardChanged = false;
       for (const r of records) {
         const id = String(r.taskId ?? '');
-        if (!id || mockIds.has(id) || r.status !== 'suspended') continue;
-        const key = `${r.status}:${Array.isArray(r.pendingApprovals) ? r.pendingApprovals.length : 0}`;
-        const prev = notifyBaseline.get(id);
+        if (!id || mockIds.has(id)) continue;
+        const key = `${String(r.status)}:${Array.isArray(r.pendingApprovals) ? r.pendingApprovals.length : 0}`;
+        const prevDigest = statusDigest.get(id);
+        statusDigest.set(id, key);
+        if (statusSeeded && prevDigest !== key) boardChanged = true;
+        if (r.status !== 'suspended') continue;
         notifyBaseline.set(id, key);
-        if (!notifySeeded || prev === key) continue;
+        if (!notifySeeded) continue;
         await pushTaskNotification(r);
       }
+      statusSeeded = true;
+      if (boardChanged) publishCollabEvent('board');
       notifySeeded = true;
     } catch (e) {
       console.error('[remote-notify] 挂起巡检异常：', e);
@@ -1676,6 +2015,7 @@ async function boot() {
   const remoteNotifyTimer = setInterval(() => void remoteNotifyTick(), 3000);
   remoteNotifyTimer.unref?.();
 
+  server.on('close', () => flushCollabEventWaiters());
   server.listen(PORT, HOST, () => {
     console.log(`[superdesk] 统一入口已启动 http://${HOST}:${PORT}  ${MOCK ? '(mock 模式)' : ''}`);
     console.log(`[superdesk] 任务持久化：${TASKS_FILE}`);

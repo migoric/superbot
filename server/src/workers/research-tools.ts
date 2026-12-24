@@ -21,14 +21,22 @@ const runFile = promisify(execFile);
 
 const SENSITIVE_NAMES = new Set([
   '.env', '.npmrc', '.netrc', 'coder-keys.json', 'credentials', 'credentials.json',
-  'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519', 'authorized_keys', 'known_hosts', 'shadow', 'passwd',
+  'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519', 'id_ecdsa_sk', 'id_ed25519_sk',
+  'authorized_keys', 'known_hosts', 'shadow', 'passwd',
+  // 本服务自身落盘的明文密钥 / 令牌哈希文件
+  'router-config.json', 'remote-access.json', 'collab.json', 'webhooks.json', 'settings.json', 'env.sh',
 ]);
+const SENSITIVE_DIR_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.kube', '.docker']);
 function isSensitivePath(abs: string): boolean {
+  const lower = abs.toLowerCase();
+  const segs = lower.split(/[\\/]+/).filter(Boolean);
+  if (segs.some((s) => SENSITIVE_DIR_SEGMENTS.has(s))) return true;
   const base = basename(abs).toLowerCase();
   if (SENSITIVE_NAMES.has(base)) return true;
   if (base.startsWith('.env') && base !== '.env.example') return true;
   if (/\.(pem|key|p12|pfx|keystore|jks)$/i.test(base)) return true;
   if (base.includes('secret') && base.includes('json')) return true;
+  if (segs.includes('kubeconfig') || lower.endsWith('/kubeconfig')) return true;
   return false;
 }
 

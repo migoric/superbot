@@ -42,6 +42,7 @@ const MIGRATE_FILES = [
   'coder-keys.json',
   'router-config.json',
   'remote-access.json',
+  'collab.json',
   'task-meta.json',
   'mock-tasks.json',
   'coding-runs.json',

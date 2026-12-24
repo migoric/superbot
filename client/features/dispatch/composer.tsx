@@ -324,7 +324,7 @@ function SendButton(props: { sending: () => boolean; label: () => string; onPres
   });
   return (
     <View style={pop.style}>
-      <Button label={props.label()} onPress={props.onPress} disabled={props.sending()} size="sm" class="h-8 rounded-xl px-3" />
+      <Button testID="composer-send" label={props.label()} onPress={props.onPress} disabled={props.sending()} size="sm" class="h-8 rounded-xl px-3" />
     </View>
   );
 }

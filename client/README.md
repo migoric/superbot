@@ -69,6 +69,7 @@ nsh test tests/settings-governance.test.tsx --filter 主模型   # 指定文件�
 4. **主模型与首次启动**：App 在线但未配置主模型时顶部显示配置引导（`router-setup-banner`）；「代码/模型」页顶部主模型卡先真实测试再保存，密钥只回显尾号。状态切片在 `features/state/router-config.ts`。
 5. **更新检查**：`nsh.json` 配置了 `updater.github = migoric/superbot`，「通用 → 应用更新」通过 `nsh/updater` 的 `promptForUpdate` 弹出原生更新向导；开发运行模式下不弹窗并给出文字反馈。
 6. **素材路径约定**：`ui/` 内的相对导入写 `../assets/...`；`features/` 内不直接 import 图片，统一走 `ui/icon.tsx` 或 `ui/avatar.tsx`。
+7. **协作权限、多空间与凭据失效**：所有审批入口统一走 `canApproveTask(task)`（叠加按当前空间 `activeSpacePolicy()` 判定的 `canApproveCollab` 与发起人回避），只读隐藏/禁用写操作与续派框用 `isViewer()` / `approvalBlockReason`；后端返回 401/403 时只置 `authError` 而不把 `connection` 置为 offline，桌面横幅与手机「管理 → 连接」提示重新填写令牌。非 owner 默认打开「协作空间」设置页并隐藏编程引擎、局域网配对及准则页管理卡。多空间切换统一走 `switchCollabSpaceAction`：先 `setActiveSpaceId`（写入 `api.ts` 的 `ACTIVE_SPACE_ID` 并在所有 `apiFetch` 自动注入 `x-space-id` 头，成员令牌后端强制忽略该头）并持久化，再 `resetSpaceViewCaches()` 清空看板/详情/归档/分页缓存后重拉。跨客户端实时同步由 `startCollabEventLoop()` 长轮询 `/collab/events` 驱动（App 启动挂载、卸载 `cleanup` 停止），与自适应轮询并存。
 
 ---
 
@@ -90,11 +91,12 @@ nsh test tests/settings-governance.test.tsx --filter 主模型   # 指定文件�
 │   │   ├── store.ts                #   主 store（任务、连接、派活、审批、治理、筛选等 signal 与轮询）
 │   │   ├── coder-keys.ts           #   四引擎密钥配置切片（store.ts 兼容 re-export）
 │   │   ├── router-config.ts        #   主 Router 模型配置与测试保存切片
+│   │   ├── collab.ts               #   多人协作空间状态（身份/角色守卫、空间切换与空间 CRUD、成员/额度/所属空间管理、我的推送、事件长轮询循环、认领/指派 409 同步）
 │   │   └── remote-push.ts          #   远程推送设置切片
 │   ├── board/                      # 任务看板与详情
 │   │   ├── now.tsx                 #   「此刻」工作台视图
 │   │   ├── task-list.tsx           #   任务列表（筛选、搜索、批量归档、置顶）
-│   │   ├── inspector.tsx           #   右侧详情面板（审批卡、diff 卡、操作菜单）
+│   │   ├── inspector.tsx           #   右侧详情面板（审批卡、协作与跟进卡（认领/指派/实名备注）、diff 卡、操作菜单）
 │   │   ├── session.tsx             #   会话模式视图（多 Agent 对话流）
 │   │   ├── deliberation.tsx        #   圆桌交锋视图与定稿卡
 │   │   ├── quick-trust.tsx         #   审批卡「顺手放权」二次确认
@@ -119,6 +121,7 @@ nsh test tests/settings-governance.test.tsx --filter 主模型   # 指定文件�
 │   │   ├── index.tsx               #   弹窗外壳与左侧分页栏
 │   │   ├── code-tab.tsx            #   编程引擎页（主模型配置、默认参数、四引擎状态、密钥下钻）
 │   │   ├── general-tab.tsx         #   通用页（服务连接、局域网配对、应用更新、访问密钥、通知、快捷键）
+│   │   ├── collab-tab.tsx          #   协作空间页（身份/空间/本月用量卡、多空间切换与 CRUD、局域网共享、默认空间设置、成员空间归属与月度额度、邀请令牌与改名/轮换/启停、所有角色可用的我的远程推送卡）
 │   │   └── shared.tsx              #   设置页共享样式与小组件
 │   └── mobile/
 │       └── phone.tsx               # 移动端壳（底部 Tab、手机任务/详情/管理/圆桌视图）
@@ -139,11 +142,13 @@ nsh test tests/settings-governance.test.tsx --filter 主模型   # 指定文件�
 │   ├── harness.ts                  #   共享网络桩 fakeSuperdesk、fixtures、desktop()/phone() 打开器（open("../App.tsx")）
 │   ├── board-tasks.test.tsx        #   看板、审批、取消、搜索、批量归档（26 例）
 │   ├── automation-deliberation.test.tsx # 自动化、快捷派活、圆桌探讨（16 例）
-│   ├── settings-governance.test.tsx#   设置、密钥、接口探测、放权与准则（16 例）
+│   ├── settings-governance.test.tsx#   设置、密钥、接口探测、放权与准则（20 例）
 │   ├── bots-market.test.tsx        #   蜂巢、新建/编辑专员、助手市场（13 例）
 │   ├── coding-engines.test.tsx     #   多引擎与编程参数（12 例）
 │   ├── mobile.test.tsx             #   移动端全流程
 │   ├── webhooks.test.tsx           #   外部 Webhook 管理界面
+│   ├── collab.test.tsx             #   多人协作（10 例）：邀请与角色/LAN 警告、只读拦截与可评论、认领两段确认/「我负责」筛选、发起人回避、401 凭据横幅、改名查重与动态解析、手机协作卡
+│   ├── collab-architecture.test.tsx #   协作架构升级（6 例）：多空间创建/切换看板隔离与 x-space-id 头、成员空间分配与额度保存清空、额度 0 派活 429 文案、只读成员本人推送保存/脱敏/测试成功与失败、长轮询事件自动上板、个人归档不写全局记录
 │   └── task-model.test.ts          #   task-model 纯函数同步单测（毫秒级完成）
 │
 └── docs/

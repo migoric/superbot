@@ -16,6 +16,7 @@ import {
   governanceError,
   memoryData,
   memoryRevoking,
+  isCollabOwner,
   openSettings,
   refreshGovernance,
   requestCodeCwdToggle,
@@ -529,11 +530,20 @@ export function GovernancePanel() {
             哪些操作可以直接跑、哪些必须你点头，你定下的长期规矩，以及每一次派活和拍板的真实记录。
           </Text>
         </View>
-        <CoderEnginesEntry />
-        <DataBackupCard />
-        <GatewaySection policy={gatewayPolicy} />
-        <MemorySection data={memoryData} />
-        <AuditSection data={auditData} />
+        <If when={!isCollabOwner()}>
+          <View testID="governance-owner-only-hint" class="rounded-xl border border-border/60 bg-secondary/40 px-4 py-3">
+            <Text class="text-small leading-relaxed text-muted-foreground">
+              全量审计记录、长期记忆与全局放权仅空间负责人可查看和管理；你仍可浏览任务、认领跟进并添加协作备注。
+            </Text>
+          </View>
+        </If>
+        <If when={isCollabOwner()}>
+          <CoderEnginesEntry />
+          <DataBackupCard />
+          <GatewaySection policy={gatewayPolicy} />
+          <MemorySection data={memoryData} />
+          <AuditSection data={auditData} />
+        </If>
       </View>
     </Scroll>
   );

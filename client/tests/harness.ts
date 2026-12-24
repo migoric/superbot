@@ -24,6 +24,7 @@ interface FakeRecord {
   customTitle?: string;
   archived?: boolean;
   pinned?: boolean;
+  spaceId?: string;
   error?: unknown;
   liveSteps?: Array<{ id: string; tool: string; title: string; detail?: string; status: string; startedAt: number }>;
 }
@@ -448,6 +449,15 @@ function fakeSuperdesk(seed?: {
   codeDefaults?: { engine: string; mode: string; cwd: string };
   notifications?: { enabled: boolean; scope: string };
   remoteNotify?: { enabled: boolean; barkUrl: string; wechatWebhook: string; webhookUrl: string; events: string };
+  collab?: {
+    workspace?: { name?: string; ownerName?: string; approvalPolicy?: "members" | "owner_only" };
+    me?: { id?: string; name?: string; role?: "owner" | "member" | "viewer"; via?: "master" | "loopback" | "member" };
+    members?: Array<{ id: string; name: string; role: "owner" | "member" | "viewer"; active?: boolean; spaceId?: string; monthlyTokenLimit?: number | null }>;
+    taskRequesters?: Record<string, { id: string; name: string }>;
+    taskAssignees?: Record<string, { id: string; name: string }>;
+    spaces?: Array<{ id: string; name: string; approvalPolicy?: "members" | "owner_only" }>;
+    tokens?: Record<string, { memberId: string }>;
+  };
 }) {
   const codeDefaults = { engine: "auto", mode: "edit", cwd: "", ...(seed?.codeDefaults ?? {}) };
   const notifications = { enabled: true, scope: "all", ...(seed?.notifications ?? {}) };
@@ -553,8 +563,155 @@ function fakeSuperdesk(seed?: {
     };
   };
 
-  const board = () => {
-    const pool = records.filter((r) => r.archived !== true);
+  const workspace = {
+    name: seed?.collab?.workspace?.name ?? "SuperBot 协作空间",
+    ownerName: seed?.collab?.workspace?.ownerName ?? "主机负责人",
+    approvalPolicy: seed?.collab?.workspace?.approvalPolicy ?? ("owner_only" as const),
+  };
+  const me = {
+    id: seed?.collab?.me?.id ?? "host-owner",
+    name: seed?.collab?.me?.name ?? (seed?.collab?.me?.id ? "协作成员" : workspace.ownerName),
+    role: seed?.collab?.me?.role ?? "owner",
+    via: seed?.collab?.me?.via ?? (seed?.collab?.me?.id ? "member" : "loopback"),
+  };
+  let memberSeq = 1;
+  let noteSeq = 1;
+  type FakeSpace = { id: string; name: string; approvalPolicy: "members" | "owner_only"; isDefault: boolean; createdAt: number | null };
+  const spaceDefs: FakeSpace[] = [
+    { id: "default", name: workspace.name, approvalPolicy: workspace.approvalPolicy, isDefault: true, createdAt: null },
+    ...(seed?.collab?.spaces ?? []).map((sp) => ({ id: sp.id, name: sp.name, approvalPolicy: sp.approvalPolicy ?? ("members" as const), isDefault: false, createdAt: 1000 })),
+  ];
+  let spaceSeq = 1;
+  const memberList = (seed?.collab?.members ?? []).map((m) => ({
+    id: m.id,
+    name: m.name,
+    role: m.role,
+    active: m.active !== false,
+    isHost: false,
+    preview: "••••ab12",
+    createdAt: 1000,
+    lastSeenAt: 2000,
+    spaceId: m.spaceId ?? "default",
+    monthlyTokenLimit: m.monthlyTokenLimit ?? null,
+    usageTokens: 0,
+  }));
+  const memberTokens = new Map<string, string>();
+  for (const [tok, info] of Object.entries(seed?.collab?.tokens ?? {})) memberTokens.set(tok, info.memberId);
+  const pushProfiles = new Map<string, { enabled: boolean; events: "attention" | "all"; barkUrl: string; wechatWebhook: string; webhookUrl: string }>();
+  const pushTestCalls: Array<{ memberId: string; body: Record<string, unknown> }> = [];
+  const memberViews = new Map<string, Map<string, { pinned?: boolean; archived?: boolean }>>();
+  const viewMetaFor = (memberId: string, taskId: string) => memberViews.get(memberId)?.get(taskId);
+  const withPersonalMeta = <T extends FakeRecord>(r: T, memberId: string): T => {
+    if (memberId === "host-owner") return { ...r, archived: r.archived ?? false, pinned: r.pinned ?? false };
+    const ov = memberViews.get(memberId)?.get(r.taskId);
+    return { ...r, archived: ov?.archived ?? false, pinned: ov?.pinned ?? false };
+  };
+  let eventSeq = 1;
+  let pendingEvents: Array<{ seq: number; type: string; taskId?: string; at: number }> = [];
+  const emitCollabEvent = (type = "board", taskId?: string) => {
+    eventSeq += 1;
+    pendingEvents.push({ seq: eventSeq, type, ...(taskId ? { taskId } : {}), at: Date.now() });
+  };
+  const publicMembers = () => [
+    { id: "host-owner", name: workspace.ownerName, role: "owner", active: true, isHost: true, preview: null, createdAt: null, lastSeenAt: null, spaceId: "default", spaceName: spaceDefs[0].name, monthlyTokenLimit: null, usageTokens: 0 },
+    ...memberList.map((m) => ({ ...m, spaceName: spaceDefs.find((sp) => sp.id === (m.spaceId ?? "default"))?.name ?? "默认空间" })),
+  ];
+  const spaceList = () => spaceDefs.map((sp) => ({ ...sp, memberCount: memberList.filter((m) => (m.spaceId ?? "default") === sp.id).length }));
+
+  type ReqLike = { url?: string; body?: string; headers?: Record<string, string> };
+  const reqKey = (request: ReqLike): string => {
+    const headers = request?.headers ?? {};
+    for (const [k, v] of Object.entries(headers)) if (k.toLowerCase() === "x-api-key") return String(v ?? "");
+    return "";
+  };
+  const identityFor = (request: ReqLike) => {
+    const key = reqKey(request);
+    const memberId = key ? memberTokens.get(key) : undefined;
+    const m = memberId ? memberList.find((x) => x.id === memberId) : undefined;
+    if (m) {
+      return {
+        id: m.id,
+        name: m.name,
+        role: m.role,
+        via: "member" as const,
+        spaceId: m.spaceId && spaceDefs.some((sp) => sp.id === m.spaceId) ? m.spaceId : "default",
+        monthlyTokenLimit: m.monthlyTokenLimit,
+        usageTokens: m.usageTokens,
+      };
+    }
+    const meMember = me.id !== "host-owner" ? memberList.find((x) => x.id === me.id) : undefined;
+    return {
+      id: me.id,
+      name: me.id === "host-owner" ? workspace.ownerName : me.name,
+      role: me.role,
+      via: me.via,
+      spaceId: meMember ? (meMember.spaceId ?? "default") : (spaceDefs.some((sp) => sp.id === (me as { spaceId?: string }).spaceId) ? ((me as { spaceId?: string }).spaceId as string) : "default"),
+      monthlyTokenLimit: meMember ? meMember.monthlyTokenLimit : (null as number | null),
+      usageTokens: meMember ? meMember.usageTokens : 0,
+    };
+  };
+  const spaceOfRequest = (request: ReqLike): string => {
+    const id = identityFor(request);
+    if (id.via === "member") return id.spaceId;
+    const headers = request?.headers ?? {};
+    let h = "";
+    for (const [k, v] of Object.entries(headers)) if (k.toLowerCase() === "x-space-id") h = String(v ?? "").trim();
+    if (h && spaceDefs.some((sp) => sp.id === h)) return h;
+    const u = new URL(request?.url ?? `${BASE}/`, BASE);
+    const q = (u.searchParams.get("spaceId") ?? "").trim();
+    if (q && spaceDefs.some((sp) => sp.id === q)) return q;
+    return "default";
+  };
+  const taskSpace = (r: FakeRecord) => r.spaceId ?? "default";
+  const usageOfMember = (memberId: string) => memberList.find((m) => m.id === memberId)?.usageTokens ?? 0;
+  const limitOfMember = (memberId: string) => memberList.find((m) => m.id === memberId)?.monthlyTokenLimit ?? null;
+  const pushDtoFor = (memberId: string) => {
+    const cfg = pushProfiles.get(memberId) ?? { enabled: false, events: "attention" as const, barkUrl: "", wechatWebhook: "", webhookUrl: "" };
+    const hostOf = (u: string) => { try { return new URL(u).host || null; } catch { return null; } };
+    return {
+      enabled: cfg.enabled,
+      events: cfg.events,
+      bark: { configured: Boolean(cfg.barkUrl), host: cfg.barkUrl ? hostOf(cfg.barkUrl) : null },
+      wechat: { configured: Boolean(cfg.wechatWebhook), host: cfg.wechatWebhook ? hostOf(cfg.wechatWebhook) : null },
+      webhook: { configured: Boolean(cfg.webhookUrl), host: cfg.webhookUrl ? hostOf(cfg.webhookUrl) : null },
+    };
+  };
+  type FakeTaskCollab = {
+    taskId: string;
+    requesterId: string | null;
+    requesterName: string | null;
+    assigneeId: string | null;
+    assigneeName: string | null;
+    version: number;
+    notes: Array<{ id: string; memberId: string; authorName: string; text: string; createdAt: number }>;
+  };
+  const collabByTask = new Map<string, FakeTaskCollab>();
+  const ensureCollab = (taskId: string): FakeTaskCollab => {
+    let e = collabByTask.get(taskId);
+    if (!e) {
+      const seededReq = seed?.collab?.taskRequesters?.[taskId];
+      const seededAsg = seed?.collab?.taskAssignees?.[taskId];
+      e = { taskId, requesterId: seededReq?.id ?? null, requesterName: seededReq?.name ?? null, assigneeId: seededAsg?.id ?? null, assigneeName: seededAsg?.name ?? null, version: 0, notes: [] };
+      collabByTask.set(taskId, e);
+    }
+    return e;
+  };
+  const taskSummary = (taskId: string) => {
+    const e = ensureCollab(taskId);
+    return {
+      requesterId: e.requesterId,
+      requesterName: e.requesterId === "host-owner" ? workspace.ownerName : (memberById(e.requesterId)?.name ?? e.requesterName),
+      assigneeId: e.assigneeId,
+      assigneeName: e.assigneeId === "host-owner" ? workspace.ownerName : (memberById(e.assigneeId)?.name ?? e.assigneeName),
+      version: e.version,
+      notesCount: e.notes.length,
+    };
+  };
+  const taskDetail = (taskId: string) => ({ ...taskSummary(taskId), notes: ensureCollab(taskId).notes.slice() });
+  const memberById = (id: string | null | undefined) => memberList.find((m) => m.id === id);
+
+  const board = (spaceId = "default", viewerId = "host-owner") => {
+    const pool = records.filter((r) => taskSpace(r) === spaceId).map((r) => withPersonalMeta(r, viewerId)).filter((r) => r.archived !== true).map((r) => ({ ...r, collab: taskSummary(r.taskId) }));
     const recent = [...pool].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
     return {
       summary: {
@@ -578,7 +735,7 @@ function fakeSuperdesk(seed?: {
     listeningHost: remoteAccessEnabled ? "0.0.0.0" : "127.0.0.1",
     port: 8788,
     preview: remoteAccessEnabled ? "••••7890" : null,
-    urls: remoteAccessEnabled ? ["http://192.168.31.116:8788", "http://migordeMac-Mini.local:8788"] : [],
+    urls: ["http://192.168.31.116:8788", "http://migordeMac-Mini.local:8788"],
     bonjourUrl: "http://migordeMac-Mini.local:8788",
   });
   let savedRouter: { apiKey: string; model: string; baseUrl: string; fallbackModels: string[] } | null = null;
@@ -613,8 +770,9 @@ function fakeSuperdesk(seed?: {
   };
 
   const routes = {
-    [`GET ${BASE}/board`]: () => {
-      const b = board();
+    [`GET ${BASE}/board`]: (request: ReqLike = {}) => {
+      const id = identityFor(request);
+      const b = board(spaceOfRequest(request), id.id);
       const pool = [...b.recent].sort((x, y) => (y.createdAt ?? 0) - (x.createdAt ?? 0));
       return { body: { ...b, recent: pool.slice(0, 30), hasMore: pool.length > 30 } };
     },
@@ -624,8 +782,11 @@ function fakeSuperdesk(seed?: {
       const offset = Math.max(0, Number(u.searchParams.get("offset") ?? 0));
       const archivedOnly = u.searchParams.get("archived") === "1";
       const q = (u.searchParams.get("q") ?? "").trim().toLowerCase();
-      const b = board();
-      const basePool = archivedOnly ? records.filter((r) => r.archived === true) : [...b.recent];
+      const id = identityFor(request);
+      const b = board(spaceOfRequest(request), id.id);
+      const basePool = archivedOnly
+        ? records.filter((r) => taskSpace(r) === spaceOfRequest(request)).map((r) => withPersonalMeta(r, id.id)).filter((r) => r.archived === true)
+        : [...b.recent];
       const pool = basePool
         .filter((r) => {
           if (!q) return true;
@@ -655,8 +816,229 @@ function fakeSuperdesk(seed?: {
         return { body: { file, diff } };
       }
       const rec = records.find((r) => r.taskId === id);
+      const vid = identityFor(request).id;
+      if (!rec || taskSpace(rec) !== spaceOfRequest(request)) return { status: 404, body: { error: "任务不存在" } };
+      const merged = withPersonalMeta(rec, vid);
+      return { body: { ...merged, collab: taskDetail(id) } };
+    },
+    [`GET ${BASE}/collab/state`]: (request: ReqLike = {}) => {
+      const id = identityFor(request);
+      const spaceId = spaceOfRequest(request);
+      const usage = id.via === "member" ? usageOfMember(id.id) : 0;
+      const limit = id.via === "member" ? limitOfMember(id.id) : null;
+      const spaces = id.via === "member" && id.role !== "owner" ? spaceList().filter((sp) => sp.id === spaceId) : spaceList();
+      const members = id.via === "member"
+        ? publicMembers().filter((m) => m.isHost || (m.spaceId ?? "default") === spaceId)
+        : publicMembers();
+      return {
+        body: {
+          workspace: { ...workspace },
+          me: { id: id.id, name: id.name, role: id.role, via: id.via, spaceId },
+          spaceId,
+          spaces,
+          myUsage: { month: "2026-12", tokens: usage, cost: 0, limit },
+          members,
+        },
+      };
+    },
+    [`GET ${BASE}/collab/spaces`]: (request: ReqLike = {}) => ({
+      body: { spaces: spaceList(), activeSpaceId: spaceOfRequest(request) },
+    }),
+    [`POST ${BASE}/collab/spaces`]: (request: ReqLike = {}) => {
+      if (identityFor(request).role !== "owner") return { status: 403, body: { error: "该配置与空间管理操作仅限负责人执行" } };
+      const body = JSON.parse(request.body ?? "{}") as { name?: string; approvalPolicy?: "members" | "owner_only" };
+      const name = (body.name ?? "").trim();
+      if (!name) return { status: 400, body: { error: "空间名称不能为空" } };
+      if (spaceDefs.some((sp) => sp.name === name)) return { status: 400, body: { error: `空间「${name}」已存在` } };
+      const sp: FakeSpace = { id: `sp_fake_${spaceSeq++}`, name, approvalPolicy: body.approvalPolicy ?? "members", isDefault: false, createdAt: Date.now() };
+      spaceDefs.push(sp);
+      return { status: 201, body: { space: { ...sp, memberCount: 0 } } };
+    },
+    [`PATCH ${BASE}/collab/spaces/*`]: (request: ReqLike = {}) => {
+      if (identityFor(request).role !== "owner") return { status: 403, body: { error: "该配置与空间管理操作仅限负责人执行" } };
+      const id = decodeURIComponent(String(request.url ?? "").split("/collab/spaces/")[1] ?? "");
+      const sp = spaceDefs.find((x) => x.id === id);
+      if (!sp) return { status: 400, body: { error: "空间不存在" } };
+      const body = JSON.parse(request.body ?? "{}") as { name?: string; approvalPolicy?: "members" | "owner_only" };
+      if (body.name !== undefined) {
+        const n = body.name.trim();
+        if (!n) return { status: 400, body: { error: "空间名称不能为空" } };
+        if (spaceDefs.some((x) => x.id !== id && x.name === n)) return { status: 400, body: { error: `空间「${n}」已存在` } };
+        sp.name = n;
+        if (sp.isDefault) workspace.name = n;
+      }
+      if (body.approvalPolicy !== undefined) {
+        sp.approvalPolicy = body.approvalPolicy;
+        if (sp.isDefault) workspace.approvalPolicy = body.approvalPolicy;
+      }
+      return { body: { space: { ...sp, memberCount: memberList.filter((m) => (m.spaceId ?? "default") === sp.id).length } } };
+    },
+    [`DELETE ${BASE}/collab/spaces/*`]: (request: ReqLike = {}) => {
+      if (identityFor(request).role !== "owner") return { status: 403, body: { error: "该配置与空间管理操作仅限负责人执行" } };
+      const id = decodeURIComponent(String(request.url ?? "").split("/collab/spaces/")[1] ?? "");
+      const sp = spaceDefs.find((x) => x.id === id);
+      if (!sp) return { status: 400, body: { error: "空间不存在" } };
+      if (sp.isDefault) return { status: 400, body: { error: "默认空间不能删除" } };
+      if (memberList.some((m) => (m.spaceId ?? "default") === id)) return { status: 400, body: { error: "该空间下还有成员，请先迁出成员再删除" } };
+      spaceDefs.splice(spaceDefs.indexOf(sp), 1);
+      for (const r of records) if (r.spaceId === id) r.spaceId = "default";
+      return { body: { ok: true } };
+    },
+    [`GET ${BASE}/collab/me/push`]: (request: ReqLike = {}) => ({
+      body: { push: pushDtoFor(identityFor(request).id) },
+    }),
+    [`PATCH ${BASE}/collab/me/push`]: (request: ReqLike = {}) => {
+      const memberId = identityFor(request).id;
+      const body = JSON.parse(request.body ?? "{}") as { enabled?: boolean; events?: "attention" | "all"; barkUrl?: string; wechatWebhook?: string; webhookUrl?: string };
+      const cur = pushProfiles.get(memberId) ?? { enabled: false, events: "attention" as const, barkUrl: "", wechatWebhook: "", webhookUrl: "" };
+      if (body.enabled !== undefined) cur.enabled = body.enabled;
+      if (body.events !== undefined) cur.events = body.events;
+      for (const k of ["barkUrl", "wechatWebhook", "webhookUrl"] as const) {
+        if (body[k] !== undefined) {
+          const v = body[k]!.trim();
+          if (v && !/^https?:\/\//.test(v)) return { status: 400, body: { error: `${k} 必须是 http(s) 链接` } };
+          cur[k] = v;
+        }
+      }
+      pushProfiles.set(memberId, cur);
+      return { body: { ok: true, push: pushDtoFor(memberId) } };
+    },
+    [`POST ${BASE}/collab/me/push/test`]: (request: ReqLike = {}) => {
+      const memberId = identityFor(request).id;
+      const body = JSON.parse(request.body ?? "{}") as Record<string, unknown>;
+      pushTestCalls.push({ memberId, body });
+      const cur = pushProfiles.get(memberId) ?? { barkUrl: "", wechatWebhook: "", webhookUrl: "" };
+      const bark = typeof body.barkUrl === "string" && body.barkUrl.trim() ? body.barkUrl.trim() : cur.barkUrl;
+      if (!bark) return { status: 400, body: { ok: false, error: "请先填写至少一个推送地址再发送测试", results: [] } };
+      if (bark.includes("bad")) {
+        return { status: 502, body: { ok: false, results: [{ channel: "bark", label: "Bark", ok: false, status: 400, error: "HTTP 400 bad key" }] } };
+      }
+      return { body: { ok: true, results: [{ channel: "bark", label: "Bark", ok: true, status: 200 }] } };
+    },
+    [`GET ${BASE}/collab/events`]: () => {
+      const batch = { seq: eventSeq, full: false, events: pendingEvents };
+      pendingEvents = [];
+      return { body: batch };
+    },
+    [`PATCH ${BASE}/collab/workspace`]: (request: { body?: string }) => {
+      if (me.role !== "owner") return { status: 403, body: { error: "该配置与空间管理操作仅限负责人执行" } };
+      const body = JSON.parse(request.body ?? "{}") as { name?: string; ownerName?: string; approvalPolicy?: "members" | "owner_only" };
+      if (body.name !== undefined) {
+        if (!body.name.trim()) return { status: 400, body: { error: "空间名称不能为空" } };
+        workspace.name = body.name.trim();
+      }
+      if (body.ownerName !== undefined) {
+        if (!body.ownerName.trim()) return { status: 400, body: { error: "负责人显示名不能为空" } };
+        if (memberList.some((m) => m.name === body.ownerName!.trim())) return { status: 400, body: { error: `负责人显示名不能与现有成员「${body.ownerName.trim()}」同名` } };
+        workspace.ownerName = body.ownerName.trim();
+      }
+      if (body.approvalPolicy !== undefined) workspace.approvalPolicy = body.approvalPolicy;
+      return { body: { ok: true, workspace: { ...workspace } } };
+    },
+    [`POST ${BASE}/collab/members`]: (request: { body?: string }) => {
+      if (me.role !== "owner") return { status: 403, body: { error: "该配置与空间管理操作仅限负责人执行" } };
+      const body = JSON.parse(request.body ?? "{}") as { name?: string; role?: "owner" | "member" | "viewer"; spaceId?: string };
+      const name = (body.name ?? "").trim();
+      if (!name) return { status: 400, body: { error: "成员名称不能为空" } };
+      if (name === workspace.ownerName) return { status: 400, body: { error: "成员名称不能与主机负责人同名" } };
+      if (memberList.some((m) => m.name === name)) return { status: 400, body: { error: `已有同名成员「${name}」，请换一个名字以便区分实名记录` } };
+      const id = `mb_fake_${memberSeq++}`;
+      const token = `sbt_fake_${id}_only_once_token_9f8e7d`;
+      const spId = body.spaceId && spaceDefs.some((sp) => sp.id === body.spaceId) ? body.spaceId : "default";
+      memberList.push({ id, name, role: body.role ?? "member", active: true, isHost: false, preview: "••••9f8e", createdAt: Date.now(), lastSeenAt: Date.now(), spaceId: spId, monthlyTokenLimit: null, usageTokens: 0 });
+      memberTokens.set(token, id);
+      return { status: 201, body: { member: { ...memberList.find((m) => m.id === id)! }, token } };
+    },
+    [`PATCH ${BASE}/collab/members/*`]: (request: { url?: string; body?: string }) => {
+      if (me.role !== "owner") return { status: 403, body: { error: "该配置与空间管理操作仅限负责人执行" } };
+      const id = String(request.url ?? "").split("/collab/members/")[1]?.split("/")[0] ?? "";
+      const m = memberById(decodeURIComponent(id));
+      if (!m) return { status: 400, body: { error: "成员不存在" } };
+      const body = JSON.parse(request.body ?? "{}") as { role?: "owner" | "member" | "viewer"; active?: boolean; name?: string; spaceId?: string; monthlyTokenLimit?: number | null };
+      if (body.name !== undefined) {
+        const nextName = body.name.trim();
+        if (!nextName) return { status: 400, body: { error: "成员名称不能为空" } };
+        if (nextName === workspace.ownerName) return { status: 400, body: { error: "成员名称不能与主机负责人同名" } };
+        if (memberList.some((other) => other.id !== m.id && other.name === nextName)) return { status: 400, body: { error: `已有同名成员「${nextName}」，请换一个名字以便区分实名记录` } };
+        m.name = nextName;
+      }
+      if (body.role) m.role = body.role;
+      if (typeof body.active === "boolean") m.active = body.active;
+      if (body.spaceId !== undefined && spaceDefs.some((sp) => sp.id === body.spaceId)) m.spaceId = body.spaceId;
+      if ("monthlyTokenLimit" in body) m.monthlyTokenLimit = body.monthlyTokenLimit ?? null;
+      return { body: { member: { ...m } } };
+    },
+    [`DELETE ${BASE}/collab/members/*`]: (request: { url?: string }) => {
+      const id = decodeURIComponent(String(request.url ?? "").split("/collab/members/")[1] ?? "");
+      const idx = memberList.findIndex((m) => m.id === id);
+      if (idx < 0) return { status: 400, body: { error: "成员不存在" } };
+      memberList.splice(idx, 1);
+      return { body: { ok: true } };
+    },
+    [`POST ${BASE}/collab/members/*/rotate`]: (request: { url?: string }) => {
+      const id = decodeURIComponent(String(request.url ?? "").split("/collab/members/")[1]?.split("/")[0] ?? "");
+      const m = memberById(id);
+      if (!m) return { status: 400, body: { error: "成员不存在" } };
+      const token = `sbt_fake_rotated_${id}_token_112233`;
+      m.preview = "••••2233";
+      return { body: { member: { ...m }, token } };
+    },
+    [`POST ${BASE}/tasks/*/claim`]: (request: { url?: string; body?: string }) => {
+      const taskId = decodeURIComponent(String(request.url ?? "").split("/tasks/")[1]?.split("/")[0] ?? "");
+      const rec = records.find((r) => r.taskId === taskId);
       if (!rec) return { status: 404, body: { error: "任务不存在" } };
-      return { body: rec };
+      if (me.role === "viewer") return { status: 403, body: { error: "当前是只读角色，不能修改任务负责人" } };
+      const body = JSON.parse(request.body ?? "{}") as { expectedVersion?: number };
+      const e = ensureCollab(taskId);
+      if (body.expectedVersion !== undefined && body.expectedVersion !== e.version) {
+        return { status: 409, body: { error: "任务协作信息已被其他成员更新，请刷新后重试", current: taskSummary(taskId) } };
+      }
+      const name = me.id === "host-owner" ? workspace.ownerName : me.name;
+      if (e.assigneeId !== me.id) {
+        e.assigneeId = me.id;
+        e.assigneeName = name;
+        e.version += 1;
+      }
+      return { body: { ok: true, collab: taskDetail(taskId) } };
+    },
+    [`POST ${BASE}/tasks/*/assign`]: (request: { url?: string; body?: string }) => {
+      const taskId = decodeURIComponent(String(request.url ?? "").split("/tasks/")[1]?.split("/")[0] ?? "");
+      const rec = records.find((r) => r.taskId === taskId);
+      if (!rec) return { status: 404, body: { error: "任务不存在" } };
+      if (me.role === "viewer") return { status: 403, body: { error: "当前是只读角色，不能指派任务" } };
+      const body = JSON.parse(request.body ?? "{}") as { assigneeId?: string | null; expectedVersion?: number };
+      const e = ensureCollab(taskId);
+      if (body.expectedVersion !== undefined && body.expectedVersion !== e.version) {
+        return { status: 409, body: { error: "任务协作信息已被其他成员更新，请刷新后重试", current: taskSummary(taskId) } };
+      }
+      let targetName: string | null = null;
+      if (body.assigneeId) {
+        if (body.assigneeId === "host-owner") targetName = workspace.ownerName;
+        else {
+          const target = memberById(body.assigneeId);
+          if (!target || !target.active) return { status: 400, body: { error: "被指派人不存在或已停用" } };
+          if ((target.spaceId ?? "default") !== taskSpace(rec)) return { status: 400, body: { error: "该成员不在任务所在的空间，不能跨空间指派" } };
+          targetName = target.name;
+        }
+      }
+      if (e.assigneeId !== (body.assigneeId ?? null)) {
+        e.assigneeId = body.assigneeId ?? null;
+        e.assigneeName = targetName;
+        e.version += 1;
+      }
+      return { body: { ok: true, collab: taskDetail(taskId) } };
+    },
+    [`POST ${BASE}/tasks/*/notes`]: (request: { url?: string; body?: string }) => {
+      const taskId = decodeURIComponent(String(request.url ?? "").split("/tasks/")[1]?.split("/")[0] ?? "");
+      const rec = records.find((r) => r.taskId === taskId);
+      if (!rec) return { status: 404, body: { error: "任务不存在" } };
+      const body = JSON.parse(request.body ?? "{}") as { text?: string };
+      const text = (body.text ?? "").trim();
+      if (!text || text.length > 1000) return { status: 400, body: { error: "备注长度须在 1 到 1000 字之间" } };
+      const e = ensureCollab(taskId);
+      e.notes.push({ id: `cn_fake_${noteSeq++}`, memberId: me.id, authorName: me.id === "host-owner" ? workspace.ownerName : me.name, text, createdAt: 1700000000000 + e.notes.length * 1000 });
+      e.version += 1;
+      return { body: { ok: true, collab: taskDetail(taskId) } };
     },
     [`GET ${BASE}/gateway/policy`]: () => ({
       body: {
@@ -955,6 +1337,9 @@ function fakeSuperdesk(seed?: {
       rec.result = { finalText: `小墨已经写好（mock）：${String(auto.title)}` };
       rec.createdAt = 40000 + records.length;
       records.push(rec);
+      const ce = ensureCollab(rec.taskId);
+      ce.requesterId = me.id;
+      ce.requesterName = me.id === "host-owner" ? workspace.ownerName : me.name;
       auto.lastRunAt = 60000;
       auto.lastTaskId = rec.taskId;
       return { status: 202, body: { taskId: rec.taskId, automation: auto } };
@@ -1125,6 +1510,11 @@ function fakeSuperdesk(seed?: {
         contextId?: string;
         source?: string;
       };
+      const ident = identityFor(request as ReqLike);
+      const reqSpace = spaceOfRequest(request as ReqLike);
+      if (ident.via === "member" && ident.monthlyTokenLimit !== null && ident.usageTokens >= ident.monthlyTokenLimit) {
+        return { status: 429, body: { error: `本月模型额度已用完（已用 ${ident.usageTokens} / 上限 ${ident.monthlyTokenLimit} tokens），请联系负责人调整额度` } };
+      }
       const task = body.task ?? "";
       const id = `task_new_${records.length}`;
       const beforeCount = records.length;
@@ -1132,6 +1522,10 @@ function fakeSuperdesk(seed?: {
         for (let i = beforeCount; i < records.length; i++) {
           if (body.contextId) records[i].contextId = body.contextId;
           records[i].source = body.source ?? "botfloor";
+          records[i].spaceId = reqSpace;
+          const entry = ensureCollab(records[i].taskId);
+          entry.requesterId = ident.id;
+          entry.requesterName = ident.id === "host-owner" ? workspace.ownerName : ident.name;
         }
         if (res.status === 202) {
           pushAudit(`派活：${task.slice(0, 60)}`, "record", { ...(body.contextId ? { contextId: body.contextId } : {}) }, id);
@@ -1219,6 +1613,10 @@ function fakeSuperdesk(seed?: {
     },
     [`POST ${BASE}/tasks/*/approve`]: (request: { url?: string; body?: string }) => {
       const id = String(request.url ?? "").split("/tasks/")[1]?.split("/")[0] ?? "";
+      if (me.role === "viewer") return { status: 403, body: { error: "只读成员不能审批任务" } };
+      if (workspace.approvalPolicy === "owner_only" && me.role !== "owner") return { status: 403, body: { error: "当前空间设置为「仅负责人可审批」，请联系负责人拍板" } };
+      const e = ensureCollab(id);
+      if (me.role === "member" && e.requesterId === me.id) return { status: 403, body: { error: "发起人不能审批自己派出的任务，请交由其他成员或负责人复核" } };
       const body = JSON.parse(request.body ?? "{}") as { decisions?: Record<string, boolean>; reason?: string };
       const reason = body.reason ?? "";
       const rec = records.find((r) => r.taskId === id);
@@ -1259,6 +1657,7 @@ function fakeSuperdesk(seed?: {
     [`POST ${BASE}/tasks/*/cancel`]: (request: { url?: string }) => {
       const id = String(request.url ?? "").split("/tasks/")[1]?.split("/")[0] ?? "";
       const rec = records.find((r) => r.taskId === id);
+      if (me.role === "viewer") return { status: 403, body: { error: "当前是只读角色，不能取消任务" } };
       if (!rec) return { status: 404, body: { error: "任务不存在" } };
       rec.status = "cancelled";
       rec.finishedAt = 26000;
@@ -1278,15 +1677,28 @@ function fakeSuperdesk(seed?: {
         skippedSecrets: ["router-config.json", "coder-keys.json", "remote-access.json"],
       },
     }),
-    [`POST ${BASE}/tasks/*/meta`]: (request: { url?: string; body?: string }) => {
+    [`POST ${BASE}/tasks/*/meta`]: (request: ReqLike = {}) => {
       const id = String(request.url ?? "").split("/tasks/")[1]?.split("/")[0] ?? "";
       const rec = records.find((r) => r.taskId === id);
-      if (!rec) return { status: 404, body: { error: "任务不存在" } };
+      const ident = identityFor(request);
+      if (!rec || taskSpace(rec) !== spaceOfRequest(request)) return { status: 404, body: { error: "任务不存在" } };
       const body = JSON.parse(request.body ?? "{}") as { title?: string; archived?: boolean; pinned?: boolean };
+      if (ident.role === "viewer") return { status: 403, body: { error: "当前是只读角色，不能修改任务状态或归档" } };
       if (typeof body.title === "string" && body.title.trim()) rec.customTitle = body.title.trim();
-      if (typeof body.archived === "boolean") rec.archived = body.archived;
-      if (typeof body.pinned === "boolean") rec.pinned = body.pinned;
-      return { body: { ok: true, meta: { customTitle: rec.customTitle, archived: rec.archived ?? false, pinned: rec.pinned ?? false } } };
+      if (ident.id === "host-owner") {
+        if (typeof body.archived === "boolean") rec.archived = body.archived;
+        if (typeof body.pinned === "boolean") rec.pinned = body.pinned;
+        const merged = withPersonalMeta(rec, ident.id);
+        return { body: { ok: true, meta: { customTitle: rec.customTitle, archived: merged.archived ?? false, pinned: merged.pinned ?? false } } };
+      }
+      let mv = memberViews.get(ident.id);
+      if (!mv) { mv = new Map(); memberViews.set(ident.id, mv); }
+      const cur = mv.get(id) ?? {};
+      if (typeof body.archived === "boolean") cur.archived = body.archived;
+      if (typeof body.pinned === "boolean") cur.pinned = body.pinned;
+      mv.set(id, cur);
+      const merged = withPersonalMeta(rec, ident.id);
+      return { body: { ok: true, meta: { customTitle: rec.customTitle, archived: merged.archived ?? false, pinned: merged.pinned ?? false } } };
     },
     [`GET ${BASE}/projects`]: () => ({
       body: {
@@ -1411,6 +1823,7 @@ function fakeSuperdesk(seed?: {
       return { body: { ok: results.every((r) => r.ok), results } };
     },
     [`POST ${BASE}/context/file`]: (request: { body?: string }) => {
+      if (me.role !== "owner") return { status: 403, body: { error: "读取 Mac 本机路径附件仅限负责人使用；成员可直接粘贴文本或用文件选择器读取本机文件" } };
       const body = JSON.parse(request.body ?? "{}") as { path?: string };
       const path = body.path ?? "";
       if (path.endsWith(".env") || path.includes("id_rsa")) {
@@ -1445,7 +1858,7 @@ function fakeSuperdesk(seed?: {
     },
   };
 
-  return { routes, records, botList, autoList, changesFixtures, diffFixtures, codeDefaults, notifications, remoteNotify, memoryEntries };
+  return { routes, records, botList, autoList, changesFixtures, diffFixtures, codeDefaults, notifications, remoteNotify, memoryEntries, emitCollabEvent, pushProfiles, pushTestCalls, viewMetaFor, spaceList, memberTokens, memberList };
 }
 
 function desktop(network: any) {

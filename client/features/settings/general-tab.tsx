@@ -7,7 +7,7 @@ import { SHADOW_CARD } from "../../ui/atmosphere";
 import { Button } from "../../ui/button";
 import { Kbd } from "../../ui/kbd";
 import { MONO } from "../../ui/type";
-import { sendTestNotification, settingsHydrated, type TestNotificationResult, closeSettings, connection, notificationPrefs, notificationPrefsError, notificationPrefsSaving, openGovernance, refresh, resetRefreshCaches, setNotificationEnabled, setNotificationScope, settingsOpen } from "../state/store";
+import { sendTestNotification, settingsHydrated, type TestNotificationResult, authError, closeSettings, connection, isCollabOwner, notificationPrefs, notificationPrefsError, notificationPrefsSaving, openGovernance, refresh, resetRefreshCaches, setNotificationEnabled, setNotificationScope, settingsOpen } from "../state/store";
 import { FIELD, ChoiceChip } from "./shared";
 
 const SHORTCUTS: Array<{ label: string; keys: string }> = [
@@ -142,14 +142,15 @@ export function GeneralTab() {
     apiKeyMsg.set(null);
     try {
       if (clear) {
-        // 清除本地密钥始终允许（避免服务端仍要求密钥时把用户锁死在本页），清除后如实反馈连接状态
+        // 清除本地密钥始终允许（避免服务端仍要求密钥时把用户锁死在本页），清除后用无密钥探测如实反馈
         await setApiKey(null);
         apiKeyDraft.set("");
         resetRefreshCaches();
+        const probe = await probeBackend(API_BASE, "");
         await refresh();
-        apiKeyMsgOk.set(connection() === "online");
+        apiKeyMsgOk.set(probe.ok);
         apiKeyMsg.set(
-          connection() === "online"
+          probe.ok
             ? "已清除访问密钥，恢复本机免密钥直连。"
             : "已清除本机访问密钥；当前服务仍要求密钥，请重新填写有效密钥。",
         );
@@ -217,7 +218,7 @@ export function GeneralTab() {
   effect(() => {
     if (settingsOpen()) {
       void refreshNotif();
-      void loadLanAccess();
+      if (isCollabOwner()) void loadLanAccess();
     }
   });
 
@@ -297,6 +298,7 @@ export function GeneralTab() {
           <Text class={`text-caption leading-snug ${apiBaseMsg() !== null && !apiBaseMsgOk() ? "text-destructive" : "text-faint"}`}>
             {apiBaseMsg() ?? "保存前会先真实探测目标服务，连不上不会写入配置；手机/局域网连接需配合下方访问密钥。"}
           </Text>
+          <If when={isCollabOwner()}>
           <View class="gap-2 border-t border-border/50 pt-2.5" testID="settings-lan-card">
             <View class="flex-row items-center gap-2">
               <View class="min-w-0 flex-1 gap-0.5">
@@ -337,6 +339,7 @@ export function GeneralTab() {
               <Text testID="settings-lan-message" class="text-caption leading-snug text-muted-foreground">{lanMsg() ?? ""}</Text>
             </If>
           </View>
+          </If>
         </View>
         <View class="gap-1.5 rounded-xl bg-background/50 px-3 py-2">
           <View class="flex-row items-center gap-2">
@@ -371,8 +374,11 @@ export function GeneralTab() {
             </View>
           </View>
           <Text class={`text-caption leading-snug ${apiKeyMsg() !== null && !apiKeyMsgOk() ? "text-destructive" : "text-faint"}`}>
-            {apiKeyMsg() ?? "手机或远程客户端的接口地址和访问密钥必须与这台 Mac 的局域网配对设置一致；也可直接用手机管理页的「连接」配对。"}
+            {apiKeyMsg() ?? "手机或远程客户端的接口地址和访问密钥必须与这台 Mac 的局域网配对设置一致；也可直接粘贴负责人发给你的成员令牌（sbt_…）。"}
           </Text>
+          <If when={authError() !== null}>
+            <Text testID="settings-auth-error-hint" class="text-caption leading-snug text-destructive">{`当前凭据未通过验证：${authError() ?? ""}。可重新填写成员令牌或访问密钥。`}</Text>
+          </If>
         </View>
         <View class="gap-2 border-t border-border/50 pt-2.5" testID="settings-update-card">
           <View class="flex-row items-center gap-2">
