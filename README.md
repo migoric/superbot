@@ -78,13 +78,14 @@ npm run verify
 
 | 目标 | 命令 | 需要的凭据 | 产物 |
 |---|---|---|---|
-| macOS 本机 ad hoc 预览 | `npm run package:macos` | 无 | `client/.nsh/out/SuperBot.app` 及 ad hoc 更新归档（仅供本机测试） |
+| macOS 单包内嵌后端（ad hoc，推荐自分发） | `npm run package:macos:integrated` | 无 | `dist-release/macos/` 下单包 DMG（只含 App，首启自动装后端）、更新 tar.gz、`latest.json`、`SHA256SUMS.txt` |
+| macOS 本机 ad hoc 纯前端预览 | `npm run package:macos` | 无 | `client/.nsh/out/SuperBot.app`（不含后端，开发调试请配合 `npm run install:local`） |
 | macOS 正式签名 + 公证 + DMG + 更新清单 | `npm run release:macos` | `APPLE_SIGNING_IDENTITY`（Developer ID Application）+ 公证凭据三选一 | `dist-release/macos/` 下 DMG、更新 tar.gz、`feed/latest.json`、`SHA256SUMS.txt` |
 | iOS 模拟器实测 | `npm run package:ios-simulator`（加 `-- --run` 自动装入已启动模拟器） | 无（Xcode + iOS Simulator） | `client/.nsh/out/SuperBot.app` |
 | iOS 真机 App Store IPA | `npm run package:ios:release` | `IOS_SIGNING_IDENTITY`、`IOS_PROVISIONING_PROFILE` | `dist-release/ios/*.ipa` |
 | TestFlight 上传 | `TESTFLIGHT_UPLOAD=1 npm run package:ios:release` | 上述签名凭据 + `NSH_APP_STORE_ISSUER_ID`、`NSH_APP_STORE_KEY_ID`（可选 `NSH_APP_STORE_PRIVATE_KEY`） | 上传 App Store Connect 并仅进入 TestFlight |
 
-macOS 公证凭据三选一：`APPLE_NOTARY_PROFILE`（`notarytool` keychain profile）、`APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`、或 `APP_STORE_CONNECT_KEY_ID` + `APP_STORE_CONNECT_ISSUER_ID` + `APP_STORE_CONNECT_PRIVATE_KEY_PATH`。缺凭据时正式脚本直接报错退出，绝不把 ad hoc 包冒充正式发行包。`release:macos` 产出的 DMG 里同时带有 `Backend-Installer/安装本地后端.command`，换一台 Mac 也能不克隆源码把后端装进 `~/.superdesk/runtime`。
+macOS 公证凭据三选一：`APPLE_NOTARY_PROFILE`（`notarytool` keychain profile）、`APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`、或 `APP_STORE_CONNECT_KEY_ID` + `APP_STORE_CONNECT_ISSUER_ID` + `APP_STORE_CONNECT_PRIVATE_KEY_PATH`。缺凭据时正式脚本直接报错退出，绝不把 ad hoc 包冒充正式发行包。**两条 macOS 发布路径（`package:macos:integrated` 与 `release:macos`）都把后端运行时（自包含 arm64 Node、预构建 `dist`、预装生产 `node_modules`）打进 `SuperBot.app/Contents/Resources/backend`**：用户只需把 App 拖入 Applications 打开，正式打包版 App（非 `nsh run`/`nsh test` 开发包）且接口指向本机回环时会自动检测 `/healthz`，在缺失、未启动或 `runtimeBuild` 不一致时调用内嵌 `install-bundled.sh` 离线安装/热更新到 `~/.superdesk/runtime` 并托管到 launchd（无需系统 Node/npm/网络，`~/.superdesk/data` 与 `env.sh` 原样保留）。
 
 ### 应用内自动更新
 

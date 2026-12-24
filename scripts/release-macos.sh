@@ -1,5 +1,5 @@
 #!/bin/bash
-# macOS 正式发布：Developer ID 签名 → 公证与 stapler → 含后端安装器的 DMG（签名+公证）→ 更新归档与 latest.json。
+# macOS 正式发布：Developer ID 签名 → 内嵌离线后端运行时 → 公证与 stapler → 单包 DMG（签名+公证）→ 更新归档与 latest.json。
 # 必需环境变量：
 #   APPLE_SIGNING_IDENTITY      例如 "Developer ID Application: Your Name (TEAMID)"
 # 公证凭据三选一（除非显式 SKIP_NOTARIZATION=1，否则缺省直接失败，不产出伪正式包）：
@@ -49,6 +49,9 @@ if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
 fi
 VERSION="$(node -p "require('$ROOT/client/nsh.json').version")"
 
+echo "==> 内嵌离线后端运行时到 .app（在公证前注入并重签）"
+sh "$ROOT/scripts/embed-backend-macos.sh" "$APP_PATH" "$IDENTITY"
+
 notary_submit() {
   local file="$1"
   if [ "${SKIP_NOTARIZATION:-0}" = "1" ]; then
@@ -78,18 +81,17 @@ if [ "${SKIP_NOTARIZATION:-0}" != "1" ]; then
   xcrun stapler validate "$APP_PATH"
 fi
 
-echo "==> 3/7 构建后端安装器并组装 DMG 内容"
+echo "==> 3/7 组装单包 DMG 内容（后端已内嵌，无需独立安装器）"
 DMG_STAGE="$OUT/dmg-stage"
 rm -rf "$DMG_STAGE"
 mkdir -p "$DMG_STAGE"
-cp -R "$APP_PATH" "$DMG_STAGE/SuperBot.app"
+ditto "$APP_PATH" "$DMG_STAGE/SuperBot.app"
 ln -s /Applications "$DMG_STAGE/Applications"
-sh "$ROOT/scripts/build-backend-installer.sh" "$DMG_STAGE/Backend-Installer"
 cat > "$DMG_STAGE/安装说明.txt" <<'EOF'
-SuperBot 安装步骤
+SuperBot 安装步骤（单包即装即用）
 1. 把 SuperBot.app 拖入 Applications。
-2. 首次使用双击 Backend-Installer/安装本地后端.command（若提示无法验证开发者，在 Finder 右键选择「打开」），把后端装入 ~/.superdesk/runtime 并注册开机自启。
-3. 打开 SuperBot，在「设置 → 代码/模型 → 主模型」填写 API Key，测试通过后保存即可使用；手机端在「设置 → 通用 → 手机局域网配对」一键配对。
+2. 直接打开 SuperBot，App 会自动在后台把内置本地引擎安装到 ~/.superdesk/runtime 并注册开机自启（无需单独安装后端，也无需本机 Node/npm）。
+3. 在「设置 → 代码/模型 → 主模型」填写 API Key，测试通过后保存即可使用；手机端在「设置 → 通用 → 手机局域网配对」一键配对。
 EOF
 
 DMG_PATH="$OUT/SuperBot-$VERSION-$ARCH_LABEL.dmg"

@@ -9,9 +9,10 @@
 ## 1. 快速开始
 
 ```bash
-# 1) 安装并启动本地后端（在 monorepo 根目录执行 npm run install:local）
+# 1) 开发联调先启动本地后端（在 monorepo 根目录执行 npm run install:local；nsh run/test 开发包不会自动装后端）
 #    后端运行独立副本 ~/.superdesk/runtime/dist/main.js，数据在 ~/.superdesk/data
 #    开发模式：cd ../server && AGENTIA_MOCK=1 npm run dev（mock 模型不花 token）
+#    正式打包分发的 .app 已内嵌后端：首启自动离线安装/热更新到 ~/.superdesk/runtime，无需用户单独安装
 
 # 2) 前端检查与运行（在 client/ 目录）
 nsh check .                        # TypeScript 类型检查
@@ -20,8 +21,9 @@ nsh test .                         # 全量无头 UI 测试
 nsh test tests/settings-governance.test.tsx --filter 主模型   # 指定文件并按名称过滤
 
 # 3) 打包（在 monorepo 根目录执行更方便）
-#    macOS 本机 ad hoc：npm run package:macos（产物 client/.nsh/out/SuperBot.app）
-#    macOS 正式签名公证 DMG + 更新清单：npm run release:macos（需 Developer ID 与公证凭据）
+#    macOS 单包内嵌后端（ad hoc 自分发）：npm run package:macos:integrated（dist-release/macos/ 下单包 DMG + 更新清单）
+#    macOS 本机 ad hoc 纯前端：npm run package:macos（产物 client/.nsh/out/SuperBot.app，不含后端）
+#    macOS 正式签名公证单包 DMG + 更新清单：npm run release:macos（需 Developer ID 与公证凭据，同样内嵌后端）
 #    iOS 模拟器：npm run package:ios-simulator（加 -- --run 直接装进已启动模拟器）
 #    iOS 真机 IPA：npm run package:ios:release（需 IOS_SIGNING_IDENTITY 与描述文件）
 ```

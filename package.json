@@ -19,7 +19,8 @@
     "package:ios:release": "./scripts/package-ios-release.sh",
     "install:local": "./scripts/install-local.sh",
     "acceptance:live": "npm --prefix server run acceptance:live",
-    "verify": "npm run check:client && npm run test:client && npm run test:server"
+    "verify": "npm run check:client && npm run test:client && npm run test:server",
+    "package:macos:integrated": "./scripts/build-integrated-macos.sh"
   },
   "engines": {
     "node": ">=22"

@@ -141,6 +141,15 @@ function taskSpaceOfRecord(rec: Record<string, unknown>): string {
 
 initRemoteAccess();
 const __dirname = dirname(fileURLToPath(import.meta.url));
+// 桌面 App 内嵌离线后端会在 runtime 根写入 runtime-build.json；源码直接运行时没有该文件则为 null
+const RUNTIME_BUILD: string | null = (() => {
+  try {
+    const raw = JSON.parse(readFileSync(join(__dirname, '..', 'runtime-build.json'), 'utf8')) as { buildId?: unknown };
+    return typeof raw.buildId === 'string' ? raw.buildId : null;
+  } catch {
+    return null;
+  }
+})();
 const PORT = Number(process.env.PORT ?? 8788);
 const HOST = currentConfiguredRemoteHost();
 const MOCK = process.env.AGENTIA_MOCK === '1';
@@ -603,6 +612,7 @@ async function boot() {
         json(res, 200, {
           ok: true,
           mock: MOCK,
+          runtimeBuild: RUNTIME_BUILD,
           inFlight: runner.inFlight,
           suspended: runner.suspendedSummary,
           bots: listBots().length,

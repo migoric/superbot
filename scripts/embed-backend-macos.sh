@@ -1,0 +1,94 @@
+#!/bin/bash
+# 公共步骤：把后端离线运行时（自包含 Node + dist + 预装生产 node_modules + install-bundled.sh）
+# 注入到指定 .app 的 Contents/Resources/backend，并用指定身份重新签名整个 App Bundle。
+# 用法：embed-backend-macos.sh <APP_PATH> <SIGN_IDENTITY>
+#   SIGN_IDENTITY 为 "-" 时 ad hoc 重签；为 Developer ID 名称时重签后可继续走公证流程。
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+APP_PATH="${1:-}"
+IDENTITY="${2:--}"
+if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+  echo "用法：$0 <APP_PATH> [SIGN_IDENTITY]" >&2
+  exit 1
+fi
+
+# 1. 选择自包含（仅链接系统框架/库）的 Node 二进制
+NODE_SRC="${SUPERDESK_BUNDLE_NODE:-}"
+if [ -z "$NODE_SRC" ]; then
+  NODE_SRC="$(ls -d "$HOME"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -V | tail -n 1 || true)"
+fi
+if [ -z "$NODE_SRC" ] || [ ! -x "$NODE_SRC" ]; then
+  echo "找不到可用的干净 Node 二进制，请设置 SUPERDESK_BUNDLE_NODE。" >&2
+  exit 1
+fi
+if otool -L "$NODE_SRC" | awk 'NR>1 {print $1}' | grep -Ev '^(/System/Library/|/usr/lib/)' | grep -q .; then
+  echo "Node 二进制链接了非系统动态库，不能独立分发：$NODE_SRC" >&2
+  otool -L "$NODE_SRC" >&2
+  exit 1
+fi
+NODE_VER="$("$NODE_SRC" -v)"
+NPM_BIN="$(dirname "$NODE_SRC")/npm"
+if [ ! -e "$NPM_BIN" ]; then
+  echo "Node 同目录缺少 npm：$NPM_BIN" >&2
+  exit 1
+fi
+
+# 2. 编译后端并在构建机预装离线生产 node_modules（用户机器无需 npm / 网络）
+(cd "$ROOT/server" && npm run build)
+PRE_DIR="$(mktemp -d /tmp/superbot-preinstall.XXXXXX)"
+trap 'rm -rf "$PRE_DIR"' EXIT
+cp "$ROOT/server/package.json" "$ROOT/server/package-lock.json" "$PRE_DIR/"
+(
+  cd "$PRE_DIR"
+  PATH="$(dirname "$NODE_SRC"):$PATH" "$NPM_BIN" ci --omit=dev --ignore-scripts --no-audit --no-fund --prefer-offline
+)
+if [ ! -d "$PRE_DIR/node_modules/@migor/agentia" ]; then
+  echo "离线依赖预装失败：缺少 @migor/agentia" >&2
+  exit 1
+fi
+
+# 3. 注入到 Contents/Resources/backend
+BACKEND_DIR="$APP_PATH/Contents/Resources/backend"
+rm -rf "$BACKEND_DIR"
+mkdir -p "$BACKEND_DIR/bin"
+cp -R "$ROOT/server/dist" "$BACKEND_DIR/dist"
+cp "$ROOT/server/package.json" "$ROOT/server/package-lock.json" "$BACKEND_DIR/"
+cp "$ROOT/server/scripts/service.sh" "$ROOT/server/scripts/install-bundled.sh" "$BACKEND_DIR/"
+chmod 755 "$BACKEND_DIR/service.sh" "$BACKEND_DIR/install-bundled.sh"
+cp -R "$PRE_DIR/node_modules" "$BACKEND_DIR/node_modules"
+ditto "$NODE_SRC" "$BACKEND_DIR/bin/node"
+chmod 755 "$BACKEND_DIR/bin/node"
+
+# 构建号：按 dist JS 内容与 lock 文件计算哈希，代码不变则构建号稳定（避免无意义热更新重启）
+BUILD_ID="$("$NODE_SRC" -e '
+const fs = require("fs"), path = require("path"), crypto = require("crypto");
+const root = process.argv[1];
+const files = [];
+(function walk(d) {
+  for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const p = path.join(d, e.name);
+    if (e.isDirectory()) walk(p);
+    else if (e.name.endsWith(".js")) files.push(p);
+  }
+})(path.join(root, "dist"));
+const h = crypto.createHash("sha256");
+for (const f of files) h.update(path.relative(root, f)).update("\0").update(fs.readFileSync(f));
+h.update(fs.readFileSync(path.join(root, "package-lock.json")));
+process.stdout.write(h.digest("hex").slice(0, 20));
+' "$BACKEND_DIR")"
+VERSION="$(node -p "require('$ROOT/client/nsh.json').version")"
+
+cat > "$BACKEND_DIR/runtime-build.json" <<EOF
+{
+  "version": "$VERSION",
+  "buildId": "$BUILD_ID",
+  "nodeVersion": "$NODE_VER",
+  "createdAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+EOF
+
+echo "==> 内嵌后端 buildId=$BUILD_ID（Node $NODE_VER），以 $IDENTITY 重签 .app"
+codesign --force --deep --sign "$IDENTITY" "$APP_PATH"
+codesign --verify --deep --strict "$APP_PATH"
+"$BACKEND_DIR/bin/node" -v >/dev/null

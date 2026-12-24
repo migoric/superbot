@@ -3,6 +3,12 @@ import { Application, GlobalShortcut, Tray, Window } from "nsh/desktop";
 import { Button as BaseButton, TitleBar } from "nsh/base";
 import hexagonIcon from "./assets/icons/hexagon.svg";
 import { API_BASE } from "./features/core/api";
+import {
+  autoEnsureLocalBackend,
+  localBackendMessage,
+  localBackendPhase,
+  wakeLocalBackend,
+} from "./features/core/local-backend";
 import { refreshRouterConfig, routerConfig } from "./features/state/router-config";
 import { startCollabEventLoop } from "./features/state/collab";
 import { AutomationsView } from "./features/automations/index";
@@ -62,20 +68,18 @@ import {
 function OfflineBanner() {
   const waking = signal(false);
   const wakeMsg = signal<string | null>(null);
+  const busy = () => localBackendPhase() === "checking" || localBackendPhase() === "installing";
   const wakeService = async () => {
-    if (waking()) return;
+    if (waking() || busy()) return;
     waking.set(true);
     wakeMsg.set(null);
     try {
-      const { run } = await import("process");
-      const out = await run(
-        "/bin/sh",
-        ["-c", 'launchctl kickstart -k gui/$(id -u)/com.superbot.superdesk 2>/dev/null || launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.superbot.superdesk.plist"'],
-        { timeoutMs: 20000 },
-      );
-      await new Promise((r) => setTimeout(r, 1800));
-      await refresh();
-      wakeMsg.set(out.code === 0 ? "已向本机 launchd 发送拉起指令，若仍未连接请确认后端已安装。" : "拉起失败：本机尚未安装 launchd 服务，可先点「重试」或在终端跑 scripts/service.sh install。");
+      const res = await wakeLocalBackend();
+      if (res.action === "legacy-wake" || res.action === "installed" || res.action === "upgraded" || res.action === "up-to-date") {
+        wakeMsg.set("本地服务已恢复连接。");
+      } else {
+        wakeMsg.set(res.message ?? localBackendMessage() ?? "拉起失败，请确认本机后端已安装。");
+      }
     } catch (e) {
       wakeMsg.set(e instanceof Error ? `拉起失败：${e.message}` : "拉起失败");
     } finally {
@@ -85,25 +89,34 @@ function OfflineBanner() {
   return (
     <View
       testID="offline-banner"
-      class="mx-5 mb-2 shrink-0 gap-1.5 rounded-xl border border-destructive/20 bg-destructive/[0.07] px-3.5 py-2"
+      class={`mx-5 mb-2 shrink-0 gap-1.5 rounded-xl border px-3.5 py-2 ${
+        busy() ? "border-primary/25 bg-primary/[0.07]" : "border-destructive/20 bg-destructive/[0.07]"
+      }`}
     >
       <View class="flex-row items-center gap-2.5">
-        <View class="size-2 shrink-0 rounded-full bg-failed" />
-        <Text class="min-w-0 flex-1 truncate text-small text-destructive">{`未连接本地服务（${API_BASE}）`}</Text>
+        <View class={`size-2 shrink-0 rounded-full ${busy() ? "bg-primary" : "bg-failed"}`} />
+        <Text class={`min-w-0 flex-1 truncate text-small ${busy() ? "text-foreground" : "text-destructive"}`}>
+          {busy() ? `正在准备本地引擎（${API_BASE}）…` : `未连接本地服务（${API_BASE}）`}
+        </Text>
         <If when={platform.os === "macos"}>
           <Button
             testID="offline-wake-service"
-            label={waking() ? "拉起中…" : "拉起本地服务"}
+            label={busy() || waking() ? "初始化中…" : localBackendPhase() === "error" ? "重试初始化" : "拉起本地服务"}
             variant="secondary"
             size="sm"
-            disabled={waking()}
+            disabled={busy() || waking()}
             onPress={() => void wakeService()}
           />
         </If>
         <Button label="重试" variant="ghost" size="sm" onPress={() => void refresh()} />
       </View>
-      <If when={wakeMsg() !== null}>
-        <Text testID="offline-wake-msg" class="text-caption leading-snug text-muted-foreground">{wakeMsg() ?? ""}</Text>
+      <If when={busy()}>
+        <Text testID="local-backend-init-progress" class="text-caption leading-snug text-primary">
+          {localBackendMessage() ?? "正在自动安装内置本地引擎，首次约需几秒，无需单独安装后端…"}
+        </Text>
+      </If>
+      <If when={!busy() && (wakeMsg() !== null || localBackendMessage() !== null)}>
+        <Text testID="offline-wake-msg" class="text-caption leading-snug text-muted-foreground">{wakeMsg() ?? localBackendMessage() ?? ""}</Text>
       </If>
     </View>
   );
@@ -432,6 +445,11 @@ const IS_PHONE = platform.os === "ios" || platform.os === "android";
 
 export function Root() {
   startSearchSync();
+
+  // 正式桌面 App 首启自动安装 / 拉起 / 热更新内嵌后端（开发运行与远程地址自动跳过）
+  effect(() => {
+    void autoEnsureLocalBackend();
+  });
 
   // 启动时从 superdesk 恢复落盘的默认编程参数（每次挂载一次，不随看板轮询重刷）
   effect(() => {

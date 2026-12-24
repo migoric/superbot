@@ -16,6 +16,7 @@
 # 便携后端包也可直接调用本脚本 install（service.sh 与 dist/、package.json 同级时自动识别）。
 
 set -eu
+export PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
 
 LABEL="com.superbot.superdesk"
 SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -37,6 +38,11 @@ DOMAIN="gui/$UID_NUM"
 pick_node() {
   if [ -n "${SUPERDESK_NODE_BIN:-}" ] && [ -x "${SUPERDESK_NODE_BIN}" ]; then
     echo "$SUPERDESK_NODE_BIN"
+    return 0
+  fi
+  # 桌面 App 内嵌后端首次安装后，Node 固定落在 ~/.superdesk/bin/node，后续维护沿用同一二进制
+  if [ -x "$SVC_DIR/bin/node" ]; then
+    echo "$SVC_DIR/bin/node"
     return 0
   fi
   # 优先用用户自己 nvm 下最新版本的 node，避免绑定到某个桌面 App 内部运行时路径
@@ -78,27 +84,39 @@ pick_npm() {
 # 把 dist 与生产依赖同步到 ~/.superdesk/runtime，先完整安装到 staging 再原子切换，失败不动旧运行时。
 sync_runtime() {
   do_build
-  local NPM_BIN
-  NPM_BIN="$(pick_npm)"
-  if [ -z "$NPM_BIN" ] || [ ! -x "$NPM_BIN" ]; then
-    echo "找不到 npm，无法安装独立后端运行时" >&2
-    exit 1
-  fi
   local STAGE="$SVC_DIR/runtime.next.$$"
   rm -rf "$STAGE"
   mkdir -p "$STAGE"
   cp -R "$PROJECT_DIR/dist" "$STAGE/dist"
   cp "$PROJECT_DIR/package.json" "$STAGE/package.json"
   [ -f "$PROJECT_DIR/package-lock.json" ] && cp "$PROJECT_DIR/package-lock.json" "$STAGE/package-lock.json"
-  echo "正在 $STAGE 安装生产依赖（@migor/agentia 等）…"
-  (
-    export PATH="$(dirname "$(pick_node)"):$PATH"
-    if [ -f "$STAGE/package-lock.json" ]; then
-      (cd "$STAGE" && "$NPM_BIN" ci --omit=dev --ignore-scripts --no-audit --no-fund)
-    else
-      (cd "$STAGE" && "$NPM_BIN" install --omit=dev --ignore-scripts --no-audit --no-fund)
+  [ -f "$PROJECT_DIR/runtime-build.json" ] && cp "$PROJECT_DIR/runtime-build.json" "$STAGE/runtime-build.json"
+  if [ "${SUPERDESK_OFFLINE_BUNDLE:-0}" = "1" ]; then
+    if [ ! -d "$PROJECT_DIR/node_modules/@migor/agentia" ]; then
+      rm -rf "$STAGE"
+      echo "离线后端包缺少预装的 node_modules，无法安装" >&2
+      exit 1
     fi
-  ) || { rm -rf "$STAGE"; echo "生产依赖安装失败，保留原有运行时" >&2; exit 1; }
+    echo "使用离线预装生产依赖（无需本机 npm / 网络）…"
+    cp -R "$PROJECT_DIR/node_modules" "$STAGE/node_modules" || { rm -rf "$STAGE"; echo "复制离线生产依赖失败，保留原有运行时" >&2; exit 1; }
+  else
+    local NPM_BIN
+    NPM_BIN="$(pick_npm)"
+    if [ -z "$NPM_BIN" ] || [ ! -x "$NPM_BIN" ]; then
+      rm -rf "$STAGE"
+      echo "找不到 npm，无法安装独立后端运行时" >&2
+      exit 1
+    fi
+    echo "正在 $STAGE 安装生产依赖（@migor/agentia 等）…"
+    (
+      export PATH="$(dirname "$(pick_node)"):$PATH"
+      if [ -f "$STAGE/package-lock.json" ]; then
+        (cd "$STAGE" && "$NPM_BIN" ci --omit=dev --ignore-scripts --no-audit --no-fund)
+      else
+        (cd "$STAGE" && "$NPM_BIN" install --omit=dev --ignore-scripts --no-audit --no-fund)
+      fi
+    ) || { rm -rf "$STAGE"; echo "生产依赖安装失败，保留原有运行时" >&2; exit 1; }
+  fi
   chmod -R go-rwx "$STAGE" 2>/dev/null || true
   rm -rf "$SVC_DIR/runtime.prev"
   [ -d "$RUNTIME_DIR" ] && mv "$RUNTIME_DIR" "$SVC_DIR/runtime.prev"
@@ -192,6 +210,12 @@ reload_launchd() {
 do_install() {
   sync_runtime
   write_service_files
+
+  if [ "${SUPERDESK_SKIP_LAUNCHD:-0}" = "1" ]; then
+    echo "SUPERDESK_SKIP_LAUNCHD=1：仅同步运行时与服务文件，跳过 launchd 加载（自动化测试模式）"
+    do_status
+    return 0
+  fi
 
   # 若 8788 上有手动起的旧进程，先温和停掉，避免端口冲突导致新服务反复重启
   if lsof -nP -iTCP:8788 -sTCP:LISTEN >/dev/null 2>&1; then
