@@ -1,0 +1,61 @@
+name: verify
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: 后端类型检查与全量回归
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: 安装后端依赖（npm registry 包 @migor/agentia）
+        working-directory: server
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        working-directory: server
+        run: npm run typecheck
+      - name: 全量离线回归（含导出/备份/配对/Webhook HTTP 隔离测试与验收 dry-run）
+        working-directory: server
+        run: npm run verify:all
+
+  client:
+    name: NSH 客户端类型检查与 UI 测试
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: 缓存 NSH 工具链
+        uses: actions/cache@v4
+        with:
+          path: ~/.nsh
+          key: nsh-${{ runner.os }}-${{ runner.arch }}-v1
+      - name: 安装 NSH（官方安装脚本）
+        run: |
+          if ! command -v "$HOME/.local/bin/nsh" >/dev/null 2>&1; then
+            curl -fsSL https://nsh.dev/install.sh | sh
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: 类型检查与无头 UI 测试
+        working-directory: client
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          nsh --version
+          nsh check .
+          nsh test .

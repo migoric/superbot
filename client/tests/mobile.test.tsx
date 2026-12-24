@@ -189,3 +189,35 @@ test("手机：派活栏「圆桌」开关派活带上 deliberate", async () => 
   expect(last.deliberate).toBe(true);
   expect(last.task).toBe("新品首发该先内测还是直接公测？");
 });
+
+test("手机：连接页先测试 Mac 地址与密钥，失败不改地址，成功保存配对", async () => {
+  const fake = fakeSuperdesk();
+  const LAN = "http://192.168.31.116:8788";
+  const mirror = Object.fromEntries(Object.entries(fake.routes).map(([key, value]) => [key.split(BASE).join(LAN), value]));
+  const app = await phone({ ...fake.routes, ...mirror });
+  await app.waitFor("id:phone-connection-open");
+  await app.press("id:phone-connection-open");
+  await app.waitFor("id:phone-connection-panel");
+
+  await app.clear("id:phone-api-base-input");
+  await app.type("id:phone-api-base-input", "http://192.168.31.200:8788");
+  await app.type("id:phone-api-key-input", "sbp_wrong_key");
+  await app.press("id:phone-connection-save");
+  await app.waitFor("id:phone-connection-feedback");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("未连接：")));
+  expect(app.texts().some((t) => t.includes("已连接 http://192.168.31.200"))).toBe(false);
+
+  await app.clear("id:phone-api-base-input");
+  await app.type("id:phone-api-base-input", LAN);
+  await app.clear("id:phone-api-key-input");
+  await app.type("id:phone-api-key-input", "sbp_correct_pair_key");
+  await app.press("id:phone-connection-save");
+  await app.waitFor(`text:已连接 ${LAN}，地址和密钥已保存在这台手机。`);
+
+  // 恢复默认地址，避免同一测试进程后续用例继承局域网地址。
+  await app.clear("id:phone-api-base-input");
+  await app.type("id:phone-api-base-input", BASE);
+  await app.clear("id:phone-api-key-input");
+  await app.press("id:phone-connection-save");
+  await app.waitFor(`text:已连接 ${BASE}，地址和密钥已保存在这台手机。`);
+});

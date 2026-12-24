@@ -465,6 +465,8 @@ function fakeSuperdesk(seed?: {
   const botList: FakeBot[] = seed?.bots ?? builtinBots();
   const coderList: FakeCoder[] = seed?.coders ?? [readyClaude()];
   const autoList: Array<Record<string, unknown>> = seed?.automations ?? [];
+  const webhookList: Array<Record<string, unknown>> = [];
+  let webhookCounter = 0;
   type MemEntry = {
     key: string;
     value: string;
@@ -570,6 +572,24 @@ function fakeSuperdesk(seed?: {
     deepseek: null,
     kimi: null,
   };
+  let remoteAccessEnabled = false;
+  const remoteAccessDto = () => ({
+    enabled: remoteAccessEnabled,
+    listeningHost: remoteAccessEnabled ? "0.0.0.0" : "127.0.0.1",
+    port: 8788,
+    preview: remoteAccessEnabled ? "••••7890" : null,
+    urls: remoteAccessEnabled ? ["http://192.168.31.116:8788", "http://migordeMac-Mini.local:8788"] : [],
+    bonjourUrl: "http://migordeMac-Mini.local:8788",
+  });
+  let savedRouter: { apiKey: string; model: string; baseUrl: string; fallbackModels: string[] } | null = null;
+  const routerDto = () => ({
+    configured: savedRouter !== null,
+    source: savedRouter ? ("saved" as const) : null,
+    preview: savedRouter ? maskFakeKey(savedRouter.apiKey) : null,
+    baseUrl: savedRouter?.baseUrl ?? "https://api.moonshot.cn/anthropic",
+    model: savedRouter?.model ?? "kimi-k2.5",
+    fallbackModels: savedRouter?.fallbackModels ?? [],
+  });
   const maskFakeKey = (k: string) => (k.length <= 4 ? "••••" : `••••${k.slice(-4)}`);
   const credDto = (id: "deepseek" | "kimi", fallbackModel: string, defaultBase: string) => {
     const s = savedKeys[id];
@@ -825,6 +845,46 @@ function fakeSuperdesk(seed?: {
           .filter((x): x is string => Boolean(x));
       }
       return { status: 201, body: { bots: created, skipped: [] } };
+    },
+    [`GET ${BASE}/webhooks`]: () => ({ body: { webhooks: webhookList } }),
+    [`POST ${BASE}/webhooks`]: (request: { body?: string }) => {
+      const body = JSON.parse(request.body ?? "{}") as { name?: string; task?: string; botId?: string | null };
+      if (!body.name || !body.task) return { status: 400, body: { error: "名称和任务不能为空" } };
+      webhookCounter += 1;
+      const webhook = {
+        id: `wh_fake_${webhookCounter}`,
+        name: body.name,
+        task: body.task,
+        botId: body.botId ?? null,
+        enabled: true,
+        tokenPreview: "••••9999",
+        createdAt: 60000,
+        lastTriggeredAt: null,
+        lastTaskId: null,
+        triggerCount: 0,
+        path: `/hooks/wh_fake_${webhookCounter}`,
+      };
+      webhookList.unshift(webhook);
+      return { status: 201, body: { webhook, token: `whk_fake_complete_secret_${webhookCounter}_9999` } };
+    },
+    [`POST ${BASE}/webhooks/*/rotate`]: (request: { url?: string }) => {
+      const id = String(request.url ?? "").split("/webhooks/")[1]?.split("/")[0] ?? "";
+      const webhook = webhookList.find((w) => w.id === id);
+      if (!webhook) return { status: 404, body: { error: "不存在" } };
+      return { body: { webhook, token: `whk_fake_rotated_secret_${id}_8888` } };
+    },
+    [`PATCH ${BASE}/webhooks/*`]: (request: { url?: string; body?: string }) => {
+      const id = String(request.url ?? "").split("/webhooks/")[1]?.split("?")[0] ?? "";
+      const webhook = webhookList.find((w) => w.id === id);
+      if (!webhook) return { status: 404, body: { error: "不存在" } };
+      Object.assign(webhook, JSON.parse(request.body ?? "{}"));
+      return { body: { webhook } };
+    },
+    [`DELETE ${BASE}/webhooks/*`]: (request: { url?: string }) => {
+      const id = String(request.url ?? "").split("/webhooks/")[1]?.split("?")[0] ?? "";
+      const index = webhookList.findIndex((w) => w.id === id);
+      if (index >= 0) webhookList.splice(index, 1);
+      return { body: { ok: true } };
     },
     [`GET ${BASE}/automations`]: () => ({ body: { automations: autoList } }),
     [`POST ${BASE}/automations`]: (request: { body?: string }) => {
@@ -1206,6 +1266,18 @@ function fakeSuperdesk(seed?: {
       delete rec.pendingApprovals;
       return { body: { taskId: id, status: "cancelled" } };
     },
+    [`POST ${BASE}/tasks/*/export`]: (request: { url?: string }) => {
+      const id = String(request.url ?? "").split("/tasks/")[1]?.split("/")[0] ?? "";
+      return { body: { path: `/tmp/SuperBot-exports/${id}-mock.md`, filename: `${id}-mock.md`, markdown: `# ${id}\n\n导出成品` } };
+    },
+    [`POST ${BASE}/backup`]: () => ({
+      body: {
+        path: "/tmp/SuperBot-exports/SuperBot-backup-mock.tar.gz",
+        filename: "SuperBot-backup-mock.tar.gz",
+        files: ["tasks.jsonl", "settings.json", "rules.json"],
+        skippedSecrets: ["router-config.json", "coder-keys.json", "remote-access.json"],
+      },
+    }),
     [`POST ${BASE}/tasks/*/meta`]: (request: { url?: string; body?: string }) => {
       const id = String(request.url ?? "").split("/tasks/")[1]?.split("/")[0] ?? "";
       const rec = records.find((r) => r.taskId === id);
@@ -1224,6 +1296,46 @@ function fakeSuperdesk(seed?: {
         ],
       },
     }),
+    [`GET ${BASE}/settings/remote-access`]: () => ({ body: { remoteAccess: remoteAccessDto() } }),
+    [`POST ${BASE}/settings/remote-access`]: (request: { body?: string }) => {
+      const body = JSON.parse(request.body ?? "{}") as { enabled?: boolean; rotateKey?: boolean };
+      remoteAccessEnabled = body.enabled === true;
+      return {
+        body: {
+          remoteAccess: remoteAccessDto(),
+          apiKey: remoteAccessEnabled ? "sbp_fake_pairing_key_1234567890" : "",
+          requiresRebind: true,
+        },
+      };
+    },
+    [`GET ${BASE}/settings/router`]: () => ({ body: { router: routerDto() } }),
+    [`PATCH ${BASE}/settings/router`]: (request: { body?: string }) => {
+      const body = JSON.parse(request.body ?? "{}") as {
+        apiKey?: string;
+        model?: string;
+        baseUrl?: string;
+        fallbackModels?: string[];
+        test?: boolean;
+      };
+      const apiKey = body.apiKey?.trim() || savedRouter?.apiKey || "";
+      const model = body.model?.trim() || savedRouter?.model || "kimi-k2.5";
+      if (!apiKey) return { status: 400, body: { error: "请填写主模型 API Key" } };
+      // 模拟真实模型探测：失败时旧配置逐字保留，界面仍显示旧脱敏尾号。
+      if (body.test === true && (/bad|fail/i.test(apiKey) || /bad|fail/i.test(model))) {
+        return { status: 400, body: { error: "模型连接测试失败（HTTP 401）：invalid api key" } };
+      }
+      savedRouter = {
+        apiKey,
+        model,
+        baseUrl: body.baseUrl?.trim() || savedRouter?.baseUrl || "https://api.moonshot.cn/anthropic",
+        fallbackModels: body.fallbackModels ?? savedRouter?.fallbackModels ?? [],
+      };
+      return { body: { router: routerDto() } };
+    },
+    [`DELETE ${BASE}/settings/router`]: () => {
+      savedRouter = null;
+      return { body: { router: routerDto() } };
+    },
     [`GET ${BASE}/settings/code-defaults`]: () => ({ body: { codeDefaults: { ...codeDefaults } } }),
     [`PATCH ${BASE}/settings/code-defaults`]: (request: { body?: string }) => {
       const body = JSON.parse(request.body ?? "{}") as Partial<{ engine: string; mode: string; cwd: string }>;

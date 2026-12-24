@@ -3,6 +3,9 @@
   "id": "com.superbot.app",
   "version": "1.0.0",
   "build": 1,
+  "updater": {
+    "github": "migoric/superbot"
+  },
   "icon": {
     "macos": "assets/brand/app-icon-macos.png",
     "ios": "assets/brand/app-icon.png",

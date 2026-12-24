@@ -400,6 +400,15 @@ export interface CodersPayload {
   credentials: CoderCredentialsDto | null;
 }
 
+export interface RouterConfigDto {
+  configured: boolean;
+  source: "saved" | "env" | null;
+  preview: string | null;
+  baseUrl: string;
+  model: string;
+  fallbackModels: string[];
+}
+
 async function errorText(res: Response): Promise<string> {
   try {
     const body = (await res.json()) as { error?: string };
@@ -479,6 +488,24 @@ export async function postTaskMeta(
   });
   if (!res.ok) throw await httpError(res);
   return (await res.json()) as { ok: boolean; meta: { customTitle?: string; archived: boolean; pinned: boolean } };
+}
+
+export async function postTaskExport(taskId: string): Promise<{ path: string; filename: string; markdown: string }> {
+  const res = await apiFetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/export`, {
+    method: "POST",
+    headers: { accept: "application/json" },
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { path: string; filename: string; markdown: string };
+}
+
+export async function postDataBackup(): Promise<{ path: string; filename: string; files: string[]; skippedSecrets: string[] }> {
+  const res = await apiFetch(`${API_BASE}/backup`, {
+    method: "POST",
+    headers: { accept: "application/json" },
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { path: string; filename: string; files: string[]; skippedSecrets: string[] };
 }
 
 export async function fetchTaskChanges(taskId: string): Promise<TaskChangesDto> {
@@ -916,6 +943,57 @@ export async function deleteAutomation(id: string): Promise<void> {
   if (!res.ok) throw await httpError(res);
 }
 
+export interface WebhookDto {
+  id: string;
+  name: string;
+  task: string;
+  botId: string | null;
+  enabled: boolean;
+  tokenPreview: string;
+  createdAt: number;
+  lastTriggeredAt: number | null;
+  lastTaskId: string | null;
+  triggerCount: number;
+  path: string;
+}
+
+export async function fetchWebhooks(): Promise<WebhookDto[]> {
+  const res = await apiFetch(`${API_BASE}/webhooks`, { headers: { accept: "application/json" } });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { webhooks: WebhookDto[] }).webhooks ?? [];
+}
+
+export async function postWebhook(input: { name: string; task: string; botId?: string | null }): Promise<{ webhook: WebhookDto; token: string }> {
+  const res = await apiFetch(`${API_BASE}/webhooks`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { webhook: WebhookDto; token: string };
+}
+
+export async function patchWebhook(id: string, patch: { name?: string; task?: string; botId?: string | null; enabled?: boolean }): Promise<WebhookDto> {
+  const res = await apiFetch(`${API_BASE}/webhooks/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { webhook: WebhookDto }).webhook;
+}
+
+export async function rotateWebhook(id: string): Promise<{ webhook: WebhookDto; token: string }> {
+  const res = await apiFetch(`${API_BASE}/webhooks/${encodeURIComponent(id)}/rotate`, { method: "POST", headers: { accept: "application/json" } });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { webhook: WebhookDto; token: string };
+}
+
+export async function deleteWebhook(id: string): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/webhooks/${encodeURIComponent(id)}`, { method: "DELETE", headers: { accept: "application/json" } });
+  if (!res.ok) throw await httpError(res);
+}
+
 export async function fetchCoders(): Promise<CodersPayload> {
   const res = await apiFetch(`${API_BASE}/coders`, { headers: { accept: "application/json" } });
   if (!res.ok) throw await httpError(res);
@@ -948,6 +1026,59 @@ export async function deleteCoderCredential(engine: "deepseek" | "kimi"): Promis
   if (!res.ok) throw await httpError(res);
   const body = (await res.json()) as { credentials?: CoderCredentialsDto; coders?: CoderDto[] };
   return { coders: body.coders ?? [], credentials: body.credentials ?? null };
+}
+
+export interface RemoteAccessDto {
+  enabled: boolean;
+  listeningHost: string;
+  port: number;
+  preview: string | null;
+  urls: string[];
+  bonjourUrl: string | null;
+}
+
+export async function fetchRemoteAccess(): Promise<RemoteAccessDto> {
+  const res = await apiFetch(`${API_BASE}/settings/remote-access`, { headers: { accept: "application/json" } });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { remoteAccess: RemoteAccessDto }).remoteAccess;
+}
+
+export async function updateRemoteAccess(input: { enabled: boolean; rotateKey?: boolean }): Promise<{ remoteAccess: RemoteAccessDto; apiKey: string }> {
+  const res = await apiFetch(`${API_BASE}/settings/remote-access`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { remoteAccess: RemoteAccessDto; apiKey: string };
+}
+
+export async function fetchRouterConfig(): Promise<RouterConfigDto> {
+  const res = await apiFetch(`${API_BASE}/settings/router`, { headers: { accept: "application/json" } });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { router: RouterConfigDto }).router;
+}
+
+export async function patchRouterConfig(input: {
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+  fallbackModels?: string[];
+  test?: boolean;
+}): Promise<RouterConfigDto> {
+  const res = await apiFetch(`${API_BASE}/settings/router`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { router: RouterConfigDto }).router;
+}
+
+export async function deleteRouterConfig(): Promise<RouterConfigDto> {
+  const res = await apiFetch(`${API_BASE}/settings/router`, { method: "DELETE", headers: { accept: "application/json" } });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { router: RouterConfigDto }).router;
 }
 
 /** 蜂巢投影：专员状态 / 技能 / 工具 / 统计（老服务没有这个端点时由 store 本地兜底） */

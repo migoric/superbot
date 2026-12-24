@@ -17,7 +17,7 @@ import { hapticSelection } from "../../ui/native";
 import { TaskSession, FailureBlock, ModeSwitch, copied, copyText } from "./session";
 import { RoundtablePanel } from "./deliberation";
 import { QuickTrustRow } from "./quick-trust";
-import { fetchTaskChanges, fetchTaskDiff, type TaskChangesDto } from "../core/api";
+import { fetchTaskChanges, fetchTaskDiff, postTaskExport, type TaskChangesDto } from "../core/api";
 import {
   approve,
   botById,
@@ -287,10 +287,35 @@ function FollowUpBar(props: { task: () => Task }) {
   );
 }
 
+const exportFeedback = signal<string | null>(null);
+const exportBusy = signal(false);
+
+async function exportMarkdownFile(taskId: string): Promise<void> {
+  if (exportBusy()) return;
+  exportBusy.set(true);
+  exportFeedback.set(null);
+  try {
+    const saved = await postTaskExport(taskId);
+    exportFeedback.set(`已导出 ${saved.filename}`);
+    await revealPath(saved.path).catch(() => undefined);
+  } catch (error) {
+    exportFeedback.set(error instanceof Error ? `导出失败：${error.message}` : "导出失败");
+  } finally {
+    exportBusy.set(false);
+  }
+}
+
 function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy: () => void }) {
   const task = () => props.task();
   const bot = () => botById(task().botId);
   const enter = springRise({ distance: 10 });
+  const share = async () => {
+    const text = `# ${task().title}\n\n${task().resultText ?? ""}\n\n—— 来自 SuperBot`;
+    await Clipboard.writeText(text).then(
+      () => exportFeedback.set("分享文本已复制，可直接粘贴到微信、邮件或文档。"),
+      () => exportFeedback.set("复制分享文本失败，请重试。"),
+    );
+  };
   return (
     <View
       class="gap-3 border-t border-border pt-5"
@@ -298,6 +323,15 @@ function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy:
     >
       <View class="flex-row items-center">
         <Text class="flex-1 text-body font-semibold text-foreground">结果</Text>
+        <Button
+          testID="export-task-markdown"
+          label={exportBusy() ? "导出中…" : "导出 .md"}
+          variant="ghost"
+          size="xs"
+          disabled={exportBusy()}
+          onPress={() => void exportMarkdownFile(task().id)}
+        />
+        <Button testID="share-task-text" label="分享文本" variant="ghost" size="xs" onPress={() => void share()} />
         <Button
           testID="copy-result"
           label={props.copied() ? "已复制" : "复制"}
@@ -307,6 +341,9 @@ function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy:
         />
       </View>
       <MarkdownBody text={task().resultText} />
+      <If when={exportFeedback() !== null}>
+        <Text testID="task-export-feedback" class="text-caption text-muted-foreground">{exportFeedback() ?? ""}</Text>
+      </If>
       <View class="flex-row items-center gap-2 pt-1">
         <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
           {`由 ${bot()?.name ?? "助手"} 生成 · ${formatClock(task().finishedAt ?? task().createdAt)}`}
@@ -504,6 +541,7 @@ export function TaskDetail(props: { task: () => Task }) {
     { id: "rename", label: "重命名", icon: "pencil" },
     { id: "archive", label: task().archived ? "取消归档" : "归档", icon: "archivebox" },
     { id: "copy-result", label: "复制结果", icon: "doc.on.doc", disabled: !task().resultText },
+    { id: "export-md", label: "导出 Markdown 成品", icon: "square.and.arrow.up", disabled: exportBusy() },
     { id: "filter-bot", label: bot()?.name ? `只看 ${bot()!.name}` : "筛选这位专员", icon: "person.crop.circle" },
   ];
 
@@ -516,6 +554,7 @@ export function TaskDetail(props: { task: () => Task }) {
     else if (id === "rename") openRenameTask(task().id);
     else if (id === "archive") void toggleArchiveTask(task().id);
     else if (id === "copy-result" && task().resultText) copyText(task().resultText ?? "");
+    else if (id === "export-md") void exportMarkdownFile(task().id);
     else if (id === "filter-bot") {
       hapticSelection();
       botFilter.set(botFilter() === task().botId ? null : task().botId);

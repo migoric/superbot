@@ -45,6 +45,13 @@ import {
   type RemoteNotifyPrefs,
 } from './settings/settings.js';
 import { shouldNotifyKind, sendRemoteMessages } from './settings/remote-notify.js';
+import {
+  clearRouterConfig,
+  getRouterConfigStatus,
+  initRouterConfig,
+  saveRouterConfig,
+  testRouterConnection,
+} from './settings/router-config.js';
 import { installEnrichedProcessPath } from './coding/cli-path.js';
 import { readTextFileSafe } from './workers/research-tools.js';
 import { MacBridge, localBridgeAvailable } from './bridge/mac.js';
@@ -74,14 +81,32 @@ import {
   updateAutomation,
 } from './automations/automations.js';
 import { installMarket, listMarket } from './bots/market.js';
+import {
+  authenticateWebhook,
+  createWebhook,
+  findWebhookDto,
+  listWebhooks,
+  recordWebhookTrigger,
+  removeWebhook,
+  rotateWebhookToken,
+  updateWebhook,
+} from './automations/webhooks.js';
 import { TrustAutoApprover, gatewayPolicyView, runtime } from './runtime/index.js';
 import { buildContextText, contextIdOfRecord } from './tasks/context.js';
-import { authorizeRequest, canMutateTrust } from './auth.js';
+import { authorizeRequest, canMutateTrust, isLoopbackRequest } from './auth.js';
+import {
+  activeRemoteApiKey,
+  currentConfiguredRemoteHost,
+  getRemoteAccessStatus,
+  initRemoteAccess,
+  updateRemoteAccess,
+} from './settings/remote-access.js';
 import { TASKS_FILE, migrateLegacyDataDir } from './paths.js';
 import { fallbackModelsFor, isSideEffectFreeFailure, nativeFallbackLinks } from './router/model-chain.js';
 import { markMockTask, mockTaskIdSet, updateTaskMeta } from './tasks/task-meta.js';
 import { abortChildrenForTask, abortChildrenForToken, bindRunToken } from './tasks/live.js';
 import { stripTraceForView, withTaskMeta } from './tasks/board-view.js';
+import { buildTaskMarkdown, createDataBackup, saveTaskExport } from './tasks/export-backup.js';
 import { getCodingRun } from './coding/coding-runs.js';
 import { safeRelativePath } from './coding/git-inspect.js';
 import {
@@ -94,10 +119,10 @@ import {
   type DeliberateSeed,
 } from './router/deliberate.js';
 
+initRemoteAccess();
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8788);
-const HOST = process.env.SUPERDESK_HOST ?? '127.0.0.1';
-const API_KEY = process.env.API_KEY;
+const HOST = currentConfiguredRemoteHost();
 const MOCK = process.env.AGENTIA_MOCK === '1';
 const MISSED_GRACE_MS = Number(process.env.SUPERDESK_AUTOMATION_MISS_GRACE_MS ?? 10 * 60_000);
 // coding 任务要跑编程引擎（CLI 或 API Agent 循环），可能跑几分钟；整条 run 的超时必须比它宽
@@ -112,6 +137,7 @@ if (bootMigration.copied.length > 0) {
   console.log(`[superbot] 已将 ${bootMigration.copied.length} 个数据文件从代码目录迁移到 ${bootMigration.targetDir}（旧文件保留备份）`);
 }
 initCoderCredentials();
+initRouterConfig();
 
 async function boot() {
   // 装配期固定菜单：新建 bot 后要重新 createApp，Router 的 system 名单才会带上新助手
@@ -320,9 +346,15 @@ async function boot() {
     res.end(payload);
   }
 
-  async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  async function readBody(req: IncomingMessage, maxBytes = 2_000_000): Promise<Record<string, unknown>> {
     const chunks: Buffer[] = [];
-    for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+    let bytes = 0;
+    for await (const c of req) {
+      const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+      bytes += buf.length;
+      if (bytes > maxBytes) throw Object.assign(new Error('请求体超过大小上限'), { status: 413 });
+      chunks.push(buf);
+    }
     const raw = Buffer.concat(chunks).toString('utf8');
     if (!raw) return {};
     try {
@@ -494,6 +526,8 @@ async function boot() {
     return listProjects().map((p) => ({ name: p.name, path: p.path }));
   }
 
+  let listeningHost = HOST;
+  let rebindingRemote = false;
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
@@ -510,7 +544,39 @@ async function boot() {
         });
         return;
       }
-      const auth = authorizeRequest(req, API_KEY);
+      // 外部 Webhook 走每条定义独立的 token，不持有管理面 API_KEY；放在全局鉴权之前。
+      const inboundHook = pathname.match(/^\/hooks\/([a-zA-Z0-9_-]+)$/);
+      if (inboundHook && req.method === 'POST') {
+        const hookId = inboundHook[1]!;
+        const headerToken = req.headers['x-webhook-token'];
+        const bearer = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+        const token = (Array.isArray(headerToken) ? headerToken[0] : headerToken) || bearer;
+        const authHook = authenticateWebhook(hookId, token ?? '');
+        if (!authHook.ok) return json(res, authHook.status, { error: authHook.error });
+        const hook = authHook.webhook;
+        const body = await readBody(req, 256 * 1024);
+        const payloadText = JSON.stringify(body, null, 2).slice(0, 20_000) || '{}';
+        // 预设任务指令是用户在管理端写的；外部 payload 单独按 web 数据处理，不能覆盖预设意图。
+        const tagged = runtime().trust.sanitize(payloadText, 'web', 'http-webhook', `webhook:${hook.id}:${Date.now().toString(36)}`);
+        const combined = `${hook.task}\n\n${tagged.wrapped}`;
+        const delivery = String(req.headers['x-delivery-id'] ?? req.headers['x-github-delivery'] ?? '').slice(0, 160);
+        const rec = await submitTask(combined, {
+          source: 'http-webhook',
+          ...(hook.botId ? { botId: hook.botId } : {}),
+          ...(delivery ? { idempotencyKey: `webhook:${hook.id}:${delivery}` } : {}),
+        });
+        const updated = recordWebhookTrigger(hook.id, rec.taskId);
+        runtime().audit.append({
+          traceId: rec.taskId,
+          actor: 'system',
+          action: `外部 Webhook 触发：${hook.name.slice(0, 48)}`,
+          decision: 'record',
+          detail: { webhookId: hook.id, taskId: rec.taskId, origin: tagged.origin, strippedCount: tagged.stripped.length },
+        });
+        return json(res, 202, { taskId: rec.taskId, status: rec.status, accepted: true, webhook: updated ?? findWebhookDto(hook.id) });
+      }
+
+      const auth = authorizeRequest(req, process.env.API_KEY);
       if (!auth.ok) {
         json(res, auth.status, { error: auth.error });
         return;
@@ -651,6 +717,59 @@ async function boot() {
         return;
       }
 
+      // ---- 成品导出与不含密钥的数据备份 ----
+      const exportMatch = pathname.match(/^\/tasks\/([^/]+)\/export$/);
+      if (exportMatch && (req.method === 'GET' || req.method === 'POST')) {
+        const id = decodeURIComponent(exportMatch[1]);
+        const rec = await runner.poll(id);
+        if (!rec) return json(res, 404, { error: '任务不存在' });
+        const full = withMeta(rec as unknown as Record<string, unknown>) as Record<string, unknown>;
+        const delib = deliberationViewForRecord(full);
+        const view = delib ? { ...full, deliberation: delib } : full;
+        if (req.method === 'POST') {
+          const saved = saveTaskExport(view);
+          runtime().audit.append({
+            traceId: id,
+            actor: 'human',
+            action: '导出任务 Markdown 成品',
+            decision: 'record',
+            detail: { taskId: id, filename: saved.filename },
+          });
+          return json(res, 200, saved);
+        }
+        const markdown = buildTaskMarkdown(view);
+        const filename = `superbot-${id.replace(/[^a-zA-Z0-9_-]/g, '') || 'task'}.md`;
+        const payload = Buffer.from(markdown, 'utf8');
+        res.writeHead(200, {
+          'content-type': 'text/markdown; charset=utf-8',
+          'content-disposition': `attachment; filename="${filename}"`,
+          'content-length': String(payload.length),
+        });
+        res.end(payload);
+        return;
+      }
+      if (pathname === '/backup' && (req.method === 'GET' || req.method === 'POST')) {
+        const saved = createDataBackup();
+        if (req.method === 'POST') {
+          runtime().audit.append({
+            traceId: `backup:${Date.now().toString(36)}`,
+            actor: 'human',
+            action: '创建不含密钥的数据备份',
+            decision: 'record',
+            detail: { filename: saved.filename, files: saved.files.length },
+          });
+          return json(res, 200, saved);
+        }
+        const payload = readFileSync(saved.path);
+        res.writeHead(200, {
+          'content-type': 'application/gzip',
+          'content-disposition': `attachment; filename="${saved.filename}"`,
+          'content-length': String(payload.length),
+        });
+        res.end(payload);
+        return;
+      }
+
       // ---- 查任务 ----
       const taskMatch = pathname.match(/^\/tasks\/([^/]+)$/);
       if (taskMatch && req.method === 'GET') {
@@ -754,6 +873,86 @@ async function boot() {
         } catch (e) {
           return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
         }
+      }
+      // ---- 主 Router 模型：界面配置、真实连通性测试、保存后即时重建 ----
+      if (pathname === '/settings/remote-access' && req.method === 'GET') {
+        return json(res, 200, { remoteAccess: getRemoteAccessStatus(listeningHost, PORT) });
+      }
+      if (pathname === '/settings/remote-access' && req.method === 'POST') {
+        // 修改监听面会同时改变鉴权边界：即使手机持有有效 API Key，也不允许远程改这个开关。
+        if (!isLoopbackRequest(req)) return json(res, 403, { error: '只能在运行服务的这台 Mac 上修改局域网配对设置' });
+        const body = await readBody(req);
+        if (typeof body.enabled !== 'boolean') return json(res, 400, { error: 'enabled 必须是布尔值' });
+        if (rebindingRemote) return json(res, 409, { error: '正在切换监听地址，请稍后再试' });
+        const updated = updateRemoteAccess(body);
+        runtime().audit.append({
+          traceId: `remote-access:${Date.now().toString(36)}`,
+          actor: 'human',
+          action: updated.targetHost === '0.0.0.0' ? '开启局域网手机配对' : '关闭局域网手机配对',
+          decision: 'record',
+          detail: { enabled: body.enabled, rotatedKey: body.rotateKey === true, listeningHost: updated.targetHost },
+        });
+        json(res, 200, {
+          remoteAccess: getRemoteAccessStatus(updated.targetHost, PORT),
+          apiKey: updated.apiKey,
+          requiresRebind: true,
+        });
+        setTimeout(() => {
+          const previousHost = listeningHost;
+          rebindingRemote = true;
+          void new Promise<void>((resolve) => server.close(() => resolve()))
+            .then(() => new Promise<void>((resolve, reject) => {
+              const onError = (error: Error): void => reject(error);
+              server.once('error', onError);
+              server.listen(PORT, updated.targetHost, () => {
+                server.off('error', onError);
+                resolve();
+              });
+            }))
+            .then(() => {
+              listeningHost = updated.targetHost;
+              console.log(`[remote-access] 监听地址已切换为 http://${listeningHost}:${PORT}`);
+            })
+            .catch((error) => {
+              console.error('[remote-access] 切换监听地址失败，正在恢复原地址：', error);
+              server.listen(PORT, previousHost, () => { listeningHost = previousHost; });
+            })
+            .finally(() => { rebindingRemote = false; });
+        }, 200);
+        return;
+      }
+      if (pathname === '/settings/router' && req.method === 'GET') {
+        return json(res, 200, { router: getRouterConfigStatus() });
+      }
+      if (pathname === '/settings/router/test' && req.method === 'POST') {
+        const body = await readBody(req);
+        try {
+          return json(res, 200, await testRouterConnection(body));
+        } catch (e) {
+          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      if (pathname === '/settings/router' && req.method === 'PATCH') {
+        const body = await readBody(req);
+        try {
+          const router = await saveRouterConfig(body);
+          app = await buildRouter();
+          runtime().audit.append({
+            traceId: `router-config:${Date.now().toString(36)}`,
+            actor: 'human',
+            action: `更新主模型配置：${router.model}`,
+            decision: 'record',
+            detail: { model: router.model, baseUrl: router.baseUrl, fallbackModels: router.fallbackModels, tested: body.test === true },
+          });
+          return json(res, 200, { router });
+        } catch (e) {
+          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      if (pathname === '/settings/router' && req.method === 'DELETE') {
+        const router = clearRouterConfig();
+        app = await buildRouter();
+        return json(res, 200, { router });
       }
       if (pathname === '/settings/code-defaults' && req.method === 'GET') {
         return json(res, 200, { codeDefaults: getCodeDefaults() });
@@ -923,7 +1122,7 @@ async function boot() {
       }
       // 按工具逐项显式放权（code_agent 按项目目录 cwd 精确放权）：开启前由前端二次确认；收回立即生效
       if (pathname === '/gateway/trust' && req.method === 'POST') {
-        if (!canMutateTrust(req, API_KEY)) {
+        if (!canMutateTrust(req, process.env.API_KEY)) {
           return json(res, 403, { error: '放权变更仅允许本机回环或持有效 API_KEY 的请求' });
         }
         const body = await readBody(req);
@@ -1066,6 +1265,61 @@ async function boot() {
           json(res, status, { error: e instanceof Error ? e.message : String(e) });
         }
         return;
+      }
+
+      // ---- 外部 Webhook 管理（令牌仅在创建与轮换时返回一次） ----
+      if (pathname === '/webhooks' && req.method === 'GET') {
+        return json(res, 200, { webhooks: listWebhooks() });
+      }
+      if (pathname === '/webhooks' && req.method === 'POST') {
+        const body = await readBody(req);
+        const botId = typeof body.botId === 'string' && body.botId.trim() ? body.botId.trim() : null;
+        if (botId && botId !== 'assistant' && !findBot(botId)) return json(res, 400, { error: `没有叫「${botId}」的专员` });
+        try {
+          const created = createWebhook({ ...body, botId: botId === 'assistant' ? null : botId });
+          runtime().audit.append({
+            traceId: created.webhook.id,
+            actor: 'human',
+            action: `创建外部 Webhook：${created.webhook.name.slice(0, 48)}`,
+            decision: 'record',
+            detail: { webhookId: created.webhook.id, botId: created.webhook.botId },
+          });
+          return json(res, 201, created);
+        } catch (e) {
+          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      const webhookRotateMatch = pathname.match(/^\/webhooks\/([^/]+)\/rotate$/);
+      if (webhookRotateMatch && req.method === 'POST') {
+        const rotated = rotateWebhookToken(webhookRotateMatch[1]!);
+        if (!rotated) return json(res, 404, { error: 'Webhook 不存在' });
+        runtime().audit.append({
+          traceId: rotated.webhook.id,
+          actor: 'human',
+          action: `轮换 Webhook 令牌：${rotated.webhook.name.slice(0, 48)}`,
+          decision: 'record',
+          detail: { webhookId: rotated.webhook.id },
+        });
+        return json(res, 200, rotated);
+      }
+      const webhookMatch = pathname.match(/^\/webhooks\/([^/]+)$/);
+      if (webhookMatch && req.method === 'PATCH') {
+        const body = await readBody(req);
+        const botId = body.botId;
+        if (typeof botId === 'string' && botId.trim() && botId !== 'assistant' && !findBot(botId.trim())) {
+          return json(res, 400, { error: `没有叫「${botId}」的专员` });
+        }
+        try {
+          const webhook = updateWebhook(decodeURIComponent(webhookMatch[1]!), { ...body, ...(botId === 'assistant' ? { botId: null } : {}) });
+          if (!webhook) return json(res, 404, { error: 'Webhook 不存在' });
+          return json(res, 200, { webhook });
+        } catch (e) {
+          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      if (webhookMatch && req.method === 'DELETE') {
+        if (!removeWebhook(webhookMatch[1]!)) return json(res, 404, { error: 'Webhook 不存在' });
+        return json(res, 200, { ok: true });
       }
 
       // ---- 自动化（定时任务）：列表 / 一句话新建 / 立即跑一次 / 暂停启用 / 删除 ----

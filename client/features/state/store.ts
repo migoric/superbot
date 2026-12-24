@@ -97,6 +97,7 @@ import {
   refreshCodersNow,
 } from "./coder-keys";
 export * from "./coder-keys";
+export * from "./router-config";
 
 export const bots = signal<Bot[]>([ROUTER_BOT]);
 function toTask(rec: TaskRecord): Task {

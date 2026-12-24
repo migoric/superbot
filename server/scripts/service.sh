@@ -12,12 +12,21 @@
 # 安全约定：
 # - API Key 等敏感环境变量写在 ~/.superdesk/env.sh（权限 0600），不写进 plist 明文；
 # - env.sh 只在首次 install 时生成，后续修改密钥直接改这个文件再 service.sh restart 即可。
+# 后端生产代码安装到 ~/.superdesk/runtime（独立于源码目录，仓库移动/清理不影响已安装服务）。
+# 便携后端包也可直接调用本脚本 install（service.sh 与 dist/、package.json 同级时自动识别）。
+
 set -eu
 
 LABEL="com.superbot.superdesk"
-PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -d "$SELF_DIR/dist" ] && [ -f "$SELF_DIR/package.json" ]; then
+  PROJECT_DIR="$SELF_DIR"
+else
+  PROJECT_DIR="$(cd "$SELF_DIR/.." && pwd)"
+fi
 HOME_DIR="$HOME"
 SVC_DIR="$HOME_DIR/.superdesk"
+RUNTIME_DIR="$SVC_DIR/runtime"
 RUN_SCRIPT="$SVC_DIR/run-service.sh"
 ENV_FILE="$SVC_DIR/env.sh"
 LOG_DIR="$SVC_DIR/logs"
@@ -46,8 +55,55 @@ is_loaded() {
 
 do_build() {
   NODE_BIN="$(pick_node)"
-  echo "正在用 $("$NODE_BIN" -v) 构建生产产物 dist/…"
-  (cd "$PROJECT_DIR" && "$NODE_BIN" "$PROJECT_DIR/node_modules/typescript/bin/tsc" -p tsconfig.json)
+  if [ -f "$PROJECT_DIR/tsconfig.json" ] && [ -f "$PROJECT_DIR/node_modules/typescript/bin/tsc" ]; then
+    echo "正在用 $("$NODE_BIN" -v) 构建生产产物 dist/…"
+    (cd "$PROJECT_DIR" && "$NODE_BIN" "$PROJECT_DIR/node_modules/typescript/bin/tsc" -p tsconfig.json)
+  elif [ -f "$PROJECT_DIR/dist/main.js" ]; then
+    echo "使用预构建的 dist/main.js（便携后端包模式）"
+  else
+    echo "缺少 dist/main.js 与构建工具，无法准备后端运行时" >&2
+    exit 1
+  fi
+}
+
+pick_npm() {
+  local sibling="$(dirname "$(pick_node)")/npm"
+  if [ -x "$sibling" ]; then
+    echo "$sibling"
+    return 0
+  fi
+  command -v npm || true
+}
+
+# 把 dist 与生产依赖同步到 ~/.superdesk/runtime，先完整安装到 staging 再原子切换，失败不动旧运行时。
+sync_runtime() {
+  do_build
+  local NPM_BIN
+  NPM_BIN="$(pick_npm)"
+  if [ -z "$NPM_BIN" ] || [ ! -x "$NPM_BIN" ]; then
+    echo "找不到 npm，无法安装独立后端运行时" >&2
+    exit 1
+  fi
+  local STAGE="$SVC_DIR/runtime.next.$$"
+  rm -rf "$STAGE"
+  mkdir -p "$STAGE"
+  cp -R "$PROJECT_DIR/dist" "$STAGE/dist"
+  cp "$PROJECT_DIR/package.json" "$STAGE/package.json"
+  [ -f "$PROJECT_DIR/package-lock.json" ] && cp "$PROJECT_DIR/package-lock.json" "$STAGE/package-lock.json"
+  echo "正在 $STAGE 安装生产依赖（@migor/agentia 等）…"
+  (
+    export PATH="$(dirname "$(pick_node)"):$PATH"
+    if [ -f "$STAGE/package-lock.json" ]; then
+      (cd "$STAGE" && "$NPM_BIN" ci --omit=dev --ignore-scripts --no-audit --no-fund)
+    else
+      (cd "$STAGE" && "$NPM_BIN" install --omit=dev --ignore-scripts --no-audit --no-fund)
+    fi
+  ) || { rm -rf "$STAGE"; echo "生产依赖安装失败，保留原有运行时" >&2; exit 1; }
+  chmod -R go-rwx "$STAGE" 2>/dev/null || true
+  rm -rf "$SVC_DIR/runtime.prev"
+  [ -d "$RUNTIME_DIR" ] && mv "$RUNTIME_DIR" "$SVC_DIR/runtime.prev"
+  mv "$STAGE" "$RUNTIME_DIR"
+  rm -rf "$SVC_DIR/runtime.prev"
 }
 
 # 统一生成 run-service.sh 与 plist：install / restart / start 都会刷新，杜绝「脚本改了但线上还跑旧 tsx」脱节
@@ -91,7 +147,7 @@ export AGENTIA_MODEL="\${AGENTIA_MODEL:-kimi-k2.5}"
 # 不导出 SUPERDESK_DATA_DIR：paths.ts 默认使用 ~/.superdesk/data 并在首次启动自动迁移旧仓库数据（显式设置会跳过迁移）
 # 工作目录放在 ~/.superdesk（避开 macOS TCC 保护的 ~/Documents，消除 launchd getcwd Operation not permitted）
 cd "$SVC_DIR"
-exec "$NODE_BIN" "$PROJECT_DIR/dist/main.js"
+exec "$NODE_BIN" "$RUNTIME_DIR/dist/main.js"
 EOF
   chmod 700 "$RUN_SCRIPT"
 
@@ -134,7 +190,7 @@ reload_launchd() {
 }
 
 do_install() {
-  do_build
+  sync_runtime
   write_service_files
 
   # 若 8788 上有手动起的旧进程，先温和停掉，避免端口冲突导致新服务反复重启
@@ -161,6 +217,9 @@ do_start() {
       do_install
       return $?
     fi
+    if [ ! -f "$RUNTIME_DIR/dist/main.js" ]; then
+      sync_runtime
+    fi
     write_service_files
     launchctl bootstrap "$DOMAIN" "$PLIST_PATH"
   fi
@@ -177,10 +236,10 @@ do_stop() {
 }
 
 do_restart() {
-  do_build
+  sync_runtime
   write_service_files
   reload_launchd
-  echo "已重启 $LABEL（已同步刷新 run-service.sh 与 plist，运行 dist/main.js）"
+  echo "已重启 $LABEL（运行独立运行时 $RUNTIME_DIR/dist/main.js）"
   sleep 1.5
   do_status
 }

@@ -153,6 +153,26 @@ test("桌面：结果区 Markdown 原生渲染——加粗、行内代码与代�
   expect(texts.some((t) => t.includes("const answer = 42"))).toBe(true);
 });
 
+test("桌面：任务结果可导出 Markdown 并复制分享文本，准则页可创建排除密钥的数据备份", async () => {
+  const { routes } = fakeSuperdesk({ records: [doneRecord()] });
+  const app = await desktop(routes);
+  await app.waitFor("id:task-task_done");
+  await app.press("id:task-task_done");
+  await app.waitFor("id:export-task-markdown");
+  await app.press("id:export-task-markdown");
+  await app.waitFor("text:已导出 task_done-mock.md");
+  expect(app.requests().some((r) => r.method === "POST" && r.url.endsWith("/tasks/task_done/export"))).toBe(true);
+
+  await app.press("id:share-task-text");
+  await app.waitFor("text:分享文本已复制，可直接粘贴到微信、邮件或文档。");
+
+  await app.press("id:nav-governance");
+  await app.waitFor("id:data-backup-create");
+  await app.press("id:data-backup-create");
+  await app.waitFor("text:已备份 3 个数据文件到 SuperBot-backup-mock.tar.gz；密钥和配对凭据已自动排除。");
+  expect(app.requests().some((r) => r.method === "POST" && r.url.endsWith("/backup"))).toBe(true);
+});
+
 test("桌面：设置弹窗编程页可配置 DeepSeek 密钥（脱敏回显不泄露明文），准则页只留跳转入口，清除后立即恢复未就绪", async () => {
   const dsCoder = {
     id: "deepseek", label: "DeepSeek", kind: "api" as const, model: "deepseek-chat", bin: "", available: true, version: "deepseek-chat", ready: false,
@@ -191,6 +211,42 @@ test("桌面：设置弹窗编程页可配置 DeepSeek 密钥（脱敏回显不�
   await app.waitFor("id:coder-key-open-deepseek");
   await app.press("id:settings-close");
   await app.waitFor("id:settings-panel", { state: "gone" });
+});
+
+test("桌面：主模型先测试再保存，失败保留旧配置且全程不回显完整密钥", async () => {
+  const { routes } = fakeSuperdesk({ records: [doneRecord()] });
+  const app = await desktop(routes);
+  await app.waitFor("id:router-setup-banner");
+  await app.press("id:router-setup-open");
+  await app.waitFor("id:router-model-card");
+
+  // 首次启动没有密钥：本地拦截，不能发出一个必然失败的保存请求。
+  await app.press("id:router-config-save");
+  await app.waitFor("text:请填写主模型 API Key");
+  expect(app.requests().some((r) => r.method === "PATCH" && r.url.endsWith("/settings/router"))).toBe(false);
+
+  const SECRET = "sk-router-live-1234567890abcd";
+  await app.type("id:router-key-input", SECRET);
+  await app.press("id:router-config-save");
+  await app.waitFor("text:连接测试通过，主模型已保存并立即生效");
+  const saved = app.requests().find((r) => r.method === "PATCH" && r.url.endsWith("/settings/router"));
+  expect(JSON.parse(saved?.body ?? "{}")).toMatchObject({ apiKey: SECRET, model: "kimi-k2.5", test: true });
+  expect(app.texts()).toContain("已配置 ••••abcd");
+  expect(app.texts().some((t) => t.includes(SECRET))).toBe(false);
+
+  // 模拟服务商拒绝新密钥：界面报错，但继续显示旧的可用配置。
+  await app.type("id:router-key-input", "bad-router-key");
+  await app.clear("id:router-model-input");
+  await app.type("id:router-model-input", "bad-model");
+  await app.press("id:router-config-save");
+  await app.waitFor("text:模型连接测试失败（HTTP 401）：invalid api key");
+  expect(app.texts()).toContain("已配置 ••••abcd");
+  expect(app.texts().some((t) => t.includes("bad-router-key"))).toBe(false);
+
+  await app.press("id:router-config-clear");
+  await app.waitFor("text:已清除界面配置，恢复环境变量或默认值");
+  expect(app.texts()).toContain("尚未配置");
+  expect(app.requests().some((r) => r.method === "DELETE" && r.url.endsWith("/settings/router"))).toBe(true);
 });
 
 test("桌面：设置弹窗支持左侧齿轮、⌘, 与命令面板打开，通用页展示真实连接与快捷键，派活框不再内嵌引擎面板", async () => {
@@ -360,6 +416,40 @@ test("桌面：设置通用页远程推送先测后存并落库，接口地址�
   await app.press("id:settings-api-base-save");
   await app.waitFor("text:接口地址格式不对：请填 http:// 或 https:// 开头的完整地址，例如 http://192.168.1.20:8788");
   expect(app.texts()).toContain("http://127.0.0.1:8788");
+});
+
+test("桌面：手机局域网配对一键生成密钥、展示真实地址并可关闭恢复回环", async () => {
+  const fake = fakeSuperdesk({ records: [doneRecord()] });
+  const app = await desktop(fake.routes);
+  await app.waitFor("id:open-settings-side");
+  await app.press("id:open-settings-side");
+  await app.press("id:settings-tab-general");
+  await app.waitFor("id:settings-lan-toggle");
+  await app.waitFor("id:settings-lan-hint");
+
+  await app.press("id:settings-lan-toggle");
+  await app.waitFor("text:局域网配对已开启并自动保存访问密钥，监听切换约需 1 秒；手机在同一 Wi-Fi 填下方地址和访问密钥。");
+  expect(app.texts()).toContain("http://192.168.31.116:8788");
+  expect(app.texts().some((t) => t.includes("sbp_fake_pairing_key_1234567890"))).toBe(false);
+
+  await app.press("id:settings-lan-rotate");
+  await app.waitUntil(() => app.requests().filter((r) => r.method === "POST" && r.url.endsWith("/settings/remote-access")).length === 2);
+  expect(JSON.parse(app.requests().filter((r) => r.method === "POST" && r.url.endsWith("/settings/remote-access"))[1]?.body ?? "{}")).toMatchObject({ enabled: true, rotateKey: true });
+
+  await app.press("id:settings-lan-toggle");
+  await app.waitFor("text:已关闭局域网监听并清除本机访问密钥，服务恢复为本机回环访问。");
+  expect(app.texts()).toContain("默认仅本机回环可访问，开启后才会监听局域网");
+});
+
+test("桌面：通用设置可发起应用更新检查并给出反馈", async () => {
+  const fake = fakeSuperdesk({ records: [doneRecord()] });
+  const app = await desktop(fake.routes);
+  await app.waitFor("id:open-settings-side");
+  await app.press("id:open-settings-side");
+  await app.press("id:settings-tab-general");
+  await app.waitFor("id:settings-update-check");
+  await app.press("id:settings-update-check");
+  await app.waitFor("id:settings-update-message");
 });
 
 test("桌面：准则页可直接记一条事实、敏感内容被拦、再一键撤销", async () => {

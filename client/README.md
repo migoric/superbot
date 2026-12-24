@@ -9,22 +9,21 @@
 ## 1. 快速开始
 
 ```bash
-# 1) 启动本地后端（在 monorepo 根目录也可用 npm run service:start）
-cd ../server
-scripts/service.sh start          # 常驻守护（推荐，跑编译产物 dist/main.js，数据在 ~/.superdesk/data）
-# 或者开发模式：AGENTIA_MOCK=1 npm run dev（mock 模型不花 token）
+# 1) 安装并启动本地后端（在 monorepo 根目录执行 npm run install:local）
+#    后端运行独立副本 ~/.superdesk/runtime/dist/main.js，数据在 ~/.superdesk/data
+#    开发模式：cd ../server && AGENTIA_MOCK=1 npm run dev（mock 模型不花 token）
 
-# 2) 前端检查与运行（在本仓库根目录）
+# 2) 前端检查与运行（在 client/ 目录）
 nsh check .                        # TypeScript 类型检查
 nsh run . --target macos           # macOS 桌面开发运行
-nsh test .                         # 全量测试（115 个用例，6 路并行约 50 秒）
-nsh test . --filter 圆桌            # 按名称过滤用例
+nsh test .                         # 全量无头 UI 测试
+nsh test tests/settings-governance.test.tsx --filter 主模型   # 指定文件并按名称过滤
 
-# 3) 打包并安装到 /Applications
-nsh package --target macos --sign -
-rm -rf /Applications/SuperBot.app && ditto .nsh/out/SuperBot.app /Applications/SuperBot.app
-codesign --verify --deep --strict /Applications/SuperBot.app
-open /Applications/SuperBot.app
+# 3) 打包（在 monorepo 根目录执行更方便）
+#    macOS 本机 ad hoc：npm run package:macos（产物 client/.nsh/out/SuperBot.app）
+#    macOS 正式签名公证 DMG + 更新清单：npm run release:macos（需 Developer ID 与公证凭据）
+#    iOS 模拟器：npm run package:ios-simulator（加 -- --run 直接装进已启动模拟器）
+#    iOS 真机 IPA：npm run package:ios:release（需 IOS_SIGNING_IDENTITY 与描述文件）
 ```
 
 ---
@@ -66,8 +65,10 @@ open /Applications/SuperBot.app
 
 1. **纯模型零副作用**：`features/core/task-model.ts` 只做 `TaskRecord → Task` 投影、会话分组与错误文案翻译，不 import `store`、不持有 signal；需要专员名单时通过参数 `botList` 注入，因此可在毫秒级纯函数测试里直接断言。
 2. **不伪造界面状态**：编程命令预览只对真实 CLI（Claude / Codex）拼装，Kimi / DeepSeek / auto 返回 `null` 并展示模式与目录；`liveSteps` 仅在 trace 步骤尚未落盘时兜底展示；拒绝审批（`skipped`）与执行失败（`failed`）严格分开。
-3. **接口地址与密钥闭环**：服务地址与访问密钥先探测/验证通过后才落盘持久化，网络规则在 `nsh.json` 的 `capabilities.network.http` 放行（`hosts` 不支持通配符）。
-4. **素材路径约定**：`ui/` 内的相对导入写 `../assets/...`；`features/` 内不直接 import 图片，统一走 `ui/icon.tsx` 或 `ui/avatar.tsx`。
+3. **接口地址与密钥闭环**：服务地址与访问密钥先探测/验证通过后才落盘持久化，网络规则在 `nsh.json` 的 `capabilities.network.http` 放行（`hosts` 不支持通配符）。桌面「通用」页和手机「管理 → 连接」都支持真实探测后保存与局域网一键配对。
+4. **主模型与首次启动**：App 在线但未配置主模型时顶部显示配置引导（`router-setup-banner`）；「代码/模型」页顶部主模型卡先真实测试再保存，密钥只回显尾号。状态切片在 `features/state/router-config.ts`。
+5. **更新检查**：`nsh.json` 配置了 `updater.github = migoric/superbot`，「通用 → 应用更新」通过 `nsh/updater` 的 `promptForUpdate` 弹出原生更新向导；开发运行模式下不弹窗并给出文字反馈。
+6. **素材路径约定**：`ui/` 内的相对导入写 `../assets/...`；`features/` 内不直接 import 图片，统一走 `ui/icon.tsx` 或 `ui/avatar.tsx`。
 
 ---
 
@@ -88,6 +89,7 @@ open /Applications/SuperBot.app
 │   ├── state/                      # 全局响应式状态与 actions
 │   │   ├── store.ts                #   主 store（任务、连接、派活、审批、治理、筛选等 signal 与轮询）
 │   │   ├── coder-keys.ts           #   四引擎密钥配置切片（store.ts 兼容 re-export）
+│   │   ├── router-config.ts        #   主 Router 模型配置与测试保存切片
 │   │   └── remote-push.ts          #   远程推送设置切片
 │   ├── board/                      # 任务看板与详情
 │   │   ├── now.tsx                 #   「此刻」工作台视图
@@ -111,11 +113,12 @@ open /Applications/SuperBot.app
 │   ├── governance/
 │   │   └── index.tsx               # 准则页：长期规矩、审批放权、记忆与审计记录
 │   ├── automations/
-│   │   └── index.tsx               # 自动化视图：自然语言/排期创建、编辑、运行记录
+│   │   ├── index.tsx               # 自动化视图：自然语言/排期创建、编辑、运行记录
+│   │   └── webhooks.tsx            # 外部 Webhook 创建、一次性 token 展示、启停与轮换
 │   ├── settings/                   # 系统设置弹窗（macOS 双栏形态）
 │   │   ├── index.tsx               #   弹窗外壳与左侧分页栏
-│   │   ├── code-tab.tsx            #   编程引擎页（默认参数、四引擎状态、密钥下钻配置）
-│   │   ├── general-tab.tsx         #   通用页（服务连接、访问密钥、通知权限、快捷键）
+│   │   ├── code-tab.tsx            #   编程引擎页（主模型配置、默认参数、四引擎状态、密钥下钻）
+│   │   ├── general-tab.tsx         #   通用页（服务连接、局域网配对、应用更新、访问密钥、通知、快捷键）
 │   │   └── shared.tsx              #   设置页共享样式与小组件
 │   └── mobile/
 │       └── phone.tsx               # 移动端壳（底部 Tab、手机任务/详情/管理/圆桌视图）
@@ -139,8 +142,9 @@ open /Applications/SuperBot.app
 │   ├── settings-governance.test.tsx#   设置、密钥、接口探测、放权与准则（16 例）
 │   ├── bots-market.test.tsx        #   蜂巢、新建/编辑专员、助手市场（13 例）
 │   ├── coding-engines.test.tsx     #   多引擎与编程参数（12 例）
-│   ├── mobile.test.tsx             #   移动端全流程（12 例）
-│   └── task-model.test.ts          #   task-model 纯函数同步单测（20 例，毫秒级完成）
+│   ├── mobile.test.tsx             #   移动端全流程
+│   ├── webhooks.test.tsx           #   外部 Webhook 管理界面
+│   └── task-model.test.ts          #   task-model 纯函数同步单测（毫秒级完成）
 │
 └── docs/
     └── development-log.md          # 历史界面迭代记录归档（原 README 的 v16–v35 版本日志）

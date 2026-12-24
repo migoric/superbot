@@ -1,6 +1,7 @@
 import { Clipboard, Notifications, Text, View, effect, openUrl, signal } from "nsh";
 import { Input, Switch } from "nsh/base";
-import { API_BASE, API_KEY, DEFAULT_API_BASE, isValidApiBase, probeBackend, setApiBase, setApiKey } from "../core/api";
+import { promptForUpdate, shellInfo } from "nsh/updater";
+import { API_BASE, API_KEY, DEFAULT_API_BASE, fetchRemoteAccess, isValidApiBase, probeBackend, setApiBase, setApiKey, updateRemoteAccess, type RemoteAccessDto } from "../core/api";
 import { remoteNotify, remoteNotifyDirty, remoteNotifyError, remoteNotifySaving, remotePushTestOk, remotePushTestResult, remotePushTesting, saveRemoteNotify, setRemoteDraft, testRemotePush, toggleRemoteNotifyEnabled } from "../state/remote-push";
 import { SHADOW_CARD } from "../../ui/atmosphere";
 import { Button } from "../../ui/button";
@@ -33,6 +34,65 @@ export function GeneralTab() {
   const apiKeySaving = signal(false);
   const apiKeyMsg = signal<string | null>(null);
   const apiKeyMsgOk = signal(false);
+  const lanAccess = signal<RemoteAccessDto | null>(null);
+  const lanBusy = signal(false);
+  const lanMsg = signal<string | null>(null);
+  const lanIssuedKey = signal("");
+  const updateChecking = signal(false);
+  const updateMessage = signal<string | null>(null);
+
+  const checkAppUpdate = async () => {
+    if (updateChecking()) return;
+    updateChecking.set(true);
+    updateMessage.set(null);
+    try {
+      await promptForUpdate({ locale: "zh-CN" });
+      updateMessage.set("已请求更新检查；正式安装包若发现新版本会弹出更新向导，开发运行模式不会弹出窗口。");
+    } catch {
+      updateMessage.set("更新检查暂时不可用，请确认网络可访问 GitHub Releases。");
+    } finally {
+      updateChecking.set(false);
+    }
+  };
+
+  const loadLanAccess = async () => {
+    try {
+      lanAccess.set(await fetchRemoteAccess());
+    } catch {
+      // 旧版本后端没有该接口时保留手动地址提示
+    }
+  };
+
+  const setLanEnabled = async (enabled: boolean, rotateKey = false) => {
+    if (lanBusy()) return;
+    lanBusy.set(true);
+    lanMsg.set(null);
+    try {
+      const result = await updateRemoteAccess({ enabled, ...(rotateKey ? { rotateKey } : {}) });
+      lanAccess.set(result.remoteAccess);
+      if (result.apiKey) {
+        lanIssuedKey.set(result.apiKey);
+        await setApiKey(result.apiKey);
+        apiKeyDraft.set(result.apiKey);
+      }
+      if (!enabled) {
+        await setApiKey(null);
+        apiKeyDraft.set("");
+        lanIssuedKey.set("");
+      }
+      resetRefreshCaches();
+      setTimeout(() => void refresh(), 650);
+      lanMsg.set(
+        enabled
+          ? "局域网配对已开启并自动保存访问密钥，监听切换约需 1 秒；手机在同一 Wi-Fi 填下方地址和访问密钥。"
+          : "已关闭局域网监听并清除本机访问密钥，服务恢复为本机回环访问。",
+      );
+    } catch (e) {
+      lanMsg.set(e instanceof Error ? e.message : "切换局域网配对失败");
+    } finally {
+      lanBusy.set(false);
+    }
+  };
 
   const applyApiBase = async (value: string | null) => {
     if (apiBaseSaving()) return;
@@ -116,14 +176,16 @@ export function GeneralTab() {
   };
 
   const copyLanAddress = () => {
-    void Clipboard.writeText("http://migordeMac-Mini.local:8788").then(
+    const url = lanAccess()?.urls?.[0] ?? lanAccess()?.bonjourUrl ?? apiBaseDraft();
+    const text = lanIssuedKey() ? `${url}（访问密钥：${lanIssuedKey()}）` : url;
+    void Clipboard.writeText(text).then(
       () => {
         apiBaseMsgOk.set(true);
-        apiBaseMsg.set("已复制 Bonjour 直连地址：http://migordeMac-Mini.local:8788");
+        apiBaseMsg.set(lanIssuedKey() ? "已复制完整配对信息（地址和本次配对密钥），可直接发给手机。" : `已复制地址：${url}；访问密钥请从手机连接页手动输入。`);
       },
       () => {
         apiBaseMsgOk.set(false);
-        apiBaseMsg.set("复制到剪贴板失败，可手动填入：http://migordeMac-Mini.local:8788");
+        apiBaseMsg.set(`复制到剪贴板失败，可手动填入：${url}`);
       },
     );
   };
@@ -153,7 +215,10 @@ export function GeneralTab() {
     }
   };
   effect(() => {
-    if (settingsOpen()) void refreshNotif();
+    if (settingsOpen()) {
+      void refreshNotif();
+      void loadLanAccess();
+    }
   });
 
   const statusText = () =>
@@ -232,25 +297,45 @@ export function GeneralTab() {
           <Text class={`text-caption leading-snug ${apiBaseMsg() !== null && !apiBaseMsgOk() ? "text-destructive" : "text-faint"}`}>
             {apiBaseMsg() ?? "保存前会先真实探测目标服务，连不上不会写入配置；手机/局域网连接需配合下方访问密钥。"}
           </Text>
-          <View class="flex-row items-center gap-2 pt-0.5">
-            <Text class="text-caption text-faint">Bonjour 直连：</Text>
-            <Text testID="settings-lan-hint" class="min-w-0 flex-1 truncate text-caption text-muted-foreground" style={{ fontFamily: MONO }}>
-              {`http://migordeMac-Mini.local:8788`}
-            </Text>
-            <Button
-              testID="settings-lan-fill"
-              label="填入地址"
-              variant="ghost"
-              size="sm"
-              onPress={() => apiBaseDraft.set("http://migordeMac-Mini.local:8788")}
-            />
-            <Button
-              testID="settings-lan-copy"
-              label="复制"
-              variant="ghost"
-              size="sm"
-              onPress={copyLanAddress}
-            />
+          <View class="gap-2 border-t border-border/50 pt-2.5" testID="settings-lan-card">
+            <View class="flex-row items-center gap-2">
+              <View class="min-w-0 flex-1 gap-0.5">
+                <Text class="text-small font-medium text-foreground">手机局域网配对</Text>
+                <Text class="text-caption text-muted-foreground">
+                  {lanAccess()?.enabled ? "已开放局域网访问，所有请求都要求配对密钥" : "默认仅本机回环可访问，开启后才会监听局域网"}
+                </Text>
+              </View>
+              <Button
+                testID="settings-lan-toggle"
+                label={lanBusy() ? "切换中…" : lanAccess()?.enabled ? "关闭局域网" : "开启局域网"}
+                variant={lanAccess()?.enabled ? "secondary" : "primary"}
+                size="sm"
+                disabled={lanBusy() || lanAccess() === null}
+                onPress={() => void setLanEnabled(!lanAccess()?.enabled)}
+              />
+            </View>
+            <View class="flex-row items-center gap-2">
+              <Text testID="settings-lan-hint" class="min-w-0 flex-1 truncate text-caption text-muted-foreground" style={{ fontFamily: MONO }}>
+                {lanAccess()?.urls?.[0] ?? lanAccess()?.bonjourUrl ?? "开启后自动检测本机局域网地址"}
+              </Text>
+              <Button
+                testID="settings-lan-fill"
+                label="填入"
+                variant="ghost"
+                size="sm"
+                onPress={() => apiBaseDraft.set(lanAccess()?.urls?.[0] ?? lanAccess()?.bonjourUrl ?? apiBaseDraft())}
+              />
+              <Button testID="settings-lan-copy" label="复制配对" variant="ghost" size="sm" onPress={copyLanAddress} />
+            </View>
+            <If when={lanAccess()?.enabled}>
+              <View class="flex-row items-center gap-2">
+                <Text class="min-w-0 flex-1 text-caption text-faint">密钥只保存在本机，接口仅回显 {lanAccess()?.preview ?? ""}；外网建议使用 Tailscale，不要直接暴露公网端口。</Text>
+                <Button testID="settings-lan-rotate" label="轮换密钥" variant="ghost" size="sm" disabled={lanBusy()} onPress={() => void setLanEnabled(true, true)} />
+              </View>
+            </If>
+            <If when={lanMsg() !== null}>
+              <Text testID="settings-lan-message" class="text-caption leading-snug text-muted-foreground">{lanMsg() ?? ""}</Text>
+            </If>
           </View>
         </View>
         <View class="gap-1.5 rounded-xl bg-background/50 px-3 py-2">
@@ -286,8 +371,27 @@ export function GeneralTab() {
             </View>
           </View>
           <Text class={`text-caption leading-snug ${apiKeyMsg() !== null && !apiKeyMsgOk() ? "text-destructive" : "text-faint"}`}>
-            {apiKeyMsg() ?? "手机/局域网连接前提：在 ~/.superdesk/env.sh 设 SUPERDESK_HOST=0.0.0.0 与 API_KEY=<随机密钥>，执行 service.sh restart 后在此填同一密钥。"}
+            {apiKeyMsg() ?? "手机或远程客户端的接口地址和访问密钥必须与这台 Mac 的局域网配对设置一致；也可直接用手机管理页的「连接」配对。"}
           </Text>
+        </View>
+        <View class="gap-2 border-t border-border/50 pt-2.5" testID="settings-update-card">
+          <View class="flex-row items-center gap-2">
+            <View class="min-w-0 flex-1 gap-0.5">
+              <Text class="text-small font-medium text-foreground">应用更新</Text>
+              <Text class="text-caption text-muted-foreground">当前版本 {shellInfo().version ?? "开发运行"} · 更新源 GitHub Releases（migoric/superbot），安装包校验签名与哈希</Text>
+            </View>
+            <Button
+              testID="settings-update-check"
+              label={updateChecking() ? "检查中…" : "检查更新"}
+              variant="secondary"
+              size="sm"
+              disabled={updateChecking()}
+              onPress={() => void checkAppUpdate()}
+            />
+          </View>
+          <If when={updateMessage() !== null}>
+            <Text testID="settings-update-message" class="text-caption text-muted-foreground">{updateMessage() ?? ""}</Text>
+          </If>
         </View>
         <View class="flex-row items-center border-t border-border/50 pt-2.5">
           <Text class="min-w-0 flex-1 text-caption text-muted-foreground">审批放权、长期规矩与执行记录仍在「准则」里管理</Text>

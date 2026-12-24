@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { effect, Text, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { SHADOW_CARD } from "../../ui/atmosphere";
 import { Button } from "../../ui/button";
@@ -6,6 +6,86 @@ import { Icon } from "../../ui/icon";
 import { MONO } from "../../ui/type";
 import { settingsHydrated, closeCoderKeyDialog, coderCredentials, coderKeyBaseUrl, coderKeyDialogEngine, coderKeyError, coderKeyInput, coderKeyModel, coderKeySaving, coderKeyClearing, coders, codeCwd, codeDefaultsError, codeDefaultsSaving, codeEngine, codeMode, codeSummaryLabel, openCoderKeyDialog, projectOptions, removeCoderKey, resetCodeDefaults, setCodeCwd, setCodeEngine, setCodeMode, submitCoderKey } from "../state/store";
 import { FIELD, ENGINES, ENGINE_FALLBACK, ChoiceChip } from "./shared";
+import {
+  clearSavedRouterConfig,
+  refreshRouterConfig,
+  routerBaseUrlInput,
+  routerConfig,
+  routerConfigError,
+  routerConfigMessage,
+  routerConfigSaving,
+  routerFallbackInput,
+  routerKeyInput,
+  routerModelInput,
+  submitRouterConfig,
+} from "../state/router-config";
+
+function RouterModelCard() {
+  effect(() => {
+    void refreshRouterConfig();
+  });
+  const config = () => routerConfig();
+  return (
+    <View class="gap-4 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }} testID="router-model-card">
+      <View class="gap-1">
+        <View class="flex-row items-center gap-2">
+          <Text class="text-body font-semibold text-foreground">主模型与派活大脑</Text>
+          <View class={`size-2 rounded-full ${config()?.configured ? "bg-done" : "bg-approval"}`} />
+          <Text class="text-caption text-muted-foreground">{config()?.configured ? `已配置 ${config()?.preview ?? ""}` : "尚未配置"}</Text>
+        </View>
+        <Text class="text-caption leading-relaxed text-muted-foreground">
+          负责理解你的一句话并分派专员。使用 Anthropic 兼容接口；保存前会真实测试，失败不会覆盖当前可用配置。
+        </Text>
+      </View>
+      <View class="gap-1.5">
+        <Text class="text-small font-medium text-foreground">API Key</Text>
+        <Input
+          testID="router-key-input"
+          masked
+          value={routerKeyInput()}
+          onChange={({ value }) => routerKeyInput.set(value)}
+          placeholder={config()?.configured ? "留空沿用当前密钥" : "粘贴主模型 API Key"}
+          autoComplete="off"
+          class={FIELD}
+        />
+      </View>
+      <View class="flex-row gap-3">
+        <View class="flex-1 gap-1.5">
+          <Text class="text-small font-medium text-foreground">主模型</Text>
+          <Input testID="router-model-input" value={routerModelInput()} onChange={({ value }) => routerModelInput.set(value)} class={FIELD} />
+        </View>
+        <View class="flex-[1.5] gap-1.5">
+          <Text class="text-small font-medium text-foreground">备用模型（逗号分隔）</Text>
+          <Input testID="router-fallback-input" value={routerFallbackInput()} onChange={({ value }) => routerFallbackInput.set(value)} placeholder="限流或网关失败时自动切换" class={FIELD} />
+        </View>
+      </View>
+      <View class="gap-1.5">
+        <Text class="text-small font-medium text-foreground">Anthropic 兼容接口地址</Text>
+        <Input testID="router-baseurl-input" value={routerBaseUrlInput()} onChange={({ value }) => routerBaseUrlInput.set(value)} autoComplete="off" class={FIELD} />
+      </View>
+      <If when={routerConfigError() !== null}>
+        <Text testID="router-config-error" class="text-small leading-relaxed text-destructive">{routerConfigError() ?? ""}</Text>
+      </If>
+      <If when={routerConfigMessage() !== null}>
+        <Text testID="router-config-message" class="text-small text-done">{routerConfigMessage() ?? ""}</Text>
+      </If>
+      <View class="flex-row items-center gap-2">
+        <Text class="min-w-0 flex-1 text-caption text-faint">密钥保存在本机 router-config.json（0600），接口只回显尾号；保存后无需重启。</Text>
+        <If when={config()?.source === "saved"}>
+          <Button testID="router-config-clear" label="清除界面配置" variant="ghost" size="sm" disabled={routerConfigSaving()} onPress={() => void clearSavedRouterConfig()} />
+        </If>
+        <Button
+          testID="router-config-save"
+          label={routerConfigSaving() ? "正在测试…" : "测试并保存"}
+          variant="primary"
+          size="sm"
+          disabled={routerConfigSaving()}
+          onPress={() => void submitRouterConfig()}
+        />
+      </View>
+    </View>
+  );
+}
 
 function CodeDefaultsCard() {
   const selectedCwdPath = () => projectOptions().find((p) => p.path === codeCwd())?.path ?? codeCwd();
@@ -258,6 +338,7 @@ export function CodeTab() {
   return (
     <View class="gap-4 px-6 py-5">
       <If when={coderKeyDialogEngine() === null} else={<KeyEditor />}>
+        <RouterModelCard />
         <CodeDefaultsCard />
         <EngineList />
       </If>

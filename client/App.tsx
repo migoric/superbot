@@ -3,6 +3,7 @@ import { Application, GlobalShortcut, Tray, Window } from "nsh/desktop";
 import { Button as BaseButton, TitleBar } from "nsh/base";
 import hexagonIcon from "./assets/icons/hexagon.svg";
 import { API_BASE } from "./features/core/api";
+import { refreshRouterConfig, routerConfig } from "./features/state/router-config";
 import { AutomationsView } from "./features/automations/index";
 import { BotForm } from "./features/bots/bot-form";
 import { installCommands } from "./features/dispatch/commands";
@@ -102,6 +103,19 @@ function OfflineBanner() {
       <If when={wakeMsg() !== null}>
         <Text testID="offline-wake-msg" class="text-caption leading-snug text-muted-foreground">{wakeMsg() ?? ""}</Text>
       </If>
+    </View>
+  );
+}
+
+function RouterSetupBanner() {
+  return (
+    <View testID="router-setup-banner" class="mx-5 mb-2 shrink-0 flex-row items-center gap-3 rounded-xl border border-primary/20 bg-primary/[0.06] px-3.5 py-2.5">
+      <View class="size-2 shrink-0 rounded-full bg-primary" />
+      <View class="min-w-0 flex-1 gap-0.5">
+        <Text class="text-small font-medium text-foreground">先配置派活大脑，再开始第一项任务</Text>
+        <Text class="text-caption text-muted-foreground">填写主模型 API Key，测试通过后即可使用；密钥只保存在本机。</Text>
+      </View>
+      <Button testID="router-setup-open" label="配置主模型" size="sm" onPress={() => openSettings("code")} />
     </View>
   );
 }
@@ -367,6 +381,9 @@ function DesktopApp() {
         <If when={connection() === "offline"}>
           <OfflineBanner />
         </If>
+        <If when={connection() === "online" && routerConfig()?.configured === false}>
+          <RouterSetupBanner />
+        </If>
         <ViewStage />
       </View>
 
@@ -401,6 +418,7 @@ export function Root() {
   // 启动时从 superdesk 恢复落盘的默认编程参数（每次挂载一次，不随看板轮询重刷）
   effect(() => {
     void hydrateCodeDefaults();
+    void refreshRouterConfig();
   });
 
   // 系统通知：点横幅打开对应任务详情；首次询问权限，未签名包 / 不支持平台静默降级

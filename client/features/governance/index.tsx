@@ -1,4 +1,5 @@
-import { effect, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
+import { revealPath } from "nsh/desktop";
 import { Button as BaseButton, Input, Switch } from "nsh/base";
 import { MONO } from "../../ui/type";
 import { SHADOW_CARD } from "../../ui/atmosphere";
@@ -24,7 +25,7 @@ import {
   trustConfirmTool,
   trustSaving,
 } from "../state/store";
-import type { AuditDto, GatewayPolicyDto, MemoryDto, TrustCandidateDto } from "../core/api";
+import { postDataBackup, type AuditDto, type GatewayPolicyDto, type MemoryDto, type TrustCandidateDto } from "../core/api";
 
 const LEVEL_TEXT: Record<string, string> = {
   L0: "text-done",
@@ -467,6 +468,53 @@ function CoderEnginesEntry() {
   );
 }
 
+function DataBackupCard() {
+  const busy = signal(false);
+  const message = signal<string | null>(null);
+  const lastPath = signal("");
+  const run = async () => {
+    if (busy()) return;
+    busy.set(true);
+    message.set(null);
+    try {
+      const backup = await postDataBackup();
+      lastPath.set(backup.path);
+      message.set(`已备份 ${backup.files.length} 个数据文件到 ${backup.filename}；密钥和配对凭据已自动排除。`);
+    } catch (error) {
+      message.set(error instanceof Error ? `备份失败：${error.message}` : "备份失败");
+    } finally {
+      busy.set(false);
+    }
+  };
+  return (
+    <View class="gap-2 rounded-[20px] border border-border/50 bg-card px-5 py-4" style={{ boxShadow: SHADOW_CARD }} testID="data-backup-card">
+      <View class="flex-row items-center gap-3.5">
+        <View class="min-w-0 flex-1 gap-0.5">
+          <Text class="text-small font-semibold text-foreground">任务与偏好数据备份</Text>
+          <Text class="text-caption text-muted-foreground">生成 tar.gz 到下载目录的 SuperBot/backups，包含任务、规矩、记忆、自动化和设置；不含任何密钥。</Text>
+        </View>
+        <Button testID="data-backup-create" label={busy() ? "正在备份…" : "立即备份"} variant="secondary" size="sm" disabled={busy()} onPress={() => void run()} />
+      </View>
+      <If when={message() !== null}>
+        <View class="flex-row items-center gap-2">
+          <Text testID="data-backup-feedback" class="min-w-0 flex-1 text-caption leading-snug text-muted-foreground">{message() ?? ""}</Text>
+          <If when={lastPath().length > 0}>
+            <Button
+              testID="data-backup-reveal"
+              label="在 Finder 显示"
+              variant="ghost"
+              size="xs"
+              onPress={() => {
+                void revealPath(lastPath()).catch(() => Clipboard.writeText(lastPath()).catch(() => undefined));
+              }}
+            />
+          </If>
+        </View>
+      </If>
+    </View>
+  );
+}
+
 export function GovernancePanel() {
   effect(() => {
     void refreshGovernance();
@@ -482,6 +530,7 @@ export function GovernancePanel() {
           </Text>
         </View>
         <CoderEnginesEntry />
+        <DataBackupCard />
         <GatewaySection policy={gatewayPolicy} />
         <MemorySection data={memoryData} />
         <AuditSection data={auditData} />

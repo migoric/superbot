@@ -1,4 +1,4 @@
-import { cleanup, colorScheme, effect, keyboardFrame, safeArea, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, cleanup, colorScheme, effect, keyboardFrame, safeArea, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, ContextMenu, Input, MenuButton, MenuItem, MenuSeparator, Switch } from "nsh/base";
 import type { MenuButtonItem } from "nsh/base";
 import { BotAvatar } from "../../ui/avatar";
@@ -10,7 +10,7 @@ import { riseIn, springRise, waveDelay } from "../../ui/motion";
 import { glassStyle, hapticSelection } from "../../ui/native";
 import { ProgressLine } from "../../ui/progress";
 import { MarkdownBody } from "../../ui/markdown";
-import { API_BASE } from "../core/api";
+import { API_BASE, API_KEY, postTaskExport, probeBackend, setApiBase, setApiKey } from "../core/api";
 import {
   approve,
   auditData,
@@ -57,6 +57,7 @@ import {
   previewRouteSoon,
   progressOf,
   quickOpen,
+  refresh,
   redispatch,
   reject,
   routePlan,
@@ -294,6 +295,8 @@ function PhoneSteps(props: { task: () => Task }) {
   );
 }
 
+const phoneExportFeedback = signal("");
+
 function PhoneDetail(props: { task: () => Task }) {
   const task = () => props.task();
   const bot = () => botById(task().botId);
@@ -403,8 +406,27 @@ function PhoneDetail(props: { task: () => Task }) {
             <If when={task().resultText !== null && task().resultText !== "" && task().deliberation === undefined}>
               <View class="gap-2">
                 <View class="h-px bg-border" />
-                <Text class="text-xs font-medium text-faint">结果</Text>
+                <View class="flex-row items-center justify-between">
+                  <Text class="text-xs font-medium text-faint">结果</Text>
+                  <Button
+                    testID="phone-export-markdown"
+                    label="导出并复制路径"
+                    variant="ghost"
+                    size="xs"
+                    onPress={() => {
+                      void postTaskExport(task().id)
+                        .then(async (saved) => {
+                          await Clipboard.writeText(saved.path).catch(() => undefined);
+                          phoneExportFeedback.set(`已导出 ${saved.filename}，路径已复制。`);
+                        })
+                        .catch((error) => phoneExportFeedback.set(error instanceof Error ? error.message : "导出失败"));
+                    }}
+                  />
+                </View>
                 <MarkdownBody text={task().resultText} class="w-full text-body text-foreground" />
+                <If when={phoneExportFeedback().length > 0}>
+                  <Text testID="phone-export-feedback" class="text-caption text-done">{phoneExportFeedback()}</Text>
+                </If>
               </View>
             </If>
 
@@ -559,6 +581,8 @@ function PhoneComposer() {
   );
 }
 
+const phoneConnectionRequested = signal(false);
+
 function PhoneHeader() {
   const online = () => connection() === "online";
   const summary = () => {
@@ -572,6 +596,19 @@ function PhoneHeader() {
       <BrandMark tone="adaptive" size={30} />
       <Text class="text-subhead font-semibold tracking-tight text-foreground">SuperBot</Text>
       <View class="flex-1" />
+      <BaseButton
+        testID="phone-connection-open"
+        accessibilityLabel="连接 Mac 服务"
+        onPress={() => {
+          phoneConnectionRequested.set(true);
+          detailOpen.set(false);
+          phoneSection.set("manage");
+          phoneManageOpen.set(true);
+        }}
+        class="size-8 items-center justify-center rounded-full bg-secondary/70"
+      >
+        <Icon name="breeze-settings" class="size-4 tint-foreground" />
+      </BaseButton>
       <View
         testID="phone-quick"
         accessibilityLabel="快捷派活"
@@ -663,6 +700,76 @@ function PhoneMainNav() {
   );
 }
 
+function PhoneConnectionPanel() {
+  const base = signal(API_BASE);
+  const key = signal(API_KEY);
+  const busy = signal(false);
+  const feedback = signal("");
+  const failed = signal(false);
+
+  const save = async () => {
+    if (busy()) return;
+    const target = base().trim().replace(/\/+$/, "");
+    const secret = key().trim();
+    busy.set(true);
+    feedback.set("");
+    try {
+      const result = await probeBackend(target, secret);
+      if (!result.ok) {
+        failed.set(true);
+        feedback.set(`未连接：${result.error ?? "目标服务不可达"}`);
+        return;
+      }
+      await setApiKey(secret || null);
+      await setApiBase(target);
+      feedback.set("");
+      failed.set(false);
+      await refresh();
+      feedback.set(`已连接 ${target}，地址和密钥已保存在这台手机。`);
+    } catch (error) {
+      failed.set(true);
+      feedback.set(error instanceof Error ? error.message : "连接失败");
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  return (
+    <View class="gap-3.5 p-3.5 pb-6" testID="phone-connection-panel">
+      <View class="gap-2 rounded-2xl border border-border/50 bg-card p-4">
+        <Text class="text-body font-semibold text-foreground">连接 Mac 上的 SuperBot</Text>
+        <Text class="text-caption leading-relaxed text-muted-foreground">
+          在 Mac 的「设置 → 通用 → 手机局域网配对」开启配对，复制局域网地址和访问密钥。手机和 Mac 需在同一 Wi-Fi；外网建议使用 Tailscale。
+        </Text>
+        <Text class="pt-1 text-small font-medium text-foreground">Mac 服务地址</Text>
+        <Input
+          testID="phone-api-base-input"
+          value={base()}
+          onChange={({ value }) => base.set(value)}
+          placeholder="http://192.168.1.20:8788"
+          autoComplete="off"
+          class="h-10 rounded-xl bg-secondary/60 px-3 text-small text-foreground"
+        />
+        <Text class="text-small font-medium text-foreground">访问密钥</Text>
+        <Input
+          testID="phone-api-key-input"
+          masked
+          value={key()}
+          onChange={({ value }) => key.set(value)}
+          placeholder="粘贴开启配对时生成的密钥"
+          autoComplete="off"
+          class="h-10 rounded-xl bg-secondary/60 px-3 text-small text-foreground"
+        />
+        <Button testID="phone-connection-save" label={busy() ? "正在测试连接…" : "测试并保存连接"} disabled={busy()} onPress={() => void save()} />
+        <If when={feedback().length > 0}>
+          <Text testID="phone-connection-feedback" class={`text-caption leading-snug ${failed() ? "text-destructive" : "text-done"}`}>{feedback()}</Text>
+        </If>
+      </View>
+      <Text class="px-1 text-caption leading-relaxed text-faint">手机填的 127.0.0.1 指向手机自己，不是 Mac；只有 iOS 模拟器与宿主机共享回环时才可直接用默认地址。</Text>
+    </View>
+  );
+}
+
 const LAST_STATUS_SHORT: Record<string, string> = {
   succeeded: "上次成功",
   failed: "上次失败",
@@ -677,19 +784,24 @@ function lastStatusLabel(st?: string | null): string {
 }
 
 function PhoneManage() {
-  const seg = signal<"bots" | "auto" | "gov">("bots");
+  const seg = signal<"bots" | "auto" | "gov" | "conn">(phoneConnectionRequested() ? "conn" : "bots");
   const openRulesFor = signal<string | null>(null);
   effect(() => {
     phoneManageOpen.set(true);
+    if (phoneConnectionRequested()) {
+      seg.set("conn");
+      phoneConnectionRequested.set(false);
+    }
     void refreshAutomationsNow();
     void refreshGovernance();
     cleanup(() => phoneManageOpen.set(false));
   });
 
-  const segs: Array<{ id: "bots" | "auto" | "gov"; label: string; testID: string }> = [
+  const segs: Array<{ id: "bots" | "auto" | "gov" | "conn"; label: string; testID: string }> = [
     { id: "bots", label: "专员与规矩", testID: "phone-manage-seg-bots" },
     { id: "auto", label: "定时", testID: "phone-manage-seg-auto" },
     { id: "gov", label: "权限记录", testID: "phone-manage-seg-gov" },
+    { id: "conn", label: "连接", testID: "phone-manage-seg-conn" },
   ];
 
   return (
@@ -712,6 +824,9 @@ function PhoneManage() {
       </View>
 
       <Scroll testID="phone-manage-scroll" class="min-h-0 flex-1" fadingEdgeLength={12}>
+        <If when={seg() === "conn"}>
+          <PhoneConnectionPanel />
+        </If>
         <If when={seg() === "bots"}>
           <View class="gap-2.5 p-3.5 pb-6">
             <Each of={bots().slice()} key={(b) => b.id}>

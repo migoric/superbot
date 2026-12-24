@@ -16,7 +16,14 @@
     "verify:code-agent": "tsx test/code-agent.ts",
     "verify:bridge": "tsx test/bridge-mac.ts",
     "verify:resilience": "tsx test/resilience.ts",
-    "verify:all": "npm run build && npm run verify && npm run verify:runtime && npm run verify:trust && npm run verify:product && npm run verify:code-agent && npm run verify:resilience && tsx test/completeness-fixes.ts && tsx test/review-fixes.ts && tsx test/deliberate.ts"
+    "verify:router-config": "tsx test/router-config.ts",
+    "verify:remote-access": "tsx test/remote-access.ts",
+    "verify:export-backup": "tsx test/export-backup.ts",
+    "verify:webhooks": "tsx test/webhook-triggers.ts",
+    "verify:release-http": "tsx test/release-features-http.ts",
+    "verify:acceptance-plan": "tsx test/live-acceptance.ts",
+    "acceptance:live": "SUPERDESK_LIVE_ACCEPTANCE=1 tsx test/live-acceptance.ts --live",
+    "verify:all": "npm run build && npm run verify && npm run verify:runtime && npm run verify:trust && npm run verify:product && npm run verify:code-agent && npm run verify:resilience && npm run verify:router-config && npm run verify:remote-access && npm run verify:export-backup && npm run verify:webhooks && npm run verify:release-http && npm run verify:acceptance-plan && tsx test/completeness-fixes.ts && tsx test/review-fixes.ts && tsx test/deliberate.ts"
   },
   "dependencies": {
     "@migor/agentia": "^0.11.3"

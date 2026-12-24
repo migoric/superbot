@@ -74,7 +74,7 @@ curl -s -X POST localhost:8788/tasks/<taskId>/approve \
 一键验证（自起服务、跑完整链路、断言、关掉）：
 
 ```bash
-npm run verify    # 85/85（含用假 claude/codex 脚本跑的 code_agent 多引擎审批链与 auto/不偷换断言、多引擎密钥配置接口闭环、多专员会话 trace、/route、/hive、translator、规矩 / 市场 / 自动化 / 查重与重启持久化；不花真实额度）
+npm run verify    # 主链路离线回归（含用假 claude/codex 脚本跑的 code_agent 多引擎审批链与 auto/不偷换断言、多引擎密钥配置接口闭环、多专员会话 trace、/route、/hive、translator、规矩 / 市场 / 自动化 / 查重与重启持久化；不花真实额度）
 npm run verify:code-agent   # 内置 API 编程 Agent 离线验证（写文件 / 跑命令 / plan 只读 / 路径沙箱，假 ModelClient 零网络）
 npm run verify:trust        # 信任梯度与按目录放权专项（含旧 claudeCodeCwds 迁移）
 ```
@@ -95,7 +95,7 @@ Mac 快捷入口：
 | `GET /tasks/:id` | 查状态、结果、待审批、`contextId`、`source`、完整 `result.trace` 与 `deliberation`；`?full=1` 保留完整 trace |
 | `POST /tasks/:id/approve` | `{decisions:{工具id:true/false}, decidedBy, reason?}` 续跑；拒绝项带 `reason` 时会作为「审批被拒绝：原因」回传给模型重新规划，并记审计 |
 | `GET /bots` | bot 名单：内置 `research / writer / ops / coder / translator` + 用户新建的纯文本专员；每位带 `skills` / `agent` / `effort` / `quota` / `workspace` / `canCall` / `rules` |
-| `POST /bots` | 新建纯文本专员 `{name, role?, brief, hue?, skills?, agent?, effort?, workspace?}` → 写 `.superdesk/bots.json` 并重建 Router（自建 `kind:"ops"` / `kind:"code"` 返回 400；`skills` 数组或逗号 / 顿号分隔，去重、≤6 个、每个 ≤8 字，缺省 `[role]`） |
+| `POST /bots` | 新建纯文本专员 `{name, role?, brief, hue?, skills?, agent?, effort?, workspace?}` → 写 `~/.superdesk/data/bots.json` 并重建 Router（自建 `kind:"ops"` / `kind:"code"` 返回 400；`skills` 数组或逗号 / 顿号分隔，去重、≤6 个、每个 ≤8 字，缺省 `[role]`） |
 | `PATCH /bots/:id` | 改自建专员的设置（`name/role/brief/hue/skills/agent/effort/quota/workspace/canCall`，缺省字段保持原样）→ 写盘并重建 Router；内置专员 400「内置专员的设置写死在代码里；新建的专员可以随时改」，不存在 404 |
 | `POST /bots/:id/rules` · `DELETE /bots/:id/rules/:ruleId` | 给某位专员加 / 删一条长期规矩 `{text}`（同文本去重、每位最多 12 条）→ `.superdesk/rules.json` |
 | `GET /market` · `POST /market/install` | 助手市场：`{teams:[{id,name,tagline,bots,installed}], singles:[{id,name,role,tagline,brief,skills,installed}]}`；安装 `{kind:"team"\|"single", id}` → 逐个建进 `.superdesk/bots.json`（同名跳过，组长补 `canCall`；全已存在 400「「X」已经在蜂巢里了」） |
@@ -112,10 +112,21 @@ Mac 快捷入口：
 | `GET /memory` · `POST /memory/recall` · `POST /memory/revoke` | 记忆系统：条目（tier/origin/source）/ 按 `{query}` 召回 / `{key}` 撤销一条记忆（若是 `rule:{botId}:{ruleId}` 规矩记忆，同步删除 `rules.json` 真值并记审计） |
 | `GET /audit` | append-only 行为记录：`events` + 落盘条数 + 人可读 `record` |
 | `POST /proactive/channel` | 打扰决策 `{importance, urgency, quietHours}` → `{channel, score, why}` |
-| `GET /healthz` | 活着 + 在飞/挂起读数 + `bots` 数（免鉴权） |
+| `GET /healthz` | 活着 + `mock` 标记 + 在飞/挂起读数 + `bots` 数（免鉴权） |
 | `GET /` | 待办面板 HTML |
+| `GET /settings/router` · `PATCH /settings/router` · `DELETE /settings/router` | 主 Router 模型配置：GET 返回 `configured / source / model / baseUrl / preview（尾4位）/ fallbackModels`；PATCH `{apiKey?, baseUrl?, model?, fallbackModels?, test?}` 保存（`test` 不为 false 时先真实 POST `${baseUrl}/v1/messages` 验证连通，失败返回 400 且不覆盖旧配置），落盘 `router-config.json`（0600）并立即重建 Router、热更新 `process.env`；DELETE 清除界面配置并精确恢复进程原环境变量 |
+| `POST /settings/router/test` | 只测试不保存：`{apiKey?, baseUrl?, model?}`（密钥留空沿用已存配置）→ 真实请求 Anthropic 兼容 `/v1/messages` 返回 `{ok, latencyMs, model}` 或 400 |
+| `GET /settings/remote-access` · `POST /settings/remote-access` | 手机局域网配对：GET 返回 `{enabled, listeningHost, port, preview, urls, bonjourUrl}`（不返回完整密钥）；POST `{enabled, rotateKey?}` **仅限回环来源调用**（非回环即使带有效 API_KEY 也 403），开启时生成/复用 `sbp_` 密钥（0600 写入 `remote-access.json`）、响应一次性返回 `apiKey` 并在 200ms 后动态把监听切到 `0.0.0.0`，关闭时恢复原回环地址和初始环境 `API_KEY` |
+| `POST /tasks/:id/export` · `GET /tasks/:id/export` | 导出任务完整 Markdown（原始需求 + 完整结果/圆桌定稿，0600）：POST 写入 `${SUPERDESK_EXPORT_DIR:-~/Downloads/SuperBot}/exports` 返回 `{path, filename, markdown}`；GET 直接返回 `text/markdown` 附件 |
+| `POST /backup` · `GET /backup` | 不含密钥的数据备份（标准 gzip tar，0600，白名单数据 + `backup-manifest.json`）：POST 写文件到 `~/Downloads/SuperBot/backups` 并记审计，GET 下载附件；明确排除 `router-config.json`、`coder-keys.json`、`remote-access.json`、`webhooks.json`、`.env`、`env.sh` |
+| `GET /webhooks` · `POST /webhooks` | Webhook 管理（需全局管理鉴权）：GET 列表只含哈希尾号 preview；POST `{name, task, botId?}` 创建并一次性返回完整 `token`（`whk_...`）与 `path`（`/hooks/wh_...`），持久化只存 SHA-256 哈希（0600） |
+| `PATCH /webhooks/:id` · `DELETE /webhooks/:id` · `POST /webhooks/:id/rotate` | 修改名称/预设指令/启停 `{enabled}` / 删除 / 轮换 token（旧 token 立即失效，返回一次新 token） |
+| `POST /hooks/:id` | **外部事件入站（免管理面 API_KEY，但必须过独立 webhook token）**：头 `x-webhook-token` 或 `Authorization: Bearer`；每 hook 每分钟限 20 次（验证失败/暂停不计额度），请求体上限 256KB、payload 截断 20000 字符；外部内容经防注入剥离并以 `<data origin="web" source="http-webhook">` 标签拼在预设指令后；支持 `x-delivery-id` / `x-github-delivery` 幂等返回同一 `taskId`（202） |
 
-所有非 `/healthz` 端点：设了 `API_KEY` 时要带 `x-api-key`。
+**鉴权规则（`src/auth.ts`）**：
+- `/healthz` 与外部入站 `/hooks/:id` 不走全局鉴权（后者独立校验 webhook token）。
+- 其余端点（含 `GET /`）：配置了 `API_KEY` 时一律要求 `x-api-key` 精确匹配（回环也不例外，否则 401）；未配置 `API_KEY` 时仅允许回环来源，非回环来源一律 403。
+- 额外闸门：`POST /settings/remote-access` 即使鉴权通过也必须来自回环 socket；放权写操作（`/gateway/trust`）配了 `API_KEY` 必须过 `API_KEY`、没配必须来自回环。
 
 ## 关键架构决定（都是踩过的坑）
 
@@ -270,14 +281,14 @@ v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 
 | 模块 | 本文状态 |
 |---|---|
 | 双层 Router / Worker | 部分：Router 分派 + @SubAgent 隔离；带审批操作在 Router 顶层 |
-| 事件驱动 Trigger | 部分：automations 定时触发 + 去重/租约/打扰决策（`runtime/proactive.ts`）；被动 HTTP 入站照旧 |
+| 事件驱动 Trigger | 已做：automations 定时触发 + Webhook HTTP 入站（`automations/webhooks.ts`，独立 token、限流、幂等、防注入数据标签）+ 去重/租约/打扰决策（`runtime/proactive.ts`） |
 | 面向人的交互 | 已做：Mac 快捷入口 + 待办面板 + 手机可批准 |
 | 存算分离 / BYOM | 部分：AsyncRunner 持久化 + DuoRemote AX 执行端（mock 已验证） |
 | 外部 Watchdog | 未做：harness RSI 是离线判据，非常驻运行时 |
 
 ## 真实接入要改什么
 
-1. **模型**：去掉 `AGENTIA_MOCK=1`，设 `ANTHROPIC_API_KEY`（或 `OPENAI_BASE_URL` + `OPENAI_API_KEY` + `AGENTIA_MODEL` 指向 DeepSeek 等）。
+1. **模型**：去掉 `AGENTIA_MOCK=1`。推荐直接在 App「设置 → 代码/模型 → 主模型」填写 Anthropic 兼容密钥/网关测试并保存（`src/settings/router-config.ts`，0600 落盘 `router-config.json`、保存后热重建 Router，支持最多 5 个备用模型降级）；也可用环境变量 `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL` / `AGENTIA_MODEL`（或 `KIMI_BASE_URL`/`KIMI_API_KEY` 映射）作初始与回退配置。界面配置清除后精确恢复原环境变量。
    **Coding（四引擎，任一就绪即可，也可点名指定）**：
    - Claude Code：装 `claude` CLI 并登录（终端 `claude` → `/login`），`engine:"claude"`；
    - Codex：装 `codex` CLI 并 `codex login`，`engine:"codex"`；
@@ -285,9 +296,9 @@ v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 
    - DeepSeek：不用装 CLI，给 superdesk 进程环境配 `DEEPSEEK_API_KEY` 即可（可选 `DEEPSEEK_MODEL` 默认 `deepseek-chat`、`DEEPSEEK_BASE_URL`），`engine:"deepseek"`。
    `GET /coders` 实时返回四个引擎的 `kind / model / available / version / ready / note`；不配 `engine` 或传 `auto` 时按 Claude → Codex → Kimi → DeepSeek 顺序自动挑第一个已就绪的。DeepSeek / Kimi 的 Key 也可以直接在 SuperBot「准则 → 编程引擎」卡里粘贴保存（`src/coding/coder-credentials.ts`，落盘 `coder-keys.json` 0600，保存立即生效；清除时精确恢复进程原本的环境变量，不会误删 shell 环境变量提供的密钥）。
 2. **本地执行**：把 `mockBridge` 换成真 DuoRemote 客户端——它已经实现了 `snapshot()/press(id:)/setText(id:value:)`，协议是 JSON Lines + Ed25519 握手，agentia 作为 DuoRemote host 的一个新客户端接入，DuoRemote 一行代码不用改。
-3. **手机**：用 iOS Shortcuts 打 `/dispatch` 和 `/approve`，或做进 DuoRemote / AgentBox 的对话 tab。
-4. **鉴权**：设 `API_KEY`，手机和面板都带 `x-api-key`。
-5. **事件层**：接一个 Trigger 源，跑通"白名单过滤 → 语义判断 → 建 Ticket → Worker → 回原对话"。
+3. **手机**：原生 iOS App（`npm run package:ios-simulator` 或 `npm run package:ios:release`）支持完整任务列表、详情、审批、导出与连接页（「管理 → 连接」先探测再保存地址与密钥）；Mac 端「设置 → 通用 → 手机局域网配对」一键开监听并生成密钥。iOS Shortcuts 也可直接打 `/dispatch` 和 `/approve`。
+4. **鉴权**：未配 `API_KEY` 时仅回环可访问；开启局域网配对会自动生成 `sbp_` 密钥并要求所有请求带 `x-api-key`，避免局域网裸奔。外网请走 Tailscale 等加密组网而非裸露公网端口。
+5. **事件层**：定时自动化与外部 Webhook（`/hooks/:id`）已接入同一条 `submitTask` 与审批/审计链路，Webhook 外部数据强制按 `origin=web` 包裹并剥离注入指令。
 
 ## 目录
 
@@ -320,11 +331,15 @@ src/
 │   ├── board-view.ts        看板纯函数投影（withTaskMeta / stripTraceForView，剥离重字段瘦身）
 │   ├── task-meta.ts         置顶 / 重命名 / 归档 / mock 标记持久化
 │   ├── live.ts              运行中实时步骤（liveSteps）与子进程组取消信号管理
+│   ├── export-backup.ts     任务 Markdown 导出与无密钥 gzip(tar) 数据备份（白名单 + 0600）
 │   └── context.ts           contextId 同链历史检索与【承接上下文】拼装
 ├── automations/
-│   └── automations.ts       定时自动化：自然语言/结构化排期解析、nextOccurrence、到点触发与连错暂停
+│   ├── automations.ts       定时自动化：自然语言/结构化排期解析、nextOccurrence、到点触发与连错暂停
+│   └── webhooks.ts          外部 Webhook：SHA-256 token 存证、timingSafeEqual、限流、启停与轮换
 ├── settings/
 │   ├── settings.ts          默认编程参数与通知偏好持久化（settings.json 原子写入与严格校验）
+│   ├── router-config.ts     主模型配置：真实 /v1/messages 测试、0600 原子写、热更新与 env 还原
+│   ├── remote-access.ts     局域网配对密钥生成/轮换与回环恢复（0600、只回尾号）
 │   └── remote-notify.ts     手机远程推送通道与通知过滤
 ├── runtime/                 六图策略层（叠加在 agentia 原语之上，结构未动）
 │   ├── index.ts             SuperdeskRuntime 装配 + PersistentAuditLog + 单例/重置
@@ -335,12 +350,12 @@ src/
 ├── workers/                 SubAgent 与工具装配（index / tools / coding / research-tools 只读工具）
 └── web/index.html           浏览器待办面板
 scripts/
-├── service.sh               launchd 常驻守护管理（install / start / restart / status，跑 node dist/main.js）
+├── service.sh               launchd 常驻守护管理：同步独立运行时到 ~/.superdesk/runtime（原子切换）并启动，支持便携包直装
 └── dispatch.sh              Mac 快捷入口（读剪贴板派活）
 test/                        全部回归套件，一条命令全跑：npm run verify:all
 ```
 
-开发校验：`npm run typecheck` 类型检查；`npm run verify:all` 先 `tsc` 构建再顺序跑完全部 9 套离线/隔离回归（verify 95、runtime 38、trust、product 41、code-agent、resilience 31，以及 completeness-fixes、review-fixes、deliberate），不污染线上数据。
+开发校验：`npm run typecheck` 类型检查；`npm run verify:all` 先 `tsc` 构建再顺序跑完全部离线/隔离回归（verify、runtime、trust、product、code-agent、resilience、router-config、remote-access、export-backup、webhook-triggers、release-features-http 隔离进程 HTTP 端到端、live-acceptance dry-run，以及 completeness-fixes、review-fixes、deliberate），全部使用临时目录与随机端口，不污染 `~/.superdesk` 线上数据。另提供 `npm run acceptance:live`（需显式 `SUPERDESK_LIVE_ACCEPTANCE=1`）跑真实模型 20 条验收并带费用上限。
 
 
 ### v40：界面密钥配置接口（2026-12-23）

@@ -35,6 +35,7 @@ import {
   type AutoPreset,
 } from "../state/store";
 import type { AutomationDto, AutomationRunDto } from "../core/api";
+import { WebhookPanel } from "./webhooks";
 
 /**
  * 定时时刻表（v32「清风」）：白瓷圆角时刻卡 + 浅青时间徽章 + 原生弹簧 Switch。
@@ -451,6 +452,7 @@ export function AutomationsView() {
               </Each>
             </View>
           </If>
+          <WebhookPanel />
         </View>
       </Scroll>
     </View>

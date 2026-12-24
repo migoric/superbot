@@ -13,6 +13,12 @@
     "test:client": "cd client && nsh test .",
     "test:server": "npm --prefix server run verify:all",
     "package:macos": "cd client && nsh package --target macos --sign -",
+    "package:ios-simulator": "cd client && nsh package --target ios-simulator",
+    "package:ios": "cd client && nsh package --target ios",
+    "release:macos": "./scripts/release-macos.sh",
+    "package:ios:release": "./scripts/package-ios-release.sh",
+    "install:local": "./scripts/install-local.sh",
+    "acceptance:live": "npm --prefix server run acceptance:live",
     "verify": "npm run check:client && npm run test:client && npm run test:server"
   },
   "engines": {
