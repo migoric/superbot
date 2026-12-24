@@ -234,7 +234,7 @@ jobs:
             "$UNPACK/SuperBot.app/Contents/Resources/backend/install-bundled.sh" install
           test -x "$TMP_HOME/.superdesk/bin/node"
           test -f "$TMP_HOME/.superdesk/runtime/runtime-build.json"
-          echo "✓ 全部验收通过（mode=$MODE）"
+          echo "✓ 全部验收通过（mode=${MODE}）"
 
       - name: 上传演练产物（workflow_dispatch adhoc 模式，不发布 Release）
         if: github.event_name == 'workflow_dispatch' && inputs.adhoc
