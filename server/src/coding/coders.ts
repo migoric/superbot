@@ -11,6 +11,7 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { readdir as readdirAsync, stat as statAsync } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { ModelClient } from '@migor/agentia';
@@ -260,6 +261,8 @@ export async function detectCoders(force = false): Promise<CoderInfo[]> {
 
 export function resetCoderCache(): void {
   detectCache = null;
+  projectsCache = null;
+  lastDefaultScanAt = 0;
 }
 
 // ---------------------------------------------------------------- 项目目录
@@ -296,60 +299,127 @@ function scanRoots(): string[] {
  * 目录里有 .git / package.json / nsh.json / Cargo.toml / pyproject.toml / go.mod 才算。
  * Router 的 system 里会列出它们，用户说「在 botfloor 里改个东西」时 Router 才能把 cwd 填对。
  */
-export function listProjects(limit = 24): ProjectRef[] {
-  const out: ProjectRef[] = [];
-  const seen = new Set<string>();
-
-  const visit = (dir: string, depth: number): void => {
-    if (out.length >= limit * 2) return;
-    let entries: string[];
-    try {
-      entries = readdirSync(dir);
-    } catch {
-      return;
-    }
-    for (const name of entries) {
-      if (name.startsWith('.') || SKIP_DIRS.has(name)) continue;
-      const full = join(dir, name);
-      let st;
-      try {
-        st = statSync(full);
-      } catch {
-        continue;
-      }
-      if (!st.isDirectory()) continue;
-      if (seen.has(full)) continue;
-      if (isProjectDir(full)) {
-        seen.add(full);
-        out.push({ name: PROJECT_DISPLAY_NAMES[name] ?? name, path: full, mtime: st.mtimeMs });
-      } else if (depth > 0) {
-        visit(full, depth - 1);
-      }
-    }
-  };
-
-  for (const root of scanRoots()) {
-    if (!existsSync(root)) continue;
-    let st;
-    try {
-      st = statSync(root);
-    } catch {
-      continue;
-    }
-    if (st.isDirectory()) visit(resolve(root), 1);
-  }
-
-  out.sort((a, b) => b.mtime - a.mtime);
+function finalizeProjects(items: ProjectRef[], limit: number): ProjectRef[] {
+  items.sort((a, b) => b.mtime - a.mtime);
   // 同名项目（比如两个仓库都叫 app）只留最新的一个
   const unique: ProjectRef[] = [];
   const names = new Set<string>();
-  for (const p of out) {
+  for (const p of items) {
     if (names.has(p.name)) continue;
     names.add(p.name);
     unique.push(p);
     if (unique.length >= limit) break;
   }
   return unique;
+}
+
+function collectSync(root: string, depth: number, out: ProjectRef[], limitCap: number): void {
+  if (out.length >= limitCap) return;
+  let entries: string[];
+  try {
+    entries = readdirSync(root);
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    if (name.startsWith('.') || SKIP_DIRS.has(name)) continue;
+    const full = join(root, name);
+    let st;
+    try {
+      st = statSync(full);
+    } catch {
+      continue;
+    }
+    if (!st.isDirectory()) continue;
+    if (isProjectDir(full)) {
+      out.push({ name: PROJECT_DISPLAY_NAMES[name] ?? name, path: full, mtime: st.mtimeMs });
+    } else if (depth > 0) {
+      collectSync(full, depth - 1, out, limitCap);
+    }
+  }
+}
+
+async function collectAsync(root: string, depth: number, out: ProjectRef[], limitCap: number): Promise<void> {
+  if (out.length >= limitCap) return;
+  let entries: string[];
+  try {
+    entries = await readdirAsync(root);
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    if (name.startsWith('.') || SKIP_DIRS.has(name)) continue;
+    const full = join(root, name);
+    let st;
+    try {
+      st = await statAsync(full);
+    } catch {
+      continue;
+    }
+    if (!st.isDirectory()) continue;
+    if (isProjectDir(full)) {
+      out.push({ name: PROJECT_DISPLAY_NAMES[name] ?? name, path: full, mtime: st.mtimeMs });
+    } else if (depth > 0) {
+      await collectAsync(full, depth - 1, out, limitCap);
+    }
+  }
+}
+
+function scanProjectsSync(roots: string[]): ProjectRef[] {
+  const out: ProjectRef[] = [];
+  const cap = 24 * 2;
+  for (const root of roots) {
+    try {
+      if (!existsSync(root) || !statSync(root).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    collectSync(resolve(root), 1, out, cap);
+  }
+  return out;
+}
+
+async function scanProjectsAsync(roots: string[]): Promise<ProjectRef[]> {
+  const out: ProjectRef[] = [];
+  const cap = 24 * 2;
+  for (const root of roots) {
+    await collectAsync(resolve(root), 1, out, cap);
+  }
+  return finalizeProjects(out, 24);
+}
+
+let projectsCache: ProjectRef[] | null = null;
+let lastDefaultScanAt = 0;
+let projectsRefreshing = false;
+
+/**
+ * 可编码项目列表。
+ * - 显式设置 SUPERDESK_PROJECT_ROOTS 时保持同步扫描（调用方明确指定目录，行为确定）。
+ * - 默认根可能含 macOS TCC「文稿」保护目录（~/Documents/development）：LaunchAgent 下的新 Node
+ *   二进制若未获授权，同步 open/readdir 会卡在 TCC 审批 IPC 导致后端永远 listen 不了。
+ *   因此默认根只返回内存缓存并触发后台单飞异步刷新（不阻塞事件循环与 server.listen）。
+ */
+export function listProjects(limit = 24): ProjectRef[] {
+  const explicit = process.env.SUPERDESK_PROJECT_ROOTS?.trim();
+  if (explicit) {
+    return finalizeProjects(scanProjectsSync(scanRoots()), limit);
+  }
+  const now = Date.now();
+  if (!projectsRefreshing && (projectsCache === null || now - lastDefaultScanAt > 15_000)) {
+    projectsRefreshing = true;
+    lastDefaultScanAt = now;
+    void scanProjectsAsync(scanRoots())
+      .then((list) => {
+        projectsCache = list;
+      })
+      .catch(() => {
+        /* 无权限或扫描失败时保留旧缓存 */
+      })
+      .finally(() => {
+        projectsRefreshing = false;
+      });
+  }
+  return (projectsCache ?? []).slice(0, limit);
 }
 
 // ---------------------------------------------------------------- 执行

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message, MessageParam, ModelClient } from '@migor/agentia';
 import { buildCodingTools, resolveInsideCwd, runApiCodingAgent } from '../src/coding/code-agent.js';
-import { runCodingTask } from '../src/coding/coders.js';
+import { runCodingTask, listProjects, resetCoderCache } from '../src/coding/coders.js';
 
 const ROOT_TMP = mkdtempSync(join(tmpdir(), 'superdesk-code-agent-test-'));
 const OUTSIDE_DIR = join(ROOT_TMP, 'outside');
@@ -169,6 +169,38 @@ function toolResultsOf(messages: MessageParam[]): Array<{ tool_use_id: string; i
   }
   assert.ok(existsSync(join(PROJECT_DIR, 'package.json')) && realpathSync(PROJECT_DIR).length > 0);
   console.log('✓ 未就绪保护：显式指定无 key 的 Kimi 引擎立即报配置指引');
+}
+
+// ---------- 6. 项目扫描：默认根非阻塞 + 异步缓存填充，显式根同步可见 ----------
+{
+  const oldHome = process.env.HOME;
+  const oldRoots = process.env.SUPERDESK_PROJECT_ROOTS;
+  const fakeHome = join(ROOT_TMP, 'scan-home');
+  const projDir = join(fakeHome, 'Documents', 'development', 'async-proj');
+  mkdirSync(projDir, { recursive: true });
+  writeFileSync(join(projDir, 'package.json'), JSON.stringify({ name: 'async-proj' }));
+  try {
+    process.env.HOME = fakeHome;
+    delete process.env.SUPERDESK_PROJECT_ROOTS;
+    resetCoderCache();
+    const t0 = Date.now();
+    void listProjects();
+    const elapsed = Date.now() - t0;
+    assert.ok(elapsed < 50, `默认根 listProjects 必须立即返回不阻塞启动，实际耗时 ${elapsed}ms`);
+    let found = false;
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      if (listProjects().some((p) => p.name === 'async-proj')) { found = true; break; }
+    }
+    assert.ok(found, '默认根后台异步扫描完成后缓存应包含项目');
+  } finally {
+    if (oldHome !== undefined) process.env.HOME = oldHome;
+    else delete process.env.HOME;
+    if (oldRoots !== undefined) process.env.SUPERDESK_PROJECT_ROOTS = oldRoots;
+    else delete process.env.SUPERDESK_PROJECT_ROOTS;
+    resetCoderCache();
+  }
+  console.log('✓ 项目扫描非阻塞：默认根立即返回且后台缓存就绪，不受目录权限/慢扫描阻塞启动');
 }
 
 rmSync(ROOT_TMP, { recursive: true, force: true });
