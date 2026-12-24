@@ -149,7 +149,7 @@ write_service_files() {
       [ -n "${AGENTIA_MODEL:-}" ] && printf 'export AGENTIA_MODEL=%q\n' "$AGENTIA_MODEL"
     } > "$ENV_FILE"
     chmod 600 "$ENV_FILE"
-    echo "已生成 $ENV_FILE（0600）"
+    echo "已生成 ${ENV_FILE}（0600）"
   fi
 
   cat > "$RUN_SCRIPT" <<EOF
@@ -221,14 +221,14 @@ do_install() {
   if lsof -nP -iTCP:8788 -sTCP:LISTEN >/dev/null 2>&1; then
     OLD_PIDS="$(lsof -tnP -iTCP:8788 -sTCP:LISTEN 2>/dev/null || true)"
     if [ -n "$OLD_PIDS" ]; then
-      echo "发现占用 8788 的旧进程 $OLD_PIDS，先停止以便交给 launchd 托管…"
+      echo "发现占用 8788 的旧进程 ${OLD_PIDS}，先停止以便交给 launchd 托管…"
       for p in $OLD_PIDS; do kill "$p" 2>/dev/null || true; done
       sleep 1.5
     fi
   fi
 
   reload_launchd
-  echo "已加载并启动 launchd 服务 $LABEL（开机自启 + 崩溃自动拉起）"
+  echo "已加载并启动 launchd 服务 ${LABEL}（开机自启 + 崩溃自动拉起）"
   do_status
 }
 
@@ -263,7 +263,7 @@ do_restart() {
   sync_runtime
   write_service_files
   reload_launchd
-  echo "已重启 $LABEL（运行独立运行时 $RUNTIME_DIR/dist/main.js）"
+  echo "已重启 ${LABEL}（运行独立运行时 $RUNTIME_DIR/dist/main.js）"
   sleep 1.5
   do_status
 }
@@ -287,7 +287,7 @@ case "${1:-status}" in
   uninstall)
     launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true
     rm -f "$PLIST_PATH"
-    echo "已卸载 launchd 配置 $PLIST_PATH（~/.superdesk 下的配置与日志保留）"
+    echo "已卸载 launchd 配置 ${PLIST_PATH}（~/.superdesk 下的配置与日志保留）"
     ;;
   *)
     echo "未知子命令：${1:-}" >&2

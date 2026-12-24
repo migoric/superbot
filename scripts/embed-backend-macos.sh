@@ -93,7 +93,7 @@ cat > "$BACKEND_DIR/runtime-build.json" <<EOF
 }
 EOF
 
-echo "==> 内嵌后端 buildId=$BUILD_ID（Node $NODE_VER），以 $IDENTITY 重签 .app"
+echo "==> 内嵌后端 buildId=${BUILD_ID}（Node ${NODE_VER}），以 $IDENTITY 重签 .app"
 if [ "$IDENTITY" = "-" ]; then
   # ad hoc 本地自分发：直接深度重签即可
   codesign --force --deep --sign - "$APP_PATH"
