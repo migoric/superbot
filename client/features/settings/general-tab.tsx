@@ -49,7 +49,7 @@ export function GeneralTab() {
       await promptForUpdate({ locale: "zh-CN" });
       updateMessage.set("已请求更新检查；正式安装包若发现新版本会弹出更新向导，开发运行模式不会弹出窗口。");
     } catch {
-      updateMessage.set("更新检查暂时不可用，请确认网络可访问 GitHub Releases。");
+      updateMessage.set("更新检查暂时不可用，请确认网络可访问公开更新源 migoric.github.io。");
     } finally {
       updateChecking.set(false);
     }
