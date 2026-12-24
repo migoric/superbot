@@ -1,7 +1,7 @@
 {
   "name": "SuperBot",
   "id": "com.superbot.app",
-  "version": "1.0.0",
+  "version": "0.0.1",
   "build": 1,
   "updater": {
     "github": "migoric/superbot"
