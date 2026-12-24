@@ -50,7 +50,7 @@ fi
 VERSION="$(node -p "require('$ROOT/client/nsh.json').version")"
 
 echo "==> 内嵌离线后端运行时到 .app（在公证前注入并重签）"
-sh "$ROOT/scripts/embed-backend-macos.sh" "$APP_PATH" "$IDENTITY"
+SIGNING_MODE=developer-id sh "$ROOT/scripts/embed-backend-macos.sh" "$APP_PATH" "$IDENTITY"
 
 notary_submit() {
   local file="$1"

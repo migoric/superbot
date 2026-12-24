@@ -87,6 +87,21 @@ npm run verify
 
 macOS 公证凭据三选一：`APPLE_NOTARY_PROFILE`（`notarytool` keychain profile）、`APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`、或 `APP_STORE_CONNECT_KEY_ID` + `APP_STORE_CONNECT_ISSUER_ID` + `APP_STORE_CONNECT_PRIVATE_KEY_PATH`。缺凭据时正式脚本直接报错退出，绝不把 ad hoc 包冒充正式发行包。**两条 macOS 发布路径（`package:macos:integrated` 与 `release:macos`）都把后端运行时（自包含 arm64 Node、预构建 `dist`、预装生产 `node_modules`）打进 `SuperBot.app/Contents/Resources/backend`**：用户只需把 App 拖入 Applications 打开，正式打包版 App（非 `nsh run`/`nsh test` 开发包）且接口指向本机回环时会自动检测 `/healthz`，在缺失、未启动或 `runtimeBuild` 不一致时调用内嵌 `install-bundled.sh` 离线安装/热更新到 `~/.superdesk/runtime` 并托管到 launchd（无需系统 Node/npm/网络，`~/.superdesk/data` 与 `env.sh` 原样保留）。
 
+#### GitHub Actions 默认发布：自签证书单包（参考 Meditor，无需付费开发者账号）
+
+默认发版走 `.github/workflows/release.yml`（`name: Release`），推 `v*` tag（须等于 `client/nsh.json` 的 `version` 加 `v` 前缀）自动执行：前后端全量测试 → 导入自签代码签名证书（若配置了 `MACOS_SIGNING_CERT_P12_BASE64` Secret）→ 内嵌后端单包打包 → 强校验证书锚 designated requirement、DMG、更新包解包签名与临时 `HOME` 离线安装 → 上传 GitHub Release 5 个资产 → 远端回下载核对 SHA-256 与 `latest.json`。
+
+- **为什么用自签证书而不是 ad hoc**：ad hoc 的 designated requirement 是 `cdhash`（每次构建都变），升级后 macOS TCC 文件夹权限和钥匙串 ACL 会失配；自签证书的 DR 是 `certificate leaf = H"…"`，App（`com.superbot.app`）与内嵌后端 Node（`node`）跨版本稳定。
+- **签名身份查找**：自签证书未受系统信任，`security find-identity -v` 会过滤掉；流水线与本地测试均使用证书 **SHA-1 指纹**（`security find-identity -p codesigning` 不加 `-v` 提取）传给 `codesign`，不写系统信任库。
+- **首次与后续启动**：自签证书解决「跨版本权限稳定」，不等于 Apple 公证——**首次从 DMG 拖入 Applications 后需右键「打开」一次**（或 `xattr -cr /Applications/SuperBot.app`）。之后应用内「检查更新」通过 NSH updater 在本地暂存替换并校验 `codesign --verify --deep` 与 sha256，不带浏览器隔离属性，**不会再弹「无法验证开发者」**。若未配置证书 Secret，工作流回退 ad hoc 签名，不阻断发布。
+- **本机证书备份与本地同证书打包**：10 年自签证书（`CN=SuperBot Self-Signed Code Signing`，SHA-256 指纹 `2E:C4:9E:F1:CE:D5:23:9E:DC:B1:EC:3E:31:0E:2B:1B:9E:1C:1A:56:C9:5D:54:7A:55:CF:89:5A:53:91:73:E5`）与密码备份在 `~/.superbot-signing/`（权限 700/600，私钥绝不进 git）。本地用同一证书打包：
+
+```bash
+security import ~/.superbot-signing/cs.p12 -k ~/Library/Keychains/login.keychain-db -P "$(cat ~/.superbot-signing/p12-password.txt)" -T /usr/bin/codesign -A
+FP="$(openssl x509 -in ~/.superbot-signing/cs.crt -outform DER | shasum | awk '{print toupper($1)}')"
+APPLE_SIGNING_IDENTITY="$FP" SIGNING_MODE="self-signed" npm run package:macos:integrated
+```
+
 #### GitHub Actions 自动出 Developer ID 公证包（彻底免右键 / xattr 放行）
 
 工作流：`.github/workflows/release-macos.yml`，跑在 GitHub `macos-latest`（arm64）runner 上，流程为：后端全量回归 + 前端 UI 测试 → Developer ID 签名（内嵌后端同签、保留各自 entitlements 并开启 hardened runtime）→ Apple `notarytool` 公证并 stapler 贴票 → 单包 DMG 签名公证 → 重打公证后的更新 `tar.gz` 与 `latest.json` → 严格验收（`spctl`、解包后签名票据、内嵌后端临时 `HOME` 离线安装验证）→ 自动创建/更新 GitHub Release 上传 5 个产物。
@@ -97,7 +112,7 @@ macOS 公证凭据三选一：`APPLE_NOTARY_PROFILE`（`notarytool` keychain pro
 # 2. 提交并打 tag 推送即自动签名、公证并发布：
 git tag -a v0.0.2 -m "SuperBot 0.0.2" && git push origin main v0.0.2
 ```
-也可在 GitHub「Actions → release-macos → Run workflow」手动触发（可自定义 tag）；**手动运行时勾选 `adhoc` 演练模式无需任何 Apple 密钥**，会完整跑测试与单包打包并上传 workflow 构建产物（不触碰 Release），适合在配证书前先验证流水线。
+Developer ID 公证工作流**仅支持在 GitHub「Actions」页面手动运行 `release-macos (Developer ID 公证)`**（可自定义 tag，避免与默认 `Release` 推 tag 流程冲突）；勾选 `adhoc` 演练模式无需任何 Apple 密钥，只上传 workflow 构建产物（不触碰 Release）。
 
 需要在仓库 **Settings → Secrets and variables → Actions → Repository secrets** 配置的密钥：
 

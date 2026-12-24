@@ -98,8 +98,10 @@ if [ "$IDENTITY" = "-" ]; then
   # ad hoc 本地自分发：直接深度重签即可
   codesign --force --deep --sign - "$APP_PATH"
 else
-  # Developer ID 公证级签名：外层与 Node 都开 hardened runtime + 安全时间戳，分别保留各自 entitlements。
+  # 证书签名（自签证书 self-signed 或 Developer ID）：分别保留各层 entitlements，由内向外签名。
   # Node 原签名带 get-task-allow=true（调试用），发布包移除该权限，保留 JIT / 动态库加载所需权限。
+  # 注意：自签证书没有 Apple Team ID，不开 hardened runtime（--options runtime），
+  # 否则库校验会拦截 Node 加载第三方 .node 原生模块；Developer ID 公证包才开启。
   NODE_ENT_CLEAN="$PRE_DIR/node-entitlements.plist"
   node - "$NODE_ENT_SRC" "$NODE_ENT_CLEAN" <<'NODEEOF'
 const fs = require('fs');
@@ -120,14 +122,34 @@ NODEEOF
   fi
 
   # 先签内层可执行文件，再签外层 Bundle（不使用 --deep，避免抹掉各组件独立 entitlements）
-  find "$BACKEND_DIR" -name "*.node" -type f | while read -r addon; do
-    codesign --force --sign "$IDENTITY" --options runtime --timestamp "$addon"
-  done
-  codesign --force --sign "$IDENTITY" --options runtime --timestamp \
-    --entitlements "$NODE_ENT_CLEAN" "$BACKEND_DIR/bin/node"
-  codesign --force --sign "$IDENTITY" --options runtime --timestamp \
-    ${APP_ENT_ARGS[@]+"${APP_ENT_ARGS[@]}"} "$APP_PATH"
+  if [ "${SIGNING_MODE:-self-signed}" = "developer-id" ]; then
+    find "$BACKEND_DIR" -name "*.node" -type f | while read -r addon; do
+      codesign --force --sign "$IDENTITY" --options runtime --timestamp "$addon"
+    done
+    codesign --force --sign "$IDENTITY" --options runtime --timestamp \
+      --identifier "node" --entitlements "$NODE_ENT_CLEAN" "$BACKEND_DIR/bin/node"
+    codesign --force --sign "$IDENTITY" --options runtime --timestamp \
+      ${APP_ENT_ARGS[@]+"${APP_ENT_ARGS[@]}"} "$APP_PATH"
+  else
+    find "$BACKEND_DIR" -name "*.node" -type f | while read -r addon; do
+      codesign --force --sign "$IDENTITY" "$addon"
+    done
+    codesign --force --sign "$IDENTITY" \
+      --identifier "node" --entitlements "$NODE_ENT_CLEAN" "$BACKEND_DIR/bin/node"
+    codesign --force --sign "$IDENTITY" \
+      ${APP_ENT_ARGS[@]+"${APP_ENT_ARGS[@]}"} "$APP_PATH"
+  fi
 fi
 codesign --verify --deep --strict "$APP_PATH"
+if [ "$IDENTITY" != "-" ]; then
+  # 证书签名必须锚定 certificate leaf（而非 ad hoc 的 cdhash），跨版本 TCC / 钥匙串 ACL 才不失效
+  APP_DR="$(codesign -d --requirements - "$APP_PATH" 2>&1 | grep -E 'designated =>' | head -n 1 || true)"
+  NODE_DR="$(codesign -d --requirements - "$BACKEND_DIR/bin/node" 2>&1 | grep -E 'designated =>' | head -n 1 || true)"
+  echo "App designated requirement: ${APP_DR}"
+  echo "Node designated requirement: ${NODE_DR}"
+  case "$APP_DR" in *certificate*) ;; *) echo "App 签名缺少 certificate 锚：$APP_DR" >&2; exit 1 ;; esac
+  case "$APP_DR" in *cdhash*) echo "App designated requirement 仍含 cdhash：$APP_DR" >&2; exit 1 ;; esac
+  case "$NODE_DR" in *certificate*) ;; *) echo "内嵌 Node 签名缺少 certificate 锚：$NODE_DR" >&2; exit 1 ;; esac
+fi
 "$BACKEND_DIR/bin/node" -v >/dev/null
 rm -f "$NODE_ENT_SRC"

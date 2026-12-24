@@ -1,8 +1,8 @@
-name: release-macos
+# Developer ID 签名 + Apple 公证专用流程（需付费 Apple Developer Program 证书与公证密钥）。
+# 默认发布请推 v* tag 走 .github/workflows/release.yml（自签证书 / ad hoc 单包，参考 Meditor）。
+name: release-macos (Developer ID 公证)
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:

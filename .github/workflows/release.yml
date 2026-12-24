@@ -1,0 +1,310 @@
+name: Release
+
+# 参考 Meditor 的分发模式：不依赖付费 Apple 开发者账号 / 公证。
+# - 配了 MACOS_SIGNING_CERT_P12_BASE64（自签代码签名证书）→ 用证书签 App 与内嵌后端，
+#   designated requirement 锚定 certificate leaf，跨版本升级 TCC 权限 / 钥匙串 ACL 不失效。
+# - 没配证书 → 回退 ad hoc 签名，不阻断发布（仅 TCC / 钥匙串 ACL 在升级后可能需重授权）。
+# - 首次从 DMG 安装需右键「打开」（或 xattr -cr）一次；应用内更新走本地暂存替换，
+#   不带浏览器 com.apple.quarantine，后续升级不会再弹「无法验证开发者」。
+# 若将来购买 Apple Developer Program，可手动运行 release-macos.yml 出 Developer ID 公证包。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布 tag（须为 v<nsh.json version>，如 v0.0.2）；留空则取 v + nsh.json version'
+        required: false
+        default: ''
+      adhoc:
+        description: '仅做打包演练并上传 workflow 产物（不触碰 GitHub Release）'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event_name == 'push' && github.ref || inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: macOS 内嵌后端单包构建、签名与发布
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: 安装后端依赖
+        working-directory: server
+        run: npm ci --no-audit --no-fund
+
+      - name: 缓存 NSH 工具链
+        uses: actions/cache@v4
+        with:
+          path: ~/.nsh
+          key: nsh-${{ runner.os }}-${{ runner.arch }}-v1
+
+      - name: 安装 NSH（官方安装脚本）
+        run: |
+          if ! command -v "$HOME/.local/bin/nsh" >/dev/null 2>&1; then
+            curl -fsSL https://nsh.dev/install.sh | sh
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/nsh" --version
+
+      - name: 后端类型检查与全量离线回归
+        working-directory: server
+        run: npm run typecheck && npm run verify:all
+
+      - name: 前端类型检查与无头 UI 测试
+        working-directory: client
+        run: nsh check . && nsh test .
+
+      - name: 解析并校验版本与 tag
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./client/nsh.json').version")"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${{ inputs.tag }}"
+            [ -z "${TAG}" ] && TAG="v$VERSION"
+          fi
+          if [ "${TAG}" != "v$VERSION" ]; then
+            echo "tag (${TAG}) 必须与 client/nsh.json 的 version (v$VERSION) 一致：请先同步修改版本号再打 tag。" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      # ---------- 签名身份（参考 Meditor：有自签证书 secret 就签证书，否则 ad hoc） ----------
+      - name: 导入自签代码签名证书（未配置则回退 ad hoc）
+        id: signing
+        shell: bash
+        env:
+          SIGN_CERT_P12_B64: ${{ secrets.MACOS_SIGNING_CERT_P12_BASE64 }}
+          SIGN_CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SIGN_CERT_P12_B64}" ]; then
+            echo "::notice::未配置 MACOS_SIGNING_CERT_P12_BASE64，本次使用 ad-hoc 签名（升级后 TCC / 钥匙串 ACL 可能需重新授权）"
+            echo "identity=-" >> "$GITHUB_OUTPUT"
+            echo "mode=ad-hoc" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          KC="$RUNNER_TEMP/superbot-selfsigned.keychain-db"
+          KC_PW="$(openssl rand -hex 24)"
+          ORIG_KC="$(security list-keychains -d user | tr -d '"' | xargs)"
+          printf '%s\n' "$ORIG_KC" > "$RUNNER_TEMP/original-keychains.txt"
+          security create-keychain -p "$KC_PW" "$KC"
+          security set-keychain-settings -t 3600 -l "$KC"
+          security unlock-keychain -p "$KC_PW" "$KC"
+          P12="$RUNNER_TEMP/selfsigned.p12"
+          printf '%s' "$SIGN_CERT_P12_B64" | base64 --decode > "$P12"
+          # -A：允许 codesign 免弹窗使用私钥（CI runner 无 GUI）
+          security import "$P12" -k "$KC" -P "$SIGN_CERT_PASSWORD" -T /usr/bin/codesign -A
+          rm -f "$P12"
+          security list-keychains -d user -s "$KC" $ORIG_KC
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$KC_PW" "$KC" >/dev/null
+          # 自签证书未受系统信任，find-identity 加 -v 会过滤掉（CSSMERR_TP_NOT_TRUSTED）；
+          # 这里取 SHA-1 证书指纹作为签名身份传给 codesign，无需写系统信任库（避免弹窗/阻塞）。
+          ID_HASH="$(security find-identity -p codesigning "$KC" | sed -n 's/^ *[0-9]*) \([0-9A-Fa-f]\{40\}\) .*/\1/p' | head -n 1)"
+          ID_NAME="$(security find-identity -p codesigning "$KC" | sed -n 's/^ *[0-9]*) [0-9A-Fa-f]\{40\} "\(.*\)".*/\1/p' | head -n 1)"
+          if [ -z "$ID_HASH" ]; then
+            echo "::error::证书已导入但在临时钥匙串里找不到代码签名身份" >&2
+            exit 1
+          fi
+          echo "KEYCHAIN_PATH=$KC" >> "$GITHUB_ENV"
+          echo "identity=$ID_HASH" >> "$GITHUB_OUTPUT"
+          echo "mode=self-signed" >> "$GITHUB_OUTPUT"
+          echo "using self-signed identity: $ID_NAME ($ID_HASH)"
+
+      - name: 生成发布说明
+        id: notes
+        shell: bash
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          MODE: ${{ steps.signing.outputs.mode }}
+        run: |
+          set -euo pipefail
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          PREV="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
+          if [ -n "$PREV" ]; then RANGE="$PREV..$TAG"; else RANGE="$TAG"; fi
+          COMMITS="$(git log --pretty='- %s' --no-merges "$RANGE" 2>/dev/null | grep -v -E '^- (chore|Merge)' | head -n 20 || true)"
+          if [ -z "$COMMITS" ]; then COMMITS="- SuperBot $VERSION 内嵌本地引擎单包版"; fi
+
+          if [ "$MODE" = "self-signed" ]; then
+            SIG_LINE="自签代码签名证书签名（证书锚 designated requirement，跨版本升级保持系统权限稳定；未做 Apple 公证）。"
+          else
+            SIG_LINE="ad hoc 签名（未做 Apple 公证）。"
+          fi
+          cat > "$NOTES" <<EOF
+          SuperBot **$VERSION**（macOS Apple Silicon / arm64，内嵌本地引擎单包版）。
+
+          ${SIG_LINE}
+
+          ### 安装与使用
+          - 下载并打开 \`SuperBot-$VERSION-aarch64.dmg\`，把 \`SuperBot.app\` 拖入 \`Applications\`。
+          - **仅首次安装**需要：在「应用程序」右键 \`SuperBot.app\` 选 **打开** 并确认；或终端执行 \`xattr -cr /Applications/SuperBot.app\`。
+            之后通过应用内「检查更新」升级不会再弹「无法验证开发者」。
+          - 后端已内嵌：首次启动自动离线安装本地引擎到 \`~/.superdesk/runtime\` 并注册开机自启，无需系统 Node/npm；升级自动热更新引擎并保留 \`~/.superdesk/data\` 与 \`env.sh\`。
+          - 首次使用在「设置 → 代码/模型 → 主模型」填写 API Key，测试通过后保存即可派活。
+
+          ### 本次变更
+          ${COMMITS}
+
+          ### 校验与自动更新
+          - \`SHA256SUMS.txt\` 提供 DMG 与更新归档 SHA-256；\`latest.json\` 与更新 \`tar.gz\` 供应用内自动更新使用。
+          EOF
+          echo "path=$NOTES" >> "$GITHUB_OUTPUT"
+
+      - name: 构建内嵌后端单包（DMG + 更新归档 + latest.json）
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          UPDATE_TAG: ${{ steps.meta.outputs.tag }}
+          UPDATE_BASE_URL: https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}
+          RELEASE_NOTES: ${{ steps.notes.outputs.path }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          export SUPERDESK_BUNDLE_NODE="$(command -v node)"
+          ./scripts/build-integrated-macos.sh
+
+      - name: 验收签名证书锚、DMG、更新包与内嵌后端离线安装
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          MODE: ${{ steps.signing.outputs.mode }}
+        run: |
+          set -euo pipefail
+          OUT="$GITHUB_WORKSPACE/dist-release/macos"
+          APP_IN_PKG="$OUT/pkg/SuperBot.app"
+          DMG="$OUT/SuperBot-$VERSION-aarch64.dmg"
+          TAR="$OUT/SuperBot-$VERSION-macos-aarch64.tar.gz"
+          test -f "$DMG" && test -f "$TAR" && test -f "$OUT/latest.json" && test -f "$OUT/SHA256SUMS.txt"
+
+          codesign --verify --deep --strict "$APP_IN_PKG"
+          codesign --verify "$DMG"
+
+          if [ "$MODE" = "self-signed" ]; then
+            APP_DR="$(codesign -d --requirements - "$APP_IN_PKG" 2>&1 | grep -E 'designated =>' | head -n 1 || true)"
+            NODE_DR="$(codesign -d --requirements - "$APP_IN_PKG/Contents/Resources/backend/bin/node" 2>&1 | grep -E 'designated =>' | head -n 1 || true)"
+            echo "App DR: $APP_DR"
+            echo "Node DR: $NODE_DR"
+            echo "$APP_DR" | grep -q 'certificate' && ! echo "$APP_DR" | grep -q 'cdhash'
+            echo "$NODE_DR" | grep -q 'certificate' && ! echo "$NODE_DR" | grep -q 'cdhash'
+          fi
+
+          # 应用内更新包解包后签名仍有效（与 NSH updater 的 codesign --deep 校验一致）
+          UNPACK="$RUNNER_TEMP/verify-unpack"
+          mkdir -p "$UNPACK"
+          tar -xzf "$TAR" -C "$UNPACK"
+          codesign --verify --deep --strict "$UNPACK/SuperBot.app"
+
+          # DMG 内容检查
+          MNT="$RUNNER_TEMP/dmg-mount"
+          mkdir -p "$MNT"
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG" >/dev/null
+          test -d "$MNT/SuperBot.app"
+          test ! -e "$MNT/Backend-Installer"
+          codesign --verify --deep --strict "$MNT/SuperBot.app"
+          hdiutil detach "$MNT" -quiet
+
+          # 内嵌后端在临时 HOME 下离线安装验证
+          TMP_HOME="$RUNNER_TEMP/verify-home"
+          mkdir -p "$TMP_HOME"
+          HOME="$TMP_HOME" SUPERDESK_SKIP_LAUNCHD=1 /bin/sh \
+            "$UNPACK/SuperBot.app/Contents/Resources/backend/install-bundled.sh" install
+          test -x "$TMP_HOME/.superdesk/bin/node"
+          test -f "$TMP_HOME/.superdesk/runtime/runtime-build.json"
+          echo "✓ 全部验收通过（mode=$MODE）"
+
+      - name: 上传演练产物（workflow_dispatch adhoc 模式，不发布 Release）
+        if: github.event_name == 'workflow_dispatch' && inputs.adhoc
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperBot-${{ steps.meta.outputs.version }}-selfsigned-macos
+          path: |
+            dist-release/macos/*.dmg
+            dist-release/macos/*.tar.gz
+            dist-release/macos/latest.json
+            dist-release/macos/SHA256SUMS.txt
+            dist-release/macos/release-manifest.json
+          if-no-files-found: error
+
+      - name: 创建或更新 GitHub Release 并上传资产
+        if: github.event_name != 'workflow_dispatch' || !inputs.adhoc
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          NOTES_FILE: ${{ steps.notes.outputs.path }}
+        run: |
+          set -euo pipefail
+          OUT="$GITHUB_WORKSPACE/dist-release/macos"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "SuperBot $VERSION" --notes-file "$NOTES_FILE"
+          else
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "SuperBot $VERSION" --notes-file "$NOTES_FILE"
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            "$OUT/SuperBot-$VERSION-aarch64.dmg" \
+            "$OUT/SuperBot-$VERSION-macos-aarch64.tar.gz" \
+            "$OUT/latest.json" \
+            "$OUT/SHA256SUMS.txt" \
+            "$OUT/release-manifest.json"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets --jq '{url,assets:[.assets[].name]}'
+
+      - name: 从 GitHub Release 远端回下载校验哈希与更新清单
+        if: github.event_name != 'workflow_dispatch' || !inputs.adhoc
+        shell: bash
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          DL="$RUNNER_TEMP/remote-verify"
+          rm -rf "$DL"
+          mkdir -p "$DL"
+          for f in "SuperBot-$VERSION-aarch64.dmg" "SuperBot-$VERSION-macos-aarch64.tar.gz" "SHA256SUMS.txt" "latest.json"; do
+            curl -fsSL --retry 3 "$BASE/$f" -o "$DL/$f"
+          done
+          (cd "$DL" && shasum -a 256 -c SHA256SUMS.txt)
+          node -e '
+            const m = require(process.argv[1] + "/latest.json");
+            if (m.version !== process.argv[2]) { console.error("latest.json version mismatch:", m.version); process.exit(1); }
+          ' "$DL" "$VERSION"
+          echo "✓ 远端回下载校验通过（SHA-256 与 latest.json 一致）"
+
+      - name: 清理临时钥匙串
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/original-keychains.txt" ]; then
+            ORIG_KC="$(cat "$RUNNER_TEMP/original-keychains.txt")"
+            # shellcheck disable=SC2086
+            security list-keychains -d user -s $ORIG_KC 2>/dev/null || true
+          fi
+          if [ -n "${KEYCHAIN_PATH:-}" ] && [ -f "${KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
+          fi
+          rm -f "$RUNNER_TEMP"/selfsigned.p12 2>/dev/null || true
