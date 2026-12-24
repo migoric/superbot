@@ -384,7 +384,7 @@ export function GeneralTab() {
           <View class="flex-row items-center gap-2">
             <View class="min-w-0 flex-1 gap-0.5">
               <Text class="text-small font-medium text-foreground">应用更新</Text>
-              <Text class="text-caption text-muted-foreground">当前版本 {shellInfo().version ?? "开发运行"} · 更新源 GitHub Releases（migoric/superbot），安装包校验签名与哈希</Text>
+              <Text class="text-caption text-muted-foreground">当前版本 {shellInfo().version ?? "开发运行"} · 公开更新源 migoric.github.io，Ed25519 签名与哈希校验</Text>
             </View>
             <Button
               testID="settings-update-check"
