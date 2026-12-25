@@ -52,6 +52,7 @@ import type { Task } from "../core/task-model";
 import {
   CAPSULE_EXPANDED_W,
   CARD_GAP,
+  DOCK_SLOT_W,
   CAPSULE_H,
   CAPSULE_W,
   WORKBENCH_W,
@@ -119,29 +120,41 @@ function fmtElapsed(t: Task, now: number): string {
  * 右缘窄胶囊纯视图：收起态分清「在跑数」和「待批角标」，悬停向左滑出快捷入口。
  */
 export function EdgeCapsuleView(props: {
-  expanded: boolean;
+  expanded?: boolean;
   onOpenMain: () => void;
   onOpenWorkbench: (focusApprovals?: boolean) => void;
   onHoverChange: (hovered: boolean) => void;
 }) {
-  const colMotion = createMotion({
+  // 胶囊本体永远保持竖向 46×158 不变形：悬停只做轻微浮起 + 提亮，杜绝横跳与 hover 抖动
+  const lift = createMotion({ initial: { scale: 1 } });
+  effect(() => {
+    if (props.expanded && !reduceMotion()) {
+      void lift.play({ spring: SPRING.snappy, keyframes: [{ scale: 1.06 }] });
+    } else {
+      void lift.play({ spring: SPRING.snappy, keyframes: [{ scale: 1 }] });
+    }
+  });
+
+  const tipIn = createMotion({
+    enter: {
+      spring: SPRING.snappy,
+      keyframes: [
+        { opacity: 0, translateX: 8, scale: 0.95 },
+        { opacity: 1, translateX: 0, scale: 1 },
+      ],
+    },
+  });
+
+  const capMotion = createMotion({
     enter: {
       spring: SPRING.gentle,
       keyframes: [
-        { opacity: 0, scale: 0.92, translateX: 14 },
+        { opacity: 0, scale: 0.94, translateX: 8 },
         { opacity: 1, scale: 1, translateX: 0 },
       ],
     },
   });
-  const pillMotion = createMotion({
-    enter: {
-      spring: SPRING.snappy,
-      keyframes: [
-        { opacity: 0, scaleX: 0.78, scaleY: 0.92, translateX: 22 },
-        { opacity: 1, scaleX: 1, scaleY: 1, translateX: 0 },
-      ],
-    },
-  });
+
   const dotGlow = createMotion({});
   effect(() => {
     if (counts().running > 0 && !reduceMotion()) {
@@ -175,108 +188,92 @@ export function EdgeCapsuleView(props: {
     <View
       testID="edge-capsule-root"
       class="flex-row items-center justify-end"
+      style={{ pointerEvents: "box-none" }}
       onMouseEnter={() => props.onHoverChange(true)}
       onMouseLeave={() => props.onHoverChange(false)}
     >
-      <If
-        when={props.expanded}
-        else={
-          <View
-            class="rounded-full border border-[#2d4a3e] bg-[#15241e] flex-col items-center overflow-hidden"
-            style={{ ...colMotion.style, width: CAPSULE_W, height: CAPSULE_H }}
-          >
-            <BaseButton
-              testID="edge-logo-btn"
-              accessibilityLabel="打开 SuperBot 主窗口"
-              onPress={() => props.onOpenMain()}
-              class="mt-2.5 size-9 items-center justify-center rounded-xl hover:bg-[#1d352b]"
-            >
-              <Image src={brandIcon} class="size-7 rounded-lg" />
-            </BaseButton>
-
-            <View class="my-2 h-px w-5 bg-[#2d4a3e]" />
-
-            <BaseButton
-              testID="edge-running-btn"
-              accessibilityLabel={`正在运行 ${counts().running} 个任务，点击查看`}
-              onPress={() => props.onOpenWorkbench(false)}
-              class="flex-row items-center gap-1.5 rounded-full px-2 py-1 hover:bg-[#1d352b]"
-            >
-              <View
-                class={`size-1.5 rounded-full ${counts().running > 0 ? "bg-[#34d399]" : "bg-[#4b675b]"}`}
-                style={dotGlow.style}
-              />
-              <If when={counts().running > 0}>
-                <Text testID="edge-running-count" class="text-small font-bold text-[#6ee7b7]">
-                  {String(counts().running)}
-                </Text>
-              </If>
-            </BaseButton>
-
-            <View class="mt-auto mb-2.5">
-              <BaseButton
-                testID="edge-approval-btn"
-                accessibilityLabel={`待批任务 ${counts().approval} 个，点击处理`}
-                onPress={() => props.onOpenWorkbench(true)}
-                class="flex-row items-center gap-1 rounded-xl px-1.5 py-1.5 hover:bg-[#1d352b]"
-              >
-                <TIcon
-                  src={counts().approval > 0 ? alertSvg : inboxSvg}
-                  color={counts().approval > 0 ? "#fbbf24" : "#8ba69a"}
-                  size={16}
-                />
-                <If when={counts().approval > 0}>
-                  <View
-                    class="min-w-[16px] items-center justify-center rounded-full bg-[#f59e0b] px-1"
-                    style={badgePop.style}
-                  >
-                    <Text testID="edge-approval-badge" class="text-[10px] font-bold text-[#1a1205]">
-                      {counts().approval > 99 ? "99+" : String(counts().approval)}
-                    </Text>
-                  </View>
-                </If>
-              </BaseButton>
-            </View>
-          </View>
-        }
-      >
-        <View
-          testID="edge-hover-pill"
-          class="flex-row items-center justify-between gap-2 rounded-full border border-[#3d6e5b] bg-[#15241e] px-2.5"
-          style={{ ...pillMotion.style, width: CAPSULE_EXPANDED_W, height: 54 }}
-        >
+      {/* 悬停时在左侧探出一枚轻提示气泡（不是按钮横条，可点可不点，移开即隐） */}
+      <If when={props.expanded}>
+        <View style={tipIn.style} class="mr-2 shrink-0">
           <BaseButton
-            testID="edge-expand-dispatch-btn"
-            accessibilityLabel="展开快捷派活工作台"
-            onPress={() => props.onOpenWorkbench(false)}
-            class="flex-row items-center justify-center gap-1.5 rounded-full bg-[#34d399] px-3 py-2"
-          >
-            <TIcon src={zapSvg} color="#042017" size={13} />
-            <Text class="text-small font-bold text-[#042017]">快捷派活</Text>
-          </BaseButton>
-
-          <BaseButton
-            testID="edge-hover-running"
-            onPress={() => props.onOpenWorkbench(false)}
-            class="flex-row items-center gap-1 rounded-lg px-1.5 py-1"
-          >
-            <View class={`size-1.5 rounded-full ${counts().running > 0 ? "bg-[#34d399]" : "bg-[#4b675b]"}`} />
-            <Text class="text-caption font-semibold text-[#bfe6d4]">{`${counts().running} 在飞`}</Text>
-          </BaseButton>
-
-          <BaseButton
-            testID="edge-hover-approval"
-            onPress={() => props.onOpenWorkbench(true)}
-            class={`flex-row items-center rounded-lg px-1.5 py-1 ${
-              counts().approval > 0 ? "bg-[#3d2d12]" : ""
+            testID="edge-hover-tip"
+            accessibilityLabel="快捷派活，打开小助手工作台"
+            onPress={() => props.onOpenWorkbench(counts().approval > 0)}
+            class={`flex-row items-center gap-1.5 rounded-full border px-2.5 py-1.5 ${
+              counts().approval > 0 ? "border-[#6e5424] bg-[#2b2314]" : "border-[#3d6e5b] bg-[#182d24]"
             }`}
           >
-            <Text class={`text-caption ${counts().approval > 0 ? "font-bold text-[#fbbf24]" : "text-[#7c998c]"}`}>
-              {counts().approval > 0 ? `${counts().approval} 待批` : "无待批"}
+            <TIcon src={zapSvg} color={counts().approval > 0 ? "#fbbf24" : "#6ee7b7"} size={12} />
+            <Text class={`text-caption font-semibold ${counts().approval > 0 ? "text-[#fde68a]" : "text-[#d7f2e5]"}`}>
+              {counts().approval > 0 ? `${counts().approval > 99 ? "99+" : counts().approval} 待拍板` : "快捷派活"}
             </Text>
           </BaseButton>
         </View>
       </If>
+
+      {/* 竖胶囊本体：形态恒定 */}
+      <View style={lift.style}>
+        <View
+          testID="edge-capsule-body"
+          class={`rounded-full border bg-[#15241e] flex-col items-center overflow-hidden ${
+            props.expanded ? "border-[#4f8f76]" : "border-[#2d4a3e]"
+          }`}
+          style={{ ...capMotion.style, width: CAPSULE_W, height: CAPSULE_H }}
+        >
+          <BaseButton
+            testID="edge-logo-btn"
+            accessibilityLabel="打开 SuperBot 主窗口"
+            onPress={() => props.onOpenMain()}
+            class="mt-2.5 size-9 items-center justify-center rounded-xl hover:bg-[#1d352b]"
+          >
+            <Image src={brandIcon} class="size-7 rounded-lg" />
+          </BaseButton>
+
+          <View class="my-2 h-px w-5 bg-[#2d4a3e]" />
+
+          <BaseButton
+            testID="edge-running-btn"
+            accessibilityLabel={`正在运行 ${counts().running} 个任务，点击查看`}
+            onPress={() => props.onOpenWorkbench(false)}
+            class="flex-row items-center gap-1 rounded-full px-2 py-1.5 hover:bg-[#1d352b]"
+          >
+            <View
+              class={`size-1.5 rounded-full ${counts().running > 0 ? "bg-[#34d399]" : "bg-[#4b675b]"}`}
+              style={dotGlow.style}
+            />
+            <If when={counts().running > 0}>
+              <Text testID="edge-running-count" class="text-small font-bold text-[#6ee7b7]">
+                {String(counts().running)}
+              </Text>
+            </If>
+          </BaseButton>
+
+          <View class="mt-auto mb-2.5">
+            <BaseButton
+              testID="edge-approval-btn"
+              accessibilityLabel={`待批任务 ${counts().approval} 个，点击处理`}
+              onPress={() => props.onOpenWorkbench(true)}
+              class="flex-row items-center gap-1 rounded-xl px-1.5 py-1.5 hover:bg-[#1d352b]"
+            >
+              <TIcon
+                src={counts().approval > 0 ? alertSvg : inboxSvg}
+                color={counts().approval > 0 ? "#fbbf24" : "#8ba69a"}
+                size={16}
+              />
+              <If when={counts().approval > 0}>
+                <View
+                  class="min-w-[16px] items-center justify-center rounded-full bg-[#f59e0b] px-1"
+                  style={badgePop.style}
+                >
+                  <Text testID="edge-approval-badge" class="text-[10px] font-bold text-[#1a1205]">
+                    {counts().approval > 99 ? "99+" : String(counts().approval)}
+                  </Text>
+                </View>
+              </If>
+            </BaseButton>
+          </View>
+        </View>
+      </View>
     </View>
   );
 }

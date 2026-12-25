@@ -98,14 +98,17 @@ test("右缘工作台：胶囊在跑/待批读数正确，悬停滑出快捷派�
     await app.waitFor("id:edge-workbench");
     await app.waitFor("id:edge-approval-badge");
     expect(app.texts()).toContain("1");
-    // 未悬停时收起态不显示「快捷派活」横按钮，Logo 可点
-    expect(app.shows("id:edge-expand-dispatch-btn")).toBe(false);
+    // 未悬停时无提示气泡，胶囊宽 46；点 Logo 计数
+    expect(app.shows("id:edge-hover-tip")).toBe(false);
+    expect(Math.round(app.layout("id:edge-capsule-body")?.width ?? 0)).toBe(46);
     const mainBefore = app.texts().filter((t) => t === "1").length;
     await app.press("id:edge-logo-btn");
     expect(app.texts().filter((t) => t === "1").length).toBeGreaterThan(mainBefore);
+    // 悬停只浮出小提示气泡，胶囊本体保持 46px 竖条不横向变形
     await app.hover("id:edge-capsule-root");
-    await app.wait(150);
-    await app.waitFor("id:edge-expand-dispatch-btn");
+    await app.waitFor("id:edge-hover-tip");
+    expect(Math.round(app.layout("id:edge-capsule-body")?.width ?? 0)).toBe(46);
+    expect(app.shows("id:edge-expand-dispatch-btn")).toBe(false);
   } finally {
     // App 由测试框架自动回收
   }

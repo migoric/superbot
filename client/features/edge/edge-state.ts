@@ -17,6 +17,8 @@ export interface Rect {
 
 export const CAPSULE_W = 46;
 export const CAPSULE_EXPANDED_W = 232;
+/** 胶囊右侧槽位宽度：容纳 46px 胶囊 + 左侧小提示气泡，不做横向变形 */
+export const DOCK_SLOT_W = 164;
 export const CAPSULE_H = 158;
 export const EDGE_MARGIN = 14;
 export const CARD_GAP = 12;
@@ -172,7 +174,7 @@ export function dockLayoutFor(visible: Rect): DockLayout {
   const cardWidth = Math.min(WORKBENCH_W, Math.max(340, visible.width - 120));
   const cardHeight = Math.min(WORKBENCH_MAX_H, Math.max(420, visible.height - 56));
   const cardTop = 12;
-  const slotWidth = CAPSULE_EXPANDED_W;
+  const slotWidth = DOCK_SLOT_W;
   const W = cardWidth + CARD_GAP + slotWidth;
   const H = cardHeight + cardTop * 2;
   const windowX = Math.round(visible.x + visible.width - EDGE_MARGIN - W);
