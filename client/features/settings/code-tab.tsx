@@ -66,23 +66,26 @@ export function RouterModelCard() {
           class={FIELD}
         />
       </View>
-      <View class="flex-row gap-3">
-        <View class="flex-1 gap-1.5">
-          <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-small font-medium text-foreground">主模型</Text>
+      <View class="w-full flex-row items-start gap-3">
+        <View class="min-w-0 flex-1 gap-1.5">
+          <View class="h-7 w-full flex-row items-center justify-between gap-2">
+            <Text class="shrink-0 text-small font-medium text-foreground">主模型</Text>
             <Button
               testID="router-fetch-models"
               label={routerModelsLoading() ? "读取中…" : "读取模型"}
               variant="ghost"
               size="sm"
+              class="shrink-0"
               disabled={routerModelsLoading()}
               onPress={() => void loadRouterModels()}
             />
           </View>
           <Input testID="router-model-input" value={routerModelInput()} onChange={({ value }) => routerModelInput.set(value)} class={FIELD} />
         </View>
-        <View class="flex-[1.5] gap-1.5">
-          <Text class="text-small font-medium text-foreground">备用模型（逗号分隔）</Text>
+        <View class="min-w-0 flex-1 gap-1.5">
+          <View class="h-7 w-full flex-row items-center">
+            <Text class="shrink-0 text-small font-medium text-foreground">备用模型（逗号分隔）</Text>
+          </View>
           <Input testID="router-fallback-input" value={routerFallbackInput()} onChange={({ value }) => routerFallbackInput.set(value)} placeholder="限流或网关失败时自动切换" class={FIELD} />
         </View>
       </View>
