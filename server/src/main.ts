@@ -97,6 +97,9 @@ import {
 } from './automations/webhooks.js';
 import { TrustAutoApprover, gatewayPolicyView, runtime } from './runtime/index.js';
 import { buildContextText, contextIdOfRecord } from './tasks/context.js';
+import { routerRunBudgets } from './runtime/budget.js';
+import { buildEvidencePack } from './runtime/evidence.js';
+import { summarizeRunStruggle } from './runtime/loop-guard.js';
 import {
   ModelCircuitBreaker,
   findCoalescibleRecord,
@@ -265,8 +268,11 @@ async function boot() {
         for (let i = 0; i < modelCandidates.length; i++) {
           const m = modelCandidates[i]!;
           if (opts?.signal?.aborted) break;
+          const runBudgets = routerRunBudgets(typeof opts?.blackboard?.taskSource === 'string' ? opts.blackboard.taskSource : undefined);
           out = await app.run(messages, {
             ...opts,
+            maxTotalTokens: opts?.maxTotalTokens ?? runBudgets.maxTotalTokens,
+            ...(opts?.maxCostUsd !== undefined ? { maxCostUsd: opts.maxCostUsd } : runBudgets.maxCostUsd !== undefined ? { maxCostUsd: runBudgets.maxCostUsd } : {}),
             model: m,
             maxIterations: opts?.maxIterations ?? routerMaxIters,
             ...(MOCK ? { client: mockClient } : {}),
@@ -317,17 +323,24 @@ async function boot() {
             const criteria = Array.isArray(bb.acceptanceCriteria)
               ? bb.acceptanceCriteria.filter((x): x is string => typeof x === 'string').slice(0, 4)
               : deriveAcceptanceCriteria(taskText);
+            const pack = buildEvidencePack(resObj);
+            const toolNames = toolNamesFromResult(resObj);
+            const finalTextNow = typeof resObj.finalText === 'string' ? resObj.finalText : '';
             const verified = await verifyDelivery({
               taskText,
-              finalText: typeof resObj.finalText === 'string' ? resObj.finalText : '',
+              finalText: finalTextNow,
               criteria,
               ...(typeof bb.taskSource === 'string' ? { source: bb.taskSource } : {}),
-              toolNames: toolNamesFromResult(resObj),
+              toolNames,
+              evidenceText: pack.text,
+              evidenceSources: pack.sources,
+              grounding: pack.grounding,
               skipModelReview: shouldSkipModelReview({
                 taskText,
-                finalText: typeof resObj.finalText === 'string' ? resObj.finalText : '',
+                finalText: finalTextNow,
                 criteria,
-                toolNames: toolNamesFromResult(resObj),
+                toolNames,
+                grounding: pack.grounding,
               }),
               ...(MOCK ? { mock: true } : {}),
               ...(opts?.signal ? { signal: opts.signal } : {}),
@@ -348,6 +361,39 @@ async function boot() {
           } catch {
             // 自检层自身异常绝不拖挂已完成的交付
           }
+        }
+        // 挣扎信号汇总（struggleSignals）与预算护栏触发审计：可观测、可归因，不改变引擎原生 stopReason
+        if (out?.result) {
+          try {
+            const resObj = out.result as unknown as Record<string, unknown>;
+            const struggle = summarizeRunStruggle(resObj.trace);
+            if (struggle) {
+              resObj.struggle = struggle;
+              if (struggle.notable) {
+                const ver = resObj.verification as { notes?: string } | undefined;
+                if (ver && typeof ver === 'object') {
+                  const tag = `执行效率提示：本轮有 ${struggle.repeatedInputs} 次重复工具调用${struggle.toolErrors >= 3 ? `、${struggle.toolErrors} 次工具报错` : ''}`;
+                  ver.notes = ver.notes ? `${ver.notes}；${tag}` : tag;
+                }
+                runtime().audit.append({
+                  traceId: resObj.trace && typeof (resObj.trace as { traceId?: string }).traceId === 'string' ? (resObj.trace as { traceId: string }).traceId : (runToken ?? 'struggle'),
+                  actor: 'system',
+                  action: `执行挣扎信号：重复工具调用 ${struggle.repeatedInputs} 次 / 工具报错 ${struggle.toolErrors} 次`,
+                  decision: 'record',
+                  detail: { repeatedInputs: struggle.repeatedInputs, toolErrors: struggle.toolErrors, toolRecoveries: struggle.toolRecoveries, rereadsAfterCompaction: struggle.rereadsAfterCompaction },
+                });
+              }
+            }
+            if (resObj.stopReason === 'budget_exceeded') {
+              runtime().audit.append({
+                traceId: runToken ?? 'budget',
+                actor: 'system',
+                action: '预算护栏触发：本次任务累计 token/费用达到上限，已安全停止后续工具调用',
+                decision: 'record',
+                detail: { stopReason: out.result.stopReason, usage: (resObj.trace as { totalUsage?: unknown } | undefined)?.totalUsage ?? null },
+              });
+            }
+          } catch { /* 观测增强不阻断交付 */ }
         }
         return out!;
       } finally {

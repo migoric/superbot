@@ -26,9 +26,10 @@
     "verify:collab-arch": "tsx test/collab-architecture.ts",
     "verify:acceptance-plan": "tsx test/live-acceptance.ts",
     "acceptance:live": "SUPERDESK_LIVE_ACCEPTANCE=1 tsx test/live-acceptance.ts --live",
-    "verify:all": "npm run build && npm run verify && npm run verify:runtime && npm run verify:trust && npm run verify:product && npm run verify:code-agent && npm run verify:file-search && npm run verify:resilience && npm run verify:router-config && npm run verify:router-discovery && npm run verify:remote-access && npm run verify:export-backup && npm run verify:webhooks && npm run verify:release-http && npm run verify:collab && npm run verify:collab-arch && npm run verify:acceptance-plan && tsx test/completeness-fixes.ts && tsx test/review-fixes.ts && tsx test/deliberate.ts && npm run verify:delivery-gate",
+    "verify:all": "npm run build && npm run verify && npm run verify:runtime && npm run verify:trust && npm run verify:product && npm run verify:code-agent && npm run verify:file-search && npm run verify:resilience && npm run verify:router-config && npm run verify:router-discovery && npm run verify:remote-access && npm run verify:export-backup && npm run verify:webhooks && npm run verify:release-http && npm run verify:collab && npm run verify:collab-arch && npm run verify:acceptance-plan && tsx test/completeness-fixes.ts && tsx test/review-fixes.ts && tsx test/deliberate.ts && npm run verify:delivery-gate && npm run verify:harness-batch1",
     "verify:router-discovery": "tsx test/router-discovery.ts",
-    "verify:delivery-gate": "tsx test/acceptance-scheduler.ts"
+    "verify:delivery-gate": "tsx test/acceptance-scheduler.ts",
+    "verify:harness-batch1": "tsx test/harness-batch1.ts"
   },
   "dependencies": {
     "@migor/agentia": "^0.11.3"

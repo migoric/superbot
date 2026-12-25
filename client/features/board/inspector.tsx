@@ -183,30 +183,52 @@ function ApprovalCard(props: { task: () => Task }) {
         {(approval) => (
           <View class="gap-2.5">
             <Text class="text-subhead font-semibold leading-snug text-foreground">{approval().action}</Text>
-            <If when={approval().command === undefined && approval().detail.length > 0}>
-              <Text class="text-small leading-relaxed text-muted-foreground">{approval().detail}</Text>
-            </If>
             <If when={approval().command !== undefined}>
               <View class="gap-1.5 rounded-2xl bg-card/90 px-3.5 py-3 border border-border/50">
+                <Text class="text-caption font-medium text-muted-foreground">{approval().rawTextLabel ?? "将执行的命令原文"}</Text>
                 <View class="flex-row items-start gap-2">
                   <Text class="shrink-0 text-small leading-5 text-signal-ink" style={{ fontFamily: MONO }}>
                     $
                   </Text>
                   <Text
+                    testID="approval-raw-command"
                     class="min-w-0 flex-1 text-small leading-5 text-foreground"
-                    style={{ fontFamily: MONO, numberOfLines: 3 }}
+                    style={{ fontFamily: MONO }}
                   >
                     {approval().command ?? ""}
                   </Text>
                 </View>
                 <If when={(approval().cwd ?? "").length > 0}>
-                  <View class="flex-row items-center gap-2">
+                  <View class="flex-row items-start gap-2">
                     <Text class="shrink-0 text-caption text-faint">cwd</Text>
-                    <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground" style={{ fontFamily: MONO, numberOfLines: 1 }}>
+                    <Text class="min-w-0 flex-1 text-caption text-muted-foreground" style={{ fontFamily: MONO }}>
                       {approval().cwd ?? ""}
                     </Text>
                   </View>
                 </If>
+              </View>
+            </If>
+            <If when={approval().command === undefined && approval().rawText !== undefined}>
+              <View class="gap-1 rounded-2xl bg-card/90 px-3.5 py-3 border border-border/50">
+                <Text class="text-caption font-medium text-muted-foreground">{approval().rawTextLabel ?? "原始参数"}</Text>
+                <Text testID="approval-raw-text" class="text-small leading-relaxed text-foreground" style={{ fontFamily: MONO }}>
+                  {approval().rawText ?? ""}
+                </Text>
+              </View>
+            </If>
+            <If when={approval().command === undefined && approval().rawText === undefined && approval().detail.length > 0}>
+              <Text class="text-small leading-relaxed text-muted-foreground">{approval().detail}</Text>
+            </If>
+            <If when={approval().why !== undefined}>
+              <Text testID="approval-model-why" class="text-caption leading-relaxed text-muted-foreground">
+                {`模型说明（仅供参考）：${approval().why ?? ""}`}
+              </Text>
+            </If>
+            <If when={approval().externalContentSeen === true}>
+              <View testID="approval-external-risk-hint" class="rounded-xl border border-approval/35 bg-approval/10 px-3 py-2">
+                <Text class="text-caption leading-relaxed text-approval">
+                  安全提示：本轮执行链读取过外部网页内容。请核对上方原始命令或写入内容是否与你的本意一致，不要只看模型说明；若有网页夹带指令的迹象请拒绝。
+                </Text>
               </View>
             </If>
           </View>

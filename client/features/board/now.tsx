@@ -83,15 +83,32 @@ function InlineApproval(props: { task: () => Task }) {
           <Text class="text-caption text-faint" style={{ fontFamily: MONO }}>{taskCode(task().id)}</Text>
         </View>
         <Text class="text-body font-medium leading-5 text-foreground">{first()?.action ?? ""}</Text>
-        <If when={first()?.detail !== undefined && (first()?.detail ?? "").length > 0}>
-          <Text class="text-small leading-relaxed text-muted-foreground">{first()?.detail ?? ""}</Text>
-        </If>
         <If when={first()?.command !== undefined}>
-          <View class="rounded-xl border border-border/50 bg-card/90 px-3 py-2">
-            <Text class="truncate text-small leading-5 text-foreground" style={{ fontFamily: MONO, numberOfLines: 1 }}>
-              {`$ ${first()?.command ?? ""}`}
+          <View class="gap-1 rounded-xl border border-border/50 bg-card/90 px-3 py-2">
+            <Text class="text-caption text-faint">命令原文</Text>
+            <Text class="text-small leading-5 text-foreground" style={{ fontFamily: MONO }}>
+              {first()?.command ?? ""}
             </Text>
           </View>
+        </If>
+        <If when={first()?.command === undefined && first()?.rawText !== undefined}>
+          <View class="gap-1 rounded-xl border border-border/50 bg-card/90 px-3 py-2">
+            <Text class="text-caption text-faint">{first()?.rawTextLabel ?? "原始内容"}</Text>
+            <Text class="text-small leading-relaxed text-foreground" style={{ fontFamily: MONO }}>
+              {first()?.rawText ?? ""}
+            </Text>
+          </View>
+        </If>
+        <If when={first()?.command === undefined && first()?.rawText === undefined && first()?.detail !== undefined && (first()?.detail ?? "").length > 0}>
+          <Text class="text-small leading-relaxed text-muted-foreground">{first()?.detail ?? ""}</Text>
+        </If>
+        <If when={first()?.why !== undefined}>
+          <Text class="text-caption leading-relaxed text-muted-foreground">{`模型说明：${first()?.why ?? ""}`}</Text>
+        </If>
+        <If when={first()?.externalContentSeen === true}>
+          <Text testID="now-approval-external-hint" class="text-caption leading-relaxed text-approval">
+            本轮读取过外部网页：请核对上方原始命令/内容后再批准。
+          </Text>
         </If>
         <QuickTrustRow task={task} testID="now-quick-trust" />
         <View class="flex-row items-center justify-end gap-2 pt-0.5">

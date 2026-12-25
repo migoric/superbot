@@ -24,6 +24,7 @@ import type { CodingSessionTurn } from './coding-sessions.js';
 import { finishLiveStep, startLiveStep } from '../tasks/live.js';
 import { searchTextSafe } from '../workers/research-tools.js';
 import { runBashSafe } from '../workers/shell-runner.js';
+import { apiCoderRunPolicy } from '../runtime/budget.js';
 
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh';
 
@@ -594,6 +595,7 @@ export async function runApiCodingAgent(
       tools: buildCodingTools(input.cwd, input.mode, input.runToken),
       maxTokens: budget.maxTokens,
       maxIterations: Number(process.env.SUPERDESK_CODE_AGENT_MAX_ITERS) || budget.maxIterations,
+      ...apiCoderRunPolicy(),
       signal: controller.signal,
       retry: { maxAttempts: 2 },
       onUnpricedModel: () => undefined,

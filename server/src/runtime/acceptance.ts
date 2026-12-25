@@ -8,6 +8,7 @@
  * 4. MOCK 模式只跑确定性规则自检（不调外部模型、不改写 finalText），保证门禁测试确定性。
  */
 import { currentPrimaryModel, fallbackModelsFor } from '../router/model-chain.js';
+import { researchGroundingIssues, type GroundingSignals } from './evidence.js';
 
 export type VerificationStatus = 'passed' | 'issues_found' | 'skipped';
 
@@ -226,6 +227,11 @@ export interface VerifyDeliveryInput {
   deliberate?: boolean;
   mock?: boolean;
   skipModelReview?: boolean;
+  /** 工具真实返回的摘要证据（buildEvidencePack 产出），供复核模型对照正文事实而非只看工具名 */
+  evidenceText?: string;
+  evidenceSources?: string[];
+  /** 工具证据统计（网页抓取成功率、检索空结果数等），用于零结果硬拦截与跳过模型复核前的把关 */
+  grounding?: GroundingSignals;
   signal?: AbortSignal;
   now?: () => number;
 }
@@ -242,10 +248,13 @@ export function shouldSkipModelReview(input: {
   criteria: string[];
   source?: string;
   toolNames?: string[];
+  grounding?: GroundingSignals;
 }): boolean {
   if (process.env.SUPERDESK_VERIFY_MODEL === '0') return true;
   const text = input.finalText.trim();
   if (!text || input.criteria.length > 2) return false;
+  // 抓取/检索证据本身存在硬伤时绝不走「简短免复核」
+  if (researchGroundingIssues(input.grounding, text).length > 0) return false;
   const toolNames = input.toolNames ?? [];
   if (toolNames.some((t) => SIDE_EFFECT_TOOLS.has(t))) return false;
   if (classifyTaskDomain(input.taskText, input.source) === 'confirm') return true;
@@ -278,7 +287,8 @@ export async function verifyDelivery(
     return finish({ status: 'skipped', mode: 'none', criteria, issues: [], notes: '圆桌探讨已有交叉质询与定稿环节，跳过重复复核' }, finalText);
   }
 
-  const detIssues = runDeterministicChecks({ taskText, finalText, confirmOnly });
+  const groundingIssues = researchGroundingIssues(input.grounding, finalText);
+  const detIssues = [...runDeterministicChecks({ taskText, finalText, confirmOnly }), ...groundingIssues];
   if (input.mock || input.skipModelReview || process.env.SUPERDESK_VERIFY_DELIVERY === '0' || !finalText.trim()) {
     return finish(
       {
@@ -286,13 +296,15 @@ export async function verifyDelivery(
         mode: 'rules',
         criteria,
         issues: detIssues,
-        ...(input.mock
-          ? { notes: '演示模式：已做规则自检' }
-          : input.skipModelReview && !finalText.trim()
-            ? { notes: '空正文：仅做规则自检' }
-            : input.skipModelReview
-              ? { notes: '简短交付：规则自检通过，按策略免模型复核' }
-              : {}),
+        ...(groundingIssues.length > 0
+          ? { notes: '证据核验未通过：工具抓取/检索结果与交付结论不一致' }
+          : input.mock
+            ? { notes: '演示模式：已做规则自检' }
+            : input.skipModelReview && !finalText.trim()
+              ? { notes: '空正文：仅做规则自检' }
+              : input.skipModelReview
+                ? { notes: '简短交付：规则自检通过，按策略免模型复核' }
+                : {}),
       },
       finalText,
     );
@@ -302,6 +314,11 @@ export async function verifyDelivery(
   const model = deps.modelName || process.env.SUPERDESK_VERIFIER_MODEL?.trim() || fallbackModelsFor(currentPrimaryModel())[0] || currentPrimaryModel();
   const toolNames = input.toolNames ?? [];
   const sideEffect = toolNames.some((t) => SIDE_EFFECT_TOOLS.has(t));
+  const evidenceBlock = input.evidenceText
+    ? `【本轮工具实际返回的证据摘录】\n${input.evidenceText.slice(0, 12_000)}${
+        input.evidenceSources?.length ? `\n【涉及来源】\n${input.evidenceSources.slice(0, 15).join('、')}` : ''
+      }`
+    : '';
 
   try {
     const criticRaw = await callModel({
@@ -309,11 +326,17 @@ export async function verifyDelivery(
       timeoutMs: 25_000,
       maxTokens: 700,
       ...(input.signal ? { signal: input.signal } : {}),
-      system: '你是严格的交付验收员。只根据给定交付判据、用户原话与实际执行工具情况核对交付正文。不要苛求交付判据之外的锦上添花，不要假设你能看到工具没产出的隐藏结果。只输出 JSON：{"pass":true或false,"issues":["具体问题"],"note":"一句话总结"}',
+      system:
+        '你是严格的交付验收员。根据交付判据、用户原话、实际执行工具与工具真实返回的证据摘录核对交付正文。' +
+        '若用户要求查资料/读文件/核网页，正文中的关键事实、数字、结论必须能在证据摘录或子代理报告里找到支撑；' +
+        '证据显示抓取失败、检索无结果而正文未如实说明、或正文编造了证据里不存在的精确数字与出处时，判 pass:false。' +
+        '若用户只是要求纯写作/翻译/润色且未要求查证，不要苛求外部证据。不要苛求判据之外的锦上添花。' +
+        '只输出 JSON：{"pass":true或false,"issues":["具体问题"],"note":"一句话总结"}',
       prompt: [
         `【用户原始要求】\n${taskText}`,
         `【交付判据】\n${criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}`,
         `【本轮实际调用的工具】\n${toolNames.length > 0 ? toolNames.join('、') : '（无工具调用，纯文本回复）'}`,
+        ...(evidenceBlock ? [evidenceBlock] : []),
         `【交付正文】\n${finalText.slice(0, 16_000)}`,
       ].join('\n\n'),
     });
@@ -334,8 +357,9 @@ export async function verifyDelivery(
       );
     }
 
-    // 纯文本交付才允许一次「无工具修订」；涉及代码/命令/点屏的任务只标疑点，绝不改写事实
-    const canAutoRevise = !sideEffect && !confirmOnly && finalText.length <= 24_000 && mergedIssues.length > 0;
+    // 纯文本交付才允许一次「无工具修订」；涉及代码/命令/点屏或证据硬伤的任务只标疑点，绝不改写事实
+    const canAutoRevise =
+      groundingIssues.length === 0 && !sideEffect && !confirmOnly && finalText.length <= 24_000 && mergedIssues.length > 0;
     if (canAutoRevise) {
       try {
         const revisedRaw = await callModel({
@@ -343,10 +367,11 @@ export async function verifyDelivery(
           timeoutMs: 35_000,
           maxTokens: 4096,
           ...(input.signal ? { signal: input.signal } : {}),
-          system: '你是交付物修订助手。根据用户原始要求、交付判据与复核意见修订草稿，保留正确事实与原有优点，不编造未核实的新事实、不假装执行过工具。直接输出修订后的成品正文，不要任何「以下是修订版」之类的前言或解释。',
+          system: '你是交付物修订助手。根据用户原始要求、交付判据与复核意见修订草稿，保留正确事实与原有优点，不编造未核实的新事实、不假装执行过工具；若提供了工具证据摘录，修订不得引入证据之外的新事实。直接输出修订后的成品正文，不要任何「以下是修订版」之类的前言或解释。',
           prompt: [
             `【用户原始要求】\n${taskText}`,
             `【交付判据】\n${criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}`,
+            ...(evidenceBlock ? [evidenceBlock] : []),
             `【复核发现的问题】\n${mergedIssues.map((x) => `- ${x}`).join('\n')}`,
             `【待修订草稿】\n${finalText.slice(0, 24_000)}`,
           ].join('\n\n'),

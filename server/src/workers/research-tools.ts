@@ -19,6 +19,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { lookup } from 'node:dns/promises';
 import { promisify } from 'node:util';
 import { currentRunToken, finishLiveStep, startLiveStep } from '../tasks/live.js';
+import { wrapUntrustedWebContent } from '../runtime/untrusted.js';
 import { findRipgrep, runBashSafe, runProcessLines, type BashRunInput } from './shell-runner.js';
 
 const runFile = promisify(execFile);
@@ -826,6 +827,6 @@ export class ResearchTools {
     metadata: { risk: 'read', sideEffect: 'none' },
   })
   async fetch_webpage(input: { url: string }): Promise<string> {
-    return tracked('抓取网页资料', input.url, () => fetchWebpageSafe(input.url));
+    return tracked('抓取网页资料', input.url, async () => wrapUntrustedWebContent(await fetchWebpageSafe(input.url), input.url));
   }
 }

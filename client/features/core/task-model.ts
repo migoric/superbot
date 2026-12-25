@@ -20,9 +20,16 @@ export interface Approval {
   tool: string;
   action: string;
   detail: string;
-  /** 会跑本机命令的审批（Claude Code）：把要执行的命令与目录摊开给人看 */
+  /** 会跑本机命令的审批（bash / 编程 CLI）：完整未截断命令原文，不混入模型写的 why */
   command?: string;
   cwd?: string;
+  /** 非 shell 类的原始参数原文（如 screen_set_text 的完整写入内容），绝不截断 */
+  rawText?: string;
+  rawTextLabel?: string;
+  /** 模型自己写的 why（只作参考说明，审批决策以原始参数为准） */
+  why?: string;
+  /** 本轮执行链里已读取过外部网页内容：高危动作需额外提示核对原始参数 */
+  externalContentSeen?: boolean;
 }
 
 /** 会话模式里一次审批的状态：谁批的、等了多久（来自 trace 的 approval.decided） */
@@ -453,10 +460,21 @@ export function derive(rec: TaskRecord, botList: Bot[] = []): Derived {
     }
   }
 
-  // 挂起的审批：id 来自 pendingApprovals；动作和原因来自 trace 的 tool.input，缺了再翻 spec
+  // 本轮是否接触过外部网页/外部来源内容（含子代理内部的 fetch_webpage 工具事件）
+  const externalContentSeen =
+    /^(web|email|forward|mail|wechat)/i.test(String(rec.source ?? "")) ||
+    events.some((ev) => ev.name === "tool.input" && String((ev.body as Record<string, unknown> | undefined)?.tool ?? "") === "fetch_webpage") ||
+    Object.values(declared).some((d) => d.tool === "fetch_webpage");
+
+  // 挂起的审批：id 来自 pendingApprovals；入参优先取 spec 里完整 tool_use（trace tool.input 超 2000 字会被 JSON 截断成 {}），trace 补齐缺失键
   const pending: Approval[] = [];
   for (const id of rec.pendingApprovals ?? []) {
-    const known = inputs[id] ?? declared[id] ?? { tool: "操作", input: {} };
+    const fromTrace = inputs[id];
+    const fromSpec = declared[id];
+    const known =
+      fromSpec && fromTrace
+        ? { tool: fromSpec.tool || fromTrace.tool, input: { ...fromTrace.input, ...fromSpec.input } }
+        : (fromSpec ?? fromTrace ?? { tool: "操作", input: {} });
     noteWorker(known.tool, known.input);
     const approval: Approval = {
       id,
@@ -464,6 +482,17 @@ export function derive(rec: TaskRecord, botList: Bot[] = []): Derived {
       action: approvalAction(known.tool, known.input),
       detail: approvalDetail(known.tool, known.input),
     };
+    if (typeof known.input.why === "string" && known.input.why.trim()) approval.why = known.input.why.trim();
+    if (externalContentSeen) approval.externalContentSeen = true;
+    if (known.tool === "bash" && typeof known.input.command === "string") {
+      approval.command = known.input.command;
+      approval.rawText = known.input.command;
+      approval.rawTextLabel = "要执行的命令原文";
+    }
+    if (known.tool === "screen_set_text" && typeof known.input.value === "string") {
+      approval.rawText = known.input.value;
+      approval.rawTextLabel = "要写入输入框的完整内容";
+    }
     if (isCodingTool(known.tool)) {
       const c = codingCommand(known.tool, known.input);
       if (c) {
