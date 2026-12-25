@@ -45,12 +45,12 @@ export function SettingsPanel() {
         <View class="w-[198px] shrink-0 flex-col border-r border-border/60 bg-secondary/40 px-3 pb-4 pt-5">
           <Text class="px-2.5 pb-3 text-title font-semibold tracking-[-0.02em] text-foreground">设置</Text>
           <View class="gap-1">
-            <NavItem id="model" label="模型" icon="breeze-spark" tileClass="bg-primary/12" iconTint="tint-primary" />
+            <NavItem id="model" label="模型" icon="breeze-spark" />
             <If when={isCollabOwner()}>
-              <NavItem id="code" label="编程引擎" icon="terminal" tileClass="bg-primary/12" iconTint="tint-primary" />
+              <NavItem id="code" label="编程引擎" icon="terminal" />
             </If>
-            <NavItem id="general" label="通用" icon="breeze-settings" tileClass="bg-foreground/[0.08]" iconTint="tint-muted-foreground" />
-            <NavItem id="collab" label="协作空间" icon="hexagon" tileClass="bg-primary/12" iconTint="tint-primary" />
+            <NavItem id="general" label="通用" icon="breeze-settings" />
+            <NavItem id="collab" label="协作空间" icon="hexagon" />
           </View>
           <View class="mt-auto flex-row items-center gap-2 px-2.5">
             <View class={`size-1.5 rounded-full ${connection() === "online" ? "bg-done" : connection() === "offline" ? "bg-failed" : "bg-faint"}`} />

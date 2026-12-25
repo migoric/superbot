@@ -21,7 +21,9 @@ export const ENGINE_FALLBACK: Array<{ id: string; label: string; kind: "cli" | "
   { id: "deepseek", label: "DeepSeek", kind: "api" },
 ];
 
-export function NavItem(props: { id: "model" | "code" | "general" | "collab"; label: string; icon: IconName; tileClass: string; iconTint: string }) {
+export function NavItem(props: { id: "model" | "code" | "general" | "collab"; label: string; icon: IconName; tileClass?: string; iconTint?: string }) {
+  const tileClass = () => props.tileClass ?? "bg-primary/12";
+  const iconTint = () => props.iconTint ?? "tint-primary";
   const on = () => settingsTab() === props.id;
   return (
     <BaseButton
@@ -31,8 +33,8 @@ export function NavItem(props: { id: "model" | "code" | "general" | "collab"; la
         on() ? "bg-card shadow-[0_1px_3px_rgba(22,28,25,0.07)]" : "hover:bg-foreground/[0.04]"
       }`}
     >
-      <View class={`size-7 shrink-0 items-center justify-center rounded-lg ${props.tileClass}`}>
-        <Icon name={props.icon} class={`size-4 ${props.iconTint}`} />
+      <View testID={`settings-tab-tile-${props.id}`} class={`size-7 shrink-0 items-center justify-center rounded-lg ${tileClass()}`}>
+        <Icon name={props.icon} class={`size-4 ${iconTint()}`} />
       </View>
       <Text class={`text-small ${on() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
         {props.label}
