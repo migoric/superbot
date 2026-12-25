@@ -34,7 +34,7 @@ concurrency:
 jobs:
   release:
     name: macOS 内嵌后端单包构建、签名与发布
-    runs-on: macos-15  # 固定 macOS 15 arm64 池，避开 macos-latest 向 macos-26 迁移期的容量拥堵
+    runs-on: macos-15-intel  # Intel x64 独立池交叉打 arm64 单包（arm64 托管池容量拥堵超时，Intel 池秒级调度且公开仓库免费）
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -193,12 +193,15 @@ jobs:
         env:
           APPLE_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
           SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          MACOS_ARCH: arm64
+          SUPERDESK_BUNDLE_ARCH: arm64
           UPDATE_TAG: ${{ steps.meta.outputs.tag }}
           UPDATE_BASE_URL: https://migoric.github.io/superbot-releases
           RELEASE_NOTES: ${{ steps.notes.outputs.path }}
         run: |
           export PATH="$HOME/.local/bin:$PATH"
-          export SUPERDESK_BUNDLE_NODE="$(command -v node)"
+          # 原生 arm64 构建才直接用当前 node 作内嵌二进制；交叉构建由 embed 脚本下载官方 arm64 Node 并验 SHA-256
+          if [ "$(uname -m)" = "arm64" ]; then export SUPERDESK_BUNDLE_NODE="$(command -v node)"; fi
           ./scripts/build-integrated-macos.sh
 
       - name: 验收签名证书锚、DMG、更新包与内嵌后端离线安装
@@ -214,6 +217,10 @@ jobs:
           TAR="$OUT/SuperBot-$VERSION-macos-aarch64.tar.gz"
           test -f "$DMG" && test -f "$TAR" && test -f "$OUT/latest.json" && test -f "$OUT/SHA256SUMS.txt"
           if [ -n "${UPDATE_MANIFEST_KEY:-}" ]; then test -s "$OUT/latest.json.sig"; fi
+
+          # 交叉打包也必须保证 App 与内嵌 Node 是真实 arm64 可执行（Intel 宿主不执行目标二进制）
+          lipo -archs "$APP_IN_PKG/Contents/MacOS/SuperBot" | tr ' ' '\n' | grep -q '^arm64$'
+          lipo -archs "$APP_IN_PKG/Contents/Resources/backend/bin/node" | tr ' ' '\n' | grep -q '^arm64$'
 
           codesign --verify --deep --strict "$APP_IN_PKG"
           codesign --verify "$DMG"

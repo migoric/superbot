@@ -13,13 +13,49 @@ if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
   exit 1
 fi
 
-# 1. 选择自包含（仅链接系统框架/库）的 Node 二进制
-NODE_SRC="${SUPERDESK_BUNDLE_NODE:-}"
-if [ -z "$NODE_SRC" ]; then
-  NODE_SRC="$(ls -d "$HOME"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -V | tail -n 1 || true)"
+# 1. 选择自包含（仅链接系统框架/库）的 Node 二进制（SUPERDESK_BUNDLE_ARCH 支持跨架构打包，默认 arm64）
+BUNDLE_ARCH="${SUPERDESK_BUNDLE_ARCH:-arm64}"
+HOST_UNAME="$(uname -m)"
+case "$HOST_UNAME" in
+  arm64) HOST_ARCH="arm64" ;;
+  x86_64) HOST_ARCH="x64" ;;
+  *) HOST_ARCH="$HOST_UNAME" ;;
+esac
+MACH_ARCH="$([ "$BUNDLE_ARCH" = "x64" ] && echo "x86_64" || echo "$BUNDLE_ARCH")"
+HOST_NODE="$(command -v node 2>/dev/null || true)"
+if [ -z "$HOST_NODE" ] || [ ! -x "$HOST_NODE" ]; then
+  echo "找不到宿主 node（用于编译 dist 与预装依赖）。" >&2
+  exit 1
 fi
-if [ -z "$NODE_SRC" ] || [ ! -x "$NODE_SRC" ]; then
-  NODE_SRC="$(command -v node 2>/dev/null || true)"
+
+NODE_SRC="${SUPERDESK_BUNDLE_NODE:-}"
+NODE_TMP_DIR=""
+if [ "$BUNDLE_ARCH" = "$HOST_ARCH" ]; then
+  if [ -z "$NODE_SRC" ]; then
+    NODE_SRC="$(ls -d "$HOME"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -V | tail -n 1 || true)"
+  fi
+  if [ -z "$NODE_SRC" ] || [ ! -x "$NODE_SRC" ]; then
+    NODE_SRC="$HOST_NODE"
+  fi
+  NPM_BIN="$(dirname "$NODE_SRC")/npm"
+  [ -e "$NPM_BIN" ] || NPM_BIN="$(dirname "$HOST_NODE")/npm"
+  NPM_ENV_PATH="$(dirname "$NODE_SRC")"
+  NODE_VER="$("$NODE_SRC" -v)"
+else
+  # 跨架构（如 Intel CI 交叉打 arm64 包）：下载官方目标架构 Node 发行包并校验 SHA-256；
+  # 构建/预装用宿主机 node/npm 执行，目标 node 只作内嵌二进制，绝不跨架构直接运行。
+  NODE_VER="${SUPERDESK_BUNDLE_NODE_VERSION:-$("$HOST_NODE" -v)}"
+  NODE_TMP_DIR="$(mktemp -d /tmp/superbot-node-dist.XXXXXX)"
+  trap 'rm -rf "${PRE_DIR:-}" "${NODE_ENT_SRC:-}"; if [ -n "${NODE_TMP_DIR:-}" ]; then rm -rf "$NODE_TMP_DIR"; fi' EXIT
+  TARBALL="node-${NODE_VER}-darwin-${BUNDLE_ARCH}.tar.gz"
+  echo "==> 交叉获取官方 Node ${NODE_VER} darwin-${BUNDLE_ARCH} 并校验 SHA-256…"
+  curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o "$NODE_TMP_DIR/$TARBALL" "https://nodejs.org/dist/${NODE_VER}/${TARBALL}"
+  curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o "$NODE_TMP_DIR/SHASUMS256.txt" "https://nodejs.org/dist/${NODE_VER}/SHASUMS256.txt"
+  (cd "$NODE_TMP_DIR" && grep " ${TARBALL}\$" SHASUMS256.txt | shasum -a 256 -c -)
+  tar -xzf "$NODE_TMP_DIR/$TARBALL" -C "$NODE_TMP_DIR"
+  NODE_SRC="$NODE_TMP_DIR/node-${NODE_VER}-darwin-${BUNDLE_ARCH}/bin/node"
+  NPM_BIN="$(dirname "$HOST_NODE")/npm"
+  NPM_ENV_PATH="$(dirname "$HOST_NODE")"
 fi
 if [ -z "$NODE_SRC" ] || [ ! -x "$NODE_SRC" ]; then
   echo "找不到可用的干净 Node 二进制，请设置 SUPERDESK_BUNDLE_NODE。" >&2
@@ -30,10 +66,12 @@ if otool -L "$NODE_SRC" | awk 'NR>1 {print $1}' | grep -Ev '^(/System/Library/|/
   otool -L "$NODE_SRC" >&2
   exit 1
 fi
-NODE_VER="$("$NODE_SRC" -v)"
-NPM_BIN="$(dirname "$NODE_SRC")/npm"
+if command -v lipo >/dev/null 2>&1 && ! lipo -archs "$NODE_SRC" | tr ' ' '\n' | grep -q "^${MACH_ARCH}\$"; then
+  echo "内嵌 Node 架构不符合目标 ${MACH_ARCH}：$(lipo -archs "$NODE_SRC")" >&2
+  exit 1
+fi
 if [ ! -e "$NPM_BIN" ]; then
-  echo "Node 同目录缺少 npm：$NPM_BIN" >&2
+  echo "缺少 npm：$NPM_BIN" >&2
   exit 1
 fi
 
@@ -41,11 +79,11 @@ fi
 (cd "$ROOT/server" && npm run build)
 PRE_DIR="$(mktemp -d /tmp/superbot-preinstall.XXXXXX)"
 NODE_ENT_SRC="$(mktemp /tmp/superbot-node-ent.XXXXXX)"
-trap 'rm -rf "$PRE_DIR" "$NODE_ENT_SRC"' EXIT
+trap 'rm -rf "${PRE_DIR:-}" "${NODE_ENT_SRC:-}"; if [ -n "${NODE_TMP_DIR:-}" ]; then rm -rf "$NODE_TMP_DIR"; fi' EXIT
 cp "$ROOT/server/package.json" "$ROOT/server/package-lock.json" "$PRE_DIR/"
 (
   cd "$PRE_DIR"
-  PATH="$(dirname "$NODE_SRC"):$PATH" "$NPM_BIN" ci --omit=dev --ignore-scripts --no-audit --no-fund --prefer-offline
+  PATH="$NPM_ENV_PATH:$PATH" npm_config_arch="$BUNDLE_ARCH" npm_config_platform=darwin "$NPM_BIN" ci --omit=dev --ignore-scripts --no-audit --no-fund --prefer-offline
 )
 if [ ! -d "$PRE_DIR/node_modules/@migor/agentia" ]; then
   echo "离线依赖预装失败：缺少 @migor/agentia" >&2
@@ -66,7 +104,7 @@ ditto "$NODE_SRC" "$BACKEND_DIR/bin/node"
 chmod 755 "$BACKEND_DIR/bin/node"
 
 # 构建号：按 dist JS 内容与 lock 文件计算哈希，代码不变则构建号稳定（避免无意义热更新重启）
-BUILD_ID="$("$NODE_SRC" -e '
+BUILD_ID="$("$HOST_NODE" -e '
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const root = process.argv[1];
 const files = [];
@@ -151,5 +189,5 @@ if [ "$IDENTITY" != "-" ]; then
   case "$APP_DR" in *cdhash*) echo "App designated requirement 仍含 cdhash：$APP_DR" >&2; exit 1 ;; esac
   case "$NODE_DR" in *certificate*) ;; *) echo "内嵌 Node 签名缺少 certificate 锚：$NODE_DR" >&2; exit 1 ;; esac
 fi
-"$BACKEND_DIR/bin/node" -v >/dev/null
+if [ "$BUNDLE_ARCH" = "$HOST_ARCH" ]; then "$BACKEND_DIR/bin/node" -v >/dev/null; fi
 rm -f "$NODE_ENT_SRC"
