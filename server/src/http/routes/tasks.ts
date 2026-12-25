@@ -243,12 +243,25 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const policyCheck = canApproveByPolicy(identity, approveTaskId);
       if (!policyCheck.ok) return json(res, policyCheck.status, { error: policyCheck.error });
       const body = await readBody(req);
-      // 面板/手机传 { "tu_1": true }；转成 agentia 的 { approved: boolean }
-      const raw = (body.decisions ?? {}) as Record<string, boolean>;
+      // 标准契约：{ decisions: { "tu_1": true } }；同时兼容脚本调用方直接传 { "tool_xxx": true } 的顶层布尔键，避免格式误解静默不生效
+      const rawFromObj = body.decisions && typeof body.decisions === 'object' && !Array.isArray(body.decisions) ? body.decisions as Record<string, boolean> : {};
+      const rawFlat = Object.fromEntries(
+        Object.entries(body).filter(([k, v]) => typeof v === 'boolean' && k !== 'decisions'),
+      ) as Record<string, boolean>;
+      const raw = { ...rawFlat, ...rawFromObj };
       const reason = typeof body.reason === 'string' && body.reason.trim().length > 0 ? body.reason.trim() : undefined;
       const decisions: Record<string, { approved: boolean; reason?: string }> = {};
       for (const [id, allow] of Object.entries(raw)) {
       decisions[id] = { approved: Boolean(allow), ...(!allow && reason ? { reason } : {}) };
+      }
+      if (Object.keys(decisions).length === 0) {
+        const pending = Array.isArray((before as unknown as Record<string, unknown>).pendingApprovals)
+          ? (before as unknown as Record<string, unknown>).pendingApprovals
+          : [];
+        return json(res, 400, {
+          error: '缺少有效的审批 decisions：请传 { decisions: { "<tool_use_id>": true|false } }（顶层 tool_xxx: true 也可识别）',
+          pendingApprovals: pending,
+        });
       }
       const decidedBy = identity.via === 'member' ? identity.name : (typeof body.decidedBy === 'string' ? body.decidedBy : 'phone');
       if (MOCK) mockContinue(); // 续跑直接给终局回复（脚本最后一项）

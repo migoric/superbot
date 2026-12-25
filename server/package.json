@@ -26,6 +26,7 @@
     "verify:collab-arch": "tsx test/collab-architecture.ts",
     "verify:acceptance-plan": "tsx test/live-acceptance.ts",
     "acceptance:live": "SUPERDESK_LIVE_ACCEPTANCE=1 tsx test/live-acceptance.ts --live",
+    "acceptance:scenarios": "tsx test/live-scenarios.ts --live",
     "verify:all": "npm run build && node scripts/run-tests.mjs",
     "verify:router-discovery": "tsx test/router-discovery.ts",
     "verify:delivery-gate": "tsx test/acceptance-scheduler.ts",

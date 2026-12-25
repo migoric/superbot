@@ -214,6 +214,8 @@ try {
     ok('GET /tasks/:id/context-stats 返回估算占用与预算字段', cs.status === 200 && typeof cs.json.estimatedContextTokens === 'number' && typeof cs.json.contextUsageRatio === 'number');
     const cp = await req(`/tasks/${wid}/context/compact`, 'POST', {});
     ok('POST /tasks/:id/context/compact 在模型不可用时确定性降级压缩成功', cp.status === 200 && cp.json.ok === true && cp.json.stats.compacted === true);
+    const emptyAp = await req(`/tasks/${wid}/approve`, 'POST', {});
+    ok('POST /tasks/:id/approve 缺少 decisions 时返回 400 明确指引而非静默 200', emptyAp.status === 400 && typeof emptyAp.json.error === 'string');
 
     const es = await req('/external-sessions?limit=5');
     ok('GET /external-sessions 只读返回结构（本机无该目录时也返回空数组不报错）', es.status === 200 && Array.isArray(es.json.sessions));
