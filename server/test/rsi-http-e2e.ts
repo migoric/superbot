@@ -239,6 +239,14 @@ try {
     const can = await req(`/skills/${skId}/canary`, 'POST', { ratio: 0.3 });
     ok('POST /skills/:id/canary 进入灰度状态并保存比例', can.status === 200 && can.json.skill.status === 'canary' && Math.abs(can.json.skill.canaryRatio - 0.3) < 0.001);
     await req(`/skills/${skId}/pause`, 'POST', {});
+
+    // 灰度同样受 409 门控保护，force=true 才能强制灰度
+    await req(`/skills/${badId}/pause`, 'POST', {});
+    const canBlocked = await req(`/skills/${badId}/canary`, 'POST', { ratio: 0.2 });
+    ok('验证失败的手艺直接开灰度也被 409 拦下（不允许绕过门控）', canBlocked.status === 409 && canBlocked.json.requiresForce === true);
+    const canForced = await req(`/skills/${badId}/canary`, 'POST', { ratio: 0.2, force: true });
+    ok('canary 带 force=true 二次确认后允许强制灰度', canForced.status === 200 && canForced.json.skill.status === 'canary');
+    await req(`/skills/${badId}/pause`, 'POST', {});
   }
 
   console.log(`\nRSI / steer / 手艺库 HTTP 端到端测试全部通过（${passed} 项断言）✔`);

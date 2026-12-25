@@ -20,7 +20,7 @@ import { markMockTask } from './task-meta.js';
 import { bindRunToken } from './live.js';
 import { buildContextText } from './context.js';
 import { buildHandoffBlock, handoffFilePath } from './handoff.js';
-import { readChainCompactBlock } from './chain-compact.js';
+import { buildChainContextForDispatch } from './chain-compact.js';
 import { resolveHardCodeRoute, buildHardCodeBlock } from '../coding/hard-route.js';
 import { localBridgeAvailable } from '../bridge/mac.js';
 import type { DeliberateSeed } from '../router/deliberate.js';
@@ -165,8 +165,11 @@ export class DispatchService {
     const handoffFile = handoffFilePath(contextChainId, tasksFileForHandoff);
     // 定时/自动化每次是独立周期任务，不把上一次周期结果拼进 prompt（避免「汇总今日」混入昨日结论）
     const carryContext = opts.source !== 'automation';
-    const compactedBlock = opts.contextId && carryContext ? readChainCompactBlock(contextChainId, tasksFileForHandoff) : undefined;
-    const contextBlock = opts.contextId && carryContext ? (compactedBlock ?? (await this.buildContextBlock(opts.contextId, spaceId))) : undefined;
+    const contextRecords = opts.contextId && carryContext
+      ? ((await this.runner.list()) as unknown as Array<Record<string, unknown>>).filter((r) => taskSpaceOfRecord(r) === spaceId)
+      : [];
+    const compactedBlock = opts.contextId && carryContext ? buildChainContextForDispatch(contextChainId, contextRecords, tasksFileForHandoff) : undefined;
+    const contextBlock = opts.contextId && carryContext ? (compactedBlock ?? buildContextText(contextRecords, opts.contextId!)) : undefined;
     const handoffBlock = opts.contextId && carryContext ? buildHandoffBlock(opts.contextId, tasksFileForHandoff) : undefined;
     const attachmentBlock = buildAttachmentBlock(opts.attachments ?? [], tasksFile);
     const memoryBlock = this.buildMemoryBlock(task, { spaceId, ...(target ? { botId: target.id } : {}) });

@@ -326,7 +326,7 @@ export class SkillStore {
 
   remove(id: string): boolean {
     const s = this.skills[id];
-    if (!s || s.status === 'active') return false;
+    if (!s || s.status === 'active' || s.status === 'canary') return false;
     delete this.skills[id];
     if (this.dir && existsSync(this.skillDir(id))) {
       try { rmSync(this.skillDir(id), { recursive: true, force: true }); } catch { /* 忽略 */ }

@@ -32,6 +32,7 @@ import {
   refreshRsiGovernance,
   validateSkillReplay,
   skillForceHint,
+  skillForceAction,
   externalSessionsData,
   refreshExternalSessionsNow,
 } from "../state/rsi";
@@ -609,7 +610,7 @@ export function SkillWorkshopCard() {
                     </Text>
                   </If>
                   <If when={skillForceHint() === s().id}>
-                    <Text class="mt-1 text-caption text-approval">回放未通过被门控拦下；若你已审阅并仍要启用，请点右侧「强制启用」。</Text>
+                    <Text class="mt-1 text-caption text-approval">{skillForceAction() === "canary" ? "回放未通过被门控拦下；若你已审阅并仍要灰度试用，请点右侧「强制灰度」。" : "回放未通过被门控拦下；若你已审阅并仍要启用，请点右侧「强制启用」。"}</Text>
                   </If>
                   <View class="mt-2 flex-row flex-wrap items-center gap-1.5">
                     <Button testID={`skill-open-${s().id}`} label="审阅 / 编辑 / 版本" variant="ghost" size="xs" onPress={() => void openSkillDetail(s().id)} />
@@ -625,7 +626,7 @@ export function SkillWorkshopCard() {
                       <Button testID={`skill-canary-${s().id}`} label="20% 灰度" variant="ghost" size="xs" onPress={() => void skillAction(s().id, "canary")} />
                     </If>
                     <If when={skillForceHint() === s().id}>
-                      <Button testID={`skill-force-${s().id}`} label="强制启用" size="xs" onPress={() => void skillAction(s().id, "approve", true)} />
+                      <Button testID={`skill-force-${s().id}`} label={skillForceAction() === "canary" ? "强制灰度" : "强制启用"} size="xs" onPress={() => void skillAction(s().id, skillForceAction(), true)} />
                     </If>
                     <If when={s().status !== "active" || pendingNew()}>
                       <Button

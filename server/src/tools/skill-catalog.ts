@@ -162,9 +162,20 @@ export class SkillCatalog {
     return this.refresh();
   }
 
-  listFiltered(query?: string): SkillCatalogItem[] {
+  /** 当前任务是否能看到/加载该技能（灰度手艺只对命中分桶的任务可见；拿不到 taskId 时不默认放开灰度） */
+  inTaskBucket(id: string, taskId?: string): boolean {
+    if (!id.startsWith('superbot:')) return true;
+    const storeId = id.slice('superbot:'.length);
+    const st = this.opts.store ?? skillStore();
+    const meta = st.get(storeId);
+    if (!meta || meta.status !== 'canary') return true;
+    if (!taskId) return false;
+    return st.inCanaryBucket(storeId, taskId);
+  }
+
+  listFiltered(query?: string, taskId?: string): SkillCatalogItem[] {
     const q = query?.trim().toLowerCase();
-    const all = this.list();
+    const all = this.list().filter((it) => this.inTaskBucket(it.id, taskId));
     if (!q) return all.slice(0, 80);
     const terms = q.split(/\s+/).filter(Boolean);
     return all.filter((it) => {
@@ -181,7 +192,7 @@ export class SkillCatalog {
       const storeId = id.slice('superbot:'.length);
       const st = this.opts.store ?? skillStore();
       const metaNow = st.get(storeId);
-      if (metaNow && metaNow.status === 'canary' && ctx?.taskId && !st.inCanaryBucket(storeId, ctx.taskId)) {
+      if (metaNow && metaNow.status === 'canary' && !this.inTaskBucket(id, ctx?.taskId)) {
         return { item, content: '', skillDir: st.skillFolderPath(storeId), canaryMiss: true };
       }
       const content = st.readContent(storeId);

@@ -91,6 +91,21 @@ async function main(): Promise<void> {
     const svc = new DispatchService({ runner: fakeRunner, tasksFile, mock: false, projectRefs: () => [] });
     await svc.submitTask('按压缩后的结论继续', { source: 'followup', contextId: chainId });
     ok('压缩后同链续派 prompt 注入压缩备忘而非整段旧原文拼接', capturedContent.includes('本链已压缩交接摘要') && capturedContent.includes('偏好简洁三条') && !capturedContent.includes(bigText));
+    ok('压缩后仪表盘估算占用同步真实下降而非继续显示旧原文', compacted.stats.contextChars < before.contextChars * 0.3 && compacted.stats.contextUsageRatio < before.contextUsageRatio);
+
+    const laterAt = Date.now() + 60_000;
+    const afterCompactRecord = {
+      taskId: 'tc_after_compact',
+      status: 'succeeded',
+      createdAt: laterAt,
+      updatedAt: laterAt,
+      spec: { options: { blackboard: { contextId: chainId, taskText: '压缩之后的第三轮新指令' } } },
+      result: { finalText: '压缩后新交付的结论标记XYZ98765' },
+    };
+    const recordsWithNew = [...records, afterCompactRecord];
+    (fakeRunner as { list: () => Promise<Array<Record<string, unknown>>> }).list = async () => recordsWithNew;
+    await svc.submitTask('再补充一版标题', { source: 'followup', contextId: chainId });
+    ok('压缩后新产生的对话轮次不会被旧压缩快照吞掉（备忘 + 新增原文一起注入）', capturedContent.includes('压缩交接备忘') && capturedContent.includes('压缩后新交付的结论标记XYZ98765') && !capturedContent.includes(bigText));
   }
 
   // 4. 外部 Claude Code 会话只读解析与缓存
@@ -187,6 +202,42 @@ async function main(): Promise<void> {
     ok('自适应路由按真实反馈把高成功低干预专员排在劣化专员之前', scores.length === 2 && scores[0]!.botId === 'research' && scores[0]!.score > scores[1]!.score);
     const prompt = adaptiveRoutingPromptSection(evs);
     ok('自适应路由提示包含表现参考与交付说明提醒，冷启动返回空', prompt.includes('表现较稳') && prompt.includes('需加强交付说明') && adaptiveRoutingPromptSection([]) === '');
+  }
+
+  // 8. Review 修复回归：模型样本不被启发式混分救活、纯静态步骤门控、灰度中禁删
+  {
+    const st = new SkillStore({ dir: join(tmp, 'review-fix-skills') });
+    const md = '---\nname: 审查手艺\ndescription: "x"\n---\n\n## 触发\n分析任务。\n## 步骤\n1. 第一步先读上下文\n2. 第二步写结论\n';
+    const s = st.saveProposal({ name: '审查手艺', description: 'x', content: md, sourceTaskIds: [] });
+    const recs = [
+      { taskId: 'h1', status: 'succeeded', spec: { messages: [{ role: 'user', content: '任务一' }] }, result: { finalText: 'x'.repeat(50) } },
+      { taskId: 'h2', status: 'succeeded', spec: { messages: [{ role: 'user', content: '任务二' }] }, result: { finalText: 'y'.repeat(50) } },
+    ];
+    let call = 0;
+    const partialFail = await replayValidateSkill({
+      skill: st.get(s.id)!,
+      content: md,
+      allRecords: recs,
+      mode: 'simulation',
+      simulate: async () => {
+        call += 1;
+        if (call === 1) return JSON.stringify({ baselineScore: 85, candidateScore: 60, reason: '反而更啰嗦' });
+        return '模型服务超时未返回 JSON';
+      },
+    });
+    ok('部分样本模型失败时不混入偏高启发式分，模型低分结论不会被救成 PASS', partialFail.mode === 'simulation' && partialFail.delta < 0 && partialFail.verdict === 'fail' && partialFail.scoreCandidate === 60);
+
+    const noStepsMd = '---\nname: 纯段落手艺\ndescription: "x"\n---\n\n这是一段没有任何编号步骤与列表步骤的长篇背景介绍文字，虽然字数足够长也包含触发场景说明，但全是散乱的描述而没有一条可执行的步骤流程，质量不达标。\n';
+    const noSteps = await replayValidateSkill({ skill: st.get(s.id)!, content: noStepsMd, allRecords: recs, mode: 'static' });
+    ok('纯静态门控对没有可执行步骤的长段落判 fail', noSteps.mode === 'static' && noSteps.verdict === 'fail');
+
+    st.approve(s.id, { canary: true });
+    ok('灰度中的手艺不允许直接 remove 删除（须先暂停）', st.remove(s.id) === false && st.get(s.id) !== null);
+
+    const allNegPrompt = adaptiveRoutingPromptSection(
+      Array.from({ length: 5 }, (_, i) => ({ id: `n${i}`, at: Date.now(), signal: 'task_criticized' as const, taskId: `nt${i}`, botId: 'writer' })),
+    );
+    ok('全员负分时不硬凑「表现较稳」，只给真实交付提醒', !allNegPrompt.includes('表现较稳') && allNegPrompt.includes('需加强交付说明'));
   }
 
   rmSync(tmp, { recursive: true, force: true });

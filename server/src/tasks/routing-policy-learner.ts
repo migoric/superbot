@@ -44,7 +44,7 @@ export function computeAdaptiveBotScores(events: FeedbackEvent[], now = Date.now
     switch (e.signal) {
       case 'outcome_succeeded': rec.succ += 1; break;
       case 'outcome_failed': rec.fail += 1; break;
-      case 'task_praised': rec.praised += 1; rec.neg += 0; break;
+      case 'task_praised': rec.praised += 1; break;
       case 'task_criticized': rec.crit += 1; rec.neg += 1; break;
       case 'task_steered': rec.steer += 1; rec.neg += 1; break;
       case 'task_rerouted': rec.reroute += 1; rec.neg += 1; break;
@@ -57,10 +57,11 @@ export function computeAdaptiveBotScores(events: FeedbackEvent[], now = Date.now
   for (const [botId, r] of byBot.entries()) {
     const outcomes = r.succ + r.fail;
     const tasks = Math.max(1, r.tasks.size);
-    // 贝叶斯平滑：以中性 0.5 为先验，伪计数 4，防止一两单定生死
+    // Beta 先验收缩（先验均值 0.5、强度 4）：小样本向中性收缩，防止一两单定生死；score 范围 [-1, 1]
     const pos = r.succ + r.praised * 1.5;
     const neg = r.fail + r.neg;
-    const score = Math.round((((pos - neg) / Math.sqrt(tasks + 4)) + 0) * 1000) / 1000;
+    const shrunkPositiveRate = (pos + 2) / (pos + neg + 4);
+    const score = Math.round((shrunkPositiveRate - 0.5) * 2 * 1000) / 1000;
     const successRate = outcomes > 0 ? r.succ / outcomes : 0;
     const negDen = outcomes + r.praised + r.crit + r.steer + r.reroute;
     const negativeRate = negDen > 0 ? Math.min(1, (r.fail + r.crit + r.steer + r.reroute) / negDen) : 0;
@@ -92,14 +93,17 @@ export function adaptiveRoutingPromptSection(events: FeedbackEvent[], now = Date
   const lines: string[] = [
     '【近 14 天专员历史表现参考（来自真实终局与用户拍板/插话/改派反馈，软参考非硬规矩：用户 @点名或指定 botId 时永远听用户的）】',
   ];
-  const best = eligible.slice(0, 3);
+  const best = eligible.filter((s) => s.score > 0).slice(0, 3);
   for (const b of best) {
     const bits = [`${b.tasks} 单样本`];
     if (b.outcomes >= 2) bits.push(`一次成功率 ${Math.round(b.successRate * 100)}%`);
     if (b.praised > 0) bits.push(`获赞 ${b.praised} 次`);
     lines.push(`- 表现较稳：${b.name}（${bits.join('，')}）`);
   }
-  const struggling = eligible.filter((s) => (s.steered + s.rerouted + s.criticized >= 2) || (s.negativeRate >= 0.45 && s.outcomes >= 3)).slice(0, 3);
+  const bestIds = new Set(best.map((b) => b.botId));
+  const struggling = eligible
+    .filter((s) => !bestIds.has(s.botId) && ((s.steered + s.rerouted + s.criticized >= 2) || (s.negativeRate >= 0.45 && s.outcomes >= 3)))
+    .slice(0, 3);
   for (const s of struggling) {
     lines.push(`- 需加强交付说明：${s.name}（近期被插话纠正 ${s.steered} 次、被改派 ${s.rerouted} 次、点踩 ${s.criticized} 次）。若派给${s.name}，task/brief/question 参数里务必把目标边界、背景材料与交付格式写具体，减少返工。`);
   }

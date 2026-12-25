@@ -9,7 +9,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { utilityComplete } from '../settings/utility-model.js';
-import { handoffDir, readHandoffMarkdown, safeChainFileName } from './handoff.js';
+import { buildHandoffBlock, handoffDir, safeChainFileName } from './handoff.js';
 import { buildContextText, contextIdOfRecord } from './context.js';
 import { envPositiveInt } from '../runtime/budget.js';
 
@@ -46,6 +46,40 @@ export function readChainCompactBlock(chainId: string, tasksFile?: string): stri
   }
 }
 
+function readCompactMeta(chainId: string, tasksFile?: string): { at?: number; beforeChars?: number; afterChars?: number; savedPct?: number; method?: 'model' | 'rule' } | null {
+  const paths = compactFilePaths(chainId, tasksFile);
+  if (!paths || !existsSync(paths.meta)) return null;
+  try {
+    return JSON.parse(readFileSync(paths.meta, 'utf8')) as { at?: number };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 续派时真正注入的承接上下文：若存在压缩备忘，则注入「压缩备忘 + 压缩点之后新增/更新的轮次原文」，
+ * 绝不因为用了旧快照而把压缩后新聊的内容丢掉；未压缩时返回 undefined，由调用方走常规 buildContextText。
+ */
+export function buildChainContextForDispatch(
+  chainId: string,
+  allRecords: Array<Record<string, unknown>>,
+  tasksFile?: string,
+): string | undefined {
+  const paths = compactFilePaths(chainId, tasksFile);
+  if (!paths || !existsSync(paths.md)) return undefined;
+  let memo = '';
+  try { memo = readFileSync(paths.md, 'utf8').trim(); } catch { return undefined; }
+  if (!memo) return undefined;
+  const meta = readCompactMeta(chainId, tasksFile);
+  const since = meta?.at ?? 0;
+  const newer = since > 0
+    ? allRecords.filter((r) => (contextIdOfRecord(r) === chainId || r.taskId === chainId) && Number(r.updatedAt ?? r.createdAt ?? 0) > since)
+    : [];
+  const newerText = newer.length > 0 ? (buildContextText(newer, chainId) ?? '') : '';
+  const head = `【本链已压缩交接摘要：压缩点之前的多轮历史已整理为以下备忘；其后新增轮次附在末尾】\n${memo}`;
+  return newerText ? `${head}\n\n【压缩点之后新增的后续对话轮次（原文）】\n${newerText}` : head;
+}
+
 function usageTokensOf(rec: Record<string, unknown>): number {
   const u = (rec.usageTotal ?? {}) as Record<string, number>;
   const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
@@ -60,8 +94,11 @@ export function computeChainContextStats(
 ): ChainContextStats {
   const related = allRecords.filter((r) => contextIdOfRecord(r) === chainId || r.taskId === chainId);
   const rawContext = buildContextText(related, chainId) ?? '';
-  const handoff = readHandoffMarkdown(chainId, tasksFile) ?? '';
-  const contextChars = rawContext.length + handoff.length;
+  const compactCtx = buildChainContextForDispatch(chainId, allRecords, tasksFile);
+  const effectiveContextChars = (compactCtx ?? rawContext).length;
+  const handoff = buildHandoffBlock(chainId, tasksFile) ?? '';
+  // 与 DispatchService 实际拼装口径一致（handoffBlock + contextBlock），压缩后占比会立刻真实下降
+  const contextChars = effectiveContextChars + (handoff ? handoff.length + 2 : 0);
   const estimatedContextTokens = Math.round(contextChars / 2.2);
   const contextBudgetTokens = envPositiveInt('SUPERDESK_CONTEXT_BUDGET_TOKENS', 80_000);
   const chainTotalTokens = related.reduce((acc, r) => acc + usageTokensOf(r), 0);
@@ -70,15 +107,13 @@ export function computeChainContextStats(
   let compactedAt: number | undefined;
   let compactedChars: number | undefined;
   let lastCompaction: ChainContextStats['lastCompaction'];
-  if (paths && existsSync(paths.meta)) {
-    try {
-      const m = JSON.parse(readFileSync(paths.meta, 'utf8')) as { at?: number; beforeChars?: number; afterChars?: number; savedPct?: number; method?: 'model' | 'rule' };
-      compactedAt = m.at;
-      compactedChars = m.afterChars;
-      if (m.at && typeof m.beforeChars === 'number' && typeof m.afterChars === 'number') {
-        lastCompaction = { beforeChars: m.beforeChars, afterChars: m.afterChars, savedPct: m.savedPct ?? 0, method: m.method ?? 'rule' };
-      }
-    } catch { /* 忽略损坏元数据 */ }
+  const m = readCompactMeta(chainId, tasksFile);
+  if (m) {
+    compactedAt = m.at;
+    compactedChars = m.afterChars;
+    if (m.at && typeof m.beforeChars === 'number' && typeof m.afterChars === 'number') {
+      lastCompaction = { beforeChars: m.beforeChars, afterChars: m.afterChars, savedPct: m.savedPct ?? 0, method: m.method ?? 'rule' };
+    }
   }
 
   return {
@@ -105,7 +140,8 @@ export async function compactTaskChain(opts: {
 }): Promise<{ ok: true; beforeChars: number; afterChars: number; savedPct: number; method: 'model' | 'rule'; text: string; stats: ChainContextStats } | { error: string }> {
   const related = opts.allRecords.filter((r) => contextIdOfRecord(r) === opts.chainId || r.taskId === opts.chainId);
   const rawContext = buildContextText(related, opts.chainId) ?? '';
-  const handoff = readHandoffMarkdown(opts.chainId, opts.tasksFile) ?? '';
+  const handoffRaw = buildHandoffBlock(opts.chainId, opts.tasksFile) ?? '';
+  const handoff = handoffRaw;
   const raw = [handoff ? `【最新交接状态】\n${handoff}` : '', rawContext].filter(Boolean).join('\n\n').trim();
   if (!raw) return { error: '这条承接链还没有足够的历史交付内容可压缩（先完成至少一轮任务）' };
 

@@ -80,8 +80,9 @@ export async function replayValidateSkill(input: {
   const sample = (usedFallback ? succeeded.slice(0, 2) : heldOut).slice(0, 3);
   const sampleTaskIds = sample.map((r) => String(r.taskId ?? '')).filter(Boolean);
 
-  let judges: SimJudge[] = [];
-  let notes: string[] = [];
+  const modelJudges: SimJudge[] = [];
+  let simFailed = 0;
+  const notes: string[] = [];
   let effectiveMode: 'simulation' | 'static' = mode;
 
   if (mode === 'simulation' && sample.length > 0) {
@@ -108,30 +109,33 @@ export async function replayValidateSkill(input: {
           const cleaned = raw.replace(/```(?:json)?/gi, '').trim();
           const s = cleaned.indexOf('{');
           const e = cleaned.lastIndexOf('}');
-          const j = JSON.parse(cleaned.slice(s, e + 1)) as Record<string, unknown>;
-          judges.push({
-            baseline: clampScore(j.baselineScore, 60),
-            candidate: clampScore(j.candidateScore, 60),
-            note: String(j.reason ?? '').slice(0, 120),
-          });
-          continue;
-        } catch { /* 落入启发式降级 */ }
+          if (s >= 0 && e > s) {
+            const j = JSON.parse(cleaned.slice(s, e + 1)) as Record<string, unknown>;
+            if (typeof j.baselineScore === 'number' && typeof j.candidateScore === 'number') {
+              modelJudges.push({
+                baseline: clampScore(j.baselineScore, 60),
+                candidate: clampScore(j.candidateScore, 60),
+                note: String(j.reason ?? '').slice(0, 120),
+              });
+              continue;
+            }
+          }
+        } catch { /* 本条模型输出不可解析，剔除该样本而不是拿启发式凑分 */ }
       }
-      // 单个任务解析失败用启发式补齐该样本（标记整体 effectiveMode 为 mixed/static 由 stats 如实反映）
-      judges.push(heuristicSim(tText, input.content));
-      notes.push('含启发式补齐样本');
+      simFailed += 1;
     }
   }
 
-  if (judges.length === 0) {
+  // 关键原则：模型打分样本与静态启发式绝不混算均分——启发式天然偏高，混进去会把模型判 FAIL 的手艺「救」成 PASS。
+  let judges: SimJudge[];
+  if (modelJudges.length > 0) {
+    judges = modelJudges;
+    if (simFailed > 0) notes.push(`${simFailed} 个样本模型推演超时/输出不可解析，已剔除且未用启发式分数凑均分`);
+  } else {
     effectiveMode = 'static';
-    if (sample.length > 0) {
-      judges = sample.map((r) => heuristicSim(taskTextOf(r), input.content));
-    } else {
-      const h = heuristicSim('', input.content);
-      judges = [h];
-      notes.push('无历史留出集样本，仅做静态结构门控');
-    }
+    judges = sample.length > 0 ? sample.map((r) => heuristicSim(taskTextOf(r), input.content)) : [heuristicSim('', input.content)];
+    if (simFailed > 0) notes.push(`${simFailed} 次模型推演未产出有效评分，已整体降级为纯静态结构门控（分数仅为结构参考，不代表真实效果对比）`);
+    else notes.push('静态模式只校验安全红线与步骤结构，分数仅为结构启发参考，不代表真实效果对比');
   }
 
   const avg = (xs: number[]): number => Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10;
@@ -142,11 +146,18 @@ export async function replayValidateSkill(input: {
   const skillTokens = Math.round(input.content.length / 2.5);
   const tokenOverheadPct = Math.round((skillTokens / 4_000) * 1000) / 10;
 
+  const stepCount = (input.content.match(/^\s*(?:\d+\.|[-*])\s+\S/gm) ?? []).length;
   const verdict: 'pass' | 'fail' =
-    security.pass && (delta >= 3 || (scoreBaseline >= 80 && delta >= -1 && tokenOverheadPct < 15)) ? 'pass' : 'fail';
+    security.pass && (
+      effectiveMode === 'static'
+        ? stepCount >= 2
+        : (delta >= 3 || (scoreBaseline >= 80 && delta >= -1 && tokenOverheadPct < 15))
+    )
+      ? 'pass'
+      : 'fail';
 
   const report = [
-    `模式：${effectiveMode === 'simulation' ? '沙盒模拟回放（对比推演打分，未执行任何真实工具）' : '静态结构启发式门控'}${usedFallback && effectiveMode === 'simulation' ? '（留出集不足，回退使用了部分来源任务样本）' : ''}`,
+    `模式：${effectiveMode === 'simulation' ? '沙盒模拟回放（对比推演打分，未执行任何真实工具）' : '静态结构门控（仅验安全与步骤结构，不含模型效果对比）'}${usedFallback && effectiveMode === 'simulation' ? '（留出集不足，回退使用了部分来源任务样本）' : ''}`,
     `验证样本：${sampleTaskIds.length > 0 ? sampleTaskIds.join('、') : '无（纯静态）'}（样本数 ${judges.length}）`,
     `安全与结构检查：${security.pass ? '通过' : `未通过（${security.issues.join('；')}）`}`,
     `基线均分 ${scoreBaseline} → 技能方案均分 ${scoreCandidate}（Δ ${delta >= 0 ? '+' : ''}${delta}），技能注入额外上下文负担约 ${tokenOverheadPct}%（约 ${skillTokens} tokens）`,

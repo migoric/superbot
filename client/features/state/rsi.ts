@@ -39,6 +39,7 @@ export const feedbackData = signal<FeedbackDto | null>(null);
 export const skillsData = signal<SkillsDto | null>(null);
 export const skillDetailData = signal<SkillDetailDto | null>(null);
 export const skillForceHint = signal<string | null>(null);
+export const skillForceAction = signal<"approve" | "canary">("approve");
 export const externalSessionsData = signal<ExternalSessionsDto | null>(null);
 export const rsiBusy = signal<string | null>(null);
 export const rsiNotice = signal<string | null>(null);
@@ -199,7 +200,8 @@ export async function skillAction(id: string, action: "approve" | "pause" | "arc
     rsiNotice.set(action === "approve" ? "已启用手艺 ✓ 专员后续匹配任务将按需加载" : action === "canary" ? "已进入灰度试用（20% 匹配任务随机分流，负向反馈过高会自动回滚）" : action === "rollback" ? "已回滚到指定版本 ✓" : action === "pause" ? "已暂停该手艺（不再自动加载）" : "已归档并停用该手艺");
     return true;
   } catch (e) {
-    if ((e as { status?: number } | null)?.status === 409 && action === "approve") {
+    if ((e as { status?: number } | null)?.status === 409 && (action === "approve" || action === "canary")) {
+      skillForceAction.set(action);
       skillForceHint.set(id);
     }
     governanceError.set(messageOf(e));

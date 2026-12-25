@@ -24,7 +24,9 @@ export class SkillTools {
     metadata: { risk: 'read', sideEffect: 'none' },
   })
   async list_skills(input: { query?: string }): Promise<string> {
-    const items = skillCatalog().listFiltered(input?.query);
+    const ctx = RunContext.current();
+    const ctxTaskId = (ctx?.get('runToken') as string | undefined) || ctx?.runId;
+    const items = skillCatalog().listFiltered(input?.query, ctxTaskId);
     if (items.length === 0) {
       return input?.query
         ? `没有找到匹配「${input.query}」的技能。可以不传 query 再列一次全部技能，或直接按常规方式完成任务。`

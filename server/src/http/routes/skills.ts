@@ -130,6 +130,11 @@ export function createSkillRoutes(s: HttpServices): RouteDef[] {
         const id = decodeURIComponent(ctx.params.id);
         const body = await readBody(req);
         const version = typeof body.version === 'number' && Number.isInteger(body.version) ? body.version : undefined;
+        const cur = skillStore().get(id);
+        const targetV = version ?? cur?.latestVersion ?? 1;
+        if (cur?.lastValidation && cur.lastValidation.version === targetV && cur.lastValidation.verdict === 'fail' && body.force !== true) {
+          return json(res, 409, { error: '该版本回放验证未通过，灰度上线同样受门控保护；请审阅报告后确认是否强制灰度（force=true）。', requiresForce: true, validation: cur.lastValidation });
+        }
         const meta = skillStore().approve(id, { ...(version !== undefined ? { version } : {}), canary: true, ...(typeof body.ratio === 'number' ? { ratio: body.ratio } : {}) });
         if (!meta) return json(res, 404, { error: '手艺或指定版本不存在' });
         await refreshAll();
@@ -206,7 +211,7 @@ export function createSkillRoutes(s: HttpServices): RouteDef[] {
       handler: async (_req, res, ctx) => {
         const id = decodeURIComponent(ctx.params.id);
         const ok = skillStore().remove(id);
-        if (!ok) return json(res, 400, { error: '手艺不存在或仍处于启用状态（启用中请先暂停）' });
+        if (!ok) return json(res, 400, { error: '手艺不存在或仍处于线上启用/灰度状态（请先暂停后再删除）' });
         await refreshAll();
         return json(res, 200, { ok: true });
       },
