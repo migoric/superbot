@@ -65,6 +65,35 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/nsh" --version
 
+      # Intel 交叉打 arm64 包：nsh 预置 runner 只有宿主 x86_64 版本；有 Cargo 且装了 aarch64-apple-darwin target 时，
+      # nsh 会自动用 Cargo 交叉编译 arm64 原生壳子（Intel Mac 的 Xcode ld 与系统 SDK 支持双架构链接）。
+      - name: 准备 Rust aarch64-apple-darwin 交叉编译目标
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-darwin
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustc --version
+          rustup target list --installed | grep -q '^aarch64-apple-darwin$'
+
+      - name: 缓存 Rust 交叉编译依赖与产物
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.nsh/builds
+          key: nsh-cargo-arm64-${{ runner.os }}-${{ hashFiles('client/nsh.json') }}
+          restore-keys: |
+            nsh-cargo-arm64-${{ runner.os }}-
+
       - name: 后端类型检查与全量离线回归
         working-directory: server
         run: npm run typecheck && npm run verify:all
@@ -199,7 +228,7 @@ jobs:
           UPDATE_BASE_URL: https://migoric.github.io/superbot-releases
           RELEASE_NOTES: ${{ steps.notes.outputs.path }}
         run: |
-          export PATH="$HOME/.local/bin:$PATH"
+          export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
           # 原生 arm64 构建才直接用当前 node 作内嵌二进制；交叉构建由 embed 脚本下载官方 arm64 Node 并验 SHA-256
           if [ "$(uname -m)" = "arm64" ]; then export SUPERDESK_BUNDLE_NODE="$(command -v node)"; fi
           ./scripts/build-integrated-macos.sh
