@@ -1236,15 +1236,34 @@ export interface EvolvingSkillDto {
   id: string;
   name: string;
   description: string;
-  status: "draft" | "active" | "paused" | "archived";
+  status: "draft" | "active" | "canary" | "paused" | "archived";
   ownerBots: string[];
   triggers: string[];
   createdAt: number;
   updatedAt: number;
   latestVersion: number;
   liveVersion: number | null;
+  previousLiveVersion?: number | null;
+  canaryRatio?: number;
+  lastValidation?: SkillValidationDto;
   versions: Array<{ version: number; at: number; note: string; sourceTaskIds: string[]; distilledBy: "llm" | "template" | "manual"; chars: number }>;
-  stats: { uses: number; lastUsedAt?: number };
+  stats: { uses: number; praises?: number; criticisms?: number; lastUsedAt?: number };
+}
+
+export interface SkillValidationDto {
+  version: number;
+  at: number;
+  mode: "simulation" | "static";
+  scoreBaseline: number;
+  scoreCandidate: number;
+  delta: number;
+  tokenOverheadPct: number;
+  verdict: "pass" | "fail";
+  securityPass: boolean;
+  securityIssues: string[];
+  sampleTaskIds: string[];
+  simulated: boolean;
+  report: string;
 }
 
 export interface SkillCatalogItemDto {
@@ -1254,11 +1273,19 @@ export interface SkillCatalogItemDto {
   source: "claude" | "superbot";
   ownerBots?: string[];
   triggers?: string[];
+  scopeLabel?: string;
+  canary?: boolean;
+}
+
+export interface SkillConsolidationDto {
+  unused: Array<{ id: string; name: string }>;
+  overlapping: Array<{ aId: string; aName: string; bId: string; bName: string; sharedTriggers: string[] }>;
 }
 
 export interface SkillsDto {
   skills: EvolvingSkillDto[];
   catalog: SkillCatalogItemDto[];
+  consolidation?: SkillConsolidationDto;
 }
 
 export interface SkillDetailDto {
@@ -1288,7 +1315,7 @@ export async function postSkillPropose(input: {
 
 export async function postSkillAction(
   id: string,
-  action: "approve" | "pause" | "archive" | "rollback" | "delete",
+  action: "approve" | "pause" | "archive" | "rollback" | "delete" | "canary",
   extra?: Record<string, unknown>,
 ): Promise<{ ok: boolean; skill?: EvolvingSkillDto }> {
   return postJson(`/skills/${encodeURIComponent(id)}/${action}`, extra ?? {});
@@ -1299,4 +1326,60 @@ export async function postSkillEdit(
   input: { content: string; approve?: boolean; name?: string; description?: string },
 ): Promise<{ ok: boolean; skill: EvolvingSkillDto }> {
   return postJson(`/skills/${encodeURIComponent(id)}/edit`, input);
+}
+
+export async function postSkillValidate(id: string, mode: "simulation" | "static" = "simulation"): Promise<{ ok: boolean; skill: EvolvingSkillDto; validation: SkillValidationDto }> {
+  return postJson(`/skills/${encodeURIComponent(id)}/validate`, { mode });
+}
+
+export interface ContextStatsDto {
+  chainId: string;
+  contextChars: number;
+  estimatedContextTokens: number;
+  contextBudgetTokens: number;
+  contextUsageRatio: number;
+  chainTotalTokens: number;
+  taskCount: number;
+  compacted: boolean;
+  compactedAt?: number;
+  lastCompaction?: { beforeChars: number; afterChars: number; savedPct: number; method: "model" | "rule" };
+}
+
+export interface CompactResultDto {
+  ok: boolean;
+  beforeChars: number;
+  afterChars: number;
+  savedPct: number;
+  method: "model" | "rule";
+}
+
+export async function fetchContextStats(taskId: string): Promise<ContextStatsDto> {
+  return getJson<ContextStatsDto>(`/tasks/${encodeURIComponent(taskId)}/context-stats`);
+}
+
+export async function postContextCompact(taskId: string): Promise<CompactResultDto> {
+  return postJson<CompactResultDto>(`/tasks/${encodeURIComponent(taskId)}/context/compact`, {});
+}
+
+export interface ExternalClaudeSessionDto {
+  id: string;
+  sessionId: string;
+  cwd: string;
+  projectDirLabel: string;
+  gitBranch?: string;
+  startedAt?: number;
+  lastActiveAt: number;
+  messageCount: number;
+  summary: string;
+  lastReply?: string;
+}
+
+export interface ExternalSessionsDto {
+  sessions: ExternalClaudeSessionDto[];
+  rootDir: string;
+  scannedAt: number;
+}
+
+export async function fetchExternalSessions(limit = 10, force = false): Promise<ExternalSessionsDto> {
+  return getJson<ExternalSessionsDto>(`/external-sessions?limit=${limit}${force ? "&refresh=1" : ""}`);
 }

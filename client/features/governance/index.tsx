@@ -27,7 +27,7 @@ import {
   trustSaving,
 } from "../state/store";
 import { postDataBackup, type AuditDto, type GatewayPolicyDto, type MemoryDto, type TrustCandidateDto } from "../core/api";
-import { MemoryManagerCard, SkillWorkshopCard, SourceReachabilityCard, FeedbackLedgerCard, refreshGovernanceAll } from "./rsi-sections";
+import { MemoryManagerCard, SkillWorkshopCard, SourceReachabilityCard, FeedbackLedgerCard, ExternalSessionsCard, refreshGovernanceAll } from "./rsi-sections";
 
 const LEVEL_TEXT: Record<string, string> = {
   L0: "text-done",
@@ -506,6 +506,7 @@ export function GovernancePanel() {
           <If when={section() === "all" || section() === "evolution"}>
             <SourceReachabilityCard />
             <FeedbackLedgerCard />
+            <ExternalSessionsCard />
           </If>
           <If when={show("trust")}>
             <GatewaySection policy={gatewayPolicy} />

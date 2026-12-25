@@ -183,3 +183,111 @@ test("模型设置：Utility Model 与单次任务 token 硬顶可保存到后�
   expect(savedBody.utilityModel).toBe("deepseek-chat");
   expect(savedBody.maxRunTokens).toBe(300000);
 });
+
+test("右缘玩偶彩蛋：拍一拍玩偶弹出鼓励气泡，连拍第 5 次触发祝福文案", async () => {
+  const { patQuipFor } = await import("../features/edge/edge-companion");
+  expect(patQuipFor(5)).toContain("催专员干活");
+  expect(patQuipFor(1).length).toBeGreaterThan(0);
+
+  const { routes } = fakeSuperdesk({ records: [doneRecord()] });
+  const app = await open("./edge-harness-app.tsx", { platform: "macos", width: 1280, height: 800, network: routes as never, clipboard: "" });
+  await app.waitFor("id:edge-doll-pat");
+  await app.press("id:edge-doll-pat");
+  await app.waitFor("id:edge-pat-quip");
+  for (let i = 0; i < 4; i++) await app.press("id:edge-doll-pat");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("催专员干活")));
+});
+
+test("上下文预算卡：展示链占用估算，点「压缩本链上下文」后标记已启用压缩备忘", async () => {
+  let compacted = false;
+  const { routes } = fakeSuperdesk({ records: [doneRecord()] });
+  const r = routes as Record<string, unknown>;
+  const prevTasksGet = r[`GET ${BASE}/tasks/*`] as (req: unknown) => unknown;
+  r[`GET ${BASE}/tasks/*`] = (req: { url?: string }) => {
+    if (String(req?.url ?? "").includes("/context-stats")) {
+      return {
+        body: {
+          chainId: "c_done",
+          contextChars: compacted ? 1200 : 24000,
+          estimatedContextTokens: compacted ? 550 : 11000,
+          contextBudgetTokens: 80000,
+          contextUsageRatio: compacted ? 0.007 : 0.14,
+          chainTotalTokens: 68000,
+          taskCount: 2,
+          compacted,
+        },
+      };
+    }
+    return prevTasksGet(req);
+  };
+  r[`POST ${BASE}/tasks/task_done/context/compact`] = () => {
+    compacted = true;
+    return { body: { ok: true, beforeChars: 24000, afterChars: 1200, savedPct: 95, method: "rule" } };
+  };
+  const app = await desktop(routes);
+  await app.waitFor("id:task-task_done");
+  await app.press("id:task-task_done");
+  await app.waitFor("id:context-budget-card");
+  await app.wheel("id:detail-scroll", { y: 900 });
+  await app.press("id:compact-context-btn");
+  await app.waitFor("id:context-compacted-badge");
+  const req = app.requests().find((q) => q.method === "POST" && q.url.endsWith("/tasks/task_done/context/compact"));
+  expect(req !== undefined).toBe(true);
+});
+
+test("外部 Claude 会话卡：只读列出摘要并可一键接力派活给专员", async () => {
+  const { routes } = fakeSuperdesk({ records: [doneRecord()] });
+  (routes as Record<string, unknown>)[`GET ${BASE}/external-sessions?limit=10`] = () => ({
+    body: {
+      rootDir: "/tmp/fake-claude",
+      scannedAt: Date.now(),
+      sessions: [{ id: "sess_relay_1", sessionId: "sess_relay_1", cwd: "/Users/migor/demo-app", projectDirLabel: "demo-app", gitBranch: "fix/ui", lastActiveAt: Date.now(), messageCount: 8, summary: "修复登录页按钮错位", lastReply: "已定位 flex 容器对齐问题" }],
+    },
+  });
+  const app = await desktop(routes);
+  await app.waitFor("id:nav-governance");
+  await app.press("id:nav-governance");
+  await app.press("id:gov-view-evolution");
+  await app.waitFor("id:external-relay-sess_relay_1");
+  await app.press("id:external-relay-sess_relay_1");
+  await app.waitUntil(() =>
+    app.requests().some((q) => q.method === "POST" && q.url === `${BASE}/dispatch` && String(q.body).includes("external-session") && String(q.body).includes("修复登录页按钮错位")),
+  );
+});
+
+test("专员手艺库：一键回放验证展示报告分，灰度按钮将手艺切换为灰度试用", async () => {
+  let validated = false;
+  let canary = false;
+  const { routes } = fakeSuperdesk({ records: [doneRecord()] });
+  const r = routes as Record<string, unknown>;
+  const sk = () => ({
+    id: "sk_val1",
+    name: "调研收口手艺",
+    description: "三搜两读一收口",
+    status: canary ? "canary" : "active",
+    canaryRatio: canary ? 0.2 : undefined,
+    ownerBots: ["research"],
+    triggers: ["调研"],
+    createdAt: 1,
+    updatedAt: 2,
+    latestVersion: 1,
+    liveVersion: 1,
+    lastValidation: validated ? { version: 1, at: 3, mode: "simulation", scoreBaseline: 60, scoreCandidate: 85, delta: 25, tokenOverheadPct: 4, verdict: "pass", securityPass: true, securityIssues: [], sampleTaskIds: ["t9"], simulated: true, report: "基线 60 → 技能 85" } : undefined,
+    versions: [{ version: 1, at: 1, note: "v1", sourceTaskIds: ["t1"], distilledBy: "llm", chars: 200 }],
+    stats: { uses: 3 },
+  });
+  r[`GET ${BASE}/skills`] = () => ({ body: { skills: [sk()], catalog: [{ id: "superbot:sk_val1", name: "调研收口手艺", description: "三搜两读一收口", source: "superbot" }] } });
+  r[`POST ${BASE}/skills/sk_val1/validate`] = () => { validated = true; return { body: { ok: true, skill: sk(), validation: sk().lastValidation } }; };
+  r[`POST ${BASE}/skills/sk_val1/canary`] = () => { canary = true; return { body: { ok: true, skill: sk() } }; };
+
+  const app = await desktop(routes);
+  await app.waitFor("id:nav-governance");
+  await app.press("id:nav-governance");
+  await app.press("id:gov-view-skills");
+  await app.waitFor("id:skill-validate-sk_val1");
+  await app.press("id:skill-validate-sk_val1");
+  await app.waitUntil(() => validated && app.texts().some((t) => t.includes("最近回放：通过")));
+
+  await app.press("id:skill-canary-sk_val1");
+  await app.waitUntil(() => canary && app.texts().some((t) => t.includes("灰度试用 20%")));
+});

@@ -5,7 +5,8 @@ import { SHADOW_CARD } from "../../ui/atmosphere";
 import { Button } from "../../ui/button";
 import type { MemoryKind } from "../core/api";
 import { postMemoryFact } from "../core/api";
-import { addMemoryFact, botById, bots, governanceError, memoryData, memoryRevoking, revokeMemoryEntry, refreshGovernance } from "../state/store";
+import { addMemoryFact, botById, bots, governanceError, memoryData, memoryRevoking, revokeMemoryEntry, refreshGovernance, refresh } from "../state/store";
+import { postDispatch } from "../core/api";
 import {
   confirmMemoryEntry,
   rejectMemoryEntry,
@@ -29,6 +30,10 @@ import {
   skillAction,
   saveSkillDraft,
   refreshRsiGovernance,
+  validateSkillReplay,
+  skillForceHint,
+  externalSessionsData,
+  refreshExternalSessionsNow,
 } from "../state/rsi";
 
 function Card(props: { testID: string; index: string; title: string; note?: string; children?: ReturnType<typeof View> }) {
@@ -359,7 +364,7 @@ function fmtClock(ts: number): string {
 export function FeedbackLedgerCard() {
   const t7 = () => feedbackData()?.summary7d.totals ?? {};
   return (
-    <Card testID="gov-feedback" index="05" title="专员反馈账本与协作信号" note="自进化的真实外部验证器">
+    <Card testID="gov-feedback" index="05" title="专员反馈账本与协作信号" note="近 14 天表现已自动软参考进主代理派活提示">
       <View class="mb-3 flex-row flex-wrap gap-2">
         {[
           { label: "好评", val: t7().task_praised ?? 0 },
@@ -413,6 +418,7 @@ export function FeedbackLedgerCard() {
 
 const SKILL_STATUS_META: Record<string, { label: string; cls: string }> = {
   draft: { label: "待审核", cls: "bg-amber-500/15 text-approval" },
+  canary: { label: "灰度试用", cls: "bg-sky-500/15 text-signal-ink" },
   active: { label: "已启用", cls: "bg-emerald-500/15 text-done" },
   paused: { label: "已暂停", cls: "bg-secondary text-muted-foreground" },
   archived: { label: "已归档", cls: "bg-secondary text-faint" },
@@ -450,7 +456,23 @@ function SkillDetailEditor() {
           class="h-48 w-full rounded-xl border border-border/70 bg-card px-3 py-2.5 text-caption leading-relaxed text-foreground"
           style={{ fontFamily: MONO }}
         />
+        <If when={skillDetailData()?.skill.lastValidation !== undefined}>
+          <View testID="skill-validation-report" class="rounded-xl bg-secondary/40 p-3">
+            <Text class="text-caption leading-relaxed text-foreground">{skillDetailData()?.skill.lastValidation?.report ?? ""}</Text>
+          </View>
+        </If>
         <View class="flex-row flex-wrap items-center gap-2">
+          <Button
+            testID="skill-validate-static"
+            label={rsiBusy() === `validate:${skillDetailData()?.skill.id}` ? "验证中…" : "快速静态检查"}
+            variant="ghost"
+            size="sm"
+            disabled={rsiBusy() !== null}
+            onPress={() => {
+              const d = skillDetailData();
+              if (d) void validateSkillReplay(d.skill.id, "static");
+            }}
+          />
           <Button
             testID="skill-save-draft"
             label="保存为候选"
@@ -569,7 +591,7 @@ export function SkillWorkshopCard() {
                 <View testID={`skill-row-${s().id}`} class="rounded-xl border border-border/50 bg-secondary/25 p-3">
                   <View class="flex-row items-center gap-2.5">
                     <View class={`shrink-0 rounded-md px-1.5 py-0.5 ${st().cls}`}>
-                      <Text class="text-caption font-medium">{st().label}</Text>
+                      <Text class="text-caption font-medium">{s().status === "canary" ? `${st().label} ${Math.round((s().canaryRatio ?? 0.2) * 100)}%` : st().label}</Text>
                     </View>
                     <View class="min-w-0 flex-1">
                       <Text class="truncate text-small font-semibold text-foreground">{s().name}</Text>
@@ -581,8 +603,30 @@ export function SkillWorkshopCard() {
                       {s().liveVersion !== null ? `线上 v${s().liveVersion}${pendingNew() ? `（v${s().latestVersion} 待审）` : ""}` : `草稿 v${s().latestVersion}`}
                     </Text>
                   </View>
+                  <If when={s().lastValidation !== undefined}>
+                    <Text class={`mt-1.5 text-caption ${s().lastValidation?.verdict === "pass" ? "text-done" : "text-destructive"}`}>
+                      {`最近回放：${s().lastValidation?.verdict === "pass" ? "通过" : "未通过"}（${s().lastValidation?.scoreBaseline} → ${s().lastValidation?.scoreCandidate}，Δ ${(s().lastValidation?.delta ?? 0) >= 0 ? "+" : ""}${s().lastValidation?.delta}）`}
+                    </Text>
+                  </If>
+                  <If when={skillForceHint() === s().id}>
+                    <Text class="mt-1 text-caption text-approval">回放未通过被门控拦下；若你已审阅并仍要启用，请点右侧「强制启用」。</Text>
+                  </If>
                   <View class="mt-2 flex-row flex-wrap items-center gap-1.5">
                     <Button testID={`skill-open-${s().id}`} label="审阅 / 编辑 / 版本" variant="ghost" size="xs" onPress={() => void openSkillDetail(s().id)} />
+                    <Button
+                      testID={`skill-validate-${s().id}`}
+                      label={rsiBusy() === `validate:${s().id}` ? "回放中…" : "回放验证"}
+                      variant="ghost"
+                      size="xs"
+                      disabled={rsiBusy() !== null}
+                      onPress={() => void validateSkillReplay(s().id, "simulation")}
+                    />
+                    <If when={s().status !== "canary" && s().status !== "archived"}>
+                      <Button testID={`skill-canary-${s().id}`} label="20% 灰度" variant="ghost" size="xs" onPress={() => void skillAction(s().id, "canary")} />
+                    </If>
+                    <If when={skillForceHint() === s().id}>
+                      <Button testID={`skill-force-${s().id}`} label="强制启用" size="xs" onPress={() => void skillAction(s().id, "approve", true)} />
+                    </If>
                     <If when={s().status !== "active" || pendingNew()}>
                       <Button
                         testID={`skill-approve-${s().id}`}
@@ -608,6 +652,12 @@ export function SkillWorkshopCard() {
         <Text class="text-small text-faint">还没有沉淀的手艺。先在旁边跑一次顺手的任务，再回来点「从成功任务提炼提案」。</Text>
       </If>
 
+      <If when={(skillsData()?.consolidation?.unused.length ?? 0) > 0 || (skillsData()?.consolidation?.overlapping.length ?? 0) > 0}>
+        <Text testID="skill-consolidation-hint" class="mt-3 text-caption leading-relaxed text-muted-foreground">
+          {`手艺库盘点建议：${skillsData()?.consolidation?.unused.length ?? 0} 个启用/暂停超两周零调用的手艺可考虑归档，${skillsData()?.consolidation?.overlapping.length ?? 0} 组手艺触发词高度重叠建议合并（保持技能库精简防膨胀）。`}
+        </Text>
+      </If>
+
       <If when={(skillsData()?.catalog.filter((c) => c.source === "claude").length ?? 0) > 0}>
         <Text testID="claude-skills-count" class="mt-3 text-caption text-muted-foreground">
           已发现本机 Claude Code 技能 {skillsData()?.catalog.filter((c) => c.source === "claude").length ?? 0} 个：全部纳入 list_skills / load_skill 按需目录，只有被点名的技能才会读入全文。
@@ -615,6 +665,61 @@ export function SkillWorkshopCard() {
       </If>
 
       <SkillDetailEditor />
+    </Card>
+  );
+}
+
+
+export function ExternalSessionsCard() {
+  return (
+    <Card testID="gov-external-sessions" index="06" title="外部 Claude Code 会话（只读）" note="只读扫描本机会话记录 · 不修改原文件">
+      <View class="mb-3 flex-row items-center justify-between gap-2">
+        <Text class="min-w-0 flex-1 text-caption leading-relaxed text-muted-foreground">
+          自动聚合你在终端里用 Claude Code 最近进行的会话（项目、分支与摘要）。看中了可以一键交给 SuperBot 专员接着干。
+        </Text>
+        <Button testID="external-sessions-refresh" label="刷新" variant="ghost" size="xs" onPress={() => void refreshExternalSessionsNow()} />
+      </View>
+      <If when={(externalSessionsData()?.sessions.length ?? 0) > 0}>
+        <View class="gap-2">
+          <Each of={(externalSessionsData()?.sessions ?? []).slice(0, 8)} key={(s) => s.id}>
+            {(s) => (
+              <View class="flex-col gap-1.5 rounded-xl border border-border/50 bg-secondary/25 p-3">
+                <View class="flex-row items-center gap-2">
+                  <Text class="min-w-0 flex-1 truncate text-small font-semibold text-foreground">
+                    {`${s().projectDirLabel}${s().gitBranch ? ` · ${s().gitBranch}` : ""}`}
+                  </Text>
+                  <Text class="text-caption text-faint">{`${s().messageCount} 条消息`}</Text>
+                </View>
+                <Text class="text-small leading-snug text-foreground">{s().summary}</Text>
+                <If when={s().lastReply !== undefined}>
+                  <Text class="truncate text-caption text-muted-foreground">{`最近进展：${s().lastReply ?? ""}`}</Text>
+                </If>
+                <View class="mt-1 flex-row justify-end">
+                  <Button
+                    testID={`external-relay-${s().id}`}
+                    label="交给专员接力 →"
+                    size="xs"
+                    variant="ghost"
+                    onPress={() => {
+                      const session = s();
+                      const text = `请接着外部 Claude Code 会话的进展继续处理（只读参考以下摘要，不要假装你亲身跑过终端会话）：\n项目目录：${session.cwd || "未知"}\n原会话主题：${session.summary}\n最近进展：${session.lastReply ?? "无"}\n请先核对当前工作区真实状态再继续推进。`;
+                      void postDispatch(text, { source: "external-session" })
+                        .then(async () => {
+                          rsiNotice.set("已把外部会话背景接力派给专员 ✓ 切到「任务」看板查看进度");
+                          await refresh().catch(() => undefined);
+                        })
+                        .catch(() => rsiNotice.set("接力派活失败，请检查本机服务连接"));
+                    }}
+                  />
+                </View>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
+      <If when={(externalSessionsData()?.sessions.length ?? 0) === 0}>
+        <Text class="text-small text-faint">暂未扫描到本机 Claude Code 历史会话（~/.claude/projects 下暂无可用 .jsonl 记录）。</Text>
+      </If>
     </Card>
   );
 }

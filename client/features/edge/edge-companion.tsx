@@ -135,6 +135,77 @@ function SleepZzz(props: { size: number }) {
  * - 干活中：当前在跑任务的专员玩偶冒思考点（working）——按正在干活的角色变化；
  * - 收工空闲：回到 App 品牌图标 + 睡觉 zzz 动画（SleepZzz）。
  */
+const edgePatQuip = signal<string | null>(null);
+const PAT_QUIPS = [
+  "戳我干嘛，活干完啦？👀",
+  "拍一拍，元气充满 ⚡",
+  "收到鼓励！这单一定漂亮 ✨",
+  "轻点轻点，发型乱了～",
+  "这就去帮专员把把关！",
+];
+
+export function patQuipFor(clickCount: number): string {
+  if (clickCount > 0 && clickCount % 5 === 0) return "好啦好啦，我去催专员干活啦～（光圈祝福已送达 ✨）";
+  return PAT_QUIPS[Math.abs(clickCount - 1) % PAT_QUIPS.length]!;
+}
+
+function PattableStageAvatar(props: { pixelSize: number }) {
+  const patCount = signal(0);
+  const patMotion = createMotion({ initial: { scale: 1, translateY: 0, rotate: 0 } });
+  const haloMotion = createMotion({ initial: { scale: 0.85, opacity: 0 } });
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const onPat = (): void => {
+    const next = patCount() + 1;
+    patCount.set(next);
+    edgePatQuip.set(patQuipFor(next));
+    // 单段 duration 多关键帧曲线（不用 spring，避免 spring 忽略中间帧），Q 弹拍扁回弹
+    void patMotion.play({
+      duration: 380,
+      easing: "easeInOut",
+      keyframes: [
+        { scale: 1.16, translateY: -5, rotate: -8, easing: "easeOut" },
+        { scale: 0.94, translateY: 1, rotate: 6 },
+        { scale: 1.05, translateY: -2, rotate: -3 },
+        { scale: 1, translateY: 0, rotate: 0 },
+      ],
+    });
+    if (next % 5 === 0) {
+      // 每拍 5 次触发一次祝福光圈扩散
+      void haloMotion.play({
+        duration: 720,
+        easing: "easeOut",
+        keyframes: [
+          { scale: 0.85, opacity: 0.6 },
+          { scale: 1.85, opacity: 0 },
+        ],
+      });
+    }
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => edgePatQuip.set(null), 2_800);
+  };
+
+  return (
+    <View class="relative shrink-0 items-center justify-center" style={{ width: 44, height: 44 }}>
+      <View
+        testID="edge-pat-halo"
+        class="absolute size-11 rounded-full border-2 border-[#8df0c4]"
+        style={{ opacity: haloMotion.opacity, transform: haloMotion.transform }}
+      />
+      <BaseButton
+        testID="edge-doll-pat"
+        accessibilityLabel="拍一拍专员玩偶"
+        onPress={onPat}
+        class="items-center justify-center rounded-xl"
+      >
+        <View style={{ transform: patMotion.transform }}>
+          <StageAvatar pixelSize={props.pixelSize} />
+        </View>
+      </BaseButton>
+    </View>
+  );
+}
+
 function StageAvatar(props: { pixelSize: number }) {
   const sleep = () => counts().approval === 0 && counts().running === 0;
   const botId = () => {
@@ -773,7 +844,7 @@ export function EdgeWorkbenchPanel(props: {
       {/* 头部：品牌 + 状态感知副文案 + 更多/关闭 */}
       <View class="flex-row items-center justify-between px-5 pt-4 pb-3">
         <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
-          <StageAvatar pixelSize={36} />
+          <PattableStageAvatar pixelSize={36} />
           <View class="min-w-0 flex-col gap-0.5">
             <Text class="truncate text-subhead font-bold text-[#f0faf5]">{routerName()} · 小助手</Text>
             <Text class="text-caption text-[#86a596]">
@@ -807,6 +878,13 @@ export function EdgeWorkbenchPanel(props: {
       </View>
 
       {/* 轻提示与错误（按需出现，不常驻占位） */}
+      {/* 拍一拍玩偶的小气泡（自动消失，不挤布局） */}
+      <If when={edgePatQuip() !== null}>
+        <View class="mx-5 mb-2 self-start rounded-full border border-[#2d5b48] bg-[#193629] px-2.5 py-1">
+          <Text testID="edge-pat-quip" class="text-caption font-medium text-[#8df0c4]">{edgePatQuip() ?? ""}</Text>
+        </View>
+      </If>
+
       <If when={edgeNotice() !== null}>
         <View testID="edge-notice" class="mx-5 mb-2 rounded-xl bg-[#1a352a] px-3 py-1.5">
           <Text class="text-caption font-medium text-[#6ee7b7]">{edgeNotice() ?? ""}</Text>

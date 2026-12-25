@@ -20,6 +20,8 @@ import {
   postTaskSteer,
   postTaskFeedback,
   cancelTaskQueueItem,
+  postSkillValidate,
+  fetchExternalSessions,
   type MemoryDto,
   type MemoryKind,
   type MemoryScopeDto,
@@ -28,6 +30,7 @@ import {
   type SkillsDto,
   type SkillDetailDto,
   type SteerResponseDto,
+  type ExternalSessionsDto,
 } from "../core/api";
 import { memoryData, refresh, governanceError } from "./store";
 
@@ -35,6 +38,8 @@ export const sourceStatsData = signal<SourceStatsDto | null>(null);
 export const feedbackData = signal<FeedbackDto | null>(null);
 export const skillsData = signal<SkillsDto | null>(null);
 export const skillDetailData = signal<SkillDetailDto | null>(null);
+export const skillForceHint = signal<string | null>(null);
+export const externalSessionsData = signal<ExternalSessionsDto | null>(null);
 export const rsiBusy = signal<string | null>(null);
 export const rsiNotice = signal<string | null>(null);
 
@@ -47,12 +52,14 @@ function messageOf(e: unknown): string {
 }
 
 export async function refreshRsiGovernance(): Promise<void> {
-  const [ss, fb, sk, mem] = await Promise.all([
+  const [ss, fb, sk, mem, es] = await Promise.all([
     fetchSourceStats().catch(() => null),
     fetchFeedback(80).catch(() => null),
     fetchSkills(false).catch(() => null),
     fetchMemory().catch(() => null),
+    fetchExternalSessions(10).catch(() => null),
   ]);
+  if (es) externalSessionsData.set(es);
   if (ss) sourceStatsData.set(ss);
   if (fb) feedbackData.set(fb);
   if (sk) skillsData.set(sk);
@@ -175,16 +182,43 @@ export function closeSkillDetail(): void {
   skillDetailData.set(null);
 }
 
-export async function skillAction(id: string, action: "approve" | "pause" | "archive" | "rollback", version?: number): Promise<boolean> {
+export async function skillAction(id: string, action: "approve" | "pause" | "archive" | "rollback" | "canary", versionOrForce?: number | boolean): Promise<boolean> {
   if (rsiBusy() !== null) return false;
   rsiBusy.set(`skill:${id}`);
+  skillForceHint.set(null);
   try {
-    await postSkillAction(id, action, version !== undefined ? { version } : {});
+    const body: Record<string, unknown> = {};
+    if (typeof versionOrForce === "number") body.version = versionOrForce;
+    if (versionOrForce === true) body.force = true;
+    if (action === "canary") body.ratio = 0.2;
+    await postSkillAction(id, action, body);
     await refreshSkillsList();
     if (skillDetailData()?.skill.id === id) {
       skillDetailData.set(action === "archive" ? null : await fetchSkillDetail(id));
     }
-    rsiNotice.set(action === "approve" ? "已启用手艺 ✓ 专员后续匹配任务将按需加载" : action === "rollback" ? "已回滚到指定版本 ✓" : action === "pause" ? "已暂停该手艺（不再自动加载）" : "已归档并停用该手艺");
+    rsiNotice.set(action === "approve" ? "已启用手艺 ✓ 专员后续匹配任务将按需加载" : action === "canary" ? "已进入灰度试用（20% 匹配任务随机分流，负向反馈过高会自动回滚）" : action === "rollback" ? "已回滚到指定版本 ✓" : action === "pause" ? "已暂停该手艺（不再自动加载）" : "已归档并停用该手艺");
+    return true;
+  } catch (e) {
+    if ((e as { status?: number } | null)?.status === 409 && action === "approve") {
+      skillForceHint.set(id);
+    }
+    governanceError.set(messageOf(e));
+    rsiNotice.set(messageOf(e));
+    return false;
+  } finally {
+    rsiBusy.set(null);
+  }
+}
+
+export async function validateSkillReplay(id: string, mode: "simulation" | "static" = "simulation"): Promise<boolean> {
+  if (rsiBusy() !== null) return false;
+  rsiBusy.set(`validate:${id}`);
+  governanceError.set(null);
+  try {
+    const r = await postSkillValidate(id, mode);
+    await refreshSkillsList();
+    if (skillDetailData()?.skill.id === id) skillDetailData.set(await fetchSkillDetail(id));
+    rsiNotice.set(`回放验证${r.validation.verdict === "pass" ? "通过 ✓" : "未通过 ✗"}（基线 ${r.validation.scoreBaseline} → 技能 ${r.validation.scoreCandidate}，Δ ${r.validation.delta >= 0 ? "+" : ""}${r.validation.delta}，模拟推演无外部副作用）`);
     return true;
   } catch (e) {
     governanceError.set(messageOf(e));
@@ -192,6 +226,11 @@ export async function skillAction(id: string, action: "approve" | "pause" | "arc
   } finally {
     rsiBusy.set(null);
   }
+}
+
+export async function refreshExternalSessionsNow(): Promise<void> {
+  const es = await fetchExternalSessions(10, true).catch(() => null);
+  if (es) externalSessionsData.set(es);
 }
 
 export async function saveSkillDraft(id: string, content: string, approveNow: boolean): Promise<boolean> {
