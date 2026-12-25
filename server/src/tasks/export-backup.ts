@@ -101,6 +101,22 @@ export function buildTaskMarkdown(record: Record<string, unknown>): string {
   if (delib?.finalText && cleanText(result?.finalText) && cleanText(result?.finalText) !== delib.finalText) {
     lines.push('', '## 摘要', '', cleanText(result?.finalText));
   }
+  const bb = (record.spec as { options?: { blackboard?: Record<string, unknown> } } | undefined)?.options?.blackboard;
+  const criteria = Array.isArray(bb?.acceptanceCriteria)
+    ? bb.acceptanceCriteria.filter((x): x is string => typeof x === 'string')
+    : [];
+  const verification = (result as { verification?: { status?: string; issues?: string[]; notes?: string; revised?: boolean } } | undefined)?.verification;
+  if (criteria.length > 0 || verification) {
+    lines.push('', '## 验收判据与交付自检', '');
+    const ok = verification?.status === 'passed';
+    for (const c of criteria) lines.push(`- [${ok ? 'x' : ' '}] ${c}`);
+    if (verification) {
+      const label = verification.status === 'passed' ? (verification.revised ? '通过（经自动修订）' : '通过') : verification.status === 'issues_found' ? '有疑点待确认' : '已跳过';
+      lines.push('', `- 自检结论：${label}`);
+      if (verification.notes) lines.push(`- 说明：${verification.notes}`);
+      for (const issue of verification.issues ?? []) lines.push(`- ⚠️ 疑点：${issue}`);
+    }
+  }
   lines.push('', '---', '由 SuperBot 导出。', '');
   return lines.join('\n');
 }

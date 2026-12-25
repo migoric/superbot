@@ -158,11 +158,20 @@ export function executorOf(rec: Rec): string {
 }
 
 export function titleOfRecord(rec: Rec): string {
-  const spec = rec.spec as { messages?: Array<{ role?: string; content?: unknown }> } | undefined;
-  for (const m of spec?.messages ?? []) {
-    if (m.role === 'user' && typeof m.content === 'string' && m.content.trim()) return m.content.trim();
-  }
-  return '（没有描述的任务）';
+  const spec = rec.spec as { messages?: Array<{ role?: string; content?: unknown }>; options?: { blackboard?: { taskText?: unknown } } } | undefined;
+  const bbTask = spec?.options?.blackboard?.taskText;
+  const raw =
+    typeof bbTask === 'string' && bbTask.trim()
+      ? bbTask.trim()
+      : (spec?.messages ?? []).map((m) => (m.role === 'user' && typeof m.content === 'string' ? m.content : '')).find((s) => s.trim()) ?? '';
+  const firstLine =
+    raw
+      .replace(/^@\S+\s+/, '')
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .find(Boolean) ?? '';
+  if (!firstLine) return '（没有描述的任务）';
+  return firstLine.length > 120 ? `${firstLine.slice(0, 119)}…` : firstLine;
 }
 
 function usageOf(rec: Rec): { tokens: number; cost: number } {

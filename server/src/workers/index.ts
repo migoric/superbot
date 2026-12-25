@@ -44,7 +44,7 @@ function delegateSystem(task: Record<string, unknown>): string {
     `职责：${bot.brief}`,
     ...(bot.skills?.length ? [`擅长：${bot.skills.join('、')}`] : []),
     '你在独立上下文里执行交来的活：直接产出成品文本交回主 agent，不解释你的过程，也不要转述任务。',
-    '你可以使用只读工具（read_text_file / list_directory / git_changes / fetch_webpage）读取用户给的本地材料、查看 git 仓库真实改动、抓取公开网页；需要真实数据时先调用工具，绝不编造。拿不到材料时明确说缺什么。最多调用 5 次工具，拿够材料立即交付成品。',
+    '你可以使用只读工具（find_files 按文件名找文件 / search_text 搜文件内容 / bash 只读沙箱执行 find、grep 等 shell 组合命令 / read_text_file 带 offset 分页读文件 / list_directory 看目录 / git_changes 看 git 改动 / fetch_webpage 抓网页）读取真实材料；需要真实数据时先调用工具，绝不编造。找不到准确路径时优先用 find_files 或 bash find/mdfind，不要靠猜目录一层层 list_directory。工具总调用控制在 12 次以内，拿够材料立即交付成品。',
     '中文默认简洁书面语；信息不足时明确说缺什么，不要编造事实。',
     effortLine(bot.effort),
   ];
@@ -63,8 +63,9 @@ function builtinSystem(botId: string, base: string[], withTools: boolean, extra?
   if (extra?.length) lines.push(...extra);
   if (withTools) {
     lines.push(
-      '可用只读工具：read_text_file（读本地文本文件）、list_directory（看目录）、git_changes（看某仓库近期提交与未提交改动）、fetch_webpage（抓公开网页正文）。',
-      '凡是涉及真实网页、用户给的本地路径、或「工作区/git 改动汇总」，必须先调对应工具拿到真实材料再作答；纯概念推理题可以不调用。工具报错就如实报告，不要假装看过。',
+      '可用只读工具：find_files（按文件名子串/glob 全盘或指定目录找文件位置，首选）、search_text（搜文件内容，支持 ignore_case/include/regex，返回绝对路径:行号）、bash（只读沙箱 bash，可自由组合 find/grep/mdfind/ls/git log 等命令，禁写文件禁联网）、read_text_file（读文本，支持 offset/limit 行号分页）、list_directory（看单层目录，含隐藏项）、git_changes（git 近期提交与未提交改动）、fetch_webpage（抓公开网页正文）。',
+      '找文件/找代码位置/搜某句话在哪个文件里：优先一次 find_files 或 search_text（或 bash 的 find/grep 组合）直接搜，不要靠猜目录反复 list_directory；拿到绝对路径后再用 read_text_file 按行读取。',
+      '凡是涉及真实网页、用户给的本地路径、或「工作区/git 改动汇总」，必须先调对应工具拿到真实材料再作答；纯概念推理题可以不调用。工具报错或提示「结果未列全」时如实报告范围与未搜全的事实，不要假装搜遍了全盘。',
     );
   }
   lines.push(effortLine(bot?.effort));
@@ -75,7 +76,7 @@ function builtinSystem(botId: string, base: string[], withTools: boolean, extra?
 export class Workers {
   @SubAgent({
     description:
-      '独立调研一个话题并给出简明结论：可查公开网页、读用户给的本地材料文件、用 git_changes 汇总指定仓库的真实改动。适合「查清楚 X 是怎么回事」「对比 A 和 B」「把昨天的工作区改动汇总成几句话」这类任务。',
+      '独立调研一个话题并给出简明结论：能按文件名找本机文件（find_files）、全文搜内容（search_text）、跑只读 bash 组合命令、读本地文件、查 git 真实改动与公开网页。适合「帮我找 xxx 文件在哪」「搜一下哪段话在哪个文件里」「查清楚 X 是怎么回事」「把昨天的工作区改动汇总成几句话」这类任务。',
     schema: {
       type: 'object',
       properties: {
@@ -85,14 +86,14 @@ export class Workers {
       additionalProperties: false,
     },
     tools: ['research-tools'],
-    maxIterations: 8,
+    maxIterations: 20,
     system: () =>
       builtinSystem(
         'research',
         [
           '你是调研专员。就给定问题给出结构化、可执行的结论。',
           '先列关键事实（注明来自网页、文件或 git 记录等真实来源），再给判断，最后给建议。不要复述问题。',
-          '工具预算：最多调用 5 次只读工具（能一次并行发起的不要拆成多轮），优先精准路径与权威来源；拿到够用的材料立即收口写结论，不要反复换关键词空转。',
+          '工具预算：最多调用 12 次只读工具（同一轮能并行发起的搜索/read 尽量并行，省轮次），优先用 find_files / search_text / bash 精准定位；拿到够用的材料立即收口写结论，避免无意义重复搜同一个关键词。',
         ],
         true,
       ),
@@ -111,7 +112,7 @@ export class Workers {
       additionalProperties: false,
     },
     tools: ['research-tools'],
-    maxIterations: 6,
+    maxIterations: 14,
     system: () =>
       builtinSystem(
         'writer',
@@ -139,7 +140,7 @@ export class Workers {
       additionalProperties: false,
     },
     tools: ['research-tools'],
-    maxIterations: 8,
+    maxIterations: 18,
     system: (task) => delegateSystem(task),
   })
   delegate(_input: { botId: string; task: string }): void {}

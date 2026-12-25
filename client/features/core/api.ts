@@ -318,7 +318,18 @@ export interface TaskRecord {
   archived?: boolean;
   pinned?: boolean;
   liveSteps?: LiveStepDto[];
-  spec?: { messages?: Array<{ role?: string; content?: unknown }> };
+  spec?: {
+    messages?: Array<{ role?: string; content?: unknown }>;
+    options?: {
+      blackboard?: {
+        taskText?: string;
+        codeOpts?: CodeOptsDto;
+        botId?: string;
+        contextId?: string;
+        attachmentInputs?: Array<{ name: string; text: string; path?: string }>;
+      };
+    };
+  };
   createdAt?: number;
   startedAt?: number;
   finishedAt?: number;
@@ -328,6 +339,7 @@ export interface TaskRecord {
     stopReason?: string;
     error?: unknown;
     trace?: { spans?: TraceSpan[] };
+    verification?: DeliveryVerificationDto;
   };
   error?: unknown;
   pendingApprovals?: string[];
@@ -338,6 +350,24 @@ export interface TaskRecord {
   contextId?: string;
   /** 来源：botfloor / botfloor-quick / automation / followup / dispatch 等 */
   source?: string;
+  /** 派发时生成的验收判据 */
+  acceptanceCriteria?: string[];
+  /** 用户原始任务文本（不含上下文/判据注入块）与编程参数，供「再派一次」原样重发 */
+  taskText?: string;
+  codeOpts?: CodeOptsDto;
+  /** 输出分级：L0 静默 / L1 只进看板 / L2 打断提醒 */
+  deliveryLevel?: "L0" | "L1" | "L2";
+}
+
+export interface DeliveryVerificationDto {
+  status: "passed" | "issues_found" | "skipped" | string;
+  mode?: string;
+  criteria?: string[];
+  issues?: string[];
+  notes?: string;
+  revised?: boolean;
+  checkedAt?: number;
+  model?: string;
 }
 
 /** 圆桌探讨：单次发言 */
@@ -536,11 +566,27 @@ export interface CodersPayload {
 
 export interface RouterConfigDto {
   configured: boolean;
-  source: "saved" | "env" | null;
+  source: "saved" | "env" | "discovered" | null;
+  sourceLabel?: string | null;
   preview: string | null;
   baseUrl: string;
   model: string;
   fallbackModels: string[];
+}
+
+export interface DiscoveredModelCandidateDto {
+  id: string;
+  label: string;
+  origin: string;
+  protocol: "anthropic" | "openai" | "unknown";
+  baseUrl: string;
+  model: string;
+  fallbackModels: string[];
+  hasKey: boolean;
+  keyPreview: string | null;
+  models?: string[];
+  usableForRouter: boolean;
+  note?: string;
 }
 
 async function errorText(res: Response): Promise<string> {
@@ -1381,6 +1427,33 @@ export async function deleteRouterConfig(): Promise<RouterConfigDto> {
   const res = await apiFetch(`${API_BASE}/settings/router`, { method: "DELETE", headers: { accept: "application/json" } });
   if (!res.ok) throw await httpError(res);
   return ((await res.json()) as { router: RouterConfigDto }).router;
+}
+
+export async function fetchDiscoveredModels(refresh = false): Promise<DiscoveredModelCandidateDto[]> {
+  const suffix = refresh ? "?refresh=1" : "";
+  const res = await apiFetch(`${API_BASE}/settings/router/discover${suffix}`, { headers: { accept: "application/json" } });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { candidates: DiscoveredModelCandidateDto[] }).candidates;
+}
+
+export async function applyDiscoveredModelConfig(candidateId: string, model?: string): Promise<RouterConfigDto> {
+  const res = await apiFetch(`${API_BASE}/settings/router/apply-discovered`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ candidateId, ...(model ? { model } : {}) }),
+  });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { router: RouterConfigDto }).router;
+}
+
+export async function fetchRouterModels(input: { baseUrl?: string; candidateId?: string }): Promise<string[]> {
+  const res = await apiFetch(`${API_BASE}/settings/router/models`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw await httpError(res);
+  return ((await res.json()) as { models: string[] }).models;
 }
 
 /** 蜂巢投影：专员状态 / 技能 / 工具 / 统计（老服务没有这个端点时由 store 本地兜底） */

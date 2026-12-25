@@ -87,12 +87,19 @@ Mac 快捷入口：
 # 不带参数时从剪贴板读任务
 ```
 
+### 资源调度、输出门控与交付验收（`src/runtime/resource-scheduler.ts` / `output-gate.ts` / `acceptance.ts`）
+
+- **同资源串行、跨资源并行（不占审批等待）**：`code_agent` 按项目目录 `code:<cwd>` 加互斥锁，带 `cwd` 的 `bash` 也进同一把 `code:<cwd>` 锁（无 `cwd` 的 bash 进 `bash:default` 队列），`screen_*` 按物理桌面 `mac-desktop` 加互斥锁（走 `CapabilityMiddleware`，agentia 审批闸先于工具中间件执行，因此未批准不占锁、挂起等审批不占锁）；纯文本与只读研究工具照常并行。锁等待超时默认 8 分钟并响应任务取消 signal。
+- **零模型门禁**：`AsyncRunner` 全局同时在跑任务上限 `SUPERDESK_MAX_CONCURRENT_TASKS`（默认 6，超出排队、挂起不占槽）；模型 401/403/429 触发 `ModelCircuitBreaker` 冷却（默认 5 分钟 / 60 秒，状态落盘 `model-circuit.json` 重启不丢），外层候选循环与内层 `fallbacks` 换环都会跳过冷却名单，失败按 trace 里真实出错模型记账；定时触发（`coalesceKey: auto:<id>`）与 Webhook 触发若已有同空间在跑（queued/running 未挂起）任务，合批复用原 `taskId` 并返回 `coalesced: true`。Webhook 合批键按 `delivery`（有 `x-delivery-id`/`x-github-delivery` 时）或 payload SHA-256 摘要生成，**绝不把不同事件的新 payload 吞掉**；Webhook 支持 `spaceId`（默认取创建时所在空间），入站触发任务落入该空间。
+- **L0/L1/L2 输出门控与 ≤450 字短汇报**：`POST /dispatch` 支持 `quiet: true` → **L0 静默**（常规完成只落看板，不弹应用内横幅、不发远程推送；**待审批与失败不豁免 L0，仍按 L2 推送提醒，避免任务卡在等人批准无人知晓**）；常规 `done` 在 `remoteNotify.events="attention"` 下为 **L1 看板更新**，在 `events="all"` 下为 **L2 打断提醒**。远程推送统一由 `formatShortReport` 生成：结论先行、附自检标签、整体 ≤450 字。定时/Webhook 等伪发起人任务的成员级推送自动回落给负责人（owner）本人推送通道；指派任务给成员时向新负责人发定向「有任务指派给你」提醒。
+- **验收判据与交付前自检**：`submitTask` 用确定性规则提炼 1–4 条验收判据（优先摘用户显式约束如「必须 / 不超过 N 字」，再按代码/翻译/写作/调研补领域判据）写入 `blackboard.acceptanceCriteria` 并拼进首轮 prompt，顶层透出 `acceptanceCriteria`。交付前（`end_turn` / `succeeded` 且非圆桌）跑 `verifyDelivery`：规则自检（空正文、过短、「待补充」类未完结尾、显式字数上限）+ 真实模式下一次轻量模型复核（默认取备用快模型，可用 `SUPERDESK_VERIFIER_MODEL` 指定、`SUPERDESK_VERIFY_DELIVERY=0` 关闭）。纯文本交付未通过时最多做一次**无工具纯文本修订**并替换 `finalText`（标 `revised:true`）；涉及 `code_agent`/`bash`/`screen_*` 的交付**绝不自动改写正文、绝不重跑工具**，只把疑点写进 `result.verification.issues`；复核超时或异常自动降级为规则自检结果，绝不拖挂任务。MOCK 模式只做规则自检。任务详情/看板透出 `result.verification` 与 `deliveryLevel`，详情页「交付验收」卡与导出 `.md` 同步展示；`/healthz.scheduler` 暴露当前锁与模型冷却快照。
+
 ## 端点
 
 | 路径 | 用途 |
 |---|---|
-| `POST /dispatch` | 统一派活：`{task, source?, contextId?, idempotencyKey?, botId?, deliberate?, botIds?}` → `{taskId, status}`；带 `botId` 是点名某位专员（绕过关键词预判），mock 下选对应的专员脚本，真模型加 `@名字` 前缀；文本里 `@名字` 等同点名；**规矩与定时优先于 `deliberate`**；带 `contextId` 时把同一承接链最近 4 条已交付结果拼进上下文（圆桌经 `contextText` 进各轮背景，普通任务直接附在消息后），落盘 `blackboard.contextId` 并透出顶层 `contextId`；**「以后 / 记住……」开头 → 记成长期规矩**；**「每天 / 每周X / 周一至周五 / 每个工作日 + 时间……」→ 建定时自动化**，听出定时但没听出几点返回 **400 请补时间**（不再默认 09:00） |
-| `GET /tasks/:id` | 查状态、结果、待审批、`contextId`、`source`、完整 `result.trace`、`deliberation` 与 `collab`（发起人/负责人/版本/完整备注）；`?full=1` 保留完整 trace |
+| `POST /dispatch` | 统一派活：`{task, source?, contextId?, idempotencyKey?, botId?, deliberate?, botIds?, quiet?}` → `{taskId, status}`；带 `botId` 是点名某位专员（绕过关键词预判），mock 下选对应的专员脚本，真模型加 `@名字` 前缀；文本里 `@名字` 等同点名；**规矩与定时优先于 `deliberate`**；首轮自动生成 `chain_xxx` 链 ID（也可显式传 `contextId`），把同一承接链最近 8 条用户原话（优先取 `taskText`，失败记录带简要原因，`cancelled` 除外；`source:'automation'` 不串历史）拼进上下文（圆桌经 `contextText` 进各轮背景，普通任务直接附在消息后），落盘 `blackboard.contextId` 并透出顶层 `contextId`；`quiet:true` 走 L0 静默归档；**「以后 / 记住……」开头 → 记成长期规矩**；**「每天 / 每周X / 周一至周五 / 每个工作日 + 时间……」→ 建定时自动化**，听出定时但没听出几点返回 **400 请补时间**（不再默认 09:00） |
+| `GET /tasks/:id` | 查状态、结果、待审批、`contextId`、`source`、`acceptanceCriteria`、`deliveryLevel`、完整 `result.trace` 与 `result.verification`、`deliberation` 与 `collab`（发起人/负责人/版本/完整备注）；`?full=1` 保留完整 trace |
 | `GET /collab/state` · `PATCH /collab/workspace` | 协作空间快照 `{workspace, me:{id,name,role,via,spaceId}, spaceId, spaces:Space[], myUsage:{month,tokens,cost,limit}, members:PublicMember[]}`（`PublicMember` 另含 `spaceId/spaceName/monthlyTokenLimit/usageTokens/pushConfigured`，绝不含推送 URL）；PATCH `{name?, ownerName?, approvalPolicy}` **仅 owner**（作用于默认空间 `default`） |
 | `GET /collab/spaces` · `POST /collab/spaces` · `PATCH /collab/spaces/:id` · `DELETE /collab/spaces/:id` | 多空间管理：GET 登录成员可读（非 owner 成员只返回自己所在空间）；POST `{name, approvalPolicy?}` 新建（201，重名 400）；PATCH 改名/审批策略；DELETE 默认空间拒删（400）、有成员绑定拒删（400），可删时原空间历史任务回落 `default`。写操作**仅 owner** |
 | `GET /collab/events?since=&timeout=` | 协作事件长轮询：返回 `{seq, events:[{seq,type,taskId?,at}], full}`；不带 `since` 立即返回当前游标；`since` 后有新事件立即唤醒返回，否则挂起至超时（默认 15s，夹紧 0.5–25s）；落后 1000 条 ring buffer 时 `full:true`；客户端断开即取消挂起 |
@@ -184,8 +191,8 @@ JSONL 追加写，重启 `resumePending()` 续跑未完成任务。这是相对�
 
 - **选引擎规则（绝不偷换）**：`engine: "auto"` 按 `claude → codex → kimi → deepseek` 顺序挑第一个 `ready` 的（本机订阅优先，API 兜底）；显式指定未就绪引擎直接报错并返回该引擎未就绪的具体原因（例如缺 `DEEPSEEK_API_KEY` 或未登录），**绝不悄悄换成别的引擎跑**。全部未就绪时报错里列出四个引擎各自的原因。`SUPERDESK_CODE_ENGINES`（逗号分隔，如 `kimi,deepseek`）可限定只启用哪几个引擎。
 - **内置 API 编程 Agent（`src/coding/code-agent.ts`）**：
-  - 工具集：`list_files`、`read_file`、`search_text`（plan 与 edit 都有）；`write_file`、`edit_file`、`run_command` **只在 `mode: "edit"` 提供**，plan 模式从工具表里彻底移除，只读可验证。
-  - 路径沙箱：`resolveInsideCwd` 用 `realpathSync` 与最近存在祖先目录做真实路径校验，拒绝 `..` 越界、符号链接逃逸与 `.git` 写入；`run_command` 在 cwd 下 `/bin/sh -c` 执行（超时 1–120s、默认 60s、输出保留尾部 50KB）。
+  - 工具集：`list_files`、`read_file`、`search_text`（支持 `ignore_case` / `regex` / `include` / `exclude` 过滤，底层优先 rg / git grep / 系统 grep，结果截断显式提示未列全）与 `bash`（plan 与 edit 都有）；`write_file`、`edit_file`、`run_command` **只在 `mode: "edit"` 提供**。
+  - 路径沙箱：`resolveInsideCwd` 用 `realpathSync` 与最近存在祖先目录做真实路径校验，拒绝 `..` 越界、符号链接逃逸与 `.git` 写入；plan 模式的 `bash` 走 macOS `sandbox-exec` 内核只读沙箱（禁止写文件、禁止联网、禁止读取 `.env`/密钥），edit 模式的 `bash` / `run_command` 在 cwd 下执行（超时 1–120s，输出首尾保留截断）。
 - **审批与诚实标注**：`code_agent({ cwd, task, mode, engine })` 先挂起，前端审批卡如实标出目标引擎（auto 显示「自动选引擎」，具体引擎显示对应名字）；CLI 引擎给真实命令预览，API 引擎不伪造 `$` 命令。执行结果首句自带真实引擎与模型（如 `Kimi Code（kimi-k2.5 · 内置编程 Agent）完成了…`）。
 - **cwd 从哪来**：`listProjects()` 扫 `SUPERDESK_PROJECT_ROOTS`（默认 `~/Documents/development:~/WorkBuddy`）下带 `.git / package.json / nsh.json / Cargo.toml / pyproject.toml / go.mod` 的目录（两层）作为候选，收到 `~` 会展开，拒绝 `/`、家目录、不存在的路径；同时 `code-agent.ts` 内部再做一次 cwd 真实目录校验。
 - **不花额度也测得到**：`SUPERDESK_CLAUDE_BIN` / `SUPERDESK_CODEX_BIN` 可指向假脚本；`test/verify.ts` 用假 CLI 断言 argv、cwd、审批挂起与结果回传，并在离线子进程清空所有 API Key 验证 auto 顺序与显式未就绪不偷换。`npm run verify:code-agent`（`test/code-agent.ts`）注入假 `ModelClient` 离线覆盖内置 Agent 的写文件、跑命令、plan 只读、路径越界与符号链接拒绝。
@@ -269,7 +276,7 @@ v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 
 
 - **审计回放与 seq 归一化**：`PersistentAuditLog` 启动回放 `audit.jsonl` 时只恢复原始 `at` 等字段，`seq` 按文件顺序由超类重新编为 `1..N` 并原子重写一次磁盘文件（历史上多次进程各从 `seq=1` 写出的重复序号不再混进内存，前端按 `seq` 作列表 key 不会撞车）。`POST /dispatch`（普通派活 / 建规矩 / 建定时 / 开圆桌）、`POST /tasks/:id/approve`（批准 / 拒绝附 `reason`）、新建 / 删除规矩、撤销记忆都会写审计。`TaskInputError` 与带 `status` 的业务错误按对应 4xx 返回（如 400），其余 500。
 - **记忆持久化与规矩真值联动**：`MemorySystem` 支持文件持久化（默认跟随 `tasks.jsonl` 目录下的 `memory.json`，tmp 写后 rename 原子替换，构造时回放，`:memory:` 不落盘）。每条规矩的记忆 key 为独立的 `rule:${botId}:${ruleId}`（同一位专员多条规矩不再共用 key 互相覆盖），启动时 `rules.json` 幂等同步进记忆；撤销记忆、增删规矩双向同步。
-- **上下文续接不用假 sessionId**：agentia 在未配 `sessionStore` 时传 `options.sessionId` 会当场抛 `TaskInputError`。`src/tasks/context.ts` 改为按 `blackboard.contextId` 从 `FileTaskStore` 找同一链最近 4 条有 `finalText` 的记录（含根任务本身），按预算截断拼成【承接上下文】块；普通任务附在用户消息后，圆桌作为 `contextText` 传给 `runRoundtable` 进各轮 prompt 背景而不污染议题标题。定稿后 `submitTask` 结果落盘，重启后仍能承接。
+- **上下文续接不用假 sessionId**：agentia 在未配 `sessionStore` 时传 `options.sessionId` 会当场抛 `TaskInputError`。`src/tasks/context.ts` 改为按 `blackboard.contextId` 从 `FileTaskStore` 找同一链最近 8 条非 `cancelled` 记录（用户原话优先取 `blackboard.taskText` 并兜底剥离注入块；失败记录写入简要错误摘要），按预算截断拼成【承接上下文】块；普通任务附在用户消息后，圆桌作为 `contextText` 传给 `runRoundtable` 进各轮 prompt 背景而不污染议题标题。定稿后 `submitTask` 结果落盘，重启后仍能承接。
 - **测试**：`npx tsx test/review-fixes.ts` 覆盖上下文纯函数、定时区间 / 工作日 / 无时间标记、审计落账与重启回放（含 seq 连续唯一与后续入账不撞号）、记忆持久化与撤销联动、无时间 400 拦截、`/board` 剥 `result.trace` 与按最新优先分页（第一页第一条即最新任务、两页不重叠）。
 
 ### 按工具逐项显式放权：信任梯度（v37）

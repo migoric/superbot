@@ -10,6 +10,8 @@
  * 因此既可接真 DuoRemote，也可在 mock 模式塞一个假 bridge。
  */
 import { Tool, RunContext } from '@migor/agentia';
+import { runBashSafe } from './shell-runner.js';
+import { childSignalForRun, currentRunToken } from '../tasks/live.js';
 
 export interface AxSnapshot {
   app: string;
@@ -108,5 +110,32 @@ export class LocalTools {
   async screen_set_text(input: { id: string; value: string; why: string }): Promise<string> {
     const r = await bridge().setText(input.id, input.value);
     return r.ok ? `已写入 ${input.id}：${input.value}` : `写入失败：${r.error ?? `元素 ${input.id} 不是输入框或已失效`}`;
+  }
+
+  @Tool({
+    name: 'bash',
+    description:
+      '在本机 Mac 上执行一条 shell（bash）命令，可访问家目录/桌面/下载/任意项目路径（不限于编程项目目录）。' +
+      '适合：跨目录找文件（find/mdfind）、全文搜内容（grep）、跑命令查看系统状态、批量处理或执行用户明确交代的 shell 操作。' +
+      '有真实副作用风险，每次执行前都会先请用户批准（why 与 command 会展示在审批卡片上）。单条超时上限 120 秒。',
+    schema: {
+      type: 'object',
+      properties: {
+        command: { type: 'string', description: '要执行的 bash 命令（直接写命令本身，不要包 bash -c 引号）' },
+        cwd: { type: 'string', description: '工作目录（绝对路径或 ~ 开头，默认家目录）' },
+        timeout_seconds: { type: 'number', description: '超时秒数（1–120，默认 60）' },
+        why: { type: 'string', description: '为什么要执行这条命令，给用户审批时看' },
+      },
+      required: ['command'],
+      additionalProperties: false,
+    },
+    strict: true,
+    approval: 'required',
+    metadata: { risk: 'external', sideEffect: 'non-idempotent' },
+  })
+  async bash(input: { command: string; cwd?: string; timeout_seconds?: number; why?: string }): Promise<string> {
+    const token = currentRunToken();
+    const signal = childSignalForRun(token);
+    return runBashSafe(input, { readOnly: false, ...(signal ? { signal } : {}) });
   }
 }

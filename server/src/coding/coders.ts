@@ -547,8 +547,11 @@ export async function runClaudeCode(input: ClaudeCodeInput): Promise<ClaudeCodeR
   const bin = claudeBin();
 
   const budget = effortBudgetOf(input.effort);
+  const historyText = !input.resumeSessionId && (input.history ?? []).length
+    ? `\n\n此前同话题编程记录：\n${(input.history ?? []).map((t, i) => `${i + 1}. 需求：${t.user.slice(0, 600)}\n   结果：${t.assistant.slice(0, 800)}`).join('\n')}`
+    : '';
   const prompt = [
-    task,
+    `${task}${historyText}`,
     '',
     '（这是 SuperBot 统一工作台派给你的 coding 任务，工作目录就是当前项目。',
     `推理预算档位：${budget.label}。做完后用中文用几行说清：改了哪些文件、跑过什么验证、还有什么没做或有风险。）`,

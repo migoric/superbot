@@ -64,7 +64,7 @@ export function recordCodingSession(
   // 引擎换了时不把上一引擎的 Claude session_id 误传过去
   const sameEngine = prev && prev.engine === input.engine;
   const turns: CodingSessionTurn[] = [
-    ...((sameEngine ? prev.turns : []) ?? []).slice(-2),
+    ...((sameEngine ? prev.turns : []) ?? []).slice(-5),
     { user: input.user.slice(0, 1800), assistant: input.assistant.slice(0, 3000) },
   ];
   all[contextId] = {

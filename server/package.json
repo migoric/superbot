@@ -14,6 +14,7 @@
     "verify:product": "tsx test/productization.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "verify:code-agent": "tsx test/code-agent.ts",
+    "verify:file-search": "tsx test/file-search.ts",
     "verify:bridge": "tsx test/bridge-mac.ts",
     "verify:resilience": "tsx test/resilience.ts",
     "verify:router-config": "tsx test/router-config.ts",
@@ -25,7 +26,9 @@
     "verify:collab-arch": "tsx test/collab-architecture.ts",
     "verify:acceptance-plan": "tsx test/live-acceptance.ts",
     "acceptance:live": "SUPERDESK_LIVE_ACCEPTANCE=1 tsx test/live-acceptance.ts --live",
-    "verify:all": "npm run build && npm run verify && npm run verify:runtime && npm run verify:trust && npm run verify:product && npm run verify:code-agent && npm run verify:resilience && npm run verify:router-config && npm run verify:remote-access && npm run verify:export-backup && npm run verify:webhooks && npm run verify:release-http && npm run verify:collab && npm run verify:collab-arch && npm run verify:acceptance-plan && tsx test/completeness-fixes.ts && tsx test/review-fixes.ts && tsx test/deliberate.ts"
+    "verify:all": "npm run build && npm run verify && npm run verify:runtime && npm run verify:trust && npm run verify:product && npm run verify:code-agent && npm run verify:file-search && npm run verify:resilience && npm run verify:router-config && npm run verify:router-discovery && npm run verify:remote-access && npm run verify:export-backup && npm run verify:webhooks && npm run verify:release-http && npm run verify:collab && npm run verify:collab-arch && npm run verify:acceptance-plan && tsx test/completeness-fixes.ts && tsx test/review-fixes.ts && tsx test/deliberate.ts && npm run verify:delivery-gate",
+    "verify:router-discovery": "tsx test/router-discovery.ts",
+    "verify:delivery-gate": "tsx test/acceptance-scheduler.ts"
   },
   "dependencies": {
     "@migor/agentia": "^0.11.3"

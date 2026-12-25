@@ -7,7 +7,13 @@ import { MONO } from "../../ui/type";
 import { settingsHydrated, closeCoderKeyDialog, coderCredentials, coderKeyBaseUrl, coderKeyDialogEngine, coderKeyError, coderKeyInput, coderKeyModel, coderKeySaving, coderKeyClearing, coders, codeCwd, codeDefaultsError, codeDefaultsSaving, codeEngine, codeMode, codeSummaryLabel, openCoderKeyDialog, projectOptions, removeCoderKey, resetCodeDefaults, setCodeCwd, setCodeEngine, setCodeMode, submitCoderKey } from "../state/store";
 import { FIELD, ENGINES, ENGINE_FALLBACK, ChoiceChip } from "./shared";
 import {
+  applyDiscoveredCandidate,
   clearSavedRouterConfig,
+  discoverApplyingId,
+  discoveredCandidates,
+  discoverLoading,
+  loadDiscoveredModels,
+  loadRouterModels,
   refreshRouterConfig,
   routerBaseUrlInput,
   routerConfig,
@@ -17,21 +23,32 @@ import {
   routerFallbackInput,
   routerKeyInput,
   routerModelInput,
+  routerModels,
+  routerModelsLoading,
   submitRouterConfig,
 } from "../state/router-config";
 
 function RouterModelCard() {
   effect(() => {
-    void refreshRouterConfig();
+    // 放到宏任务里执行，避免 loadDiscoveredModels 读取 discoverLoading 被 effect 追踪成反复重跑
+    const timer = setTimeout(() => {
+      void refreshRouterConfig();
+      void loadDiscoveredModels(false);
+    }, 0);
+    return () => clearTimeout(timer);
   });
   const config = () => routerConfig();
+  const normUrl = (u?: string) => (u ?? "").trim().replace(/\/+$/, "");
   return (
     <View class="gap-4 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }} testID="router-model-card">
       <View class="gap-1">
-        <View class="flex-row items-center gap-2">
+        <View class="flex-row flex-wrap items-center gap-2">
           <Text class="text-body font-semibold text-foreground">主模型与派活大脑</Text>
           <View class={`size-2 rounded-full ${config()?.configured ? "bg-done" : "bg-approval"}`} />
           <Text class="text-caption text-muted-foreground">{config()?.configured ? `已配置 ${config()?.preview ?? ""}` : "尚未配置"}</Text>
+          <If when={config()?.sourceLabel != null}>
+            <Text class="text-caption text-faint">· {config()?.sourceLabel}</Text>
+          </If>
         </View>
         <Text class="text-caption leading-relaxed text-muted-foreground">
           负责理解你的一句话并分派专员。使用 Anthropic 兼容接口；保存前会真实测试，失败不会覆盖当前可用配置。
@@ -51,7 +68,17 @@ function RouterModelCard() {
       </View>
       <View class="flex-row gap-3">
         <View class="flex-1 gap-1.5">
-          <Text class="text-small font-medium text-foreground">主模型</Text>
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="text-small font-medium text-foreground">主模型</Text>
+            <Button
+              testID="router-fetch-models"
+              label={routerModelsLoading() ? "读取中…" : "读取模型"}
+              variant="ghost"
+              size="sm"
+              disabled={routerModelsLoading()}
+              onPress={() => void loadRouterModels()}
+            />
+          </View>
           <Input testID="router-model-input" value={routerModelInput()} onChange={({ value }) => routerModelInput.set(value)} class={FIELD} />
         </View>
         <View class="flex-[1.5] gap-1.5">
@@ -59,9 +86,91 @@ function RouterModelCard() {
           <Input testID="router-fallback-input" value={routerFallbackInput()} onChange={({ value }) => routerFallbackInput.set(value)} placeholder="限流或网关失败时自动切换" class={FIELD} />
         </View>
       </View>
+      <If when={routerModels().length > 0}>
+        <View class="flex-row flex-wrap items-center gap-2" testID="router-models-list">
+          <Each of={routerModels()} key={(m) => m}>
+            {(m, i) => (
+              <ChoiceChip
+                testID={`router-model-chip-${i()}`}
+                label={m()}
+                on={routerModelInput() === m()}
+                onPress={() => routerModelInput.set(m())}
+              />
+            )}
+          </Each>
+        </View>
+      </If>
       <View class="gap-1.5">
         <Text class="text-small font-medium text-foreground">Anthropic 兼容接口地址</Text>
-        <Input testID="router-baseurl-input" value={routerBaseUrlInput()} onChange={({ value }) => routerBaseUrlInput.set(value)} autoComplete="off" class={FIELD} />
+        <Input
+          testID="router-baseurl-input"
+          value={routerBaseUrlInput()}
+          onChange={({ value }) => routerBaseUrlInput.set(value)}
+          placeholder="https://api.anthropic.com"
+          autoComplete="off"
+          class={FIELD}
+        />
+      </View>
+
+      <View class="gap-2.5 rounded-2xl border border-border/50 bg-secondary/30 p-3.5" testID="router-discover-section">
+        <View class="flex-row items-center justify-between gap-2">
+          <View class="min-w-0 flex-1 gap-0.5">
+            <Text class="text-small font-semibold text-foreground">本机配置自动发现</Text>
+            <Text class="text-caption leading-relaxed text-muted-foreground">
+              自动读取环境变量、Claude Code 配置、shell 配置文件与本地模型服务；未手动保存时启动会自动采用可用配置，密钥不离开本机服务。
+            </Text>
+          </View>
+          <Button
+            testID="router-discover-refresh"
+            label={discoverLoading() ? "扫描中…" : "重新扫描"}
+            variant="ghost"
+            size="sm"
+            disabled={discoverLoading() || discoverApplyingId() !== null}
+            onPress={() => void loadDiscoveredModels(true)}
+          />
+        </View>
+        <If when={discoveredCandidates().length === 0 && !discoverLoading()}>
+          <Text testID="router-discover-empty" class="text-caption text-faint">
+            暂未发现可用的模型配置。可手动填写上方地址与 API Key，或在本地启动 Ollama / claude-code-router。
+          </Text>
+        </If>
+        <Each of={discoveredCandidates()} key={(c) => c.id}>
+          {(c) => (
+            <View
+              testID={`router-discovered-${c().id}`}
+              class="gap-2 rounded-xl border border-border/40 bg-background/70 p-3"
+            >
+              <View class="flex-row items-center justify-between gap-3">
+                <View class="min-w-0 flex-1 gap-0.5">
+                  <View class="flex-row flex-wrap items-center gap-2">
+                    <Text class="text-small font-medium text-foreground">{c().label}</Text>
+                    <Text class="text-caption text-faint">
+                      {c().hasKey ? `密钥 ${c().keyPreview ?? ""}` : (c().keyPreview ?? "未检测到密钥")}
+                    </Text>
+                  </View>
+                  <Text class="text-caption text-muted-foreground">{c().origin}</Text>
+                  <Text class="text-caption text-faint">{c().baseUrl} · {c().model}</Text>
+                </View>
+                <If when={normUrl(c().baseUrl) === normUrl(config()?.baseUrl)}>
+                  <Text testID={`router-current-${c().id}`} class="shrink-0 text-caption text-done">当前使用</Text>
+                </If>
+                <If when={normUrl(c().baseUrl) !== normUrl(config()?.baseUrl) && c().usableForRouter}>
+                  <Button
+                    testID={`router-apply-${c().id}`}
+                    label={discoverApplyingId() === c().id ? "测试中…" : "使用"}
+                    variant="secondary"
+                    size="sm"
+                    disabled={discoverApplyingId() !== null}
+                    onPress={() => void applyDiscoveredCandidate(c().id)}
+                  />
+                </If>
+              </View>
+              <If when={!c().usableForRouter && c().note}>
+                <Text class="text-caption leading-relaxed text-muted-foreground">{c().note}</Text>
+              </If>
+            </View>
+          )}
+        </Each>
       </View>
       <If when={routerConfigError() !== null}>
         <Text testID="router-config-error" class="text-small leading-relaxed text-destructive">{routerConfigError() ?? ""}</Text>

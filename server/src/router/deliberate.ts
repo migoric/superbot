@@ -33,7 +33,8 @@ import {
 } from '@migor/agentia';
 import { findBot, listBots, type BotDef } from '../bots/bots.js';
 import { rulesOf } from '../bots/rules.js';
-import { fetchWebpageSafe, gitChangesSafe, listDirectorySafe, readTextFileSafe } from '../workers/research-tools.js';
+import { fetchWebpageSafe, findFilesSafe, gitChangesSafe, listDirectorySafe, readTextFileSafe, searchTextSafe } from '../workers/research-tools.js';
+import { runBashSafe } from '../workers/shell-runner.js';
 import { fallbackModelsFor } from './model-chain.js';
 
 export type DeliberationPhase = 'propose' | 'critique' | 'synthesize';
@@ -225,7 +226,7 @@ function personaSystem(bot: BotDef, factTools = false): string {
     `在这场讨论里你的上桌视角是：${participantAngle(bot)}。不要被你的日常职责窄化话题，不要硬把话题拉成你的日常业务。`,
     NO_FLAIR,
     factTools
-      ? '如果议题里给了网址、本地文件路径、目录或 git 仓库路径，先用提供的只读工具查证再发言（最多查 3 次，别为了查而查）；没给具体材料就直接发言。只读工具之外没有任何写操作权限。'
+      ? '如果议题涉及本地文件/代码/资料（哪怕没给准确路径，也可用 find_files 按文件名找、search_text 搜内容、bash 执行只读 find/grep 命令，或给目录用 list_directory、给网址用 fetch_webpage），先用只读工具查证再发言（工具轮次最多 4 轮、单轮最多 3 个并行调用，查证够就停）；实在与本地材料无关才直接发言。只读工具之外没有任何写操作权限。'
       : '',
     '只输出你的发言正文（纯文本，不要用 markdown 代码块包裹整段）。信息不足时明说哪里不确定，不要编造数字或来源；查证过的来源在正文里用「（来源：…）」简短标注。',
   ].filter(Boolean);
@@ -520,14 +521,62 @@ interface AnthropicToolDef {
 
 const FACT_TOOLS: AnthropicToolDef[] = [
   {
+    name: 'find_files',
+    description: '按文件名子串或 glob 递归查找本机文件/目录位置（自动结合 Spotlight 与目录遍历），不知道准确路径时用它先定位',
+    input_schema: {
+      type: 'object',
+      properties: {
+        pattern: { type: 'string', description: '文件名子串或 glob，如 *.md、*方案*' },
+        path: { type: 'string', description: '搜索根目录（绝对路径或 ~，默认家目录）' },
+        max_results: { type: 'number', description: '最多返回条数，默认 40' },
+      },
+      required: ['pattern'],
+    },
+  },
+  {
+    name: 'search_text',
+    description: '在文件内容里搜索关键词/正则，返回绝对路径:行号:内容（自动排除二进制与 .env/密钥）',
+    input_schema: {
+      type: 'object',
+      properties: {
+        pattern: { type: 'string', description: '要搜索的文本或正则' },
+        path: { type: 'string', description: '搜索根目录或文件绝对路径' },
+        include: { type: 'string', description: '只搜匹配该 glob 的文件，如 *.ts,*.md' },
+        ignore_case: { type: 'boolean', description: '忽略大小写，默认 false' },
+        regex: { type: 'boolean', description: '按正则匹配，默认 false' },
+        max_results: { type: 'number', description: '最多返回条数，默认 60' },
+      },
+      required: ['pattern'],
+    },
+  },
+  {
+    name: 'bash',
+    description: '在内核只读沙箱里执行一条 bash 命令（禁写文件、禁联网、禁读密钥/.env），可组合 find/grep/ls/git log/cat 等查证',
+    input_schema: {
+      type: 'object',
+      properties: {
+        command: { type: 'string', description: '只读 bash 命令' },
+        cwd: { type: 'string', description: '工作目录（绝对路径或 ~，默认家目录）' },
+      },
+      required: ['command'],
+    },
+  },
+  {
     name: 'read_text_file',
-    description: '只读读取本地文本/代码/Markdown/日志文件内容（拒绝 .env/密钥/二进制等敏感文件）',
-    input_schema: { type: 'object', properties: { path: { type: 'string', description: '文件绝对路径或 ~ 开头路径' } }, required: ['path'] },
+    description: '只读读取本地文本/代码/Markdown/日志文件内容（带行号，支持 offset 分页，拒绝 .env/密钥/二进制）',
+    input_schema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: '文件绝对路径或 ~ 开头路径' },
+        offset: { type: 'number', description: '起始行号（1 起，默认 1）' },
+      },
+      required: ['path'],
+    },
   },
   {
     name: 'list_directory',
-    description: '只读列出一个本地目录下的文件与子目录名及大小',
-    input_schema: { type: 'object', properties: { path: { type: 'string', description: '目录路径' } }, required: ['path'] },
+    description: '只读列出一个本地目录的直接子项（含隐藏项，报告真实总数）',
+    input_schema: { type: 'object', properties: { path: { type: 'string', description: '目录路径' }, max_items: { type: 'number', description: '最多显示项数，默认 200' } }, required: ['path'] },
   },
   {
     name: 'git_changes',
@@ -548,13 +597,42 @@ const FACT_TOOLS: AnthropicToolDef[] = [
 async function runFactTool(name: string, rawInput: unknown): Promise<{ content: string; isError: boolean; sourceLabel?: string }> {
   const input = (rawInput && typeof rawInput === 'object' ? rawInput : {}) as Record<string, unknown>;
   try {
+    if (name === 'find_files') {
+      const pattern = String(input.pattern ?? '').slice(0, 200);
+      const p = typeof input.path === 'string' && input.path.trim() ? input.path.trim().slice(0, 512) : '~';
+      const maxResults = typeof input.max_results === 'number' ? input.max_results : 40;
+      return { content: await findFilesSafe({ pattern, path: p, max_results: maxResults }), isError: false, sourceLabel: `文件搜索 ${pattern}` };
+    }
+    if (name === 'search_text') {
+      const pattern = String(input.pattern ?? '').slice(0, 300);
+      const p = typeof input.path === 'string' && input.path.trim() ? input.path.trim().slice(0, 512) : '~';
+      return {
+        content: await searchTextSafe({
+          pattern,
+          path: p,
+          ...(typeof input.include === 'string' && input.include ? { include: input.include } : {}),
+          ignore_case: input.ignore_case === true,
+          regex: input.regex === true,
+          ...(typeof input.max_results === 'number' ? { max_results: input.max_results } : {}),
+        }),
+        isError: false,
+        sourceLabel: `内容搜索 ${pattern}`,
+      };
+    }
+    if (name === 'bash') {
+      const command = String(input.command ?? '').slice(0, 4000);
+      const cwd = typeof input.cwd === 'string' && input.cwd.trim() ? input.cwd.trim().slice(0, 512) : undefined;
+      return { content: await runBashSafe({ command, ...(cwd ? { cwd } : {}) }, { readOnly: true }), isError: false, sourceLabel: `bash ${command.slice(0, 60)}` };
+    }
     if (name === 'read_text_file') {
       const p = String(input.path ?? '').slice(0, 512);
-      return { content: readTextFileSafe(p, 12_000), isError: false, sourceLabel: `文件 ${p}` };
+      const offset = typeof input.offset === 'number' ? input.offset : undefined;
+      return { content: readTextFileSafe(p, 14_000, offset !== undefined ? { offset } : undefined), isError: false, sourceLabel: `文件 ${p}` };
     }
     if (name === 'list_directory') {
       const p = String(input.path ?? '').slice(0, 512);
-      return { content: listDirectorySafe(p), isError: false, sourceLabel: `目录 ${p}` };
+      const maxItems = typeof input.max_items === 'number' ? input.max_items : 200;
+      return { content: listDirectorySafe(p, { max_items: maxItems }), isError: false, sourceLabel: `目录 ${p}` };
     }
     if (name === 'git_changes') {
       const cwd = String(input.cwd ?? '').slice(0, 512);
@@ -579,7 +657,7 @@ interface FactLoopResult {
 }
 
 /**
- * 非流式 Anthropic Messages + tool_use 循环（最多 3 轮工具，最后一轮强制纯文本收尾）。
+ * 非流式 Anthropic Messages + tool_use 循环（最多 4 轮工具，最后一轮强制纯文本收尾）。
  * 任何 HTTP 错误或格式不符直接抛错，由调用方回退到纯文本 SSE 发言，保证圆桌绝不因查证挂掉。
  */
 async function runFactToolLoop(
@@ -636,8 +714,8 @@ async function runFactToolLoop(
   };
 
   const messages: Array<Record<string, unknown>> = [{ role: 'user', content: prompt }];
-  for (let turn = 0; turn < 3; turn++) {
-    const lastChance = turn >= 2;
+  for (let turn = 0; turn < 4; turn++) {
+    const lastChance = turn >= 3;
     const body = await post({
       max_tokens: maxTokens,
       thinking: { type: 'disabled' },

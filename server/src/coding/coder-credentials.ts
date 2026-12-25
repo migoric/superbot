@@ -8,6 +8,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { TASKS_FILE } from '../paths.js';
+import { collectSyncModelCandidates } from '../settings/local-model-discovery.js';
 
 export type CredentialEngine = 'deepseek' | 'kimi';
 export const CREDENTIAL_ENGINES: readonly CredentialEngine[] = ['deepseek', 'kimi'];
@@ -123,12 +124,26 @@ function clearEntryFromEnv(engine: CredentialEngine): void {
   clearEnvOverride(env.model);
 }
 
-/** 服务启动时加载已保存密钥（在 main.ts 首次 detectCoders 前调用） */
+/** 服务启动时加载已保存密钥（在 main.ts 首次 detectCoders 前调用）；Kimi 未配密钥时尝试本机配置自动发现 */
 export function initCoderCredentials(): void {
   const data = readFileData();
   for (const id of CREDENTIAL_ENGINES) {
     const e = data[id];
     if (e?.apiKey) applyEntryToEnv(id, e);
+  }
+  if (!effectiveSaved('kimi') && !kimiEnvKey() && process.env.SUPERDESK_DISABLE_MODEL_DISCOVERY !== '1') {
+    try {
+      const kimiHit = collectSyncModelCandidates({ includeLocalServers: false }).find((c) =>
+        Boolean(c.apiKey) && /kimi|moonshot/i.test(`${c.baseUrl} ${c.label}`),
+      );
+      if (kimiHit) {
+        applyEntryToEnv('kimi', {
+          apiKey: kimiHit.apiKey,
+          baseUrl: kimiHit.baseUrl,
+          model: kimiHit.model || 'kimi-k2.5',
+        });
+      }
+    } catch { /* 自动发现失败不影响原有凭据逻辑 */ }
   }
 }
 

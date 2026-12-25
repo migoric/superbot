@@ -28,7 +28,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { readFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   AsyncRunner,
   FileTaskStore,
@@ -44,11 +44,14 @@ import {
   validateRemoteNotifyDraft,
   type RemoteNotifyPrefs,
 } from './settings/settings.js';
-import { shouldNotifyKind, sendRemoteMessages } from './settings/remote-notify.js';
+import { sendRemoteMessages } from './settings/remote-notify.js';
 import {
   clearRouterConfig,
+  applyDiscoveredModel,
+  fetchModelsForRouter,
   getRouterConfigStatus,
   initRouterConfig,
+  listDiscoveredModelCandidates,
   saveRouterConfig,
   testRouterConnection,
 } from './settings/router-config.js';
@@ -93,12 +96,28 @@ import {
 } from './automations/webhooks.js';
 import { TrustAutoApprover, gatewayPolicyView, runtime } from './runtime/index.js';
 import { buildContextText, contextIdOfRecord } from './tasks/context.js';
+import {
+  ModelCircuitBreaker,
+  findCoalescibleRecord,
+  sharedResourceLocks,
+} from './runtime/resource-scheduler.js';
+import {
+  decideDelivery,
+  formatShortReport,
+  summarizePendingApprovals,
+} from './runtime/output-gate.js';
+import {
+  deriveAcceptanceCriteria,
+  formatCriteriaBlock,
+  toolNamesFromResult,
+  verifyDelivery,
+} from './runtime/acceptance.js';
 import { canMutateTrust, isLoopbackRequest } from './auth.js';
 import {
   addTaskNote, assignTask, authenticateCollabRequest, authorizeCollabRoute, canApproveByPolicy,
   checkMemberQuota, claimTask, collabSnapshotFor, createMember, createSpace, DEFAULT_SPACE_ID, deleteSpace,
   draftPushProfileForTest, getMyPushSettings, getSpace, getWorkspace, HOST_OWNER_ID, listSpacesFor,
-  memberMetaFor, memberSpaceId, pushRecipientsForTask, recordTaskRequester, removeMember,
+  memberMetaFor, memberPushProfile, memberSpaceId, pushRecipientsForTask, recordTaskRequester, removeMember,
   rotateMemberToken, syncCollabUsage, taskCollabDetail, taskCollabSpace, taskCollabSummary,
   updateMember, updateMemberMeta, updateMyPushSettings, updateSpace, updateWorkspace,
 } from './collab/collab-store.js';
@@ -110,8 +129,8 @@ import {
   initRemoteAccess,
   updateRemoteAccess,
 } from './settings/remote-access.js';
-import { TASKS_FILE, migrateLegacyDataDir } from './paths.js';
-import { fallbackModelsFor, isSideEffectFreeFailure, nativeFallbackLinks } from './router/model-chain.js';
+import { TASKS_FILE, migrateLegacyDataDir, siblingDataPath } from './paths.js';
+import { actualModelFromResult, fallbackModelsFor, isModelChannelError, isSideEffectFreeFailure, nativeFallbackLinks } from './router/model-chain.js';
 import { markMockTask, mockTaskIdSet, taskMetaView, updateTaskMeta } from './tasks/task-meta.js';
 import { abortChildrenForTask, abortChildrenForToken, bindRunToken } from './tasks/live.js';
 import { stripTraceForView, withTaskMeta } from './tasks/board-view.js';
@@ -182,6 +201,8 @@ async function boot() {
 
   // client 注入：mock 用全局共享的单例 client；真实走框架默认（读 ANTHROPIC_API_KEY）
   const macBridge = new MacBridge();
+  // 零模型门禁之一：模型通道冷却熔断（401/403/429 进入冷却后，后续轮次直接跳过该模型走备用，不白烧一次失败请求）
+  const modelBreaker = new ModelCircuitBreaker({ filePath: siblingDataPath('SUPERDESK_MODEL_CIRCUIT_FILE', 'model-circuit.json') });
   const callable: AppCallable = {
     name: app.name,
     run: async (messages, opts) => {
@@ -221,7 +242,21 @@ async function boot() {
         }
         const bridge = MOCK ? mockBridge : localBridgeAvailable() ? macBridge : undefined;
         const primaryModel = process.env.AGENTIA_MODEL?.trim() || 'kimi-k2.5';
-        const modelCandidates = MOCK ? [primaryModel] : [primaryModel, ...fallbackModelsFor(primaryModel)].slice(0, 3);
+        const rawCandidates = MOCK ? [primaryModel] : [primaryModel, ...fallbackModelsFor(primaryModel)].slice(0, 3);
+        const { usable: modelCandidates, skipped: cooledModels } = MOCK
+          ? { usable: rawCandidates, skipped: [] }
+          : modelBreaker.filterCandidates(rawCandidates);
+        if (cooledModels.length > 0) {
+          try {
+            runtime().audit.append({
+              traceId: runToken ?? 'model-gate',
+              actor: 'system',
+              action: `零模型门禁：${cooledModels.map((c) => c.model).join('、')} 处于通道冷却期，直接跳过`,
+              decision: 'allow',
+              detail: { skipped: cooledModels, chosen: modelCandidates },
+            });
+          } catch { /* 审计异常不阻断 */ }
+        }
         const routerMaxIters = Number(process.env.SUPERDESK_ROUTER_MAX_ITERS) || 16;
         let out: Awaited<ReturnType<typeof app.run>> | undefined;
         let usedFallbackFrom: string | undefined;
@@ -233,13 +268,22 @@ async function boot() {
             model: m,
             maxIterations: opts?.maxIterations ?? routerMaxIters,
             ...(MOCK ? { client: mockClient } : {}),
-            ...(!MOCK ? { fallbacks: nativeFallbackLinks(m) } : {}),
+            ...(!MOCK ? { fallbacks: nativeFallbackLinks(m, modelBreaker.coolingModelSet()) } : {}),
             blackboard: { ...(opts?.blackboard ?? {}), ...(bridge ? { bridge } : {}) },
           });
+          if (!MOCK) {
+            if (isModelChannelError(out)) {
+              const blob = JSON.stringify(out.result?.error ?? out.result?.stopReason ?? '').slice(0, 200);
+              modelBreaker.recordFailure(actualModelFromResult(out, m, true), blob);
+            } else if (out.result?.stopReason === 'end_turn') {
+              modelBreaker.recordSuccess(m);
+              modelBreaker.recordSuccess(actualModelFromResult(out, m, false));
+            }
+          }
           if (i + 1 < modelCandidates.length && !opts?.signal?.aborted && isSideEffectFreeFailure(out)) {
             const nextModel = modelCandidates[i + 1]!;
             console.warn(`[router] 模型 ${m} 通道失败（未执行有副作用工具），自动降级到备用模型 ${nextModel}`);
-            usedFallbackFrom = primaryModel;
+            usedFallbackFrom = usedFallbackFrom ?? m;
             try {
               runtime().audit.append({
                 traceId: out.result?.trace?.traceId ?? runToken ?? 'router-fallback',
@@ -258,6 +302,44 @@ async function boot() {
         }
         if (out && usedFallbackFrom && out.result && out.result.stopReason === 'end_turn') {
           (out.result as unknown as Record<string, unknown>).modelFallbackFrom = usedFallbackFrom;
+        }
+        // 交付前自检：规则检查（空正文/未完成占位/超字数）+ 真实模式下一次轻量模型复核（纯文本不过可自动修订一次，绝不重跑工具）
+        if (out && out.result && !deliberateSeed && (out.run?.status === 'succeeded' || out.result.stopReason === 'end_turn')) {
+          try {
+            const resObj = out.result as unknown as Record<string, unknown>;
+            const bb = opts?.blackboard ?? {};
+            const taskText =
+              typeof bb.taskText === 'string' && bb.taskText
+                ? bb.taskText
+                : messages.map((m) => (typeof m.content === 'string' ? m.content : '')).filter(Boolean).join('\n').slice(0, 4000);
+            const criteria = Array.isArray(bb.acceptanceCriteria)
+              ? bb.acceptanceCriteria.filter((x): x is string => typeof x === 'string').slice(0, 4)
+              : deriveAcceptanceCriteria(taskText);
+            const verified = await verifyDelivery({
+              taskText,
+              finalText: typeof resObj.finalText === 'string' ? resObj.finalText : '',
+              criteria,
+              ...(typeof bb.taskSource === 'string' ? { source: bb.taskSource } : {}),
+              toolNames: toolNamesFromResult(resObj),
+              ...(MOCK ? { mock: true } : {}),
+              ...(opts?.signal ? { signal: opts.signal } : {}),
+            });
+            resObj.finalText = verified.finalText;
+            resObj.verification = verified.verification;
+            if (verified.verification.status !== 'skipped' || verified.verification.revised) {
+              try {
+                runtime().audit.append({
+                  traceId: runToken ?? 'acceptance',
+                  actor: 'system',
+                  action: `交付自检：${verified.verification.status}${verified.verification.revised ? '（已自动修订）' : ''}`,
+                  decision: verified.verification.status === 'passed' ? 'allow' : 'confirm',
+                  detail: { status: verified.verification.status, issues: verified.verification.issues, mode: verified.verification.mode },
+                });
+              } catch { /* 审计异常不影响交付 */ }
+            }
+          } catch {
+            // 自检层自身异常绝不拖挂已完成的交付
+          }
         }
         return out!;
       } finally {
@@ -307,8 +389,44 @@ async function boot() {
       if (!kind) return;
       const stateKey = status === 'suspended' ? `${status}:${pendingCount}` : status;
       const dedupeKey = `${id}:${stateKey}`;
-      const head =
-        kind === 'approval' ? 'SuperBot：有任务等你拍板' : kind === 'failed' ? 'SuperBot：任务执行失败' : 'SuperBot：任务已完成';
+      const cfg = getRemoteNotify();
+      const full = (await runner.poll(id)) as unknown as Record<string, unknown> | undefined;
+      const bb = (full?.spec as { options?: { blackboard?: Record<string, unknown> } } | undefined)?.options?.blackboard;
+      const quiet = bb?.quiet === true;
+      const decision = decideDelivery({ kind, events: cfg.events, quiet });
+      const needGlobal = !pushedRemoteKeys.has(dedupeKey) && cfg.enabled && decision.pushRemote;
+      const recipients =
+        decision.level === 'L0'
+          ? []
+          : pushRecipientsForTask(id, kind).filter((x) => !pushedMemberKeys.has(`${dedupeKey}:${x.memberId}`));
+
+      if (!needGlobal && recipients.length === 0) {
+        if (!pushedRemoteKeys.has(dedupeKey)) {
+          pushedRemoteKeys.add(dedupeKey);
+          if (pushedRemoteKeys.size > 3000) {
+            const oldest = pushedRemoteKeys.values().next().value;
+            if (oldest !== undefined) pushedRemoteKeys.delete(oldest);
+          }
+        }
+        return;
+      }
+
+      const title = full ? titleOfRecord(full) : '一项任务';
+      const resultObj = full?.result as
+        | { finalText?: unknown; error?: unknown; verification?: { status?: 'passed' | 'issues_found' | 'skipped'; revised?: boolean } }
+        | undefined;
+      const errObj = resultObj?.error ?? full?.error;
+      const errorText =
+        typeof errObj === 'string' ? errObj : errObj ? JSON.stringify(errObj).slice(0, 300) : undefined;
+      const report = formatShortReport({
+        kind,
+        title,
+        ...(typeof resultObj?.finalText === 'string' ? { resultText: resultObj.finalText } : {}),
+        ...(errorText ? { errorText } : {}),
+        pendingSummary: summarizePendingApprovals(full),
+        ...(resultObj?.verification?.status ? { verificationStatus: resultObj.verification.status } : {}),
+        ...(resultObj?.verification?.revised ? { revised: true } : {}),
+      });
 
       if (!pushedRemoteKeys.has(dedupeKey)) {
         pushedRemoteKeys.add(dedupeKey);
@@ -316,51 +434,47 @@ async function boot() {
           const oldest = pushedRemoteKeys.values().next().value;
           if (oldest !== undefined) pushedRemoteKeys.delete(oldest);
         }
-        const cfg = getRemoteNotify();
-        if (cfg.enabled && shouldNotifyKind(kind, cfg.events)) {
-          const full = (await runner.poll(id)) as unknown as Record<string, unknown> | undefined;
-          const title = full ? titleOfRecord(full) : '一项任务';
-          const r = await sendRemoteMessages(head, `${title}\n打开 SuperBot 查看详情`, cfg);
+        if (needGlobal) {
+          const r = await sendRemoteMessages(report.head, report.body, cfg);
           runtime().audit.append({
             traceId: id,
             actor: 'system',
-            action: `远程推送「${head}」：${r.results.map((x) => `${x.label}${x.ok ? '已送达' : '失败'}`).join('、')}`,
+            action: `远程推送「${report.head}」（${decision.label}）：${r.results.map((x) => `${x.label}${x.ok ? '已送达' : '失败'}`).join('、')}`,
             decision: r.ok ? 'record' : 'deny',
             detail: {
               taskId: id,
               kind,
+              deliveryLevel: decision.level,
+              reportChars: report.chars,
               results: r.results.map((x) => ({ channel: x.channel, ok: x.ok, status: x.status, ...(x.error ? { error: x.error } : {}) })),
             },
           });
         }
       }
 
-      // 成员自有推送：按任务负责人/发起人路由到成员自己配置的 Bark/企微/Webhook（同一成员同一状态只推一次）
-      const recipients = pushRecipientsForTask(id, kind).filter((x) => !pushedMemberKeys.has(`${dedupeKey}:${x.memberId}`));
-      if (recipients.length > 0) {
-        const full = (await runner.poll(id)) as unknown as Record<string, unknown> | undefined;
-        const title = full ? titleOfRecord(full) : '一项任务';
-        for (const target of recipients) {
-          const mKey = `${dedupeKey}:${target.memberId}`;
-          pushedMemberKeys.add(mKey);
-          if (pushedMemberKeys.size > 6000) {
-            const oldest = pushedMemberKeys.values().next().value;
-            if (oldest !== undefined) pushedMemberKeys.delete(oldest);
-          }
-          const pr = await sendRemoteMessages(head, `${title}\n打开 SuperBot 查看详情`, target.cfg);
-          runtime().audit.append({
-            traceId: id,
-            actor: 'system',
-            action: `成员远程推送（${target.name}）「${head}」：${pr.results.map((x) => `${x.label}${x.ok ? '已送达' : '失败'}`).join('、')}`,
-            decision: pr.ok ? 'record' : 'deny',
-            detail: {
-              taskId: id,
-              kind,
-              memberId: target.memberId,
-              results: pr.results.map((x) => ({ channel: x.channel, ok: x.ok, status: x.status, ...(x.error ? { error: x.error } : {}) })),
-            },
-          });
+      // 成员自有推送：按任务负责人/发起人路由到成员自己配置的 Bark/企微/Webhook（同一成员同一状态只推一次；L0 静默不推）
+      for (const target of recipients) {
+        const mKey = `${dedupeKey}:${target.memberId}`;
+        pushedMemberKeys.add(mKey);
+        if (pushedMemberKeys.size > 6000) {
+          const oldest = pushedMemberKeys.values().next().value;
+          if (oldest !== undefined) pushedMemberKeys.delete(oldest);
         }
+        const pr = await sendRemoteMessages(report.head, report.body, target.cfg);
+        runtime().audit.append({
+          traceId: id,
+          actor: 'system',
+          action: `成员远程推送（${target.name}）「${report.head}」：${pr.results.map((x) => `${x.label}${x.ok ? '已送达' : '失败'}`).join('、')}`,
+          decision: pr.ok ? 'record' : 'deny',
+          detail: {
+            taskId: id,
+            kind,
+            deliveryLevel: decision.level,
+            reportChars: report.chars,
+            memberId: target.memberId,
+            results: pr.results.map((x) => ({ channel: x.channel, ok: x.ok, status: x.status, ...(x.error ? { error: x.error } : {}) })),
+          },
+        });
       }
     } catch (e) {
       console.error('[remote-notify] 发送远程推送失败：', e);
@@ -370,6 +484,8 @@ async function boot() {
   const runner = new AsyncRunner(callable, {
     store,
     ...(MOCK ? { client: mockClient } : {}),
+    // 全局同时在跑的任务上限（挂起等审批不占槽）：防止 webhook/定时风暴瞬间并发打爆模型网关
+    concurrency: Math.max(1, Number(process.env.SUPERDESK_MAX_CONCURRENT_TASKS ?? 6) || 6),
     runTimeoutMs: RUN_TIMEOUT_MS,
     taskSinks: [
       {
@@ -535,22 +651,59 @@ async function boot() {
       codeOpts?: CodeOptsInput;
       attachments?: TaskAttachmentInput[];
       spaceId?: string;
+      /** L0 静默归档：不弹横幅、不远程推送，只在看板留痕 */
+      quiet?: boolean;
+      /** 零模型合批：同一 coalesceKey 已有在跑（未挂起）任务时直接复用，不再起新模型轮次 */
+      coalesce?: boolean;
+      coalesceKey?: string;
     },
-  ) {
+  ): Promise<import('@migor/agentia').TaskRecord & { coalesced: boolean }> {
+    const spaceId = opts.spaceId ?? DEFAULT_SPACE_ID;
+    if (opts.coalesce && opts.coalesceKey) {
+      const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
+      const existing = findCoalescibleRecord(records, {
+        coalesceKey: opts.coalesceKey,
+        spaceId,
+        defaultSpaceId: DEFAULT_SPACE_ID,
+      });
+      if (existing) {
+        try {
+          runtime().audit.append({
+            traceId: String(existing.taskId ?? ''),
+            actor: 'system',
+            action: `零模型门禁：合批去重（${opts.coalesceKey} 已有在跑任务，合并本次触发）`,
+            decision: 'allow',
+            detail: { coalesceKey: opts.coalesceKey, source: opts.source, reusedTaskId: existing.taskId },
+          });
+        } catch { /* 审计异常不影响合批 */ }
+        return { ...(existing as unknown as import('@migor/agentia').TaskRecord), coalesced: true };
+      }
+    }
     const target = opts.botId && opts.botId !== 'assistant' ? findBot(opts.botId) : undefined;
     if (MOCK && !opts.deliberateSeed) {
       const forced = target ? flowForBot(target.id) ?? 'delegate' : null;
       resetMockScript(0, task, forced, target?.id);
     }
-    const contextBlock = opts.contextId ? await buildContextBlock(opts.contextId, opts.spaceId ?? DEFAULT_SPACE_ID) : undefined;
+    const criteria = deriveAcceptanceCriteria(task, {
+      source: opts.source,
+      ...(opts.codeOpts?.cwd ? { codeCwd: opts.codeOpts.cwd } : {}),
+      ...(opts.botId ? { botId: opts.botId } : {}),
+      ...(opts.deliberateSeed ? { deliberate: true } : {}),
+    });
+    // 首轮也生成承接链 ID（chainContextId）：保证首轮编程会话就能按 contextId 记录，第一次追问即可续上
+    const contextChainId = opts.contextId?.trim() || `chain_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    // 定时/自动化每次是独立周期任务，不把上一次周期结果拼进 prompt（避免「汇总今日」混入昨日结论）
+    const carryContext = opts.source !== 'automation';
+    const contextBlock = opts.contextId && carryContext ? await buildContextBlock(opts.contextId, spaceId) : undefined;
     const attachmentBlock = buildAttachmentBlock(opts.attachments ?? []);
     const memoryBlock = buildMemoryBlock(task);
+    const criteriaBlock = !opts.deliberateSeed && criteria.length > 0 ? formatCriteriaBlock(criteria) : '';
     const prefix = target && !MOCK && !opts.deliberateSeed ? `@${target.name} ` : '';
     const codeHint = opts.codeOpts
       ? `\n\n（用户已在面板指定编程参数：engine=${opts.codeOpts.engine ?? 'auto'}，mode=${opts.codeOpts.mode ?? 'edit'}${opts.codeOpts.cwd ? `，cwd=${opts.codeOpts.cwd}` : ''}。若本任务调用 code_agent 请严格使用这组参数；纯文本任务忽略。）`
       : '';
     const baseContent = `${prefix}${task}${opts.deliberateSeed ? '' : codeHint}`;
-    const tail = `${contextBlock ? `\n\n${contextBlock}` : ''}${attachmentBlock}${memoryBlock}`;
+    const tail = `${contextBlock ? `\n\n${contextBlock}` : ''}${attachmentBlock}${memoryBlock}${criteriaBlock}`;
     const content = !opts.deliberateSeed ? `${baseContent}${tail}` : baseContent;
     // 圆桌只把干净 topic 交给 Roundtable（topic 决定议题标题与 blackboard 持久化摘要），额外上下文走 contextText
     const mergedContextText = [contextBlock, attachmentBlock.trim(), memoryBlock.trim()].filter(Boolean).join('\n\n');
@@ -564,10 +717,17 @@ async function boot() {
           ...(MOCK && !opts.deliberateSeed ? { client: mockClient } : {}),
           blackboard: {
             runToken,
-            spaceId: opts.spaceId ?? DEFAULT_SPACE_ID,
+            spaceId,
+            taskText: task.slice(0, 4000),
+            taskSource: opts.source,
+            acceptanceCriteria: criteria,
+            ...(opts.quiet ? { quiet: true } : {}),
+            ...(opts.coalesceKey ? { coalesceKey: opts.coalesceKey } : {}),
             ...(opts.deliberateSeed ? { deliberate: opts.deliberateSeed } : {}),
-            ...(opts.contextId ? { contextId: opts.contextId } : {}),
+            contextId: contextChainId,
+            ...(opts.botId && target ? { botId: target.id } : {}),
             ...(opts.codeOpts ? { codeOpts: opts.codeOpts } : {}),
+            ...(opts.attachments && opts.attachments.length > 0 ? { attachmentInputs: opts.attachments } : {}),
             ...(opts.attachments && opts.attachments.length > 0
               ? { attachments: opts.attachments.map((a) => ({ name: a.name, chars: a.text.length, ...(a.path ? { path: a.path } : {}) })) }
               : {}),
@@ -579,7 +739,7 @@ async function boot() {
     if (MOCK) markMockTask(rec.taskId);
     bindRunToken(rec.taskId, runToken);
     publishCollabEvent('board', rec.taskId);
-    return rec;
+    return { ...rec, coalesced: false };
   }
 
   function applyPersonalMeta(view: Record<string, unknown>, memberId?: string): Record<string, unknown> {
@@ -617,6 +777,11 @@ async function boot() {
           suspended: runner.suspendedSummary,
           bots: listBots().length,
           bridge: MOCK ? 'mock' : localBridgeAvailable() ? 'mac-ax' : 'none',
+          scheduler: {
+            resourceLocks: sharedResourceLocks.snapshot(),
+            modelCircuit: modelBreaker.snapshot(),
+            maxConcurrentTasks: Number(process.env.SUPERDESK_MAX_CONCURRENT_TASKS ?? 6),
+          },
         });
         return;
       }
@@ -636,22 +801,30 @@ async function boot() {
         const tagged = runtime().trust.sanitize(payloadText, 'web', 'http-webhook', `webhook:${hook.id}:${Date.now().toString(36)}`);
         const combined = `${hook.task}\n\n${tagged.wrapped}`;
         const delivery = String(req.headers['x-delivery-id'] ?? req.headers['x-github-delivery'] ?? '').slice(0, 160);
+        const hookSpaceId = hook.spaceId ?? DEFAULT_SPACE_ID;
+        // 零模型合批只针对「同一次投递重发」或「无 deliveryId 时的同内容重复触发」；不同 delivery / 不同 payload 绝不互相吞掉
+        const payloadHash = createHash('sha256').update(payloadText).digest('hex').slice(0, 16);
+        const webhookCoalesceKey = delivery ? `webhook:${hook.id}:delivery:${delivery}` : `webhook:${hook.id}:hash:${payloadHash}`;
         const rec = await submitTask(combined, {
           source: 'http-webhook',
           ...(hook.botId ? { botId: hook.botId } : {}),
           ...(delivery ? { idempotencyKey: `webhook:${hook.id}:${delivery}` } : {}),
-          spaceId: DEFAULT_SPACE_ID,
+          spaceId: hookSpaceId,
+          coalesce: true,
+          coalesceKey: webhookCoalesceKey,
         });
-        recordTaskRequester(rec.taskId, { id: `webhook:${hook.id}`, name: `Webhook · ${hook.name.slice(0, 20)}`, role: 'member', via: 'member' }, DEFAULT_SPACE_ID);
+        if (!rec.coalesced) {
+          recordTaskRequester(rec.taskId, { id: `webhook:${hook.id}`, name: `Webhook · ${hook.name.slice(0, 20)}`, role: 'member', via: 'member' }, hookSpaceId);
+        }
         const updated = recordWebhookTrigger(hook.id, rec.taskId);
         runtime().audit.append({
           traceId: rec.taskId,
           actor: 'system',
           action: `外部 Webhook 触发：${hook.name.slice(0, 48)}`,
           decision: 'record',
-          detail: { webhookId: hook.id, taskId: rec.taskId, origin: tagged.origin, strippedCount: tagged.stripped.length },
+          detail: { webhookId: hook.id, taskId: rec.taskId, origin: tagged.origin, strippedCount: tagged.stripped.length, coalesced: rec.coalesced === true },
         });
-        return json(res, 202, { taskId: rec.taskId, status: rec.status, accepted: true, webhook: updated ?? findWebhookDto(hook.id) });
+        return json(res, 202, { taskId: rec.taskId, status: rec.status, accepted: true, ...(rec.coalesced ? { coalesced: true } : {}), webhook: updated ?? findWebhookDto(hook.id) });
       }
 
       const rawApiKey = req.headers['x-api-key'];
@@ -844,7 +1017,6 @@ async function boot() {
           const result = claimTask(taskId, identity, body.expectedVersion);
           if (!result.ok) return json(res, result.status, { error: result.error, current: result.current });
           publishCollabEvent('collab', taskId);
-          void pushTaskNotification(cur as unknown as Record<string, unknown>);
           runtime().audit.append({ traceId: taskId, actor: 'human', action: `认领任务：${identity.name}`, decision: 'record', detail: { memberId: identity.id, memberName: identity.name } });
           return json(res, 200, { ok: true, collab: result.value });
         }
@@ -854,7 +1026,19 @@ async function boot() {
           const result = assignTask(taskId, rawAssignee === undefined ? null : rawAssignee, body.expectedVersion);
           if (!result.ok) return json(res, result.status, { error: result.error, current: result.current });
           publishCollabEvent('collab', taskId);
-          void pushTaskNotification(cur as unknown as Record<string, unknown>);
+          const assigneeId = result.value.assigneeId;
+          const awaitingHumanApproval =
+            cur.status === 'suspended' && (cur as { suspendedReason?: unknown }).suspendedReason !== 'timer';
+          if (assigneeId && assigneeId !== identity.id && !awaitingHumanApproval) {
+            void (async () => {
+              try {
+                const prof = memberPushProfile(assigneeId);
+                if (!prof.enabled) return;
+                const t = titleOfRecord(cur as unknown as Record<string, unknown>).slice(0, 80);
+                await sendRemoteMessages(`SuperBot：有任务指派给你`, `${identity.name} 把「${t}」指派给 ${result.value.assigneeName ?? prof.name}，打开 SuperBot 看板查看与处理。`, prof.cfg);
+              } catch { /* 指派提醒失败不阻断指派操作 */ }
+            })();
+          }
           runtime().audit.append({ traceId: taskId, actor: 'human', action: `指派任务（负责人 ${result.value.assigneeName ?? '未指派'}）`, decision: 'record', detail: { by: identity.id, assigneeId: result.value.assigneeId } });
           return json(res, 200, { ok: true, collab: result.value });
         }
@@ -898,6 +1082,7 @@ async function boot() {
         }
         const codeOpts = parseCodeOpts(body.codeOpts);
         const attachments = parseAttachments(body.attachments);
+        const quiet = body.quiet === true;
 
         // 1) 「以后……」→ 记成长期规矩（对照 Mira：说「以后……」自动沉淀，不用改配置）
         const ruleText = extractRule(task);
@@ -906,6 +1091,8 @@ async function boot() {
           const ownerId = plan.rule?.botId ?? target?.id ?? 'assistant';
           const owner = ownerId === 'assistant' ? undefined : findBot(ownerId);
           const rule = addRule(ownerId, ruleText);
+          // Router system 里嵌了规矩清单，增删规矩后必须立即重建，否则顶层 Router 仍按旧规矩行事直到重启
+          app = await buildRouter();
           // 图 3/6 记忆层：长期规矩直接写成 profile 层记忆（规矩是已提炼好的事实，不再过领域提炼器）
           // 与 rules.ts 双写但不改它的返回结构 —— rules.json 仍是规矩真值
           const rt = runtime();
@@ -918,12 +1105,13 @@ async function boot() {
             detail: { botId: ownerId, source: 'rule' },
           });
           // 不按点名专员强制脚本：规矩 / 自动化的确认在 mock 里各有自己的脚本（pickFlow 先认它们）
-          const record = await submitTask(task, { source, contextId, idempotencyKey, spaceId });
+          const record = await submitTask(task, { source, contextId, idempotencyKey, attachments, spaceId, ...(quiet ? { quiet: true } : {}) });
           recordTaskRequester(record.taskId, identity, spaceId);
           json(res, 202, {
             taskId: record.taskId,
             status: record.status,
             accepted: true,
+            ...(quiet ? { quiet: true } : {}),
             rule: { botId: ownerId, name: owner?.name ?? '小助', ...rule },
           });
           return;
@@ -936,6 +1124,7 @@ async function boot() {
             return json(res, 400, { error: '听出了定时，但没听出几点执行。补个时间（比如「早上 9 点」）我再建，不会默认按 9 点。' });
           }
           const automation = addAutomation({ title: parsedAuto.title, schedule: parsedAuto.schedule, botId: target?.id ?? null, createdByName: identity.name, spaceId });
+          app = await buildRouter();
           runtime().audit.append({
             traceId: automation.id,
             actor: 'human',
@@ -943,7 +1132,7 @@ async function boot() {
             decision: 'record',
             detail: { automationId: automation.id },
           });
-          const record = await submitTask(task, { source: 'automation-setup', contextId, idempotencyKey, spaceId });
+          const record = await submitTask(task, { source: 'automation-setup', contextId, idempotencyKey, attachments, spaceId, ...(quiet ? { quiet: true } : {}) });
           recordTaskRequester(record.taskId, identity, spaceId);
           json(res, 202, { taskId: record.taskId, status: record.status, accepted: true, automation });
           return;
@@ -961,7 +1150,7 @@ async function boot() {
             participantSeed,
             body.critiqueRounds,
           );
-          const record = await submitTask(task, { source, botId: target?.id, contextId, idempotencyKey, deliberateSeed: seed, attachments, spaceId });
+          const record = await submitTask(task, { source, botId: target?.id, contextId, idempotencyKey, deliberateSeed: seed, attachments, spaceId, ...(quiet ? { quiet: true } : {}) });
           recordTaskRequester(record.taskId, identity, spaceId);
           runtime().audit.append({
             traceId: record.taskId,
@@ -990,6 +1179,7 @@ async function boot() {
           ...(codeOpts ? { codeOpts } : {}),
           attachments,
           spaceId,
+          ...(quiet ? { quiet: true } : {}),
         });
         recordTaskRequester(record.taskId, identity, spaceId);
         runtime().audit.append({
@@ -997,12 +1187,13 @@ async function boot() {
           actor: 'human',
           action: `派活：${task.slice(0, 60)}${identity.via === 'member' ? `（${identity.name}）` : ''}`,
           decision: 'record',
-          detail: { memberId: identity.id, memberName: identity.name, ...(target ? { botId: target.id } : {}), source, ...(contextId ? { contextId } : {}), ...(codeOpts ? { codeOpts: codeOpts as Record<string, unknown> } : {}) },
+          detail: { memberId: identity.id, memberName: identity.name, ...(target ? { botId: target.id } : {}), source, ...(contextId ? { contextId } : {}), ...(codeOpts ? { codeOpts: codeOpts as Record<string, unknown> } : {}), ...(quiet ? { quiet: true, deliveryLevel: 'L0' } : {}) },
         });
         json(res, 202, {
           taskId: record.taskId,
           status: record.status,
           accepted: true,
+          ...(quiet ? { quiet: true, deliveryLevel: 'L0' } : {}),
           ...(MOCK ? { mock: true } : {}),
           ...(target ? { botId: target.id } : {}),
           ...(codeOpts ? { codeOpts } : {}),
@@ -1243,6 +1434,40 @@ async function boot() {
         const body = await readBody(req);
         try {
           return json(res, 200, await testRouterConnection(body));
+        } catch (e) {
+          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      if (pathname === '/settings/router/discover' && req.method === 'GET') {
+        try {
+          const refresh = url.searchParams.get('refresh') === '1';
+          return json(res, 200, { candidates: await listDiscoveredModelCandidates(refresh) });
+        } catch (e) {
+          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      if (pathname === '/settings/router/apply-discovered' && req.method === 'POST') {
+        const body = await readBody(req);
+        try {
+          const modelOverride = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : undefined;
+          const router = await applyDiscoveredModel(String(body.candidateId ?? ''), modelOverride);
+          app = await buildRouter();
+          runtime().audit.append({
+            traceId: `router-discover:${Date.now().toString(36)}`,
+            actor: 'human',
+            action: `应用本机发现的模型配置：${router.model}`,
+            decision: 'record',
+            detail: { model: router.model, baseUrl: router.baseUrl, source: router.sourceLabel },
+          });
+          return json(res, 200, { router });
+        } catch (e) {
+          return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      if (pathname === '/settings/router/models' && req.method === 'POST') {
+        const body = await readBody(req);
+        try {
+          return json(res, 200, await fetchModelsForRouter(body));
         } catch (e) {
           return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
         }
@@ -1545,6 +1770,7 @@ async function boot() {
         const text = typeof body.text === 'string' ? body.text.trim() : '';
         if (text.length < 3) return json(res, 400, { error: '规矩太短了，写清楚以后要照做的那句' });
         const rule = addRule(botId, text);
+        app = await buildRouter();
         const rt = runtime();
         rt.memory.writeFact(`rule:${botId}:${rule.id}`, rule.text, 'user', `rule:${botId}:${rule.id}`);
         rt.audit.append({
@@ -1563,6 +1789,7 @@ async function boot() {
         const ruleId = decodeURIComponent(ruleDelMatch[2]);
         const ok = removeRule(botId, ruleId);
         if (!ok) return json(res, 404, { error: '没有这条规矩' });
+        app = await buildRouter();
         const rt = runtime();
         rt.memory.revoke(`rule:${botId}:${ruleId}`);
         rt.audit.append({
@@ -1603,7 +1830,8 @@ async function boot() {
         const botId = typeof body.botId === 'string' && body.botId.trim() ? body.botId.trim() : null;
         if (botId && botId !== 'assistant' && !findBot(botId)) return json(res, 400, { error: `没有叫「${botId}」的专员` });
         try {
-          const created = createWebhook({ ...body, botId: botId === 'assistant' ? null : botId });
+          const hookSpace = typeof body.spaceId === 'string' && body.spaceId.trim() ? body.spaceId.trim() : spaceId;
+          const created = createWebhook({ ...body, spaceId: hookSpace, botId: botId === 'assistant' ? null : botId });
           runtime().audit.append({
             traceId: created.webhook.id,
             actor: 'human',
@@ -1671,7 +1899,9 @@ async function boot() {
           if (body.schedule && typeof body.schedule === 'object') {
             const title = typeof body.title === 'string' ? body.title.trim() : '';
             if (title.length < 2) return json(res, 400, { error: '缺少 automation 指令标题（title）' });
-            json(res, 201, { automation: addAutomation({ title, schedule: body.schedule as never, botId: target?.id ?? null, createdByName: identity.name, spaceId }) });
+            const automation = addAutomation({ title, schedule: body.schedule as never, botId: target?.id ?? null, createdByName: identity.name, spaceId });
+            app = await buildRouter();
+            json(res, 201, { automation });
             return;
           }
           const text = typeof body.text === 'string' ? body.text.trim() : '';
@@ -1679,7 +1909,9 @@ async function boot() {
           if (!parsed) {
             return json(res, 400, { error: '没听出时间：试着说「每天早上 9 点，把昨天的工作区改动汇总成几句话发给我」' });
           }
-          json(res, 201, { automation: addAutomation({ title: parsed.title, schedule: parsed.schedule, botId: target?.id ?? null, createdByName: identity.name, spaceId }) });
+          const automation = addAutomation({ title: parsed.title, schedule: parsed.schedule, botId: target?.id ?? null, createdByName: identity.name, spaceId });
+          app = await buildRouter();
+          json(res, 201, { automation });
         } catch (e) {
           const status = (e as { statusCode?: number }).statusCode ?? 400;
           json(res, status, { error: e instanceof Error ? e.message : String(e) });
@@ -1698,6 +1930,7 @@ async function boot() {
           }
           const updated = updateAutomation(autoPatchId, body);
           if (!updated) return json(res, 404, { error: '自动化不存在' });
+          app = await buildRouter();
           json(res, 200, { automation: updated });
         } catch (e) {
           const status = (e as { statusCode?: number }).statusCode ?? 400;
@@ -1730,7 +1963,9 @@ async function boot() {
         if (!a || (a.spaceId ?? DEFAULT_SPACE_ID) !== spaceId) return json(res, 404, { error: '自动化不存在' });
         const body = await readBody(req);
         const enabled = typeof body.enabled === 'boolean' ? body.enabled : !a.enabled;
-        json(res, 200, { automation: setAutomationEnabled(a.id, enabled) });
+        const updatedAuto = setAutomationEnabled(a.id, enabled);
+        app = await buildRouter();
+        json(res, 200, { automation: updatedAuto });
         return;
       }
       const autoDelMatch = pathname.match(/^\/automations\/([^/]+)$/);
@@ -1738,6 +1973,7 @@ async function boot() {
         const delAuto = findAutomation(decodeURIComponent(autoDelMatch[1]));
         if (!delAuto || (delAuto.spaceId ?? DEFAULT_SPACE_ID) !== spaceId) return json(res, 404, { error: '自动化不存在' });
         if (!removeAutomation(delAuto.id)) return json(res, 404, { error: '自动化不存在' });
+        app = await buildRouter();
         json(res, 200, { ok: true });
         return;
       }
@@ -1967,8 +2203,17 @@ async function boot() {
           continue;
         }
         const autoSpace = a.spaceId ?? DEFAULT_SPACE_ID;
-        const rec = await submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined, contextId: `auto-${a.id}`, spaceId: autoSpace });
-        recordTaskRequester(rec.taskId, { id: `automation:${a.id}`, name: a.createdByName ? `${a.createdByName}（定时）` : '定时调度', role: 'member', via: 'member' }, autoSpace);
+        const rec = await submitTask(a.title, {
+          source: 'automation',
+          botId: a.botId ?? undefined,
+          contextId: `auto-${a.id}`,
+          spaceId: autoSpace,
+          coalesce: true,
+          coalesceKey: `auto:${a.id}`,
+        });
+        if (!rec.coalesced) {
+          recordTaskRequester(rec.taskId, { id: `automation:${a.id}`, name: a.createdByName ? `${a.createdByName}（定时）` : '定时调度', role: 'member', via: 'member' }, autoSpace);
+        }
         recordAutomationRun(a.id, rec.taskId, true, now, 'auto');
         console.log(`[automation] ${a.human} 到点开工：${a.title} → ${rec.taskId}`);
       }

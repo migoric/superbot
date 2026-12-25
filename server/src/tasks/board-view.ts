@@ -1,5 +1,7 @@
 import { taskMetaView } from './task-meta.js';
 import { liveStepsFor } from './live.js';
+import { getRemoteNotify } from '../settings/settings.js';
+import { decideDelivery } from '../runtime/output-gate.js';
 
 /**
  * 看板/列表视图投影：附加任务元信息（置顶、归档、自定义标题、contextId、实时步骤），
@@ -13,6 +15,32 @@ export function withTaskMeta(record: Record<string, unknown>): Record<string, un
   const spec = record.spec as { options?: { blackboard?: Record<string, unknown> }; source?: string } | undefined;
   const cid = spec?.options?.blackboard?.contextId;
   if (typeof cid === 'string' && cid) out.contextId = cid;
+  const bb = spec?.options?.blackboard;
+  if (!out.contextId && cid === undefined && id) out.contextId = id;
+  if (Array.isArray(bb?.acceptanceCriteria)) {
+    out.acceptanceCriteria = bb.acceptanceCriteria.filter((x): x is string => typeof x === 'string').slice(0, 4);
+  }
+  if (typeof bb?.taskText === 'string' && bb.taskText) out.taskText = bb.taskText;
+  if (bb?.codeOpts && typeof bb.codeOpts === 'object') out.codeOpts = bb.codeOpts;
+  const status = String(record.status ?? '');
+  const kind =
+    status === 'suspended' && record.suspendedReason !== 'timer'
+      ? 'approval'
+      : status === 'failed'
+        ? 'failed'
+        : status === 'cancelled'
+          ? 'cancelled'
+          : status === 'succeeded'
+            ? 'done'
+            : null;
+  if (kind) {
+    const decision = decideDelivery({
+      kind,
+      events: getRemoteNotify().events,
+      quiet: bb?.quiet === true,
+    });
+    out.deliveryLevel = decision.level;
+  }
   if (typeof spec?.source === 'string') out.source = spec.source;
   if (record.status === 'queued' || record.status === 'running' || record.status === 'suspended') {
     out.liveSteps = liveStepsFor(id);
@@ -31,7 +59,12 @@ export function stripTraceForView(record: Record<string, unknown>, stripResultTr
       delete rest.suspendedMessages;
       out.result = rest;
     }
-    const spec = out.spec as { messages?: Array<{ role?: string; content?: unknown }> } | undefined;
+    const spec = out.spec as { messages?: Array<{ role?: string; content?: unknown }>; options?: { blackboard?: Record<string, unknown> } } | undefined;
+    if (spec?.options?.blackboard && 'attachmentInputs' in spec.options.blackboard) {
+      const restBb = { ...spec.options.blackboard };
+      delete restBb.attachmentInputs;
+      out.spec = { ...spec, options: { ...spec.options, blackboard: restBb } };
+    }
     if (spec && Array.isArray(spec.messages)) {
       out.spec = {
         ...spec,

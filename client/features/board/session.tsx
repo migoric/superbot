@@ -47,7 +47,7 @@ export function ModeSwitch() {
     void x.spring(detailMode() === "doc" ? 0 : SEG_W, { stiffness: 420, damping: 32, mass: 0.8 });
   });
   return (
-    <View class="relative h-8 flex-row items-center rounded-lg bg-secondary p-0.5">
+    <View class="relative h-8 shrink-0 flex-row items-center rounded-lg bg-secondary p-0.5">
       {/* 滑块：Liquid Glass 透镜 + 原生弹簧位移 */}
       <View
         class="absolute left-0.5 top-0.5 h-7 w-[50px] rounded-md border border-foreground/[0.06]"

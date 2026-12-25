@@ -230,11 +230,22 @@ function ContextBar() {
 /** 任务工作区：左浮板（派活 + 筛选 + 任务流 + 专员筛选脚），右浮板（详情画布） */
 function TasksWorkspace() {
   const roster = () => bots().filter((b) => b.kind !== "router").slice(0, 6);
+  // 左板宽度随工作区实测宽度在 284–360px 间伸缩，窄窗口把空间让给右侧详情，宽窗口多出的空间也归详情
+  const wsW = signal(1100);
+  const leftW = () => Math.round(Math.min(360, Math.max(284, wsW() * 0.31)));
   return (
-    <View class="min-h-0 flex-1 flex-row gap-4 px-5 pb-5 pt-0.5">
+    <View
+      testID="tasks-workspace"
+      class="min-h-0 flex-1 flex-row gap-4 px-5 pb-5 pt-0.5"
+      onLayout={(e) => {
+        const w = e.bounds.size.width;
+        if (w > 0 && Math.abs(wsW() - w) > 0.5) wsW.set(w);
+      }}
+    >
       <View
-        class="w-[348px] shrink-0 flex-col overflow-hidden rounded-[18px] border border-border/70 bg-card"
-        style={{ boxShadow: SHADOW_CARD }}
+        testID="task-list-pane"
+        class="shrink-0 flex-col overflow-hidden rounded-[18px] border border-border/70 bg-card"
+        style={{ boxShadow: SHADOW_CARD, width: leftW() }}
       >
         <Composer />
         <Toolbar />
@@ -271,6 +282,7 @@ function TasksWorkspace() {
       </View>
 
       <View
+        testID="inspector-pane"
         class="min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-border/70 bg-card"
         style={{ boxShadow: SHADOW_CARD }}
       >

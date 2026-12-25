@@ -115,6 +115,25 @@ try {
   const oldAfterRotate = await call(hookPath, 'POST', {}, { 'x-webhook-token': token });
   const newAfterRotate = await call(hookPath, 'POST', { event: 'push' }, { 'x-webhook-token': rotated.body.token });
   ok('轮换令牌立即使旧 token 失效、新 token 可用', rotated.status === 200 && oldAfterRotate.status === 401 && newAfterRotate.status === 202);
+
+  const spaceCreated = await call('/webhooks', 'POST', { name: '空间事件流', task: '分析外部事件', spaceId: 'space-wh-test' });
+  const spaceHookPath = spaceCreated.body.webhook.path as string;
+  const spaceToken: string = spaceCreated.body.token;
+  ok('Webhook 持久化所属空间 spaceId', spaceCreated.status === 201 && spaceCreated.body.webhook.spaceId === 'space-wh-test');
+
+  const evA = await call(spaceHookPath, 'POST', { event: 'push', ref: 'refs/heads/a', seq: 1 }, { 'x-webhook-token': spaceToken, 'x-delivery-id': 'sp-delivery-a' });
+  const evB = await call(spaceHookPath, 'POST', { event: 'push', ref: 'refs/heads/b', seq: 2 }, { 'x-webhook-token': spaceToken, 'x-delivery-id': 'sp-delivery-b' });
+  ok('不同 delivery 与不同 payload 的事件各自派活不被合批吞掉', evA.status === 202 && evB.status === 202 && Boolean(evA.body.taskId) && evA.body.taskId !== evB.body.taskId);
+
+  const evAReplay = await call(spaceHookPath, 'POST', { event: 'push', ref: 'refs/heads/a', seq: 1 }, { 'x-webhook-token': spaceToken, 'x-delivery-id': 'sp-delivery-a' });
+  ok('同一 delivery 重发仍幂等复用原任务', evAReplay.status === 202 && evAReplay.body.taskId === evA.body.taskId);
+
+  const noDelivery1 = await call(spaceHookPath, 'POST', { event: 'push', seq: 101 }, { 'x-webhook-token': spaceToken });
+  const noDelivery2 = await call(spaceHookPath, 'POST', { event: 'push', seq: 102 }, { 'x-webhook-token': spaceToken });
+  ok('无 delivery ID 时按内容哈希区分不同事件', noDelivery1.status === 202 && noDelivery2.status === 202 && noDelivery1.body.taskId !== noDelivery2.body.taskId);
+
+  const spTask = await call(`/tasks/${evA.body.taskId}`);
+  ok('入站任务落在 Webhook 所属空间', spTask.body.spec?.options?.blackboard?.spaceId === 'space-wh-test');
 } finally {
   if (proc && !proc.killed) proc.kill('SIGTERM');
   await sleep(300);

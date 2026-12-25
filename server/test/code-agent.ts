@@ -31,13 +31,25 @@ writeFileSync(join(PROJECT_DIR, 'src', 'calc.js'), 'export const add = (a, b) =>
   console.log('✓ 路径沙箱：拒绝 .. 越界、绝对路径越界、符号链接逃逸与 .git 写入');
 }
 
-// ---------- 2. 工具集按模式隔离：plan 只给只读工具 ----------
+// ---------- 2. 工具集按模式隔离：plan 只给只读工具（bash 在内核只读沙箱运行） ----------
 {
   const planNames = buildCodingTools(PROJECT_DIR, 'plan').map((t) => t.name).sort();
-  assert.deepEqual(planNames, ['list_files', 'read_file', 'search_text']);
+  assert.deepEqual(planNames, ['bash', 'list_files', 'read_file', 'search_text']);
   const editNames = buildCodingTools(PROJECT_DIR, 'edit').map((t) => t.name).sort();
-  assert.deepEqual(editNames, ['edit_file', 'list_files', 'read_file', 'run_command', 'search_text', 'write_file']);
-  console.log('✓ 模式隔离：plan 模式没有任何写文件或执行命令的工具');
+  assert.deepEqual(editNames, ['bash', 'edit_file', 'list_files', 'read_file', 'run_command', 'search_text', 'write_file']);
+
+  const planTools = buildCodingTools(PROJECT_DIR, 'plan');
+  const planBash = planTools.find((t) => t.name === 'bash')!;
+  const bashOut = String(await planBash.run({ command: 'echo hi > plan-bash-should-not-exist.txt' }));
+  assert.ok(!existsSync(join(PROJECT_DIR, 'plan-bash-should-not-exist.txt')), 'plan 模式 bash 写文件必须被沙箱拦截');
+
+  writeFileSync(join(PROJECT_DIR, 'src', 'mixed-case.txt'), 'AlphaBetaGamma 编号 9988\n', 'utf8');
+  const searchTool = planTools.find((t) => t.name === 'search_text')!;
+  const ciHits = String(await searchTool.run({ pattern: 'alphabetagamma', ignore_case: true }));
+  assert.ok(ciHits.includes('mixed-case.txt:1'), 'search_text ignore_case=true 应匹配大小写不同的内容');
+  const reHits = String(await searchTool.run({ pattern: 'AlphaBetaGamma.*9988', regex: true, include: '*.txt' }));
+  assert.ok(reHits.includes('9988'), 'search_text regex + include 应正常命中');
+  console.log('✓ 模式隔离：plan 无写文件工具、bash 写盘被沙箱拦截；search_text 支持忽略大小写/正则/include');
 }
 
 // ---------- 假 ModelClient 工具 ----------

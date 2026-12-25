@@ -40,7 +40,8 @@ fi
 # 2. 编译后端并在构建机预装离线生产 node_modules（用户机器无需 npm / 网络）
 (cd "$ROOT/server" && npm run build)
 PRE_DIR="$(mktemp -d /tmp/superbot-preinstall.XXXXXX)"
-trap 'rm -rf "$PRE_DIR"' EXIT
+NODE_ENT_SRC="$(mktemp /tmp/superbot-node-ent.XXXXXX)"
+trap 'rm -rf "$PRE_DIR" "$NODE_ENT_SRC"' EXIT
 cp "$ROOT/server/package.json" "$ROOT/server/package-lock.json" "$PRE_DIR/"
 (
   cd "$PRE_DIR"
@@ -60,7 +61,6 @@ cp "$ROOT/server/package.json" "$ROOT/server/package-lock.json" "$BACKEND_DIR/"
 cp "$ROOT/server/scripts/service.sh" "$ROOT/server/scripts/install-bundled.sh" "$BACKEND_DIR/"
 chmod 755 "$BACKEND_DIR/service.sh" "$BACKEND_DIR/install-bundled.sh"
 cp -R "$PRE_DIR/node_modules" "$BACKEND_DIR/node_modules"
-NODE_ENT_SRC="$(mktemp /tmp/superbot-node-ent.XXXXXX.plist)"
 codesign -d --entitlements :- "$NODE_SRC" > "$NODE_ENT_SRC" 2>/dev/null || true
 ditto "$NODE_SRC" "$BACKEND_DIR/bin/node"
 chmod 755 "$BACKEND_DIR/bin/node"

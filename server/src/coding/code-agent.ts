@@ -22,6 +22,8 @@ import {
 import type { CodingMode } from './coders.js';
 import type { CodingSessionTurn } from './coding-sessions.js';
 import { finishLiveStep, startLiveStep } from '../tasks/live.js';
+import { searchTextSafe } from '../workers/research-tools.js';
+import { runBashSafe } from '../workers/shell-runner.js';
 
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh';
 
@@ -135,10 +137,14 @@ function isProbablyBinary(buf: Buffer): boolean {
   return false;
 }
 
-function walkFiles(root: string, subDir: string, maxDepth: number, limit: number): string[] {
+function walkFiles(root: string, subDir: string, maxDepth: number, limit: number, includeHidden = false): { files: string[]; truncated: boolean } {
   const out: string[] = [];
+  let truncated = false;
   const visit = (dir: string, depth: number): void => {
-    if (out.length >= limit) return;
+    if (out.length >= limit) {
+      truncated = true;
+      return;
+    }
     let names: string[] = [];
     try {
       names = readdirSync(dir);
@@ -147,8 +153,8 @@ function walkFiles(root: string, subDir: string, maxDepth: number, limit: number
     }
     names.sort();
     for (const name of names) {
-      if (name.startsWith('.') && name !== '.env.example') {
-        // 隐藏文件默认跳过（.git、.DS_Store 等），但允许显式 read_file 读取
+      if (!includeHidden && name.startsWith('.') && name !== '.env.example') {
+        // 隐藏文件默认跳过（可用 include_hidden=true 打开），显式 read_file 不受限
         if (name !== '.gitignore' && name !== '.npmrc') continue;
       }
       if (SKIP_DIRS.has(name)) continue;
@@ -162,14 +168,31 @@ function walkFiles(root: string, subDir: string, maxDepth: number, limit: number
       }
       if (st.isDirectory()) {
         if (depth < maxDepth) visit(full, depth + 1);
+        else {
+          // 子目录因深度上限未展开：如实标记可能还有深层文件未列出
+          try {
+            const inner = readdirSync(full).filter((n) => !n.startsWith('.') && !SKIP_DIRS.has(n));
+            if (inner.length > 0) truncated = true;
+          } catch {
+            /* ignore */
+          }
+        }
       } else if (st.isFile()) {
         out.push(relative(root, full));
-        if (out.length >= limit) return;
+        if (out.length >= limit) {
+          // 只有还有未遍历项才真算截断：保守置 true 并说明
+          truncated = true;
+          return;
+        }
+      }
+      if (out.length >= limit) {
+        truncated = true;
+        return;
       }
     }
   };
   visit(subDir, 0);
-  return out;
+  return { files: out, truncated };
 }
 
 function runShell(cwd: string, command: string, timeoutSeconds: number, signal?: AbortSignal): Promise<{ code: number | null; output: string; timedOut: boolean }> {
@@ -235,6 +258,8 @@ function stepLabelFor(tool: string, raw: unknown): { title: string; detail?: str
       return { title: `读取 ${String(o.path ?? '')}`, detail: o.offset ? `从第 ${o.offset} 行起` : undefined };
     case 'search_text':
       return { title: `搜索「${String(o.pattern ?? '').slice(0, 40)}」`, detail: o.path ? String(o.path) : undefined };
+    case 'bash':
+      return { title: `执行 bash`, detail: String(o.command ?? '').slice(0, 140) };
     case 'write_file':
       return { title: `写入 ${String(o.path ?? '')}` };
     case 'edit_file':
@@ -251,22 +276,29 @@ export function buildCodingTools(cwd: string, mode: CodingMode, runToken?: strin
   const tools: AgentTool[] = [
     {
       name: 'list_files',
-      description: '列出项目目录下的文件相对路径（自动跳过 node_modules/.git 等）。可选 dir 子目录与 max_depth（默认 3）。',
+      description: '列出项目目录下的文件相对路径（自动跳过 node_modules/.git 等）。可选 dir 子目录、max_depth（默认 4，上限 10）、include_hidden（含隐藏文件）与 max_files（默认 1500）。文件多被截断时会明确提示。',
       inputSchema: {
         type: 'object',
         properties: {
           dir: { type: 'string', description: '相对项目根的子目录，默认 .' },
-          max_depth: { type: 'number', description: '最大递归深度，默认 3' },
+          max_depth: { type: 'number', description: '最大递归深度，默认 4（1–10）' },
+          max_files: { type: 'number', description: '最多列出多少个文件（默认 1500，上限 5000）' },
+          include_hidden: { type: 'boolean', description: '是否包含点开头的隐藏文件（默认 false）' },
         },
         additionalProperties: false,
       },
       run: async (raw: unknown) => {
-        const input = (raw ?? {}) as { dir?: string; max_depth?: number };
+        const input = (raw ?? {}) as { dir?: string; max_depth?: number; max_files?: number; include_hidden?: boolean };
         const { root, abs } = resolveInsideCwd(cwd, input.dir || '.');
         if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new Error(`目录不存在：${input.dir ?? '.'}`);
-        const maxDepth = typeof input.max_depth === 'number' ? Math.min(6, Math.max(1, Math.floor(input.max_depth))) : 3;
-        const files = walkFiles(root, abs, maxDepth, 400);
-        return files.length > 0 ? files.join('\n') : '（目录为空）';
+        const maxDepth = typeof input.max_depth === 'number' ? Math.min(10, Math.max(1, Math.floor(input.max_depth))) : 4;
+        const maxFiles = typeof input.max_files === 'number' ? Math.min(5000, Math.max(10, Math.floor(input.max_files))) : 1500;
+        const { files, truncated } = walkFiles(root, abs, maxDepth, maxFiles, input.include_hidden === true);
+        if (files.length === 0) return '（该目录未列出文件：可能为空或只有被跳过的隐藏/依赖目录文件，可传 include_hidden=true 查看隐藏项）';
+        const note = truncated
+          ? `\n⚠️ 结果未列全：已达深度（max_depth=${maxDepth}）或数量（max_files=${maxFiles}）上限被截断！这不代表项目里只有这些文件，请用 dir 指定更具体的子目录、search_text 按内容搜，或 bash 的 find/rg 精确查找。`
+          : '';
+        return `共列出 ${files.length} 个文件${truncated ? '（部分，未列全）' : ''}：\n${files.join('\n')}${note}`;
       },
     },
     {
@@ -299,46 +331,74 @@ export function buildCodingTools(cwd: string, mode: CodingMode, runToken?: strin
     },
     {
       name: 'search_text',
-      description: '在项目文件中搜索文本子串（区分大小写），返回 文件:行号: 行内容。用于快速定位函数/报错位置。',
+      description:
+        '在项目内搜索文件内容（支持忽略大小写 ignore_case、正则 regex、文件名过滤 include 如 *.ts 或 *.ts,*.tsx），返回绝对路径:行号: 内容。' +
+        '引擎优先 ripgrep（若本机有）/ git grep（尊重 .gitignore，不会被 package-lock 等无关文件轻易挤爆名额），结果触上限会明确提示未列全。定位函数/报错首选。',
       inputSchema: {
         type: 'object',
         properties: {
-          pattern: { type: 'string', description: '要查找的文本子串（非正则）' },
-          path: { type: 'string', description: '搜索起始子目录或文件，默认 .' },
-          max_results: { type: 'number', description: '最多返回条数，默认 60' },
+          pattern: { type: 'string', description: '要查找的文本或正则（正则需 regex=true）' },
+          path: { type: 'string', description: '搜索起始子目录或文件（项目内相对路径），默认 .' },
+          ignore_case: { type: 'boolean', description: '忽略大小写（默认 false）' },
+          regex: { type: 'boolean', description: '按正则匹配（默认 false，字面匹配）' },
+          include: { type: 'string', description: '只搜匹配该 glob 的文件，如 *.ts 或 *.ts,*.tsx' },
+          exclude: { type: 'string', description: '排除匹配该 glob 的文件（逗号分隔）' },
+          max_results: { type: 'number', description: '最多返回条数，默认 80（1–300）' },
+          include_hidden: { type: 'boolean', description: '是否包含点开头的隐藏目录/文件（默认 true，仍排除 .git 与 .env/密钥）' },
         },
         required: ['pattern'],
         additionalProperties: false,
       },
       run: async (raw: unknown) => {
-        const input = raw as { pattern: string; path?: string; max_results?: number };
-        if (!input.pattern || !input.pattern.trim()) throw new Error('pattern 不能为空');
-        const maxResults = Math.min(200, Math.max(1, Math.floor(input.max_results ?? 60)));
-        const { root, abs, rel } = resolveInsideCwd(cwd, input.path || '.');
-        const targets: string[] = [];
-        if (existsSync(abs)) {
-          if (statSync(abs).isFile()) targets.push(rel);
-          else for (const f of walkFiles(root, abs, 8, 3000)) targets.push(f);
-        }
-        const hits: string[] = [];
-        const needle = input.pattern;
-        for (const fileRel of targets) {
-          if (hits.length >= maxResults) break;
-          const full = join(root, fileRel);
-          try {
-            if (statSync(full).size > 1024 * 1024) continue;
-            const buf = readFileSync(full);
-            if (isProbablyBinary(buf)) continue;
-            const lines = buf.toString('utf8').split('\n');
-            for (let i = 0; i < lines.length && hits.length < maxResults; i++) {
-              const line = lines[i] ?? '';
-              if (line.includes(needle)) hits.push(`${fileRel}:${i + 1}: ${line.trim().slice(0, 200)}`);
-            }
-          } catch {
-            /* 无权限/已删除则跳过 */
-          }
-        }
-        return hits.length > 0 ? hits.join('\n') : `没找到包含「${needle}」的内容`;
+        const input = raw as {
+          pattern: string;
+          path?: string;
+          ignore_case?: boolean;
+          regex?: boolean;
+          include?: string;
+          exclude?: string;
+          max_results?: number;
+          include_hidden?: boolean;
+        };
+        const { abs, rel } = resolveInsideCwd(cwd, input.path || '.');
+        if (!existsSync(abs)) throw new Error(`搜索路径不存在：${rel}`);
+        const out = await searchTextSafe({
+          pattern: input.pattern,
+          path: abs,
+          ...(input.include ? { include: input.include } : {}),
+          ...(input.exclude ? { exclude: input.exclude } : {}),
+          ignore_case: input.ignore_case === true,
+          regex: input.regex === true,
+          ...(input.max_results !== undefined ? { max_results: input.max_results } : {}),
+          include_hidden: input.include_hidden !== false,
+        });
+        return `${out}\n（提示：搜索范围已限制在项目目录内，相对目录 ${rel}；read_file 可按返回行号传 offset 精确读上下文）`;
+      },
+    },
+    {
+      name: 'bash',
+      description:
+        mode === 'plan'
+          ? '在项目目录下执行只读 bash 命令（内核沙箱强制禁止写/改/删任何文件、禁止联网），可用 find、grep、rg（如有）、git log/show/diff、ls、head、awk 等组合精准定位代码与仓库历史。超时 1–60 秒。'
+          : '在项目目录下执行 bash 命令（可用于 find/grep/rg 定位，也可跑测试/构建脚本），超时上限 120 秒。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          command: { type: 'string', description: '要执行的 bash 命令（支持管道）' },
+          cwd: { type: 'string', description: '项目内相对工作子目录，默认项目根 .' },
+          timeout_seconds: { type: 'number', description: mode === 'plan' ? '超时秒数（1–60，默认 30）' : '超时秒数（1–120，默认 60）' },
+        },
+        required: ['command'],
+        additionalProperties: false,
+      },
+      run: async (raw: unknown, ctx?: { signal?: AbortSignal }) => {
+        const input = (raw ?? {}) as { command: string; cwd?: string; timeout_seconds?: number };
+        const { abs } = resolveInsideCwd(cwd, input.cwd || '.');
+        if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new Error(`工作子目录不存在：${input.cwd ?? '.'}`);
+        return runBashSafe(
+          { command: input.command, cwd: abs, ...(input.timeout_seconds !== undefined ? { timeout_seconds: input.timeout_seconds } : {}) },
+          { readOnly: mode === 'plan', ...(ctx?.signal ? { signal: ctx.signal } : {}) },
+        );
       },
     },
   ];
@@ -512,11 +572,11 @@ export async function runApiCodingAgent(
   const system = [
     `你是一名严谨的高级软件工程师，通过 SuperBot 工作台接手 coding 任务（引擎：${spec.label} · ${spec.model}）。`,
     `工作方式：${modeLabel}（推理预算档位：${budget.label}）。`,
-    `你的所有文件操作都被限制在项目根目录 ${input.cwd} 内，越界访问会被工具直接拒绝。`,
+    `文件读写工具（read_file/write_file/edit_file/list_files/search_text）的路径都被限制在项目根目录 ${input.cwd} 内；bash 的默认工作目录也在该项目内，请只在项目目录内操作。`,
     '纪律：',
-    '1. 先 list_files / search_text / read_file 看清相关代码与项目脚本（package.json 等），再动手；不要凭猜测改代码。',
-    '2. edit 模式下，改完代码后主动用 run_command 运行最相关的测试/构建/语法检查验证结果；没跑成或失败了必须如实说明，绝不谎称测试通过。',
-    '3. plan 模式下你只有只读工具，给出具体文件/行号与可执行方案，不要尝试写文件。',
+    '1. 先 search_text（支持 ignore_case/regex/include 过滤）/ bash（find/grep/git log 组合）/ list_files / read_file 看清相关代码与项目脚本（package.json 等），再动手；不要凭猜测改代码。若工具提示「结果未列全」，先缩小范围再查，不要当成全项目不存在。',
+    '2. edit 模式下，改完代码后主动用 bash 或 run_command 运行最相关的测试/构建/语法检查验证结果；没跑成或失败了必须如实说明，绝不谎称测试通过。',
+    '3. plan 模式下你只有只读工具（read_file / list_files / search_text / 只读沙箱 bash），bash 写文件会被系统沙箱直接拒绝，请专注给出具体文件/行号与可执行方案。',
     '4. 不要操作项目目录之外的文件，不要 git push、不要删库、不要做不可逆的外部写入。',
     '5. 完成后用中文分 3–6 行简洁汇报：改了哪些文件、跑过什么验证（附真实结果）、还有什么没做或有风险。',
   ].join('\n');

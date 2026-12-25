@@ -133,7 +133,7 @@ function TimelineRow(props: { step: () => RailStep; index: number }) {
           {step().label}
         </Text>
         <If when={step().note !== null}>
-          <Text class="text-caption leading-4 text-muted-foreground" style={{ fontFamily: MONO }}>
+          <Text class="text-caption leading-4 text-muted-foreground" style={{ fontFamily: MONO, numberOfLines: 2 }}>
             {step().note ?? ""}
           </Text>
         </If>
@@ -152,7 +152,7 @@ function TimelineRow(props: { step: () => RailStep; index: number }) {
 
 function Spec(props: { label: string; value: string }) {
   return (
-    <View class="min-w-0 flex-1 flex-row items-baseline gap-2">
+    <View class="min-w-[128px] flex-1 flex-row items-baseline gap-1.5">
       <Text class="shrink-0 text-caption text-muted-foreground">{props.label}</Text>
       <Text class="truncate text-small font-semibold tabular-nums text-foreground">{props.value}</Text>
     </View>
@@ -456,6 +456,9 @@ async function exportMarkdownFile(taskId: string): Promise<void> {
 
 function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy: () => void }) {
   const task = () => props.task();
+  const criteria = () => task().acceptanceCriteria ?? [];
+  const verification = () => task().verification;
+  const issues = () => task().verification?.issues ?? [];
   const bot = () => botById(task().botId);
   const enter = springRise({ distance: 10 });
   const share = async () => {
@@ -470,8 +473,8 @@ function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy:
       class="gap-3 border-t border-border pt-5"
       style={enter.style}
     >
-      <View class="flex-row items-center">
-        <Text class="flex-1 text-body font-semibold text-foreground">结果</Text>
+      <View class="flex-row items-center gap-1.5">
+        <Text class="min-w-0 flex-1 text-body font-semibold text-foreground">结果</Text>
         <Button
           testID="export-task-markdown"
           label={exportBusy() ? "导出中…" : "导出 .md"}
@@ -489,6 +492,51 @@ function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy:
           onPress={props.onCopy}
         />
       </View>
+      <If when={task().verification || criteria().length > 0}>
+        <View testID="task-verification-card" class="gap-2 rounded-xl border border-border bg-muted/20 px-3 py-2.5">
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Text class="text-small font-semibold text-foreground">交付验收</Text>
+            <Text
+              testID="task-verification-status"
+              class={`text-caption font-medium ${verification()?.status === "passed" ? "text-signal-ink" : verification()?.status === "issues_found" ? "text-approval" : "text-muted-foreground"}`}
+            >
+              {verification()?.status === "passed"
+                ? verification()?.revised
+                  ? "✅ 已复核并自动修订"
+                  : "✅ 自检通过"
+                : verification()?.status === "issues_found"
+                  ? "⚠️ 有疑点待你确认"
+                  : "待交付自检"}
+            </Text>
+            <If when={task().deliveryLevel}>
+              <Text testID="task-delivery-level" class="text-caption text-faint">
+                {task().deliveryLevel === "L0" ? "· L0 静默归档" : task().deliveryLevel === "L2" ? "· L2 主动提醒" : "· L1 看板更新"}
+              </Text>
+            </If>
+          </View>
+          <If when={criteria().length > 0}>
+            <View class="gap-1">
+              {criteria().map((c) => (
+                <Text class="text-caption leading-snug text-muted-foreground">
+                  {`${verification()?.status === "passed" ? "✓" : "·"} ${c}`}
+                </Text>
+              ))}
+            </View>
+          </If>
+          <If when={issues().length > 0}>
+            <View class="gap-1">
+              {issues().map((issue) => (
+                <Text testID="task-verification-issue" class="text-caption leading-snug text-approval">
+                  {`⚠️ ${issue}`}
+                </Text>
+              ))}
+            </View>
+          </If>
+          <If when={Boolean(verification()?.notes)}>
+            <Text class="text-caption leading-snug text-faint">{verification()!.notes!}</Text>
+          </If>
+        </View>
+      </If>
       <MarkdownBody text={task().resultText} />
       <If when={exportFeedback() !== null}>
         <Text testID="task-export-feedback" class="text-caption text-muted-foreground">{exportFeedback() ?? ""}</Text>
@@ -654,8 +702,10 @@ function ChangesCard(props: { task: () => Task }) {
   );
 }
 
-export function TaskDetail(props: { task: () => Task }) {
+export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
   const task = () => props.task();
+  const panelW = () => props.panelW?.() ?? 760;
+  const compact = () => panelW() < 560;
   const bot = () => botById(task().botId);
   const running = () => task().state === "running";
   const queued = () => task().state === "queued";
@@ -715,7 +765,7 @@ export function TaskDetail(props: { task: () => Task }) {
 
   return (
     <View class="min-h-0 flex-1 bg-card">
-      <View class="h-[52px] shrink-0 flex-row items-center gap-2.5 border-b border-border/60 px-6">
+      <View class={`h-[52px] shrink-0 flex-row items-center gap-2.5 border-b border-border/60 ${compact() ? "px-4" : "px-6"}`}>
         <View
           testID="back-to-now"
           onPress={() => detailOpen.set(false)}
@@ -754,8 +804,8 @@ export function TaskDetail(props: { task: () => Task }) {
       </View>
 
       <Scroll testID="detail-scroll" ref={detailScroll} class="min-h-0 flex-1" fadingEdgeLength={12}>
-        <View class="px-8 pb-16 pt-5" style={body.style}>
-          <View class="max-w-[700px]">
+        <View class={`${compact() ? "px-4" : "px-8"} pb-16 pt-5`} style={body.style}>
+          <View testID="detail-column" class="mx-auto w-full" style={{ maxWidth: panelW() >= 1280 ? 1040 : 920 }}>
             <If when={detailMode() === "doc"}>
               <View class="gap-6">
                 <View>
@@ -774,7 +824,7 @@ export function TaskDetail(props: { task: () => Task }) {
                     {task().title}
                   </Text>
 
-                  <View class="mt-5 flex-row items-baseline gap-5 border-y border-border/70 py-3">
+                  <View class="mt-5 flex-row flex-wrap items-baseline gap-x-5 gap-y-2.5 border-y border-border/70 py-3">
                     <Spec label="用时" value={elapsed(task())} />
                     <Spec label="进度" value={task().steps.length > 0 ? `${percent()}%` : "—"} />
                     <Spec label="Tokens" value={formatTokens(task().tokens)} />
@@ -867,10 +917,17 @@ function EmptyInspector() {
 }
 
 export function Inspector() {
+  const panelW = signal(760);
   return (
-    <View class="min-w-0 flex-1 bg-card">
+    <View
+      class="min-w-0 flex-1 bg-card"
+      onLayout={(e) => {
+        const w = e.bounds.size.width;
+        if (w > 0 && Math.abs(panelW() - w) > 0.5) panelW.set(w);
+      }}
+    >
       <If when={selectedTask()} else={<EmptyInspector />}>
-        {(task) => <TaskDetail task={task} />}
+        {(task) => <TaskDetail task={task} panelW={panelW} />}
       </If>
     </View>
   );

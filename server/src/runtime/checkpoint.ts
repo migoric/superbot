@@ -12,6 +12,8 @@
  *   ② 新代码改了步骤顺序 ⇒ 老任务按老 workflowVersion 回放，不套新流程
  *   ③ 回放命中就返回原结果，不重调 —— 这是「副作用只发生一次」的关键
  */
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { AuditLog } from './audit.js';
 import type { Checkpoint } from './types.js';
 
@@ -24,12 +26,59 @@ export interface StepResult<T> {
 export class CheckpointLog {
   private readonly steps: Checkpoint[] = [];
   private readonly now: () => number;
+  private readonly file?: string;
 
   constructor(
     private readonly audit: AuditLog,
-    opts: { now?: () => number } = {},
+    opts: { now?: () => number; file?: string } = {},
   ) {
     this.now = opts.now ?? Date.now;
+    if (opts.file && opts.file !== ':memory:') {
+      this.file = opts.file;
+      this.loadFromDisk();
+    }
+  }
+
+  private loadFromDisk(): void {
+    try {
+      if (!this.file || !existsSync(this.file)) return;
+      const raw = JSON.parse(readFileSync(this.file, 'utf8')) as unknown;
+      if (!Array.isArray(raw)) return;
+      for (const item of raw) {
+        const c = item as Partial<Checkpoint>;
+        if (typeof c?.seq === 'number' && typeof c.step === 'string' && typeof c.input === 'string' && typeof c.output === 'string') {
+          this.steps.push({
+            seq: c.seq,
+            step: c.step,
+            input: c.input,
+            output: c.output,
+            workflowVersion: String(c.workflowVersion ?? 'unknown'),
+            at: Number(c.at ?? 0),
+          });
+        }
+      }
+    } catch {
+      // 检查点文件损坏时按空日志起步，不阻断服务启动
+    }
+  }
+
+  private saveToDisk(): void {
+    if (!this.file) return;
+    try {
+      mkdirSync(dirname(this.file), { recursive: true });
+      const tmp = `${this.file}.${process.pid}.tmp`;
+      writeFileSync(tmp, JSON.stringify(this.steps), { mode: 0o600 });
+      renameSync(tmp, this.file);
+    } catch {
+      // 落盘异常不吞掉已执行成功的业务步骤结果（审计里另行记录）
+      this.audit.append({
+        traceId: 'checkpoint-persist',
+        actor: 'system',
+        action: '检查点落盘失败',
+        decision: 'record',
+        detail: { reason: '内存检查点仍有效，但重启后无法回放该步' },
+      });
+    }
   }
 
   /**
@@ -89,6 +138,7 @@ export class CheckpointLog {
       at: this.now(),
     };
     this.steps.push(cp);
+    this.saveToDisk();
     this.audit.append({
       traceId: step,
       actor: 'system',

@@ -1260,6 +1260,7 @@ export async function continueTask(
       contextId: source.contextId ?? source.id,
       source: opts?.deliberate ? "roundtable-more" : "followup",
       ...(opts?.deliberate ? { deliberate: true, ...(opts.botIds ? { botIds: opts.botIds } : {}) } : {}),
+      ...(!opts?.deliberate && source.codeOpts ? { codeOpts: source.codeOpts } : {}),
     });
     if (view() !== "tasks" && !HOST_PHONE) view.set("tasks");
     filter.set("all");
@@ -1281,7 +1282,7 @@ export async function continueTask(
   }
 }
 
-/** 失败任务的「再派一次」：把原任务标题重新 POST /dispatch，交给 Router 当作新任务再跑一遍。
+/** 失败任务的「再派一次」：按原始 taskText（而非可能被重命名/截断的 title）+ 原 codeOpts/附件/点名专员重发。
  * superdesk 没有原地重试的端点，所以不假装原地重试——新任务会被选中，旧记录留在列表里。
  */
 export async function redispatch(id: string): Promise<void> {
@@ -1293,7 +1294,17 @@ export async function redispatch(id: string): Promise<void> {
   }
   sending.set(true);
   try {
-    const res = await postDispatch(t.title, t.contextId ? { contextId: t.contextId } : undefined);
+    const rec = await fetchTask(id).catch(() => taskDetails()[id]);
+    const bb = rec?.spec?.options?.blackboard;
+    const originalText = (rec?.taskText ?? bb?.taskText ?? t.taskText ?? "").trim() || t.title;
+    const codeOpts = rec?.codeOpts ?? t.codeOpts;
+    const attachments = bb?.attachmentInputs?.filter((a) => a && typeof a.name === "string" && typeof a.text === "string");
+    const res = await postDispatch(originalText, {
+      ...(t.contextId ? { contextId: t.contextId } : {}),
+      ...(codeOpts && Object.keys(codeOpts).length > 0 ? { codeOpts } : {}),
+      ...(bb?.botId ? { botId: bb.botId } : {}),
+      ...(attachments && attachments.length > 0 ? { attachments } : {}),
+    });
     if (filter() === "done" || filter() === "approval" || filter() === "archived") {
       filter.set("all");
       botFilter.set(null);
@@ -2149,6 +2160,12 @@ function trackTaskNotifications(list: Task[]): void {
   }
   for (const t of list) {
     const prev = lastNotifStatus.get(t.id);
+    if (t.deliveryLevel === "L0") {
+      // L0 静默归档：更新基线防后续补弹，但不发任何横幅
+      lastNotifStatus.set(t.id, t.state);
+      lastNotifAssignee.set(t.id, t.collab?.assigneeId ?? null);
+      continue;
+    }
     if (t.state === "needs_approval" && prev !== "needs_approval" && canApproveTask(t)) {
       notifyBanner(`task-${t.id}`, "SuperBot · 等你拍板", t.title, "approval");
     } else if ((prev === "running" || prev === "queued" || prev === "needs_approval") && (t.state === "done" || t.state === "failed")) {

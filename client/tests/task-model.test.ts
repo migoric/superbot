@@ -96,6 +96,22 @@ test("纯模型：titleOf 取第一条非空 user 文本，缺失时给兜底文
   expect(titleOf(rec({ taskId: "t3" }))).toBe("（没有描述的任务）");
 });
 
+test("纯模型：titleOf 剥掉追问拼接的承接上下文块并只取首行", () => {
+  const withCtx = rec({
+    taskId: "tc1",
+    spec: {
+      messages: [{
+        role: "user",
+        content: "把昨天的工作区改动汇总成几句话发给我\n\n【承接上下文：同一话题此前的交代与已交付结果，供理解指代与在此基础上继续；本轮只执行上面的新要求】\n用户此前：旧要求\n已交付：旧结果",
+      }],
+    },
+  });
+  expect(titleOf(withCtx)).toBe("把昨天的工作区改动汇总成几句话发给我");
+  expect(titleOf(rec({ taskId: "tc2", spec: { messages: [{ role: "user", content: "第一行是标题\n第二行补充说明很长" }] } }))).toBe("第一行是标题");
+  const longTitle = "很".repeat(150);
+  expect(titleOf(rec({ taskId: "tc3", spec: { messages: [{ role: "user", content: longTitle }] } })).length).toBe(120);
+});
+
 test("纯模型：isCodingTool 与 codingEngineName 覆盖 claude_code 与四引擎映射", () => {
   expect(isCodingTool("code_agent")).toBe(true);
   expect(isCodingTool("claude_code")).toBe(true);
@@ -458,4 +474,21 @@ test("纯模型：taskCode / formatTokens / formatClock / formatDuration 边界"
   expect(formatDuration(90_000_000)).toBe("1d 1h");
 
   expect(squash("  a\n\n- b\n• c  ")).toBe("a · b · c");
+});
+
+test("纯模型：任务视图映射验收判据、自检结果与输出门控等级", () => {
+  const t = toTask(rec({
+    taskId: "t_gate",
+    status: "succeeded",
+    acceptanceCriteria: ["覆盖方案对比", "给出建议"],
+    deliveryLevel: "L0",
+    result: {
+      finalText: "建议先小范围验证。",
+      verification: { status: "passed", mode: "model+rules", issues: [], revised: true, checkedAt: 123 },
+    },
+  }));
+  expect(t.acceptanceCriteria).toEqual(["覆盖方案对比", "给出建议"]);
+  expect(t.deliveryLevel).toBe("L0");
+  expect(t.verification?.status).toBe("passed");
+  expect(t.verification?.revised).toBe(true);
 });

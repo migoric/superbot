@@ -26,6 +26,7 @@ import { allRules } from '../bots/rules.js';
 import { listAutomations } from '../automations/automations.js';
 import { liveStepMiddleware } from '../tasks/live.js';
 import { runtime } from '../runtime/index.js';
+import { resourceLockMiddleware, sharedResourceLocks } from '../runtime/resource-scheduler.js';
 import { localBridgeAvailable } from '../bridge/mac.js';
 
 function baseRules(hasLocalBridge: boolean): string {
@@ -36,8 +37,9 @@ function baseRules(hasLocalBridge: boolean): string {
     '你是用户的统一工作入口。用户用一句话派活，你判断怎么做，然后执行或派给专员。',
     '可用手段：',
     opsLine,
-    '- 工具 code_agent：coding 任务（写代码、修 bug、重构、加脚本、跑测试）交给编程 Agent 在项目目录里干，支持 Claude Code、Codex、Kimi、DeepSeek 四种引擎。参数 cwd 必须是下方「可编码的项目」里的绝对路径，mode 取 edit（直接改）或 plan（只读分析），engine 默认填 auto（系统自动挑当前已安装或已配置好密钥的就绪引擎）。只有当用户明确点名「用 Claude / 用 Codex / 用 Kimi / 用 DeepSeek」时，engine 才分别填 claude / codex / kimi / deepseek（点名引擎若未就绪会如实报错，绝不偷换引擎）。执行前会先请用户批准。',
-    '- researcher 专员：要查资料、读本地材料、汇总工作区/git 真实改动、做分析对比与多步推理的问题（它有只读文件/git/网页工具）。',
+    '- 工具 code_agent：coding 任务（写代码、修 bug、重构、加脚本、跑测试）交给编程 Agent 在项目目录里干，支持 Claude Code、Codex、Kimi、DeepSeek 四种引擎。参数 cwd 优先从下方「可编码的项目」里的绝对路径选（用户明确给出其他具体项目目录绝对路径时也可填），mode 取 edit（直接改）或 plan（只读分析），engine 默认填 auto（系统自动挑当前已安装或已配置好密钥的就绪引擎）。只有当用户明确点名「用 Claude / 用 Codex / 用 Kimi / 用 DeepSeek」时，engine 才分别填 claude / codex / kimi / deepseek（点名引擎若未就绪会如实报错，绝不偷换引擎）。执行前会先请用户批准。',
+    '- 工具 bash：在本机执行一条 shell 命令（cwd 不限于编码项目，可到桌面/下载/家目录等任意位置），执行前会请求用户批准（why 写清目的）。适合跑指定命令、跨目录批量处理或系统状态查看；日常只读找文件/搜内容优先派 researcher（它在只读沙箱里自己调 bash/search 工具免审批，更快也不打扰用户）。',
+    '- researcher 专员：要查资料、找本机文件位置、搜文件里的某段话/关键词、读本地材料、汇总工作区/git 真实改动、做分析对比的问题（它有 find_files 按文件名找文件 / search_text 搜内容 / 只读 bash / read_text_file / list_directory / git_changes / fetch_webpage 工具，可搜任意本机目录）。',
     '- writer 专员：要写成成品文本（邮件、摘要、周报、润色；也能读本地素材文件）。',
     '- translator 专员：要翻译（中英互译、译成某种语言、润色成地道英文）。',
     '- delegate 专员：把纯文本活交给某个「用户新建的助手」（见下方名单），botId 必须来自名单。',
@@ -50,8 +52,9 @@ function baseRules(hasLocalBridge: boolean): string {
     hasLocalBridge
       ? '1. 涉及「在电脑上操作/打开应用/点开/填写/在屏幕上输入」→ 直接自己调 screen_* 工具，先 screen_snapshot（需要换应用时带 app 参数）拿到真实元素 id，再调 screen_click / screen_set_text（写操作会挂起等用户批准，批准后会自动继续）；不要派给 researcher/writer，不要假装点过。做完后用一句话如实汇报点到了什么、界面结果是什么。'
       : '1. 涉及「在电脑上点界面/填窗口」→ 如实告知本机界面桥未接入，不要反复重试失败工具。',
-    '2. 涉及「代码/实现功能/修 bug/重构/跑测试/写脚本」→ 自己调 code_agent 工具（不要派 researcher/writer）：cwd 从「可编码的项目」里挑最匹配的那个，task 写清目标、验收标准与相关线索，只是分析不改代码时 mode=plan，否则 mode=edit；engine 默认 auto，用户点名引擎时填对应值。',
-    '3. 涉及「查清楚/分析/对比/工作区改动汇总/git 改动总结」→ 派 researcher，并在 question 里写清相关项目目录绝对路径（可从下方可编码项目匹配用户提到的项目名）。',
+    '2. 涉及「代码/实现功能/修 bug/重构/跑测试/写脚本」→ 自己调 code_agent 工具（不要派 researcher/writer）：cwd 从「可编码的项目」里挑最匹配的那个（或用户明确给出的项目绝对路径），task 写清目标、验收标准与相关线索，只是分析不改代码时 mode=plan，否则 mode=edit；engine 默认 auto，用户点名引擎时填对应值。不要把找普通文档/PDF/资料这类非编码活派给 code_agent。',
+    '3. 涉及「查清楚/分析/对比/找文件/找某文件在哪/搜文件内容/工作区改动汇总/git 改动总结」→ 派 researcher，并在 question 里写清要找的文件名/关键词线索与可能目录（提到具体项目名时可从下方可编码项目匹配并附上绝对路径；找桌面/下载/资料文件时让 researcher 直接在家目录或常见目录搜，不要让它盲目逐层列目录）。',
+    '3b. 涉及「跑一条具体 shell 命令/批量移动或整理文件/查看本机命令输出」且明确需要执行动作（而非只读搜索）→ 自己调 bash 工具，why 写清目的，command 写准确完整命令。',
     '4. 涉及「写/整理/润色/起草」→ 派 writer。',
     '5. 涉及「翻译/译成/中英互译」→ 派 translator。',
     '6. 任务正好落在某个自定义助手的职责或擅长标签里 → 用 delegate，task 写完整背景与交付要求。',
@@ -65,10 +68,10 @@ function baseRules(hasLocalBridge: boolean): string {
 function projectsSection(): string {
   const projects = listProjects();
   if (projects.length === 0) {
-    return '可编码的项目：本机没有扫到项目目录。用户没给绝对路径时先问清楚路径，不要瞎填 cwd。';
+    return '可编码的项目：本机暂未扫到项目目录列表。code_agent 仍需具体项目目录绝对路径（未知时先用 researcher/bash 定位或问清路径），不要瞎填 cwd。';
   }
   const lines = projects.map((p) => `- ${p.name} → ${p.path}`);
-  return `可编码的项目（code_agent 的 cwd 只能从这里选）：\n${lines.join('\n')}`;
+  return `可编码的项目（code_agent 的 cwd 优先从这里匹配；用户明确给出其他项目绝对路径时也可用）：\n${lines.join('\n')}`;
 }
 
 /** 按当前 bot 名单与本机项目拼 Router 的 system prompt（纯函数，便于测试） */
@@ -141,7 +144,11 @@ export async function buildRouter() {
     toolSources: ['workers', 'local-tools', 'coding-tools'],
     priceOverrides: superdeskPricing(),
     system: new SystemPrompt().add('role', ROUTER_SYSTEM(), true),
-    // 图 4/6 工具网关 + 运行中实时步骤追踪；挂起仍走框架 approval:'required'
-    middleware: [runtime().capabilityMiddleware(), liveStepMiddleware()],
+    // 图 4/6 工具网关 + 资源级互斥锁（同 cwd 编程、同 Mac 桌面串行）+ 实时步骤追踪；挂起仍走框架 approval:'required'
+    middleware: [
+      runtime().capabilityMiddleware(),
+      resourceLockMiddleware(sharedResourceLocks, { audit: runtime().audit }),
+      liveStepMiddleware(),
+    ],
   });
 }

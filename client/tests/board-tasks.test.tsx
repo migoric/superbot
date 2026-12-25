@@ -497,3 +497,83 @@ test("桌面：「此刻」与「全部任务」动线互通", async () => {
   await app.press("id:now-open-all-tasks");
   await app.waitFor("id:task-task_done");
 });
+
+test("桌面：任务列表与右侧详情随窗口宽窄自适应伸缩并居中", async () => {
+  const r = doneRecord();
+  r.spec = {
+    messages: [{
+      role: "user",
+      content: "把昨天的工作区改动汇总成几句话发给我\n\n【承接上下文：同一话题此前的交代与已交付结果】\n用户此前：旧问题\n已交付：旧结果",
+    }],
+  };
+  const { routes } = fakeSuperdesk({ records: [r] });
+  const app = await desktop(routes);
+  await app.waitFor("id:detail-column");
+  expect(app.texts()).toContain("把昨天的工作区改动汇总成几句话发给我");
+  expect(app.texts().some((t) => t.includes("【承接上下文"))).toBe(false);
+
+  const pane0 = app.layout("id:inspector-pane")!;
+  const left0 = app.layout("id:task-list-pane")!;
+  const col0 = app.layout("id:detail-column")!;
+  expect(left0.width).toBeGreaterThanOrEqual(300);
+  expect(left0.width).toBeLessThanOrEqual(360);
+  expect(col0.width).toBeGreaterThan(pane0.width - 70);
+
+  await app.setViewport(1800, 1000);
+  const pane1 = app.layout("id:inspector-pane")!;
+  const left1 = app.layout("id:task-list-pane")!;
+  const col1 = app.layout("id:detail-column")!;
+  expect(Math.round(left1.width)).toBe(360);
+  expect(col1.width).toBeGreaterThan(950);
+  const marginL = col1.x - pane1.x;
+  const marginR = pane1.x + pane1.width - (col1.x + col1.width);
+  expect(Math.abs(marginL - marginR)).toBeLessThanOrEqual(2);
+
+  await app.setViewport(960, 580);
+  const pane2 = app.layout("id:inspector-pane")!;
+  const left2 = app.layout("id:task-list-pane")!;
+  const col2 = app.layout("id:detail-column")!;
+  expect(Math.round(left2.width)).toBe(284);
+  expect(col2.width).toBeGreaterThan(left2.width + 150);
+  expect(col2.width).toBeGreaterThan(pane2.width - 40);
+});
+
+test("桌面：已完成任务展示交付验收卡片（判据、自检结论与输出分级）", async () => {
+  const done: FakeRecord = {
+    ...doneRecord(),
+    taskId: "task_verify",
+    acceptanceCriteria: ["覆盖两个方案的取舍", "给出明确建议"],
+    deliveryLevel: "L2",
+    result: {
+      finalText: "建议先用方案 A 验证需求。",
+      verification: { status: "passed", issues: [], notes: "核对无误", revised: true },
+    },
+  };
+  const { routes } = fakeSuperdesk({ records: [done] });
+  const app = await desktop(routes);
+  await app.waitFor("text:交付验收");
+  const texts = app.texts();
+  expect(texts).toContain("✅ 已复核并自动修订");
+  expect(texts).toContain("· L2 主动提醒");
+  expect(texts.some((t) => t.includes("覆盖两个方案的取舍"))).toBe(true);
+});
+
+test("桌面：自检有疑点的任务明确展示疑点列表与 L1 标识", async () => {
+  const done: FakeRecord = {
+    ...doneRecord(),
+    taskId: "task_issues",
+    acceptanceCriteria: ["控制在 20 字以内"],
+    deliveryLevel: "L1",
+    result: {
+      finalText: "这是一段明显超过字数限制的长篇大论，内容很多。",
+      verification: { status: "issues_found", issues: ["字数要求「20 字以内」"], notes: "未自动改写含副作用任务" },
+    },
+  };
+  const { routes } = fakeSuperdesk({ records: [done] });
+  const app = await desktop(routes);
+  await app.waitFor("text:交付验收");
+  const texts = app.texts();
+  expect(texts).toContain("⚠️ 有疑点待你确认");
+  expect(texts).toContain("· L1 看板更新");
+  expect(texts).toContain("⚠️ 字数要求「20 字以内」");
+});

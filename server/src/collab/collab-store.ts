@@ -1011,18 +1011,21 @@ export function pushRecipientsForTask(taskId: string, kind: 'approval' | 'failed
   const s = load();
   const entry = s.tasks[taskId];
   const assignee = entry?.assigneeId ?? null;
-  const requester = entry?.requesterId ?? null;
+  const rawRequester = entry?.requesterId ?? null;
+  // 定时/Webhook 的发起人是伪成员 ID（automation:xxx / webhook:xxx），推送必须回落到负责人本人，不能丢掉
+  const requester = rawRequester && (rawRequester.startsWith('automation:') || rawRequester.startsWith('webhook:')) ? HOST_OWNER_ID : rawRequester;
   const ids: string[] = [];
   if (kind === 'approval') {
     // 待审批优先推给负责人（被指派人）；未指派时推给发起人，提醒处理或协调审批
     if (assignee) ids.push(assignee);
     else if (requester) ids.push(requester);
+    else ids.push(HOST_OWNER_ID);
   } else {
     if (requester) ids.push(requester);
     if (assignee && assignee !== requester) ids.push(assignee);
   }
   const out: Array<{ memberId: string; name: string; cfg: MemberPushConfig }> = [];
-  for (const id of ids) {
+  for (const id of [...new Set(ids)]) {
     const cfg = s.pushProfiles[id];
     if (!pushEnabledAny(cfg)) continue;
     if (!shouldNotifyKind(kind, cfg.events)) continue;
@@ -1031,4 +1034,13 @@ export function pushRecipientsForTask(taskId: string, kind: 'approval' | 'failed
     out.push({ memberId: id, name: m?.name ?? s.workspace.ownerName, cfg });
   }
   return out;
+}
+
+/** 读取某成员本人的推送配置（供「指派给你」等定向提醒使用，返回配置与是否开启） */
+export function memberPushProfile(memberId: string): { name: string; enabled: boolean; cfg: MemberPushConfig } {
+  const s = load();
+  const m = memberId === HOST_OWNER_ID ? undefined : s.members.find((x) => x.id === memberId && x.active);
+  const exists = memberId === HOST_OWNER_ID || Boolean(m);
+  const cfg = s.pushProfiles[memberId] ?? defaultPushProfile();
+  return { name: m?.name ?? s.workspace.ownerName, enabled: exists && pushEnabledAny(cfg), cfg };
 }

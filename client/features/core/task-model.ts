@@ -1,4 +1,4 @@
-import { type BotDto, type ContentBlock, type DeliberationViewDto, type RuleDto, type TaskCollabSummaryDto, type TaskRecord, type TraceEvent, type TraceSpan } from "./api";
+import { type BotDto, type CodeOptsDto, type ContentBlock, type DeliberationViewDto, type DeliveryVerificationDto, type RuleDto, type TaskCollabSummaryDto, type TaskRecord, type TraceEvent, type TraceSpan } from "./api";
 
 export type TaskState = "queued" | "running" | "needs_approval" | "done" | "failed";
 export type StepState = "pending" | "running" | "done" | "blocked" | "skipped" | "failed";
@@ -92,6 +92,12 @@ export interface Task {
   pinned?: boolean;
   cancelled?: boolean;
   collab?: TaskCollabSummaryDto;
+  acceptanceCriteria?: string[];
+  deliveryLevel?: "L0" | "L1" | "L2";
+  verification?: DeliveryVerificationDto;
+  /** 用户原始任务文本（不含注入块），供重派/展示使用 */
+  taskText?: string;
+  codeOpts?: CodeOptsDto;
 }
 
 export interface Bot {
@@ -188,9 +194,23 @@ export function parseInput(raw: unknown): Record<string, unknown> {
   return {};
 }
 
+/** 追问会把【承接上下文…】拼进首条 user 消息；展示与再派生标题时只取用户本轮要求的首行。 */
+export function cleanTaskTitle(raw: string): string {
+  const main = raw.split(/\n*\s*【承接上下文：/)[0] ?? "";
+  const firstLine = main
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .find(Boolean) ?? "";
+  if (!firstLine) return "";
+  return firstLine.length > 120 ? `${firstLine.slice(0, 119)}…` : firstLine;
+}
+
 export function titleOf(rec: TaskRecord): string {
   for (const m of rec.spec?.messages ?? []) {
-    if (m.role === "user" && typeof m.content === "string" && m.content.trim()) return m.content.trim();
+    if (m.role === "user" && typeof m.content === "string" && m.content.trim()) {
+      const cleaned = cleanTaskTitle(m.content);
+      if (cleaned) return cleaned;
+    }
   }
   return "（没有描述的任务）";
 }
@@ -229,6 +249,16 @@ export function toolStepLabel(tool: string, input: Record<string, unknown>, botL
   }
   if (tool === "screen_click") return `点击 ${String(input.id ?? "元素")}`;
   if (tool === "screen_set_text") return `填写 ${String(input.id ?? "输入框")}`;
+  if (tool === "bash") {
+    const cmd = String(input.command ?? "").trim().replace(/\s+/g, " ");
+    return cmd ? `执行命令 ${cmd.slice(0, 42)}${cmd.length > 42 ? "…" : ""}` : "执行 bash 命令";
+  }
+  if (tool === "find_files") return `查找文件「${String(input.pattern ?? "")}」`;
+  if (tool === "search_text") return `搜索内容「${String(input.pattern ?? "")}」`;
+  if (tool === "read_text_file") {
+    const p = String(input.path ?? "");
+    return `读取 ${p.split("/").filter(Boolean).slice(-2).join("/") || p || "文件"}`;
+  }
   if (tool === "researcher") return "派给小研调研";
   if (tool === "writer") return "派给小墨写稿";
   if (tool === "translator") return "派给小翻翻译";
@@ -250,6 +280,7 @@ export function approvalAction(tool: string, input: Record<string, unknown>): st
   }
   if (tool === "screen_click") return `点击元素 ${String(input.id ?? "")}`.trim();
   if (tool === "screen_set_text") return `写入 ${String(input.id ?? "输入框")}`;
+  if (tool === "bash") return "在本机执行一条 bash 命令（可能修改文件或运行程序）";
   return tool;
 }
 
@@ -266,6 +297,12 @@ export function approvalDetail(tool: string, input: Record<string, unknown>): st
     return `${task} · ${mode} · 引擎：${engineText} · ${String(input.cwd ?? "")}`;
   }
   const why = typeof input.why === "string" ? input.why : "";
+  if (tool === "bash") {
+    const rawCmd = typeof input.command === "string" ? input.command.trim() : "";
+    const cmd = rawCmd.length > 300 ? `${rawCmd.slice(0, 300)}…` : rawCmd;
+    const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd.trim() : "家目录";
+    return `${why ? `${why} · ` : ""}命令：${cmd || "（空）"} · 目录：${cwd}`;
+  }
   if (tool === "screen_set_text" && typeof input.value === "string") {
     return why ? `${why} · 内容「${input.value}」` : `内容「${input.value}」`;
   }
@@ -720,6 +757,11 @@ export function toTask(rec: TaskRecord, botList: Bot[] = []): Task {
     pending: state === "needs_approval" ? d.pending : [],
     error: errorOf(rec),
     resultText: state === "done" && typeof rec.result?.finalText === "string" ? rec.result.finalText : null,
+    acceptanceCriteria: rec.acceptanceCriteria,
+    deliveryLevel: rec.deliveryLevel,
+    verification: rec.result?.verification,
+    taskText: rec.taskText ?? rec.spec?.options?.blackboard?.taskText,
+    codeOpts: rec.codeOpts,
     deliberation: rec.deliberation,
     contextId: rec.contextId,
     source: rec.source,

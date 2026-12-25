@@ -16,11 +16,18 @@ interface FakeRecord {
   finishedAt?: number;
   spec?: { messages?: Array<{ role?: string; content?: unknown }> };
   pendingApprovals?: string[];
-  result?: { finalText?: string; error?: string; trace?: unknown };
+  result?: {
+    finalText?: string;
+    error?: string;
+    trace?: unknown;
+    verification?: { status: string; issues?: string[]; notes?: string; revised?: boolean; criteria?: string[] };
+  };
   usageTotal?: Record<string, number>;
   deliberation?: Record<string, unknown>;
   contextId?: string;
   source?: string;
+  acceptanceCriteria?: string[];
+  deliveryLevel?: "L0" | "L1" | "L2";
   customTitle?: string;
   archived?: boolean;
   pinned?: boolean;
@@ -458,7 +465,9 @@ function fakeSuperdesk(seed?: {
     spaces?: Array<{ id: string; name: string; approvalPolicy?: "members" | "owner_only" }>;
     tokens?: Record<string, { memberId: string }>;
   };
+  discoveredCandidates?: Array<Record<string, any>>;
 }) {
+  const discoveredSeed = seed?.discoveredCandidates ?? [];
   const codeDefaults = { engine: "auto", mode: "edit", cwd: "", ...(seed?.codeDefaults ?? {}) };
   const notifications = { enabled: true, scope: "all", ...(seed?.notifications ?? {}) };
   const remoteNotify = {
@@ -742,6 +751,7 @@ function fakeSuperdesk(seed?: {
   const routerDto = () => ({
     configured: savedRouter !== null,
     source: savedRouter ? ("saved" as const) : null,
+    sourceLabel: savedRouter ? "界面手动保存" : null,
     preview: savedRouter ? maskFakeKey(savedRouter.apiKey) : null,
     baseUrl: savedRouter?.baseUrl ?? "https://api.moonshot.cn/anthropic",
     model: savedRouter?.model ?? "kimi-k2.5",
@@ -1748,6 +1758,20 @@ function fakeSuperdesk(seed?: {
       savedRouter = null;
       return { body: { router: routerDto() } };
     },
+    [`GET ${BASE}/settings/router/discover`]: () => ({ body: { candidates: discoveredSeed } }),
+    [`POST ${BASE}/settings/router/apply-discovered`]: (request: { body?: string }) => {
+      const body = JSON.parse(request.body ?? "{}") as { candidateId?: string; model?: string };
+      const d = discoveredSeed.find((c) => c.id === body.candidateId);
+      if (!d || d.usableForRouter === false) return { status: 400, body: { error: "该来源不是可直接用于主模型的 Anthropic 兼容接口" } };
+      savedRouter = {
+        apiKey: `fake-internal-key-${d.id}`,
+        model: body.model || String(d.model || "kimi-k2.5"),
+        baseUrl: String(d.baseUrl || "https://api.anthropic.com"),
+        fallbackModels: Array.isArray(d.fallbackModels) ? d.fallbackModels : [],
+      };
+      return { body: { router: routerDto() } };
+    },
+    [`POST ${BASE}/settings/router/models`]: () => ({ body: { models: ["model-alpha", "model-beta"] } }),
     [`GET ${BASE}/settings/code-defaults`]: () => ({ body: { codeDefaults: { ...codeDefaults } } }),
     [`PATCH ${BASE}/settings/code-defaults`]: (request: { body?: string }) => {
       const body = JSON.parse(request.body ?? "{}") as Partial<{ engine: string; mode: string; cwd: string }>;

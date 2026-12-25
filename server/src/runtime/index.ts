@@ -23,7 +23,7 @@ import { TrustBoundary } from './trust.js';
 import type { AuditEvent, DisturbanceSignal, RiskLevel } from './types.js';
 
 /** 审计跟随 tasks 的目录：verify 用临时 tasks 文件时审计也落临时目录，不污染项目 */
-import { TASKS_FILE } from '../paths.js';
+import { siblingDataPath, TASKS_FILE } from '../paths.js';
 const AUDIT_FILE =
   process.env.SUPERDESK_AUDIT ??
   (TASKS_FILE === ':memory:' ? ':memory:' : join(dirname(TASKS_FILE), 'audit.jsonl'));
@@ -101,6 +101,8 @@ export const TOOL_RULES: Record<string, RiskLevel> = {
   translator: 'L1',
   read_text_file: 'L0',
   list_directory: 'L0',
+  find_files: 'L0',
+  search_text: 'L0',
   git_changes: 'L0',
   fetch_webpage: 'L0',
 };
@@ -147,7 +149,9 @@ export class SuperdeskRuntime {
           : {},
     );
     this.trigger = new TriggerRouter(this.audit);
-    this.checkpoints = new CheckpointLog(this.audit);
+    this.checkpoints = new CheckpointLog(this.audit, {
+      file: opts.auditFile === ':memory:' ? ':memory:' : siblingDataPath('SUPERDESK_CHECKPOINTS_FILE', 'checkpoints.json'),
+    });
     this.workflowVersion = opts.workflowVersion ?? 'superdesk-v1';
   }
 

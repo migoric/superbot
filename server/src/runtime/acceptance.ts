@@ -1,0 +1,375 @@
+/**
+ * 交付验收：派发时提炼可核对判据（写进首条 prompt + 落盘到 blackboard），交付前做「规则自检 + 轻量模型复核」。
+ *
+ * 安全与成本纪律：
+ * 1. 绝不重跑带工具的 Router 来「返工」——那会重复点击屏幕、重复改代码。需要修订时只跑一次**纯文本修订**（无工具）。
+ * 2. 本机/编程类交付即使复核发现疑点，也不自动改写正文，只把疑点标进 `verification.issues` 交给人判断。
+ * 3. 复核/修订任何一步超时或网关报错都降级为规则自检结果，绝不让「验收」把原本能交付的任务拖挂。
+ * 4. MOCK 模式只跑确定性规则自检（不调外部模型、不改写 finalText），保证门禁测试确定性。
+ */
+import { currentPrimaryModel, fallbackModelsFor } from '../router/model-chain.js';
+
+export type VerificationStatus = 'passed' | 'issues_found' | 'skipped';
+
+export interface DeliveryVerification {
+  status: VerificationStatus;
+  mode: 'rules' | 'model+rules' | 'none';
+  criteria: string[];
+  issues: string[];
+  notes?: string;
+  /** 是否经过纯文本自动修订（修订后通过了自检） */
+  revised?: boolean;
+  checkedAt: number;
+  model?: string;
+}
+
+export type TaskDomain = 'confirm' | 'code' | 'translate' | 'write' | 'research' | 'general';
+
+export function classifyTaskDomain(taskText: string, source = ''): TaskDomain {
+  const t = taskText.trim();
+  const bare = t.replace(/^@[^\s，,：:]+[\s，,：:]*/, '');
+  const ruleMatch = bare.match(/^(?:以后|今后|从今往后|往后|记住|请记住|记一下)[，,：:\s]*(.+)$/);
+  if (source === 'automation-setup' || (ruleMatch && ruleMatch[1]!.trim().length >= 3)) return 'confirm';
+  if (/(翻译|译成|译成英文|中英互译|translate)/i.test(t)) return 'translate';
+  if (/(写代码|改代码|修\s*bug|修复.{0,12}(bug|问题|报错)|实现功能|重构|写个脚本|开发|code_agent)/i.test(t)) return 'code';
+  if (/(写一封|写篇|起草|周报|邮件|摘要|润色|文案|总结成|写成)/.test(t)) return 'write';
+  if (/(查一下|找一下|在哪|搜一下|找找|分析|对比|调研|排查|为什么|原因|哪些文件|汇总)/.test(t)) return 'research';
+  return 'general';
+}
+
+function extractExplicitConstraints(taskText: string): string[] {
+  const segs = taskText
+    .split(/[\n。；;]+/)
+    .map((s) => s.replace(/^\s*(?:\d+[.、)]|[-*•])\s*/, '').trim())
+    .filter((s) => s.length >= 4 && s.length <= 90);
+  const hits = segs.filter((s) => /必须|需要|要求|不超过|至少|以内|包含|不要|禁止|只输出|严格|务必|格式/.test(s));
+  return [...new Set(hits)].slice(0, 2);
+}
+
+/** 派发时生成的验收判据（2–4 条，稳定、可读，写入 blackboard 并拼进首轮 prompt） */
+export function deriveAcceptanceCriteria(
+  taskText: string,
+  opts: { source?: string; codeCwd?: string; botId?: string; deliberate?: boolean } = {},
+): string[] {
+  if (opts.deliberate) return ['议题结论有明确取舍依据', '行动建议具体可执行'];
+  const domain = classifyTaskDomain(taskText, opts.source);
+  if (domain === 'confirm') return ['简短准确确认即可，不额外执行无关操作'];
+
+  const explicit = extractExplicitConstraints(taskText);
+  const domainDefaults: Record<Exclude<TaskDomain, 'confirm'>, string[]> = {
+    code: [
+      opts.codeCwd ? `改动落在指定项目目录（${opts.codeCwd}）内，并说明修改/新增的文件` : '代码改动落在目标项目目录内，并说明修改/新增的文件',
+      '如实说明测试或构建验证结果；未运行或未通过的部分不得声称「已通过」',
+    ],
+    translate: ['完整覆盖原文信息与语气，无漏译、错译或擅自增删', '目标语言与格式符合要求，译文可直接使用'],
+    write: ['文体、结构与格式符合要求，成品完整可直接使用', '事实、数据与专有名词有依据，不编造素材里没有的信息'],
+    research: ['结论直接回应核心问题，并给出关键依据或文件/网页来源', '查不到或不确定的部分如实说明，不拿猜测冒充事实'],
+    general: ['逐项覆盖用户的原始要求与关键约束，无跑题或漏项', '交付完整清楚，不含「待补充」类占位符或未完成结尾'],
+  };
+  const out: string[] = [...explicit];
+  for (const d of domainDefaults[domain]) {
+    if (out.length >= 4) break;
+    if (!out.some((x) => x.slice(0, 10) === d.slice(0, 10))) out.push(d);
+  }
+  return out.slice(0, 4);
+}
+
+/** 拼进首轮消息里的简短交付契约（不污染议题标题，圆桌不拼） */
+export function formatCriteriaBlock(criteria: string[]): string {
+  if (criteria.length === 0) return '';
+  return `\n\n【交付判据】交付前逐项核对，达不到的如实说明缺口，不要硬说完成：\n${criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}`;
+}
+
+export function runDeterministicChecks(input: {
+  taskText: string;
+  finalText: string;
+  confirmOnly?: boolean;
+}): string[] {
+  const issues: string[] = [];
+  const text = input.finalText.trim();
+  if (!text) {
+    issues.push('交付正文为空');
+    return issues;
+  }
+  if (!input.confirmOnly) {
+    const shortByDesign = /不超过\s*\d{1,5}\s*字|\d{1,5}\s*字以内|控制在\s*\d{1,5}\s*字|只写答案|只给答案|只输出|直接回答|一句话/.test(input.taskText);
+    if (!shortByDesign && text.length < 6) issues.push(`交付正文过短（仅 ${text.length} 字），缺少实质内容`);
+    if (/待补充|此处省略|（略）|未完待续|\[待填|\[待补充/.test(text)) {
+      issues.push('正文包含「待补充 / 省略 / 未完待续」等未完成标记');
+    }
+    const limitMatch = input.taskText.match(/不超过\s*(\d{1,5})\s*字|(\d{1,5})\s*字以内|控制在\s*(\d{1,5})\s*字(?:以内|之内)?/);
+    const limit = limitMatch ? Number(limitMatch[1] ?? limitMatch[2] ?? limitMatch[3]) : 0;
+    if (limit > 0) {
+      const chars = text.replace(/\s+/g, '').length;
+      if (chars > limit) issues.push(`字数要求「${limit} 字以内」，实际非空白字符约 ${chars} 个`);
+    }
+  }
+  return issues;
+}
+
+/** 提取一次 run 里执行过的工具名（区分只读子代理与有副作用工具） */
+export function toolNamesFromResult(result: unknown): string[] {
+  const spans = (result as { trace?: { spans?: Array<Record<string, unknown>> } } | undefined)?.trace?.spans ?? [];
+  const names = new Set<string>();
+  for (const s of spans) {
+    if (s?.kind !== 'capability') continue;
+    const attrs = (s.attributes ?? {}) as Record<string, unknown>;
+    const tool = typeof attrs.tool === 'string' && attrs.tool ? attrs.tool : '';
+    const name = String(s.name ?? '');
+    const subagent = typeof attrs.subagent === 'string' && attrs.subagent ? attrs.subagent : '';
+    if (tool) names.add(tool);
+    if (name && !names.has(name)) names.add(name);
+    if (subagent) names.add(subagent);
+  }
+  return [...names];
+}
+
+export const SIDE_EFFECT_TOOLS = new Set(['code_agent', 'bash', 'screen_click', 'screen_set_text']);
+
+export interface TextCallRequest {
+  model: string;
+  system: string;
+  prompt: string;
+  maxTokens: number;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
+export type TextCallModel = (req: TextCallRequest) => Promise<string>;
+
+/** 直接打 Anthropic Messages 非流式接口（与 deliberate 圆桌的非流式调用同契约，禁 thinking 提速） */
+export function anthropicTextModel(): TextCallModel {
+  return async (req) => {
+    const baseURL = (process.env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com').replace(/\/+$/, '');
+    const apiKey = process.env.ANTHROPIC_API_KEY ?? '';
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), req.timeoutMs);
+    const onAbort = (): void => ctrl.abort();
+    req.signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      const headers = {
+        'content-type': 'application/json',
+        'anthropic-version': '2023-06-01',
+        ...(apiKey ? { 'x-api-key': apiKey, authorization: `Bearer ${apiKey}` } : {}),
+      };
+      const baseBody = {
+        model: req.model,
+        stream: false,
+        max_tokens: req.maxTokens,
+        thinking: { type: 'disabled' },
+        system: req.system,
+        messages: [{ role: 'user', content: req.prompt }],
+      };
+      // 部分网关（如 Kimi coding 网关）只允许 temperature=0.6；若通道报温度限制则去掉该参数重试一次
+      let res = await fetch(`${baseURL}/v1/messages`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers,
+        body: JSON.stringify({ ...baseBody, temperature: 0.6 }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) {
+        const detail = (await res.text().catch(() => '')).slice(0, 300);
+        if (res.status === 400 && /temperature/i.test(detail)) {
+          res = await fetch(`${baseURL}/v1/messages`, {
+            method: 'POST',
+            redirect: 'manual',
+            headers,
+            body: JSON.stringify(baseBody),
+            signal: ctrl.signal,
+          });
+        } else {
+          throw new Error(`HTTP ${res.status}: ${detail.slice(0, 160)}`);
+        }
+      }
+      if (!res.ok) {
+        const detail = (await res.text().catch(() => '')).slice(0, 160);
+        throw new Error(`HTTP ${res.status}: ${detail}`);
+      }
+      const body = (await res.json()) as { content?: Array<{ type?: string; text?: string }> };
+      const text = (Array.isArray(body.content) ? body.content : [])
+        .filter((b) => b.type === 'text' && typeof b.text === 'string')
+        .map((b) => b.text as string)
+        .join('\n')
+        .trim();
+      if (!text) throw new Error('复核模型返回空正文');
+      return text;
+    } finally {
+      clearTimeout(timer);
+      req.signal?.removeEventListener('abort', onAbort);
+    }
+  };
+}
+
+function parseCriticJson(raw: string): { pass: boolean; issues: string[]; note: string } | undefined {
+  const match = raw.match(/\{[\s\S]*\}/);
+  if (!match) return undefined;
+  try {
+    const parsed = JSON.parse(match[0]) as { pass?: unknown; issues?: unknown; note?: unknown; summary?: unknown };
+    if (typeof parsed.pass !== 'boolean') return undefined;
+    const issues = Array.isArray(parsed.issues)
+      ? parsed.issues.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((s) => s.trim().slice(0, 160)).slice(0, 5)
+      : [];
+    const noteRaw = typeof parsed.note === 'string' ? parsed.note : typeof parsed.summary === 'string' ? parsed.summary : '';
+    return { pass: parsed.pass, issues, note: noteRaw.slice(0, 200) };
+  } catch {
+    return undefined;
+  }
+}
+
+export interface VerifyDeliveryInput {
+  taskText: string;
+  finalText: string;
+  criteria: string[];
+  source?: string;
+  toolNames?: string[];
+  deliberate?: boolean;
+  mock?: boolean;
+  signal?: AbortSignal;
+  now?: () => number;
+}
+
+export interface VerifyDeliveryDeps {
+  callModel?: TextCallModel;
+  modelName?: string;
+}
+
+/** 交付前自检入口：保证返回一个可落盘的 verification，并视情况返回修订后的 finalText */
+export async function verifyDelivery(
+  input: VerifyDeliveryInput,
+  deps: VerifyDeliveryDeps = {},
+): Promise<{ verification: DeliveryVerification; finalText: string }> {
+  const now = input.now ?? Date.now;
+  const taskText = input.taskText.slice(0, 4000);
+  const criteria = input.criteria.length > 0 ? input.criteria.slice(0, 4) : deriveAcceptanceCriteria(taskText, { source: input.source });
+  const domain = classifyTaskDomain(taskText, input.source);
+  const confirmOnly = domain === 'confirm';
+  const finalText = input.finalText;
+
+  const finish = (v: Omit<DeliveryVerification, 'checkedAt'>, text: string): { verification: DeliveryVerification; finalText: string } => ({
+    verification: { ...v, checkedAt: now() },
+    finalText: text,
+  });
+
+  if (input.deliberate) {
+    return finish({ status: 'skipped', mode: 'none', criteria, issues: [], notes: '圆桌探讨已有交叉质询与定稿环节，跳过重复复核' }, finalText);
+  }
+
+  const detIssues = runDeterministicChecks({ taskText, finalText, confirmOnly });
+  if (input.mock || process.env.SUPERDESK_VERIFY_DELIVERY === '0' || !finalText.trim()) {
+    return finish(
+      {
+        status: detIssues.length > 0 ? 'issues_found' : 'passed',
+        mode: 'rules',
+        criteria,
+        issues: detIssues,
+        ...(input.mock ? { notes: '演示模式：已做规则自检' } : {}),
+      },
+      finalText,
+    );
+  }
+
+  const callModel = deps.callModel ?? anthropicTextModel();
+  const model = deps.modelName || process.env.SUPERDESK_VERIFIER_MODEL?.trim() || fallbackModelsFor(currentPrimaryModel())[0] || currentPrimaryModel();
+  const toolNames = input.toolNames ?? [];
+  const sideEffect = toolNames.some((t) => SIDE_EFFECT_TOOLS.has(t));
+
+  try {
+    const criticRaw = await callModel({
+      model,
+      timeoutMs: 25_000,
+      maxTokens: 700,
+      ...(input.signal ? { signal: input.signal } : {}),
+      system: '你是严格的交付验收员。只根据给定交付判据、用户原话与实际执行工具情况核对交付正文。不要苛求交付判据之外的锦上添花，不要假设你能看到工具没产出的隐藏结果。只输出 JSON：{"pass":true或false,"issues":["具体问题"],"note":"一句话总结"}',
+      prompt: [
+        `【用户原始要求】\n${taskText}`,
+        `【交付判据】\n${criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}`,
+        `【本轮实际调用的工具】\n${toolNames.length > 0 ? toolNames.join('、') : '（无工具调用，纯文本回复）'}`,
+        `【交付正文】\n${finalText.slice(0, 16_000)}`,
+      ].join('\n\n'),
+    });
+
+    const critic = parseCriticJson(criticRaw);
+    if (!critic) {
+      return finish(
+        { status: detIssues.length > 0 ? 'issues_found' : 'passed', mode: 'rules', criteria, issues: detIssues, notes: '模型复核返回格式异常，已采用规则自检结果' },
+        finalText,
+      );
+    }
+
+    const mergedIssues = [...new Set([...detIssues, ...critic.issues])].slice(0, 5);
+    if (critic.pass && detIssues.length === 0) {
+      return finish(
+        { status: 'passed', mode: 'model+rules', criteria, issues: [], ...(critic.note ? { notes: critic.note } : {}), model },
+        finalText,
+      );
+    }
+
+    // 纯文本交付才允许一次「无工具修订」；涉及代码/命令/点屏的任务只标疑点，绝不改写事实
+    const canAutoRevise = !sideEffect && !confirmOnly && finalText.length <= 24_000 && mergedIssues.length > 0;
+    if (canAutoRevise) {
+      try {
+        const revisedRaw = await callModel({
+          model: currentPrimaryModel(),
+          timeoutMs: 35_000,
+          maxTokens: 4096,
+          ...(input.signal ? { signal: input.signal } : {}),
+          system: '你是交付物修订助手。根据用户原始要求、交付判据与复核意见修订草稿，保留正确事实与原有优点，不编造未核实的新事实、不假装执行过工具。直接输出修订后的成品正文，不要任何「以下是修订版」之类的前言或解释。',
+          prompt: [
+            `【用户原始要求】\n${taskText}`,
+            `【交付判据】\n${criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}`,
+            `【复核发现的问题】\n${mergedIssues.map((x) => `- ${x}`).join('\n')}`,
+            `【待修订草稿】\n${finalText.slice(0, 24_000)}`,
+          ].join('\n\n'),
+        });
+        const cleaned = revisedRaw.replace(/^```(?:markdown|md|text)?\n([\s\S]*?)\n```$/i, '$1').trim();
+        if (cleaned.length >= 15) {
+          const afterIssues = runDeterministicChecks({ taskText, finalText: cleaned });
+          if (afterIssues.length === 0) {
+            return finish(
+              {
+                status: 'passed',
+                mode: 'model+rules',
+                criteria,
+                issues: [],
+                revised: true,
+                notes: `已按复核意见自动修订：${critic.note || mergedIssues.join('；')}`,
+                model,
+              },
+              cleaned,
+            );
+          }
+          return finish(
+            { status: 'issues_found', mode: 'model+rules', criteria, issues: afterIssues, revised: false, notes: critic.note || '自动修订后仍有未满足项', model },
+            finalText,
+          );
+        }
+      } catch {
+        // 修订失败不阻塞交付，退回原始稿并附复核意见
+      }
+    }
+
+    return finish(
+      {
+        status: 'issues_found',
+        mode: 'model+rules',
+        criteria,
+        issues: mergedIssues,
+        notes: sideEffect ? `涉及本机/编程操作，未自动改写交付正文：${critic.note || '请结合疑点确认'}` : critic.note || '交付与判据存在差距，请过目',
+        model,
+      },
+      finalText,
+    );
+  } catch {
+    return finish(
+      {
+        status: detIssues.length > 0 ? 'issues_found' : 'passed',
+        mode: 'rules',
+        criteria,
+        issues: detIssues,
+        notes: '模型复核暂不可用（超时或通道异常），已按规则自检完成交付',
+      },
+      finalText,
+    );
+  }
+}

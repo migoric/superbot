@@ -11,13 +11,36 @@
  * - 结束后用 git 实测工作区改动，保存快照供详情页查看与下载 diff。
  */
 import { RunContext, Tool } from '@migor/agentia';
-import { runCodingTask, type CodingMode, type CoderEngine } from '../coding/coders.js';
+import { resolveCoderEngine, runCodingTask, type CodingMode, type CoderEngine } from '../coding/coders.js';
+import type { CodingSessionRecord, CodingSessionTurn } from '../coding/coding-sessions.js';
 import { findBot } from '../bots/bots.js';
 import { rulesOf } from '../bots/rules.js';
 import { childSignalForRun, currentRunToken, finishLiveStep, startLiveStep, taskIdForToken } from '../tasks/live.js';
 import { collectGitChanges } from '../coding/git-inspect.js';
 import { getCodingSession, recordCodingSession } from '../coding/coding-sessions.js';
 import { saveCodingRun } from '../coding/coding-runs.js';
+import { normalizeCwd } from '../runtime/resource-scheduler.js';
+
+/**
+ * 计算本次编程任务怎么续接上轮会话（纯函数，便于单测）：
+ * - 必须同一工作目录（cwd 变了不跨项目串会话）；
+ * - 目标引擎为 claude 且上轮也是 claude 且有 sessionId：用原生 `--resume`（auto 解析到 claude 时也走这条）；
+ * - 其余情况（Codex CLI 只支持历史回放、API 内置引擎、跨引擎交接）：传近期对话 `history`。
+ */
+export function planCodingContinuation(opts: {
+  cwd: string;
+  resolvedEngineId: string;
+  prev?: CodingSessionRecord;
+}): { resumeSessionId?: string; history?: CodingSessionTurn[] } {
+  const { prev, cwd, resolvedEngineId } = opts;
+  if (!prev || prev.cwd.trim() === '') return {};
+  if (normalizeCwd(prev.cwd) !== normalizeCwd(cwd)) return {};
+  const sameEngine = prev.engine === resolvedEngineId;
+  if (sameEngine && resolvedEngineId === 'claude' && prev.sessionId) {
+    return { resumeSessionId: prev.sessionId };
+  }
+  return prev.turns.length > 0 ? { history: prev.turns } : {};
+}
 
 interface ExplicitCodeOpts {
   engine?: CoderEngine;
@@ -36,13 +59,13 @@ export class CodingTools {
     name: 'code_agent',
     description:
       '把一项 coding 任务交给编程 Agent（支持 Claude Code / Codex / Kimi / DeepSeek 多引擎），在指定项目目录里读代码、改代码、跑测试。' +
-      'cwd 必须是 system 里「可编码的项目」列出的绝对路径；mode=edit 直接改文件并验证，mode=plan 只读分析给方案。' +
+      'cwd 优先填 system 里「可编码的项目」列出的绝对路径（用户明确给出其他具体项目目录绝对路径时也可填，但必须是项目子目录，不能是 / 或家目录）；mode=edit 直接改文件并验证，mode=plan 只读分析给方案。' +
       'engine 默认 auto（自动挑当前已安装/已配置好密钥的就绪引擎）；只有用户明确点名「用 Claude / 用 Codex / 用 Kimi / 用 DeepSeek」时才填对应值。' +
       '有副作用，调用前会先让用户批准。',
     schema: {
       type: 'object',
       properties: {
-        cwd: { type: 'string', description: '项目目录的绝对路径，例如 /Users/migor/Documents/development/software/botfloor' },
+        cwd: { type: 'string', description: '项目目录的绝对路径（不能是 / 或家目录根），例如 /Users/migor/Documents/development/software/botfloor' },
         task: { type: 'string', description: '要完成的 coding 任务：目标、验收标准、相关线索（文件/报错）' },
         mode: { type: 'string', enum: ['edit', 'plan'], description: 'edit = 直接改文件并跑命令；plan = 只读分析给方案' },
         engine: {
@@ -68,6 +91,8 @@ export class CodingTools {
     const contextIdRaw = rc?.get('contextId');
     const contextId = typeof contextIdRaw === 'string' && contextIdRaw ? contextIdRaw : undefined;
     const prevSession = getCodingSession(contextId);
+    const resolved = await resolveCoderEngine(engine);
+    const continuation = planCodingContinuation({ cwd, resolvedEngineId: resolved.id, ...(prevSession ? { prev: prevSession } : {}) });
 
     const taskWithRules = `${rulesPrefix('coder')}${input.task}`;
     const outerStepToken = runToken;
@@ -85,9 +110,8 @@ export class CodingTools {
         },
         {},
         {
-          // 同一话题且引擎一致（或本次 auto 上次也是同引擎）时续接
-          ...(prevSession?.sessionId && engine !== 'auto' ? { resumeSessionId: prevSession.sessionId } : {}),
-          ...(!prevSession?.sessionId || engine === 'auto' ? { history: prevSession?.turns } : {}),
+          ...(continuation.resumeSessionId ? { resumeSessionId: continuation.resumeSessionId } : {}),
+          ...(continuation.history ? { history: continuation.history } : {}),
         },
       );
       finishLiveStep(outerStepToken, codingStepId, true, `${r.engineLabel} 完成（${(r.durationMs / 1000).toFixed(1)}s）`);

@@ -12,6 +12,7 @@ interface WebhookEntry {
   name: string;
   task: string;
   botId: string | null;
+  spaceId?: string;
   enabled: boolean;
   tokenHash: string;
   tokenPreview: string;
@@ -26,6 +27,7 @@ export interface WebhookDto {
   name: string;
   task: string;
   botId: string | null;
+  spaceId: string;
   enabled: boolean;
   tokenPreview: string;
   createdAt: number;
@@ -74,6 +76,7 @@ function dto(entry: WebhookEntry): WebhookDto {
     name: entry.name,
     task: entry.task,
     botId: entry.botId,
+    spaceId: entry.spaceId || 'default',
     enabled: entry.enabled,
     tokenPreview: entry.tokenPreview,
     createdAt: entry.createdAt,
@@ -107,12 +110,14 @@ export function createWebhook(input: Record<string, unknown>): { webhook: Webhoo
   if (name.length < 2) throw new Error('请给 Webhook 起一个至少 2 个字的名字');
   if (task.length < 2) throw new Error('请填写收到事件后要执行的任务');
   const botId = cleanString(input.botId, 80) || null;
+  const spaceId = cleanString(input.spaceId, 80) || 'default';
   const token = newToken();
   const entry: WebhookEntry = {
     id: `wh_${randomBytes(6).toString('hex')}`,
     name,
     task,
     botId,
+    spaceId,
     enabled: input.enabled !== false,
     tokenHash: digest(token).toString('hex'),
     tokenPreview: `••••${token.slice(-4)}`,
@@ -135,6 +140,7 @@ export function updateWebhook(id: string, input: Record<string, unknown>): Webho
     name: input.name === undefined ? current.name : cleanString(input.name, 80),
     task: input.task === undefined ? current.task : cleanString(input.task, 2000),
     botId: input.botId === undefined ? current.botId : cleanString(input.botId, 80) || null,
+    spaceId: input.spaceId === undefined ? (current.spaceId || 'default') : cleanString(input.spaceId, 80) || 'default',
     enabled: typeof input.enabled === 'boolean' ? input.enabled : current.enabled,
   };
   if (next.name.length < 2) throw new Error('名字至少 2 个字');

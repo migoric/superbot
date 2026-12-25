@@ -47,6 +47,8 @@ const MIGRATE_FILES = [
   'mock-tasks.json',
   'coding-runs.json',
   'coding-sessions.json',
+  'checkpoints.json',
+  'model-circuit.json',
 ];
 
 export interface MigrationResult {

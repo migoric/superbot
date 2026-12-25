@@ -2,11 +2,25 @@
  * 主 Router 的 Anthropic 兼容模型配置。
  * 密钥只落本机 0600 文件；HTTP 只回脱敏状态。保存后立即更新进程环境，
  * main.ts 重建 Router 后生效，无需用户手改 env.sh 或重启服务。
+ *
+ * 生效优先级：界面保存（saved） > 启动环境变量（env，含 ANTHROPIC_AUTH_TOKEN 归一化） > 本机自动发现（discovered）。
+ * 自动发现只在未显式保存且进程环境无 ANTHROPIC_API_KEY 时填充进程内环境变量，不改写 env.sh，清除界面配置后可干净回退。
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { TASKS_FILE } from '../paths.js';
 import { fallbackModelsFor } from '../router/model-chain.js';
+import {
+  collectSyncModelCandidates,
+  defaultFallbacksFor,
+  fetchModelsFromEndpoint,
+  invalidateModelDiscoveryCache,
+  maskSecret,
+  resolveDiscoveredCandidate,
+  toPublicCandidate,
+  discoverLocalModelCandidates,
+  type DiscoveredModelCandidate,
+} from './local-model-discovery.js';
 
 interface RouterConfigEntry {
   apiKey?: string;
@@ -17,7 +31,8 @@ interface RouterConfigEntry {
 
 export interface RouterConfigStatus {
   configured: boolean;
-  source: 'saved' | 'env' | null;
+  source: 'saved' | 'env' | 'discovered' | null;
+  sourceLabel: string | null;
   preview: string | null;
   baseUrl: string;
   model: string;
@@ -27,6 +42,7 @@ export interface RouterConfigStatus {
 const ENV_NAMES = ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'AGENTIA_MODEL', 'SUPERDESK_FALLBACK_MODELS'] as const;
 const previousEnv = new Map<string, string | undefined>();
 let memoryEntry: RouterConfigEntry | null = null;
+let autoApplied: { key: string; label: string } | null = null;
 
 function configFile(): string | null {
   const explicit = process.env.SUPERDESK_ROUTER_CONFIG?.trim();
@@ -39,7 +55,7 @@ function text(value: unknown, max = 300): string {
 }
 
 function mask(key: string): string {
-  return key.length <= 4 ? '••••' : `••••${key.slice(-4)}`;
+  return maskSecret(key);
 }
 
 function readSaved(): RouterConfigEntry | null {
@@ -96,24 +112,95 @@ function applyEntry(entry: RouterConfigEntry): void {
 }
 
 export function initRouterConfig(): void {
+  autoApplied = null;
   const saved = readSaved();
-  if (saved) applyEntry(saved);
+  if (saved) {
+    applyEntry(saved);
+    return;
+  }
+  // Claude Code 等工具常用 ANTHROPIC_AUTH_TOKEN 作为令牌名；agentia 客户端只读 ANTHROPIC_API_KEY，这里补齐
+  if (!text(process.env.ANTHROPIC_API_KEY, 512) && text(process.env.ANTHROPIC_AUTH_TOKEN, 512)) {
+    overrideEnv('ANTHROPIC_API_KEY', text(process.env.ANTHROPIC_AUTH_TOKEN, 512));
+  }
+  if (text(process.env.ANTHROPIC_API_KEY, 512)) return;
+
+  // 未显式保存、进程环境也没 key 时：尝试从本机配置（Claude Code / shell rc / launchctl / KIMI_*）自动发现
+  if (process.env.SUPERDESK_DISABLE_MODEL_DISCOVERY === '1') return;
+  const candidates = collectSyncModelCandidates({ includeLocalServers: false });
+  const hit = candidates.find((c) => c.usableForRouter && c.apiKey && !c.id.startsWith('env:anthropic'));
+  if (!hit) return;
+  applyEntry({
+    apiKey: hit.apiKey,
+    baseUrl: hit.baseUrl,
+    model: hit.model,
+    fallbackModels: hit.fallbackModels.length ? hit.fallbackModels : defaultFallbacksFor(hit.baseUrl, hit.model),
+  });
+  autoApplied = { key: hit.apiKey, label: `${hit.label} · ${hit.origin}` };
 }
 
 export function getRouterConfigStatus(): RouterConfigStatus {
   const saved = readSaved();
-  const envKey = text(process.env.ANTHROPIC_API_KEY, 512);
+  const envKey = text(process.env.ANTHROPIC_API_KEY, 512) || text(process.env.ANTHROPIC_AUTH_TOKEN, 512);
   const key = saved?.apiKey || envKey;
   const model = saved?.model || text(process.env.AGENTIA_MODEL, 100) || 'kimi-k2.5';
   const baseUrl = saved?.baseUrl || text(process.env.ANTHROPIC_BASE_URL) || 'https://api.anthropic.com';
+  const isAutoDiscovered = !saved && autoApplied !== null && autoApplied.key === text(process.env.ANTHROPIC_API_KEY, 512);
+  const source: RouterConfigStatus['source'] = saved ? 'saved' : isAutoDiscovered ? 'discovered' : envKey ? 'env' : null;
+  const sourceLabel = source === 'saved'
+    ? '界面手动保存'
+    : source === 'discovered'
+      ? autoApplied!.label
+      : source === 'env'
+        ? '环境变量（env.sh / 启动环境）'
+        : null;
   return {
     configured: Boolean(key),
-    source: saved ? 'saved' : envKey ? 'env' : null,
+    source,
+    sourceLabel,
     preview: key ? mask(key) : null,
     baseUrl,
     model,
     fallbackModels: saved?.fallbackModels?.length ? saved.fallbackModels : fallbackModelsFor(model),
   };
+}
+
+export async function listDiscoveredModelCandidates(refresh = false): Promise<DiscoveredModelCandidate[]> {
+  const list = await discoverLocalModelCandidates({ refresh, includeLocalServers: true });
+  return list.map(toPublicCandidate);
+}
+
+/** 用服务端保存/发现的真实密钥直接测试并保存，全程不经过前端传输明文密钥 */
+export async function applyDiscoveredModel(candidateId: string, modelOverride?: string): Promise<RouterConfigStatus> {
+  const c = await resolveDiscoveredCandidate(candidateId);
+  if (!c) throw new Error('未找到这份本机配置来源，请点「重新扫描」后再试');
+  if (!c.usableForRouter) throw new Error('该来源不是可直接用于主模型的 Anthropic 兼容接口');
+  const model = text(modelOverride, 100) || c.model;
+  autoApplied = null;
+  invalidateModelDiscoveryCache();
+  return saveRouterConfig({
+    apiKey: c.apiKey,
+    baseUrl: c.baseUrl,
+    model,
+    fallbackModels: c.fallbackModels,
+    test: true,
+  });
+}
+
+export async function fetchModelsForRouter(body: Record<string, unknown>): Promise<{ models: string[] }> {
+  const candidateId = text(body.candidateId, 120);
+  let baseUrl = text(body.baseUrl);
+  let apiKey = text(body.apiKey, 512);
+  if (candidateId) {
+    const c = await resolveDiscoveredCandidate(candidateId);
+    if (!c) throw new Error('未找到该本机配置来源，请重新扫描');
+    baseUrl = c.baseUrl;
+    apiKey = c.apiKey;
+  } else {
+    const saved = readSaved();
+    if (!baseUrl) baseUrl = saved?.baseUrl || text(process.env.ANTHROPIC_BASE_URL) || 'https://api.anthropic.com';
+    if (!apiKey) apiKey = saved?.apiKey || text(process.env.ANTHROPIC_API_KEY, 512);
+  }
+  return { models: await fetchModelsFromEndpoint(baseUrl, apiKey) };
 }
 
 function parseFallbacks(value: unknown): string[] {
@@ -182,13 +269,16 @@ export async function testRouterConnection(body: Record<string, unknown>): Promi
 export async function saveRouterConfig(body: Record<string, unknown>): Promise<RouterConfigStatus> {
   const { entry } = candidateFromBody(body);
   if (body.test === true) await testRouterConnection(body);
+  autoApplied = null;
   writeSaved(entry);
   applyEntry(entry);
+  invalidateModelDiscoveryCache();
   return getRouterConfigStatus();
 }
 
 export function clearRouterConfig(): RouterConfigStatus {
   writeSaved(null);
+  autoApplied = null;
   for (const name of ENV_NAMES) {
     if (!previousEnv.has(name)) continue;
     const previous = previousEnv.get(name);
@@ -197,5 +287,8 @@ export function clearRouterConfig(): RouterConfigStatus {
     previousEnv.delete(name);
   }
   memoryEntry = null;
+  invalidateModelDiscoveryCache();
+  // 清除界面配置后重新按「环境变量 > 本机自动发现」回落，尽量不让软件回到不可用状态
+  initRouterConfig();
   return getRouterConfigStatus();
 }

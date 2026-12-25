@@ -249,6 +249,82 @@ test("桌面：主模型先测试再保存，失败保留旧配置且全程不�
   expect(app.requests().some((r) => r.method === "DELETE" && r.url.endsWith("/settings/router"))).toBe(true);
 });
 
+test("桌面：本机模型配置自动发现展示来源与脱敏密钥，一键应用不传明文 key，可拉取模型列表切换主模型", async () => {
+  const CLAUDE_KEY = "tok-claude-super-secret-9999";
+  const { routes } = fakeSuperdesk({
+    records: [doneRecord()],
+    discoveredCandidates: [
+      {
+        id: "claude-settings:anthropic",
+        label: "Claude Code 本地配置",
+        origin: "~/.claude/settings.json",
+        protocol: "anthropic",
+        baseUrl: "http://127.0.0.1:43210",
+        model: "claude-test-1",
+        fallbackModels: [],
+        hasKey: true,
+        keyPreview: "••••9999",
+        usableForRouter: true,
+      },
+      {
+        id: "local:lmstudio",
+        label: "本机 LM Studio 服务",
+        origin: "http://127.0.0.1:1234（本机运行中）",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:1234",
+        model: "local-llm",
+        fallbackModels: [],
+        hasKey: false,
+        keyPreview: null,
+        usableForRouter: false,
+        note: "LM Studio 默认提供 OpenAI 兼容接口；主模型需要 Anthropic /v1/messages",
+      },
+    ],
+  });
+  const app = await desktop(routes);
+  await app.waitFor("id:nav-governance");
+  await app.press("id:nav-governance");
+  await app.waitFor("id:governance-open-settings");
+  await app.press("id:governance-open-settings");
+  await app.waitFor("id:settings-panel");
+  await app.waitFor("id:router-model-card");
+  await app.press("id:settings-tab-code");
+  await app.waitFor("text:Claude Code 本地配置");
+  expect(app.texts()).toContain("本机 LM Studio 服务");
+  expect(app.texts().some((t) => t.includes("••••9999"))).toBe(true);
+  expect(app.texts().some((t) => t.includes(CLAUDE_KEY))).toBe(false);
+  expect(app.shows("id:router-apply-claude-settings:anthropic")).toBe(true);
+  // OpenAI 协议的候选不显示「使用」按钮，而是显示协议原因说明
+  expect(app.shows("id:router-apply-local:lmstudio")).toBe(false);
+  expect(app.texts().some((t) => t.includes("OpenAI 兼容接口"))).toBe(true);
+
+  await app.press("id:router-apply-claude-settings:anthropic");
+  await app.waitFor("text:已采用本机配置并通过连接测试，立即生效");
+  const applyReqs = app.requests().filter((r) => r.url.endsWith("/settings/router/apply-discovered"));
+  expect(applyReqs.length).toBe(1);
+  expect(applyReqs[0]?.body).toBe(JSON.stringify({ candidateId: "claude-settings:anthropic" }));
+  expect(app.texts()).toContain("当前使用");
+
+  // 拉取可用模型 chips，点击第二个模型后保存，确认提交的是所选模型与候选地址
+  await app.press("id:router-fetch-models");
+  await app.waitFor("id:router-model-chip-0");
+  expect(app.texts()).toContain("model-alpha");
+  expect(app.texts()).toContain("model-beta");
+  await app.press("id:router-model-chip-1");
+  await app.press("id:router-config-save");
+  await app.waitFor("text:连接测试通过，主模型已保存并立即生效");
+  const patchReq = app.requests().filter((r) => r.method === "PATCH" && r.url.endsWith("/settings/router")).pop();
+  expect(JSON.parse(patchReq?.body ?? "{}")).toMatchObject({
+    model: "model-beta",
+    baseUrl: "http://127.0.0.1:43210",
+    test: true,
+  });
+  expect(JSON.parse(patchReq?.body ?? "{}").apiKey).toBeUndefined();
+
+  await app.press("id:settings-close");
+  await app.waitFor("id:settings-panel", { state: "gone" });
+});
+
 test("桌面：设置弹窗支持左侧齿轮、⌘, 与命令面板打开，通用页展示真实连接与快捷键，派活框不再内嵌引擎面板", async () => {
   const { routes } = fakeSuperdesk({ records: [doneRecord()] });
   const app = await desktop(routes);

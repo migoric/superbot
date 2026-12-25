@@ -40,9 +40,28 @@ export function fallbackModelsFor(primary: string = currentPrimaryModel()): stri
   return out;
 }
 
-/** 传给 agentia 原生 per-turn fallback 链（仅模型名，可序列化，重启续跑不丢） */
-export function nativeFallbackLinks(primary: string = currentPrimaryModel()): ModelFallbackLink[] {
-  return fallbackModelsFor(primary).map((model) => ({ model }));
+/** 传给 agentia 原生 per-turn fallback 链（排除主模型与正处于熔断冷却的模型，避免内层换环去打冷却名单） */
+export function nativeFallbackLinks(
+  primary: string = currentPrimaryModel(),
+  exclude: ReadonlySet<string> = new Set<string>(),
+): ModelFallbackLink[] {
+  return fallbackModelsFor(primary)
+    .filter((m) => !exclude.has(m))
+    .map((model) => ({ model }));
+}
+
+/** 从 run trace 里找真正出错/出结果的模型名（用于把熔断记账记到真实模型而不是外层候选名下） */
+export function actualModelFromResult(out: unknown, fallbackModel: string, preferError: boolean): string {
+  const spans = (out as { result?: { trace?: { spans?: Array<Record<string, unknown>> } } })?.result?.trace?.spans ?? [];
+  const llmSpans = spans.filter((s) => s?.kind === 'llm.turn' || s?.kind === 'llm');
+  for (let i = llmSpans.length - 1; i >= 0; i--) {
+    const s = llmSpans[i]!;
+    const attrs = (s.attributes ?? {}) as Record<string, unknown>;
+    const model = typeof attrs.model === 'string' ? attrs.model : '';
+    if (!model) continue;
+    if (!preferError || s.status === 'error') return model;
+  }
+  return fallbackModel;
 }
 
 function errorBlobOf(out: unknown): string {

@@ -556,17 +556,20 @@ export function GeneralTab() {
           <Text class="mr-1 text-small text-muted-foreground">推送时机</Text>
           <ChoiceChip
             testID="remote-events-attention"
-            label="仅待批准与失败"
+            label="L2 仅待批准与失败"
             on={remoteNotify().events === "attention"}
             onPress={() => setRemoteDraft({ events: "attention" })}
           />
           <ChoiceChip
             testID="remote-events-all"
-            label="含完成也推"
+            label="L2 含完成也推"
             on={remoteNotify().events === "all"}
             onPress={() => setRemoteDraft({ events: "all" })}
           />
         </View>
+        <Text class="text-caption leading-snug text-faint">
+          三级门控：L0 静默任务仅常规完成只归档不打扰（待审批与失败仍会走 L2 提醒，避免漏拍板）；L1 常规完成只更新看板（按上方应用内通知范围提醒）；L2 才发 Bark/企微/Webhook。推送统一为 ≤450 字结论先行的短汇报。
+        </Text>
 
         <View class="flex-row items-center gap-2 border-t border-border/50 pt-2.5">
           <Text class="min-w-0 flex-1 text-caption leading-snug text-faint">「测试推送」用当前草稿真实发一条，不用先保存</Text>
