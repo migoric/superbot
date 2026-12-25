@@ -18,7 +18,7 @@ export interface Rect {
 export const CAPSULE_W = 46;
 export const CAPSULE_EXPANDED_W = 232;
 /** 胶囊右侧槽位宽度：容纳 46px 胶囊 + 左侧小提示气泡，不做横向变形 */
-export const DOCK_SLOT_W = 164;
+export const DOCK_SLOT_W = CAPSULE_W;
 export const CAPSULE_H = 158;
 export const EDGE_MARGIN = 14;
 export const CARD_GAP = 12;

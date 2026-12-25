@@ -52,7 +52,6 @@ import type { Task } from "../core/task-model";
 import {
   CAPSULE_EXPANDED_W,
   CARD_GAP,
-  DOCK_SLOT_W,
   CAPSULE_H,
   CAPSULE_W,
   WORKBENCH_W,
@@ -187,14 +186,21 @@ export function EdgeCapsuleView(props: {
   return (
     <View
       testID="edge-capsule-root"
-      class="flex-row items-center justify-end"
-      style={{ pointerEvents: "box-none" }}
+      style={{ position: "relative", width: CAPSULE_W, height: CAPSULE_H, pointerEvents: "box-none" }}
       onMouseEnter={() => props.onHoverChange(true)}
       onMouseLeave={() => props.onHoverChange(false)}
     >
       {/* 悬停时在左侧探出一枚轻提示气泡（不是按钮横条，可点可不点，移开即隐） */}
       <If when={props.expanded}>
-        <View style={{ ...tipIn.style, marginRight: 2 }} class="shrink-0">
+        <View
+          style={{
+            ...tipIn.style,
+            position: "absolute",
+            right: CAPSULE_W + 4,
+            top: Math.round(CAPSULE_H / 2) - 16,
+            zIndex: 30,
+          }}
+        >
           <BaseButton
             testID="edge-hover-tip"
             accessibilityLabel="快捷派活，打开小助手工作台"

@@ -3,6 +3,7 @@ import { open } from "nsh/test";
 import { BASE, fakeSuperdesk, waitingRecord, type FakeRecord } from "./harness";
 import {
   CARD_GAP,
+  CAPSULE_W,
   EDGE_MARGIN,
   capsuleRectFor,
   workbenchRectFor,
@@ -209,6 +210,8 @@ test("单常驻窗口几何：开合不移动窗口，形变原点精确指向�
   expect(capScreenCenterY).toBeGreaterThan(vb.y + 100);
   // 卡片右缘与胶囊展开槽位左缘保持 CARD_GAP 间距
   expect(d.slotX - d.cardWidth).toBe(CARD_GAP);
+  // 槽位宽度就是胶囊本身宽度，卡片与胶囊间不留多余走廊
+  expect(d.slotWidth).toBe(CAPSULE_W);
   // 小屏副屏不越界
   const small = dockLayoutFor({ x: 1920, y: 30, width: 1280, height: 680 });
   expect(small.window.x).toBeGreaterThanOrEqual(1920);
