@@ -11,6 +11,7 @@ import { LocalTools } from '../workers/tools.js';
 import { CodingTools } from '../workers/coding.js';
 import { ResearchTools } from '../tools/research-tools.js';
 import { SkillTools } from '../tools/skill-tools.js';
+import { WebSearchTools } from '../tools/web-search-tools.js';
 
 export const providers: Provider[] = [
   { provide: 'workers', useClass: Workers },
@@ -18,4 +19,5 @@ export const providers: Provider[] = [
   { provide: 'coding-tools', useClass: CodingTools },
   { provide: 'research-tools', useClass: ResearchTools },
   { provide: 'skill-tools', useClass: SkillTools },
+  { provide: 'web-search-tools', useClass: WebSearchTools },
 ];

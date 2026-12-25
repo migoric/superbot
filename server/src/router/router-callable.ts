@@ -110,13 +110,14 @@ export function createRouterCallable(opts: {
           (typeof opts?.blackboard?.taskText === 'string' && opts.blackboard.taskText.trim()) ||
           [...messages].reverse().map((m) => (typeof m.content === 'string' ? m.content : '')).find((s) => s.trim()) || '';
         const quickNews = isQuickNewsTask(rawTaskText);
+        const nowLocalStr = new Date().toLocaleString('zh-CN', { hour12: false });
         const runMessages = quickNews
           ? messages.map((m, idx) =>
               idx === 0 && typeof m.content === 'string'
                 ? {
                     ...m,
                     content:
-                      `${m.content}\n\n【快讯硬通道（系统强制）】本轮是轻量新闻快讯：禁止调用 researcher / delegate 子代理；请第一轮就直接并行调用 2 次 web_search（中文核心词一次、英文核心词一次，不要抓 RSS 地址），拿到候选摘要后立刻用不超过 600 字中文写一份精炼简报（5–8 条要点，每条一句话带日期与来源链接，末尾一句趋势点评），禁止写长篇研究报告，禁止发起多轮扩搜。`,
+                      `${m.content}\n\n【快讯硬通道（系统强制）】当前本机时间：${nowLocalStr}（无需跑 bash date 查时间）。本轮是轻量新闻快讯：你的工具列表里已有 web_search 和 fetch_webpage，禁止调用 researcher / delegate / bash；请第一轮就直接并行调用 2 次 web_search（中文核心词一次、英文核心词一次，不要抓 RSS 地址），拿到候选摘要后立刻用不超过 600 字中文写一份精炼简报（5–8 条要点，每条一句话带日期与来源链接，末尾一句趋势点评），禁止写长篇研究报告，禁止发起多轮扩搜。`,
                   }
                 : m,
             )

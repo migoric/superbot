@@ -117,6 +117,9 @@ export function createLoopGuardMiddleware(
 
   return async (call, next) => {
     const tool = call.capability.name;
+    if (tool === 'bash' && RunContext.current()?.get('quickNewsMode') === true) {
+      return '【快讯模式无需执行 bash】当前日期时间已在用户消息提示块里给出，网页搜索请直接使用你菜单里的 web_search 工具，不要执行 shell 命令，直接开始并行 web_search 搜索。';
+    }
     if (!GUARDED_TOOLS.has(tool)) return next();
 
     const ctx = RunContext.current();
@@ -176,6 +179,9 @@ export function createLoopGuardMiddleware(
 
     // 快讯硬通道标记：由 router-callable 识别「新闻快讯汇总」后写入 blackboard，工具层物理禁子代理、收紧搜索预算
     const quickNewsMode = RunContext.current()?.get('quickNewsMode') === true;
+    if (quickNewsMode && tool === 'bash') {
+      return '【快讯模式无需执行 bash】当前日期时间已在用户消息提示块里给出，网页搜索请直接使用你菜单里的 web_search 工具，不要执行 shell 命令，直接开始并行 web_search 搜索。';
+    }
     const effectiveMaxResearcher = quickNewsMode ? 0 : maxResearcherCalls;
     const effectiveMaxSearches = quickNewsMode ? Math.min(maxWebSearches, 6) : maxWebSearches;
     const effectiveMaxFetches = quickNewsMode ? Math.min(maxTotalFetches, 4) : maxTotalFetches;
