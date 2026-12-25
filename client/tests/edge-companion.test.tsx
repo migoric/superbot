@@ -12,6 +12,7 @@ import {
   pickEdgeRunningTasks,
   pickEdgeApprovalTasks,
   approvalSummary,
+  runningStepText,
   type Rect,
 } from "../features/edge/edge-state";
 import type { Task } from "../features/core/task-model";
@@ -253,6 +254,25 @@ test("右缘工作台：最近完成卡片可一键「追问一句」，带 cont
   expect(body.contextId.length).toBeGreaterThan(0);
   await app.waitUntil(() => !app.shows("id:edge-followup-clear"));
   expect(app.value("id:edge-input")).toBe("");
+});
+
+test("正在跑副标题：长参数 URL 清洗为域名，优先人话步骤名", () => {
+  const t = fakeTask({
+    id: "t1",
+    state: "running",
+    steps: [
+      { id: "s1", label: "搜集资料", state: "done", at: 1, note: null },
+      {
+        id: "s2",
+        label: "网页检索",
+        state: "running",
+        at: 2,
+        note: "https://cn.bing.com/search?q=%22EcoHuman-1%22+OR+%22Slashy%22",
+      },
+    ] as Task["steps"],
+  });
+  expect(runningStepText(t)).toBe("网页检索 · cn.bing.com");
+  expect(runningStepText(fakeTask({ id: "t2", state: "queued" }))).toBe("排队等待空闲席位");
 });
 
 test("高度估算：空闲态紧凑、有任务时增长且不超过上限", () => {

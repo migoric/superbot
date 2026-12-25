@@ -81,8 +81,29 @@ import {
   pickEdgeRunningTasks,
   approvalSummary,
   runningStepText,
+  taskProgressRatio,
   type Rect,
 } from "./edge-state";
+
+/** 10px 低饱和进度小圆环：只表达「正在动」，不用高亮荧光绿 */
+function MiniRing() {
+  const spin = createMotion({});
+  effect(() => {
+    void spin.play({ duration: 1000, iterations: "infinite", easing: "linear", keyframes: { rotate: [0, 360] } });
+  });
+  return (
+    <View
+      class="shrink-0 rounded-full border-[1.5px]"
+      style={{
+        width: 10,
+        height: 10,
+        borderColor: "rgba(159, 212, 187, 0.2)",
+        borderTopColor: "#9fd4bb",
+        transform: spin.transform,
+      }}
+    />
+  );
+}
 
 const IS_DESKTOP = platform.os === "macos" || platform.os === "windows" || platform.os === "linux";
 
@@ -601,30 +622,49 @@ export function EdgeWorkbenchPanel(props: {
           <If when={running().length > 0}>
             <View class="mt-2">
               <View class="mb-1.5 flex-row items-center justify-between">
-                <Text class="text-caption font-semibold text-[#9ab8aa]">正在跑</Text>
-                <Text class="text-caption text-[#6ee7b7]">{`${counts().running} 个在飞`}</Text>
+                <Text class="text-caption text-[#8ba99b]">正在跑</Text>
+                <Text class="text-caption text-[#6f8e7f]">{`${counts().running} 项`}</Text>
               </View>
               <Each of={running()} key={(t) => t.id}>
-                {(task) => (
-                  <BaseButton
-                    testID={`edge-running-${task().id}`}
-                    accessibilityLabel={`查看正在运行的任务 ${task().customTitle || task().title}`}
-                    onPress={() => props.onOpenTaskInMain(task().id)}
-                    class="mb-1.5 w-full flex-col rounded-xl border-l-2 border-[#34d399] bg-[#192b23] px-3 py-2 text-left"
-                  >
-                    <View class="w-full flex-row items-center justify-between gap-2">
-                      <Text class="min-w-0 flex-1 truncate text-small font-semibold text-[#e5f4ec]">
-                        {task().customTitle || task().title}
+                {(task) => {
+                  const ratio = () => taskProgressRatio(task());
+                  return (
+                    <BaseButton
+                      testID={`edge-running-${task().id}`}
+                      accessibilityLabel={`查看正在运行的任务 ${task().customTitle || task().title}`}
+                      onPress={() => props.onOpenTaskInMain(task().id)}
+                      class="mb-1.5 w-full flex-col rounded-lg border border-[#22362d] bg-[#16241e] px-3 py-2.5 text-left"
+                    >
+                      <View class="w-full flex-row items-center justify-between gap-2">
+                        <Text class="min-w-0 flex-1 truncate text-small font-medium text-[#e3ece7]">
+                          {task().customTitle || task().title}
+                        </Text>
+                        <View class="shrink-0 flex-row items-center gap-1.5">
+                          <If
+                            when={task().state === "running"}
+                            else={<View class="size-2 rounded-full border border-[#5f7d6f]" />}
+                          >
+                            <MiniRing />
+                          </If>
+                          <Text class="text-caption text-[#9ab8aa]">
+                            {task().state === "queued" ? "排队中" : "执行中"}
+                          </Text>
+                        </View>
+                      </View>
+                      <Text class="mt-1 w-full truncate text-caption text-[#7f998d]">
+                        {`${botById(task().botId)?.name ?? "专员"} · ${runningStepText(task())}`}
                       </Text>
-                      <Text class="shrink-0 text-caption text-[#6ee7b7]">
-                        {task().state === "queued" ? "排队中" : "进行中"}
-                      </Text>
-                    </View>
-                    <Text class="mt-0.5 w-full truncate text-caption text-[#85a397]">
-                      {`${botById(task().botId)?.name ?? "专员"} · ${runningStepText(task())}`}
-                    </Text>
-                  </BaseButton>
-                )}
+                      <If when={ratio() !== null}>
+                        <View class="mt-2 h-[2px] w-full origin-left overflow-hidden rounded-full bg-[#21382e]">
+                          <View
+                            class="h-full w-full origin-left rounded-full bg-[#86bfa4] transition-transform duration-500"
+                            style={{ scale: [ratio() ?? 0, 1] }}
+                          />
+                        </View>
+                      </If>
+                    </BaseButton>
+                  );
+                }}
               </Each>
             </View>
           </If>
@@ -695,7 +735,7 @@ export function EdgeWorkbenchPanel(props: {
               <View class="mb-1.5 flex-row items-center justify-between">
                 <Text class="text-caption font-semibold text-[#9ab8aa]">最近完成</Text>
                 <BaseButton testID="edge-done-more" onPress={() => props.onOpenMain()} class="px-1">
-                  <Text class="text-caption text-[#6ee7b7]">全部 →</Text>
+                  <Text class="text-caption text-[#8fb3a2]">全部 →</Text>
                 </BaseButton>
               </View>
               <Each of={doneList()} key={(t) => t.id}>
@@ -719,7 +759,7 @@ export function EdgeWorkbenchPanel(props: {
                         onPress={() => startFollowUp(task())}
                         class="shrink-0 rounded-md px-1.5 py-0.5"
                       >
-                        <Text class="text-caption font-semibold text-[#6ee7b7]">追问一句 ↗</Text>
+                        <Text class="text-caption text-[#a7cbb9]">追问一句 ↗</Text>
                       </BaseButton>
                     </View>
                     <Text class="mt-0.5 truncate text-caption text-[#8ba99b]">{doneSummaryText(task())}</Text>

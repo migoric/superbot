@@ -119,13 +119,33 @@ export function pickEdgeApprovalTasks(tasks: readonly Task[], limit = 8): Task[]
     .slice(0, limit);
 }
 
-/** 正在跑卡片上的当前动作小注（优先步骤机器注，其次步骤名） */
+/** 把步骤机器注（常是带长编码参数的完整 URL）压成域名 / 短路径，避免卡片副标题糊一串 %22 */
+function compactStepNote(note: string): string {
+  const urlMatch = note.match(/https?:\/\/[^\s"'<>）)]+/i);
+  if (urlMatch) {
+    const clean = urlMatch[0].replace(/^https?:\/\//i, "").split(/[?#]/)[0].replace(/\/+$/, "");
+    const parts = clean.split("/");
+    const host = parts[0];
+    if (parts.length <= 1 || parts[1] === "search" || parts[1] === "s") return host;
+    const path = parts.slice(1).join("/");
+    return `${host}/${path.length > 20 ? `${path.slice(0, 20)}…` : path}`;
+  }
+  const oneLine = note.replace(/\s+/g, " ").trim();
+  return oneLine.length > 40 ? `${oneLine.slice(0, 40)}…` : oneLine;
+}
+
+/** 正在跑卡片上的当前动作小注（人话步骤名 + 精简目标） */
 export function runningStepText(t: Task): string {
   const steps = t.steps ?? [];
   const active = steps.find((s) => s.state === "running") ?? steps[steps.length - 1];
-  if (!active) return t.state === "queued" ? "排队等待空闲席位…" : "专员正在接手…";
-  const note = active.note?.trim();
-  return note ? note : active.label;
+  if (!active) return t.state === "queued" ? "排队等待空闲席位" : "正在接手任务";
+  const label = (active.label ?? "").trim();
+  const note = active.note ? compactStepNote(active.note) : "";
+  if (label && note && !label.includes(note) && !note.includes(label)) {
+    const combined = `${label} · ${note}`;
+    return combined.length > 56 ? `${combined.slice(0, 56)}…` : combined;
+  }
+  return note || label || (t.state === "queued" ? "排队等待空闲席位" : "正在处理");
 }
 
 export function taskProgressRatio(t: Task): number | null {
@@ -232,7 +252,7 @@ export interface CardHeightInput {
 export function estimateCardHeight(input: CardHeightInput, maxHeight = 680): number {
   let h = 240; // 头部 56 + 输入框 108 + 起手式与底部 108 + 边距
   if (input.hasFollowUp) h += 34;
-  if (input.runningCount > 0) h += 32 + Math.min(3, input.runningCount) * 66;
+  if (input.runningCount > 0) h += 32 + Math.min(3, input.runningCount) * 78;
   else h += 26; // 一行轻提示
   if (input.approvalCount > 0) h += 32 + Math.min(4, input.approvalCount) * 116;
   if (input.doneCount > 0) h += 32 + Math.min(2, input.doneCount) * 66;
