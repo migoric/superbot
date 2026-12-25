@@ -4,6 +4,7 @@ import { Button } from "../../ui/button";
 import { StatusBadge } from "../../ui/badge";
 import { MONO } from "../../ui/type";
 import { MarkdownBody } from "../../ui/markdown";
+import { LiveStreamPanel } from "./live-stream";
 import { SETTLE } from "../../ui/atmosphere";
 import { enterSpec, riseIn, waveDelay } from "../../ui/motion";
 import { glassStyle, hapticSelection } from "../../ui/native";
@@ -583,17 +584,22 @@ export function TaskSession(props: { task: () => Task }) {
 
       {/* 还没有专员接手：中枢在想 */
       }
-      <If when={thinking()}>
-        <View class="flex-row items-center gap-2.5 rounded-2xl border border-border/60 bg-card px-4 py-3">
-          <BotAvatar hue={router()?.hue ?? 5} mood="working" name={router()?.name} size="sm" />
-          <Text class="min-w-0 flex-1 text-small text-muted-foreground">
-            {task().state === "queued" ? "排队中，中枢马上接手…" : "中枢正在看这个活…"}
-          </Text>
-          <View class="flex-row items-center gap-1">
-            <View class="size-1 animate-pulse rounded-full bg-faint" />
-            <View class="size-1 animate-pulse rounded-full bg-faint" />
-            <View class="size-1 animate-pulse rounded-full bg-faint" />
-          </View>
+      <If when={task().state === "running" || task().state === "queued"}>
+        <View class="gap-3">
+          <LiveStreamPanel task={task} />
+          <If when={thinking()}>
+            <View class="flex-row items-center gap-2.5 rounded-2xl border border-border/60 bg-card px-4 py-3">
+              <BotAvatar hue={router()?.hue ?? 5} mood="working" name={router()?.name} size="sm" />
+              <Text class="min-w-0 flex-1 text-small text-muted-foreground">
+                {task().state === "queued" ? "排队中，中枢马上接手…" : "中枢正在统筹各位专员…"}
+              </Text>
+              <View class="flex-row items-center gap-1">
+                <View class="size-1 animate-pulse rounded-full bg-faint" />
+                <View class="size-1 animate-pulse rounded-full bg-faint" />
+                <View class="size-1 animate-pulse rounded-full bg-faint" />
+              </View>
+            </View>
+          </If>
         </View>
       </If>
 

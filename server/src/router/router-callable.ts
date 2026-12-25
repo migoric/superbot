@@ -7,7 +7,7 @@ import { createAnthropicClient } from '@migor/agentia';
 import { envPositiveInt } from '../runtime/budget.js';
 import type { MacBridge } from '../bridge/mac.js';
 import { localBridgeAvailable } from '../bridge/mac.js';
-import { abortChildrenForToken } from '../tasks/live.js';
+import { abortChildrenForToken, pushLiveText, wrapLiveModelClient } from '../tasks/live.js';
 import { mockRoundtableModel, readDeliberateSeed, runRoundtable } from './deliberate.js';
 import { mockBridge, mockClient } from '../mock.js';
 import { actualModelFromResult, fallbackModelsFor, isModelChannelError, isSideEffectFreeFailure, nativeFallbackLinks } from './model-chain.js';
@@ -47,7 +47,10 @@ export function createRouterCallable(opts: {
   let sharedTimeoutClient: ReturnType<typeof createAnthropicClient> | null = null;
   const getSharedTimeoutClient = (): ReturnType<typeof createAnthropicClient> => {
     if (!sharedTimeoutClient) {
-      sharedTimeoutClient = createAnthropicClient({ timeout: envPositiveInt('SUPERDESK_LLM_REQUEST_TIMEOUT_MS', 120_000) });
+      sharedTimeoutClient = wrapLiveModelClient(
+        createAnthropicClient({ timeout: envPositiveInt('SUPERDESK_LLM_REQUEST_TIMEOUT_MS', 120_000) }),
+        '主专员',
+      );
     }
     return sharedTimeoutClient;
   };
@@ -147,6 +150,10 @@ export function createRouterCallable(opts: {
             maxIterations: opts?.maxIterations ?? (quickNews ? 5 : routerMaxIters),
             client: MOCK ? mockClient : (opts?.client ?? getSharedTimeoutClient()),
             ...(!MOCK ? { fallbacks: nativeFallbackLinks(m, modelBreaker.coolingModelSet()) } : {}),
+            onText: (delta: string) => {
+              (opts as { onText?: (d: string) => void } | undefined)?.onText?.(delta);
+              if (!MOCK && runToken) pushLiveText(runToken, delta);
+            },
             blackboard: { ...(opts?.blackboard ?? {}), ...(quickNews ? { quickNewsMode: true } : {}), ...(bridge ? { bridge } : {}) },
           });
           if (!MOCK) {

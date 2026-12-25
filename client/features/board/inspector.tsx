@@ -14,6 +14,7 @@ import { ProgressLine } from "../../ui/progress";
 import { springRise, waveDelay } from "../../ui/motion";
 import { hapticSelection } from "../../ui/native";
 import { TaskSession, FailureBlock, ModeSwitch, copied, copyText } from "./session";
+import { LiveStreamPanel } from "./live-stream";
 import { RoundtablePanel } from "./deliberation";
 import { QuickTrustRow } from "./quick-trust";
 import { fetchTaskChanges, fetchTaskDiff, postTaskExport, fetchTaskQueue, type TaskChangesDto, type SteerQueueItemDto } from "../core/api";
@@ -131,10 +132,10 @@ function TimelineRow(props: { step: () => RailStep; index: number }) {
   const dim = () => state() === "pending" || state() === "skipped";
   const enter = springRise({ delay: waveDelay(props.index, 24), distance: 8 });
   return (
-    <View class="flex-row items-start gap-2.5 py-2.5" style={enter.style}>
+    <View class="flex-row items-start gap-2.5 py-1.5" style={enter.style}>
       <StepNode state={state()} />
-      <View class="min-w-0 flex-1 gap-1 pt-0.5">
-        <Text class={`text-body leading-5 ${dim() ? "text-muted-foreground" : "font-medium text-foreground"}`}>
+      <View class="min-w-0 flex-1 gap-0.5">
+        <Text class={`text-small leading-5 ${dim() ? "text-muted-foreground" : state() === "running" ? "font-medium text-foreground" : "text-muted-foreground"}`}>
           {step().label}
         </Text>
         <If when={step().note !== null}>
@@ -151,15 +152,6 @@ function TimelineRow(props: { step: () => RailStep; index: number }) {
         </If>
         <Text class={`w-12 text-end text-caption leading-4 ${STEP_TEXT[state()]}`}>{STEP_LABEL[state()]}</Text>
       </View>
-    </View>
-  );
-}
-
-function Spec(props: { label: string; value: string }) {
-  return (
-    <View class="min-w-[128px] flex-1 flex-row items-baseline gap-1.5">
-      <Text class="shrink-0 text-caption text-muted-foreground">{props.label}</Text>
-      <Text class="truncate text-small font-semibold tabular-nums text-foreground">{props.value}</Text>
     </View>
   );
 }
@@ -317,7 +309,7 @@ function CollabSection(props: { task: () => Task }) {
   };
 
   return (
-    <View testID="task-collab-card" class="gap-3.5 rounded-2xl border border-border/70 bg-secondary/20 p-5">
+    <View testID="task-collab-card" class="gap-3 rounded-2xl border border-border/50 bg-secondary/10 p-4">
       <View class="flex-row items-center gap-2">
         <Text class="text-body font-semibold text-foreground">协作与跟进</Text>
         <View class="flex-1" />
@@ -653,11 +645,12 @@ function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy:
   };
   return (
     <View
-      class="gap-3 border-t border-border pt-5"
+      testID="result-section"
+      class="gap-3 rounded-2xl border border-border/60 bg-background/50 px-5 py-4"
       style={enter.style}
     >
       <View class="flex-row items-center gap-1.5">
-        <Text class="min-w-0 flex-1 text-body font-semibold text-foreground">结果</Text>
+        <Text class="min-w-0 flex-1 text-small font-semibold tracking-wide text-foreground">结果</Text>
         <Button
           testID="task-praise-btn"
           icon="thumbs-up"
@@ -1092,11 +1085,19 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
                     {task().title}
                   </Text>
 
-                  <View class="mt-5 flex-row flex-wrap items-baseline gap-x-5 gap-y-2.5 border-y border-border/70 py-3">
-                    <Spec label="用时" value={elapsed(task())} />
-                    <Spec label="进度" value={task().steps.length > 0 ? `${percent()}%` : "—"} />
-                    <Spec label="Tokens" value={formatTokens(task().tokens)} />
-                    <Spec label="费用" value={task().cost > 0 ? `$${task().cost.toFixed(4)}` : "—"} />
+                  <View class="mt-3.5 flex-row flex-wrap items-center gap-x-4 gap-y-1">
+                    <Text class="text-caption tabular-nums text-muted-foreground" style={{ fontFamily: MONO }}>
+                      {`${elapsed(task())} 用时`}
+                    </Text>
+                    <Text class="text-caption tabular-nums text-faint">
+                      {`· 进度 ${task().steps.length > 0 ? `${percent()}%` : "—"}`}
+                    </Text>
+                    <Text class="text-caption tabular-nums text-faint">
+                      {`· ${formatTokens(task().tokens)} tokens`}
+                    </Text>
+                    <If when={task().cost > 0}>
+                      <Text class="text-caption tabular-nums text-faint">{`· $${task().cost.toFixed(4)}`}</Text>
+                    </If>
                   </View>
                   <If when={task().steps.length > 0 && (running() || queued())}>
                     <View class="mt-2.5">
@@ -1105,7 +1106,7 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
                   </If>
                 </View>
 
-                {/* 审批前置：最需要用户拍板的事放在指标带正下方、步骤上方 */}
+                {/* 审批前置：最需要用户拍板的事放在指标带正下方 */}
                 <If when={task().state === "needs_approval"}>
                   <ApprovalCard task={task} />
                 </If>
@@ -1118,13 +1119,27 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
                   <RoundtablePanel task={task} />
                 </If>
 
-                <CollabSection task={task} />
+                <If when={task().deliberation === undefined}>
+                  <View class="gap-5">
+                    <If when={running() || queued()}>
+                      <LiveStreamPanel task={task} />
+                    </If>
+
+                    <If when={hasResult()}>
+                      <ResultSection task={task} copied={copied} onCopy={() => copyText(task().resultText ?? "")} />
+                    </If>
+
+                    <If when={!isViewer()}>
+                      <FollowUpBar task={task} />
+                    </If>
+                  </View>
+                </If>
 
                 <If when={task().deliberation === undefined && task().steps.length > 0}>
-                  <View>
-                    <View class="mb-1 flex-row items-baseline gap-2">
-                      <Text class="text-body font-semibold text-foreground">步骤</Text>
-                      <Text class="text-caption tabular-nums text-faint">{task().steps.length}</Text>
+                  <View class="rounded-2xl border border-border/45 bg-secondary/10 px-4 py-3.5">
+                    <View class="mb-1.5 flex-row items-baseline gap-2">
+                      <Text class="text-small font-semibold text-foreground">执行轨迹</Text>
+                      <Text class="text-caption tabular-nums text-faint">{`${task().steps.filter((s) => s.state === "done").length}/${task().steps.length}`}</Text>
                     </View>
                     <Each of={steps()} key={(s) => s.id}>
                       {(step, index) => <TimelineRow step={step} index={index()} />}
@@ -1134,14 +1149,11 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
 
                 <ChangesCard task={task} />
 
-                <If when={hasResult() && task().deliberation === undefined}>
-                  <ResultSection task={task} copied={copied} onCopy={() => copyText(task().resultText ?? "")} />
-                </If>
-
                 <If when={(task().deliberation === undefined || task().deliberation?.status === "succeeded") && !isViewer()}>
                   <ContextBudgetCard task={task} />
-          <FollowUpBar task={task} />
                 </If>
+
+                <CollabSection task={task} />
               </View>
             </If>
 

@@ -1,0 +1,82 @@
+import { expect, test } from "nsh/test";
+import { BASE, fakeSuperdesk, doneRecord, desktop, type FakeRecord } from "./harness";
+
+function runningRecord(id: string, title: string): FakeRecord {
+  return {
+    taskId: id,
+    status: "running",
+    createdAt: Date.now() - 12_000,
+    startedAt: Date.now() - 12_000,
+    spec: { messages: [{ role: "user", content: title }] },
+  } as unknown as FakeRecord;
+}
+
+test("详情页信息流：运行中实时展示思考过程与流式成稿，支持折叠思考，且结果优先于协作卡", async () => {
+  const { routes } = fakeSuperdesk({ records: [runningRecord("task_ls_live", "对比今年旗舰大模型推理能力")] });
+  const r = routes as Record<string, unknown>;
+  const prevGet = r[`GET ${BASE}/tasks/*`] as (req: unknown) => unknown;
+  let polls = 0;
+  r[`GET ${BASE}/tasks/*`] = (req: { url?: string }) => {
+    const url = String(req?.url ?? "");
+    if (url.includes("/live-stream")) {
+      polls += 1;
+      return {
+        body: {
+          active: true,
+          phase: polls === 1 ? "writing" : "tool",
+          streamText: polls === 1 ? "## 核心结论\n\n模型 A 在**推理基准**上领先。" : "## 核心结论\n\n模型 A 在**推理基准**上领先，适合复杂代码任务。",
+          thinking: [
+            { id: "th_1", source: "主专员", text: "先确认用户要对比的维度：推理、代码、长上下文。", at: Date.now() },
+            { id: "th_2", source: "主专员", text: "优先引用公开基准分数，避免主观形容词堆砌。", at: Date.now() + 1 },
+            { id: "th_3", source: "主专员", text: "最后交叉核对上下文窗口参数。", at: Date.now() + 2 },
+          ],
+          updatedAt: Date.now(),
+        },
+      };
+    }
+    return prevGet(req);
+  };
+
+  const app = await desktop(routes);
+  await app.waitFor("id:task-task_ls_live");
+  await app.press("id:task-task_ls_live");
+
+  await app.waitFor("id:live-thinking-card");
+  await app.waitFor("id:live-answer-card");
+  expect(app.texts()).toContain("思考过程");
+  // 默认只展示最近 2 段思考，避免长推理把正文挤出屏幕
+  expect(app.texts()).toContain("优先引用公开基准分数，避免主观形容词堆砌。");
+  expect(app.texts()).not.toContain("先确认用户要对比的维度：推理、代码、长上下文。");
+
+  // 展开全部 3 段后可读到最早一段思考
+  await app.waitFor("id:live-thinking-more");
+  await app.press("id:live-thinking-more");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("先确认用户要对比的维度")));
+
+  // 思考折叠后正文不再展示
+  await app.press("id:live-thinking-toggle");
+  await app.waitUntil(() => !app.texts().some((t) => t.includes("优先引用公开基准分数")));
+
+  // 至少发生第二次轮询并拿到更新后的流式文本
+  await app.waitUntil(() => polls >= 2);
+
+  // 层级顺序：正在生成卡片在协作卡之前
+  const liveBox = app.layout("id:live-answer-card");
+  const collabBox = app.layout("id:task-collab-card");
+  if (liveBox && collabBox) expect(liveBox.y).toBeLessThan(collabBox.y);
+});
+
+test("详情页层级：已完成任务的结果区位于执行轨迹与协作卡上方，实时接口不可用时安静降级", async () => {
+  const rec = { ...doneRecord(), result: { finalText: "已完成：三款方案对比完毕，推荐方案 B。", trace: { spans: [] } } } as unknown as FakeRecord;
+  const { routes } = fakeSuperdesk({ records: [rec] });
+  const app = await desktop(routes);
+  await app.waitFor("id:task-task_done");
+  await app.press("id:task-task_done");
+  await app.waitFor("id:result-section");
+  expect(app.shows("id:live-thinking-card")).toBe(false);
+  expect(app.shows("id:live-answer-card")).toBe(false);
+
+  const resultBox = app.layout("id:result-section");
+  const collabBox = app.layout("id:task-collab-card");
+  if (resultBox && collabBox) expect(resultBox.y).toBeLessThan(collabBox.y);
+});

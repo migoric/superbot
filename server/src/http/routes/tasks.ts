@@ -19,7 +19,7 @@ import { contextIdOfRecord } from '../../tasks/context.js';
 import { extractSteerMaterial, buildSteerExtraContext } from '../../tasks/steer-context.js';
 import { steerQueue, drainSteerQueueWithRunner } from '../../tasks/steer-queue.js';
 import { computeChainContextStats, compactTaskChain } from '../../tasks/chain-compact.js';
-import { abortChildrenForTask } from '../../tasks/live.js';
+import { abortChildrenForTask, liveStreamFor } from '../../tasks/live.js';
 import { withMeta, stripTraceView as stripTrace } from '../../tasks/view-helpers.js';
 import { deliberationViewForRecord } from '../../router/deliberate.js';
 import { getCodingRun } from '../../coding/coding-runs.js';
@@ -291,6 +291,19 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       publishCollabEvent('board', approveTaskId);
       json(res, 200, stripTrace(rec as unknown as Record<string, unknown>, false, identity.id));
       return;
+    },
+  },
+  {
+    method: 'GET',
+    pattern: '/tasks/:id/live-stream',
+    handler: async (_req, res, ctx) => {
+      const { params, spaceId } = ctx;
+      const id = decodeURIComponent(params.id);
+      const cur = await runner.poll(id);
+      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      const snap = liveStreamFor(id);
+      const runningNow = cur.status === 'running' || cur.status === 'queued';
+      return json(res, 200, { ...snap, active: runningNow, phase: runningNow ? snap.phase : 'writing' });
     },
   },
   {

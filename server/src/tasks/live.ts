@@ -10,7 +10,7 @@
  * 取消时框架 AsyncRunner.cancel 会 abort 本次 run 的 signal；main.ts 监听该 signal 并调用
  * abortChildrenForToken，把内部编程 Agent 的 AbortController 与子进程一并掐掉。
  */
-import type { CapabilityMiddleware } from '@migor/agentia';
+import type { CapabilityMiddleware, ModelClient } from '@migor/agentia';
 import { RunContext } from '@migor/agentia';
 
 export interface LiveStep {
@@ -23,12 +23,34 @@ export interface LiveStep {
   endedAt?: number;
 }
 
+export interface LiveThinkingChunk {
+  id: string;
+  source: string;
+  text: string;
+  at: number;
+}
+
+export interface LiveStreamSnapshot {
+  /** 是否绑定到在途 run 且近期有活动（路由层再结合任务 status 判定是否继续轮询） */
+  active: boolean;
+  phase: 'thinking' | 'writing' | 'tool';
+  /** 主循环当前轮正文增量（工具开始时清空上一轮中间旁白，避免混进最终回答） */
+  streamText: string;
+  /** 已落定的模型思考块（thinking_delta 在 agentia 适配器中只在 finalMessage 汇总，按回合落定） */
+  thinking: LiveThinkingChunk[];
+  updatedAt: number;
+}
+
 interface RunEntry {
   token: string;
   taskId: string;
   steps: LiveStep[];
   childControllers: Set<AbortController>;
   touchedAt: number;
+  streamText: string;
+  phase: 'thinking' | 'writing' | 'tool';
+  thinking: LiveThinkingChunk[];
+  thinkingSeq: number;
 }
 
 const byToken = new Map<string, RunEntry>();
@@ -48,7 +70,10 @@ export function currentRunToken(): string | undefined {
 export function bindRunToken(taskId: string, token: string): RunEntry {
   let e = byToken.get(token);
   if (!e) {
-    e = { token, taskId, steps: [], childControllers: new Set(), touchedAt: Date.now() };
+    e = {
+      token, taskId, steps: [], childControllers: new Set(), touchedAt: Date.now(),
+      streamText: '', phase: 'thinking', thinking: [], thinkingSeq: 0,
+    };
     byToken.set(token, e);
   }
   tokenByTask.set(taskId, token);
@@ -73,11 +98,101 @@ export function clearLiveSteps(taskId: string): void {
   tokenByTask.delete(taskId);
 }
 
+/** 主循环文本增量（经 agentia onText 只接主循环，避免子代理中间稿混入正文） */
+export function pushLiveText(token: string | undefined, delta: string): void {
+  if (!token || !delta) return;
+  const e = byToken.get(token);
+  if (!e) return;
+  touch(e);
+  e.streamText = (e.streamText + delta).slice(-120_000);
+  e.phase = 'writing';
+}
+
+function beginLiveModelTurn(token: string | undefined): void {
+  if (!token) return;
+  const e = byToken.get(token);
+  if (!e) return;
+  touch(e);
+  if (e.phase !== 'tool') e.phase = 'thinking';
+}
+
+function collectThinkingFromMessage(token: string | undefined, msg: unknown, source: string): void {
+  if (!token || !msg || typeof msg !== 'object') return;
+  const content = (msg as { content?: unknown }).content;
+  if (!Array.isArray(content)) return;
+  const e = byToken.get(token);
+  if (!e) return;
+  touch(e);
+  const seen = new Set(e.thinking.map((c) => c.text));
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue;
+    const b = block as { type?: unknown; thinking?: unknown };
+    if (b.type !== 'thinking' || typeof b.thinking !== 'string') continue;
+    const text = b.thinking.trim();
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    e.thinking.push({ id: `th_${++e.thinkingSeq}_${Date.now().toString(36)}`, source, text: text.slice(0, 8000), at: Date.now() });
+  }
+  // 思考只留最近 16 块（单块上限 8000 字），防超长任务撑爆内存与轮询载荷
+  if (e.thinking.length > 16) e.thinking.splice(0, e.thinking.length - 16);
+}
+
+/**
+ * 包装 ModelClient（不改动 agentia 包源码）：在 stream 调用当下捕获 runToken（AsyncLocalStorage 域内同步值，
+ * SSE 异步回调里不依赖上下文仍在），在 finalMessage 落地时抽取 thinking 块；正文增量由 onText 单独喂入。
+ */
+export function wrapLiveModelClient<T extends ModelClient>(client: T, source = '主专员'): T {
+  return {
+    messages: {
+      stream(params) {
+        const token = currentRunToken();
+        beginLiveModelTurn(token);
+        const inner = client.messages.stream(params);
+        let collected = false;
+        return {
+          on(event, cb) {
+            inner.on(event, cb);
+          },
+          finalMessage() {
+            return inner.finalMessage().then((msg) => {
+              if (!collected) {
+                collected = true;
+                collectThinkingFromMessage(token, msg, source);
+              }
+              return msg;
+            });
+          },
+        };
+      },
+    },
+  } as T;
+}
+
+export function liveStreamFor(taskId: string): LiveStreamSnapshot {
+  const token = tokenByTask.get(taskId);
+  if (!token) return { active: false, phase: 'thinking', streamText: '', thinking: [], updatedAt: 0 };
+  const e = byToken.get(token);
+  if (!e) return { active: false, phase: 'thinking', streamText: '', thinking: [], updatedAt: 0 };
+  touch(e);
+  const anyToolRunning = e.steps.some((s) => s.status === 'running');
+  const phase = anyToolRunning ? 'tool' : e.phase;
+  return {
+    active: Date.now() - e.touchedAt < 10 * 60_000,
+    phase,
+    streamText: e.streamText,
+    thinking: e.thinking.map((c) => ({ ...c })),
+    updatedAt: e.touchedAt,
+  };
+}
+
 export function startLiveStep(token: string | undefined, tool: string, title: string, detail?: string): string | undefined {
   if (!token) return undefined;
   const e = byToken.get(token);
   if (!e) return undefined;
   touch(e);
+  // 进入工具阶段：此前的正文增量多为「我先查一下…」旁白，清掉让 streamText 专注最终成稿
+  e.streamText = '';
+  e.phase = 'tool';
   const id = `ls_${Date.now().toString(36)}_${++seq}`;
   e.steps.push({ id, tool, title, ...(detail ? { detail: detail.slice(0, 240) } : {}), status: 'running', startedAt: Date.now() });
   if (e.steps.length > 120) e.steps.splice(0, e.steps.length - 120);
@@ -94,6 +209,7 @@ export function finishLiveStep(token: string | undefined, id: string | undefined
   s.status = ok ? 'done' : 'failed';
   s.endedAt = Date.now();
   if (detail && s.tool !== 'code_agent') s.detail = detail.slice(0, 240);
+  if (!e.steps.some((x) => x.status === 'running')) e.phase = 'thinking';
 }
 
 export function childSignalForRun(token: string | undefined): AbortSignal | undefined {

@@ -1357,6 +1357,25 @@ export async function fetchContextStats(taskId: string): Promise<ContextStatsDto
   return getJson<ContextStatsDto>(`/tasks/${encodeURIComponent(taskId)}/context-stats`);
 }
 
+export interface LiveThinkingChunkDto {
+  id: string;
+  source: string;
+  text: string;
+  at: number;
+}
+
+export interface TaskLiveStreamDto {
+  active: boolean;
+  phase: "thinking" | "writing" | "tool";
+  streamText: string;
+  thinking: LiveThinkingChunkDto[];
+  updatedAt: number;
+}
+
+export async function fetchTaskLiveStream(taskId: string): Promise<TaskLiveStreamDto> {
+  return getJson<TaskLiveStreamDto>(`/tasks/${encodeURIComponent(taskId)}/live-stream`);
+}
+
 export async function postContextCompact(taskId: string): Promise<CompactResultDto> {
   return postJson<CompactResultDto>(`/tasks/${encodeURIComponent(taskId)}/context/compact`, {});
 }

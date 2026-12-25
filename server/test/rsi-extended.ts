@@ -240,6 +240,74 @@ async function main(): Promise<void> {
     ok('全员负分时不硬凑「表现较稳」，只给真实交付提醒', !allNegPrompt.includes('表现较稳') && allNegPrompt.includes('需加强交付说明'));
   }
 
+  // N. 任务详情实时流（正文增量、工具旁白清空、思考块去重与路由空间隔离）
+  {
+    const {
+      bindRunToken, pushLiveText, startLiveStep, finishLiveStep, liveStreamFor, wrapLiveModelClient,
+    } = await import('../src/tasks/live.js');
+    const { RunContext, withRunContext } = await import('@migor/agentia');
+    const { createTaskRoutes } = await import('../src/http/routes/tasks.js');
+
+    const taskId = 'task_live_stream_unit';
+    const token = 'tok_live_stream_unit';
+    bindRunToken(taskId, token);
+    pushLiveText(token, '我先查一下资料…');
+    ok('运行中 pushLiveText 写入流式正文', liveStreamFor(taskId).streamText === '我先查一下资料…' && liveStreamFor(taskId).phase === 'writing');
+
+    const stepId = startLiveStep(token, 'web_search', '网页搜索');
+    ok('进入工具阶段清空旁白正文并把 phase 置为 tool', liveStreamFor(taskId).streamText === '' && liveStreamFor(taskId).phase === 'tool');
+
+    let onRegistered = false;
+    let finalCalls = 0;
+    const fakeClient = {
+      messages: {
+        stream: () => ({
+          on: (ev: string) => { if (ev === 'text') onRegistered = true; },
+          finalMessage: async () => {
+            finalCalls += 1;
+            return { content: [{ type: 'thinking', thinking: ' 先分析约束，再决定工具顺序 ' }, { type: 'text', text: '好' }] };
+          },
+        }),
+      },
+    };
+    const wrapped = wrapLiveModelClient(fakeClient, '主专员');
+    const ctx = new RunContext({ runId: 'run_ls_unit' } as never);
+    ctx.set('runToken', token);
+    await withRunContext(ctx, async () => {
+      const st = wrapped.messages.stream({ model: 'm', max_tokens: 100, messages: [] });
+      st.on('text', () => {});
+      const m1 = await st.finalMessage();
+      await st.finalMessage();
+      if (!Array.isArray((m1 as { content?: unknown[] }).content)) throw new Error('finalMessage 应原样返回消息');
+    });
+    finishLiveStep(token, stepId, true);
+
+    const snap1 = liveStreamFor(taskId);
+    ok('finalMessage 落定后抽取思考块且去除首尾空白', snap1.thinking.length === 1 && snap1.thinking[0]!.text === '先分析约束，再决定工具顺序' && snap1.thinking[0]!.source === '主专员');
+    ok('同一流多次 finalMessage 不重复收集思考块，且 .on 正常透传', snap1.thinking.length === 1 && finalCalls === 2 && onRegistered);
+    ok('工具结束后 phase 回到 thinking（模型思考下一轮）', liveStreamFor(taskId).phase === 'thinking');
+    pushLiveText(token, '这是最终回答');
+    ok('工具完成后正文增量重新累积为最终回答', liveStreamFor(taskId).streamText === '这是最终回答');
+
+    const rec = { taskId, status: 'running', spec: { options: { blackboard: {} } } };
+    const fakeRunner = { poll: async (id: string) => (id === taskId ? rec : undefined) };
+    const { taskSpaceOfRecord } = await import('../src/tasks/task-space.js');
+    const ownerSpace = taskSpaceOfRecord(rec);
+    const foreignSpace = ownerSpace === '__foreign_ls_space__' ? 'default' : '__foreign_ls_space__';
+    const routes = createTaskRoutes({ runner: fakeRunner } as never);
+    const route = routes.find((r) => r.method === 'GET' && r.pattern === '/tasks/:id/live-stream');
+    const callRoute = async (spaceId: string) => {
+      let status = 0;
+      let body: Record<string, unknown> = {};
+      const res = { writeHead: (s: number) => { status = s; }, end: (p: string) => { body = JSON.parse(p) as Record<string, unknown>; } };
+      await route!.handler({} as never, res as never, { params: { id: taskId }, spaceId } as never);
+      return { status, body };
+    };
+    const okRes = await callRoute(ownerSpace);
+    ok('GET /tasks/:id/live-stream 路由返回在途正文与 active=true', okRes.status === 200 && okRes.body.active === true && okRes.body.streamText === '这是最终回答');
+    ok('非属主空间请求 /live-stream 严格返回 404', (await callRoute(foreignSpace)).status === 404);
+  }
+
   rmSync(tmp, { recursive: true, force: true });
   console.log(`\n扩展 RSI / 回放 / 灰度 / 路由自学习单元测试全部通过（${passed} 项断言）✔`);
 }

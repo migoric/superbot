@@ -1,0 +1,196 @@
+import { effect, signal, Text, View } from "nsh";
+import { Button as BaseButton } from "nsh/base";
+import { Icon } from "../../ui/icon";
+import { MarkdownBody } from "../../ui/markdown";
+import { MONO } from "../../ui/type";
+import { springRise } from "../../ui/motion";
+import { fetchTaskLiveStream, type TaskLiveStreamDto } from "../core/api";
+import type { Task } from "../state/store";
+
+const POLL_MS = 900;
+
+function isStreamingTask(t: Task): boolean {
+  return t.state === "running" || t.state === "queued";
+}
+
+function sameSnapshot(a: TaskLiveStreamDto | null, b: TaskLiveStreamDto): boolean {
+  if (!a) return false;
+  if (a.phase !== b.phase || a.streamText !== b.streamText || a.thinking.length !== b.thinking.length) return false;
+  const la = a.thinking[a.thinking.length - 1];
+  const lb = b.thinking[b.thinking.length - 1];
+  return la?.id === lb?.id && la?.text.length === lb?.text.length;
+}
+
+/** 运行期间按 0.9s 拉取本地服务的实时快照；任务切换/结束时通过 effect cleanup 清定时器与在途标记 */
+export function useLiveStream(task: () => Task) {
+  const snap = signal<TaskLiveStreamDto | null>(null);
+  let lastId = "";
+  effect(() => {
+    const t = task();
+    const id = t.id;
+    const active = isStreamingTask(t);
+    if (id !== lastId) {
+      lastId = id;
+      snap.set(null);
+    }
+    let stopped = false;
+    let inflight = false;
+    const pull = () => {
+      if (stopped || inflight) return;
+      inflight = true;
+      void fetchTaskLiveStream(id)
+        .then((next) => {
+          if (stopped) return;
+          if (!sameSnapshot(snap(), next)) snap.set(next);
+        })
+        .catch(() => {
+          // 旧后端或未启动路由时静默降级为静态详情，不打断页面
+        })
+        .finally(() => {
+          inflight = false;
+        });
+    };
+    pull();
+    const timer = active ? setInterval(pull, POLL_MS) : null;
+    return () => {
+      stopped = true;
+      if (timer !== null) clearInterval(timer);
+    };
+  });
+  return { snap };
+}
+
+function phaseLabel(phase: TaskLiveStreamDto["phase"]): string {
+  if (phase === "tool") return "正在调用工具";
+  if (phase === "writing") return "正在成稿";
+  return "正在思考";
+}
+
+/**
+ * 运行中的信息流主角：思考过程卡 + 实时成稿卡（Markdown 流式渲染 + 呼吸光标）。
+ * 终态后由 ResultSection 无缝接管正文，避免同一段内容重复展示两遍。
+ */
+export function LiveStreamPanel(props: { task: () => Task }) {
+  const { snap } = useLiveStream(props.task);
+  const open = signal(true);
+  const showAllThinking = signal(false);
+  let lastId = "";
+  effect(() => {
+    const id = props.task().id;
+    if (id !== lastId) {
+      lastId = id;
+      open.set(true);
+      showAllThinking.set(false);
+    }
+  });
+
+  const live = () => isStreamingTask(props.task());
+  const thinkingList = () => snap()?.thinking ?? [];
+  const visibleThinking = () => {
+    const list = thinkingList();
+    return showAllThinking() ? list : list.slice(-2);
+  };
+  const streamText = () => snap()?.streamText ?? "";
+  const hasStreamText = () => streamText().trim().length > 0;
+  const showThinkingCard = () => live() && (thinkingList().length > 0 || snap()?.phase === "thinking" || (!hasStreamText() && snap()?.phase !== "tool"));
+  const showLiveEmptyStatus = () => live() && !hasStreamText() && !showThinkingCard();
+  const runningStepTitle = () => {
+    const running = props.task().steps.filter((s) => s.state === "running");
+    return running[running.length - 1]?.label ?? "正在拆解目标与规划下一步";
+  };
+  const enter = springRise({ distance: 10, preset: "snappy" });
+
+  return (
+    <View class="gap-3">
+      <If when={showThinkingCard()}>
+        <View
+          testID="live-thinking-card"
+          class="gap-3 rounded-2xl border border-border/55 bg-secondary/25 px-4 py-3.5"
+          style={enter.style}
+        >
+          <BaseButton
+            testID="live-thinking-toggle"
+            onPress={() => open.set(!open())}
+            class="flex-row items-center gap-2 rounded-lg py-0.5 text-start"
+          >
+            <View class="size-2 rounded-full bg-signal animate-pulse" />
+            <Text class="text-small font-semibold text-foreground">思考过程</Text>
+            <If when={thinkingList().length > 0}>
+              <Text class="text-caption tabular-nums text-faint">{`${thinkingList().length} 段`}</Text>
+            </If>
+            <View class="flex-1" />
+            <Text class="text-caption text-muted-foreground">{phaseLabel(snap()?.phase ?? "thinking")}</Text>
+            <Icon name={open() ? "chevron-down" : "chevron-right"} class="size-3.5 tint-faint" />
+          </BaseButton>
+
+          <If when={open()}>
+            <View class="gap-3 pt-0.5">
+              <If when={thinkingList().length === 0}>
+                <View class="flex-row items-center gap-2.5 border-l-2 border-signal/35 pl-3">
+                  <Text class="text-caption leading-relaxed text-muted-foreground">
+                    模型正在推理，思考片段会在本轮模型响应落定时呈现；成稿正文会逐字实时上屏。
+                  </Text>
+                </View>
+              </If>
+              <Each of={visibleThinking()} key={(c) => c.id}>
+                {(chunk) => (
+                  <View class="gap-1 border-l-2 border-border pl-3">
+                    <If when={thinkingList().length > 1}>
+                      <Text class="text-caption text-faint" style={{ fontFamily: MONO }}>
+                        {`${chunk().source} · ${new Date(chunk().at).toLocaleTimeString("zh-CN", { hour12: false })}`}
+                      </Text>
+                    </If>
+                    <Text class="text-small leading-6 text-muted-foreground">{chunk().text}</Text>
+                  </View>
+                )}
+              </Each>
+              <If when={thinkingList().length > 2}>
+                <View class="flex-row">
+                  <BaseButton
+                    testID="live-thinking-more"
+                    onPress={() => showAllThinking.set(!showAllThinking())}
+                    class="rounded-md px-1.5 py-0.5 transition-colors hover:bg-secondary"
+                  >
+                    <Text class="text-caption text-signal-ink">
+                      {showAllThinking() ? "只保留最近 2 段" : `展开全部 ${thinkingList().length} 段思考`}
+                    </Text>
+                  </BaseButton>
+                </View>
+              </If>
+            </View>
+          </If>
+        </View>
+      </If>
+
+      <If when={showLiveEmptyStatus()}>
+        <View class="flex-row items-center gap-2.5 rounded-xl border border-border/45 bg-secondary/15 px-3.5 py-2.5">
+          <View class="size-1.5 rounded-full bg-signal animate-pulse" />
+          <Text class="min-w-0 flex-1 truncate text-small text-muted-foreground">{runningStepTitle()}</Text>
+          <Text class="shrink-0 text-caption tabular-nums text-faint">实时同步中</Text>
+        </View>
+      </If>
+
+      <If when={live() && hasStreamText()}>
+        <View
+          testID="live-answer-card"
+          class="gap-3 rounded-2xl border border-signal/25 bg-signal/[0.03] px-5 py-4"
+          style={enter.style}
+        >
+          <View class="flex-row items-center gap-2">
+            <View class="size-1.5 rounded-full bg-signal animate-pulse" />
+            <Text class="text-small font-medium text-signal-ink">正在生成回答</Text>
+            <View class="flex-1" />
+            <Text class="text-caption tabular-nums text-faint" style={{ fontFamily: MONO }}>
+              {`${streamText().length} 字`}
+            </Text>
+          </View>
+          <MarkdownBody testID="live-answer-markdown" text={streamText()} class="w-full text-body text-foreground" />
+          <View class="flex-row items-center gap-2 pt-0.5">
+            <View class="h-3.5 w-1.5 rounded-full bg-signal/75 animate-pulse" />
+            <Text class="text-caption text-faint">逐字生成中，落定后自动归档为结果</Text>
+          </View>
+        </View>
+      </If>
+    </View>
+  );
+}
