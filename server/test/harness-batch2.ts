@@ -334,6 +334,29 @@ try {
   assert.equal(keepFileName, '已修改 ExitPlanMode.ts 中的类型定义，未提及其它工具。');
   ok('并发 HANDOFF 随机临时文件无残留 + plan 模式 ExitPlanMode 噪音精准清洗');
 
+  // plan 模式模型复核提示词带「只读方案与截断」语义说明，避免把未来文件改动建议误判成违背不改盘要求
+  let capturedPrompt = '';
+  const vPlanReview = await verifyDelivery(
+    {
+      taskText: '只读分析给出修改方案，不要改任何文件',
+      finalText: '方案建议未来新增 server/test/precheck.test.ts 并在 package.json 加脚本（本轮未修改任何文件）。',
+      criteria: [],
+      toolNames: ['code_agent'],
+      planMode: true,
+      evidenceText: 'Claude Code 完成了（2 轮）：package.json scripts 包含 test...（返回被截断）',
+    },
+    {
+      callModel: async (req) => {
+        capturedPrompt = req.prompt;
+        return '{"pass":true,"issues":[],"note":"方案合理"}';
+      },
+      modelName: 'mock-verifier',
+    },
+  );
+  assert.equal(vPlanReview.verification.status, 'passed');
+  assert.ok(capturedPrompt.includes('只读方案（plan）任务') && capturedPrompt.includes('截断不代表未发生'), '复核 prompt 必须带 plan 模式说明');
+  ok('plan 模式交付复核提示词语义说明（未来改动建议 ≠ 已改盘、证据截断说明）验证通过');
+
   // ---- 4. 隔离 MOCK 服务端到端验证 submitTask 与 HANDOFF 闭环 ----
   const projRoot = join(tmp, 'proj-roots');
   const projDir = join(projRoot, 'hardproj_alpha');

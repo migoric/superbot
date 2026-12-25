@@ -243,6 +243,8 @@ export interface VerifyDeliveryInput {
   grounding?: GroundingSignals;
   /** 硬路由必须实际调用到的工具（如代码硬路由要求 code_agent）：trace 未调用则确定性判硬伤，不自动改写正文 */
   requireTools?: string[];
+  /** 只读方案（plan）任务：正文列出未来计划改动的文件不等于本轮已改文件 */
+  planMode?: boolean;
   signal?: AbortSignal;
   now?: () => number;
 }
@@ -360,6 +362,11 @@ export async function verifyDelivery(
         `【本轮实际调用的工具】\n${toolNames.length > 0 ? toolNames.join('、') : '（无工具调用，纯文本回复）'}`,
         ...(evidenceBlock ? [evidenceBlock] : []),
         `【交付正文】\n${finalText.slice(0, 16_000)}`,
+        ...(input.planMode
+          ? [
+              '【任务模式说明】本轮是只读方案（plan）任务：用户要求「不要改文件」指本轮执行不改盘；正文列出未来若要落地需要新增/修改哪些文件是方案的正常内容，绝不能因此判「与用户要求冲突」或「未执行修改」。另工具返回在证据摘录中可能因长度被截断（截断不代表未发生），方案中的合理步骤展开若与已给证据方向一致，不要仅因细节落在摘录截断区外就判编造；明显虚构不存在的文件或函数仍应指出。',
+            ]
+          : []),
       ].join('\n\n'),
     });
 

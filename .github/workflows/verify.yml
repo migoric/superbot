@@ -16,7 +16,7 @@ concurrency:
 jobs:
   server:
     name: 后端类型检查与全量回归
-    runs-on: macos-15  # 固定 macOS 15 arm64 池，避开 macos-latest 向 macos-26 迁移期的容量拥堵
+    runs-on: macos-15-intel  # macOS Intel x64 独立池（公开仓库标准免费标签），避开 arm64 全池拥堵
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -37,7 +37,7 @@ jobs:
 
   client:
     name: NSH 客户端类型检查与 UI 测试
-    runs-on: macos-15  # 固定 macOS 15 arm64 池，避开 macos-latest 向 macos-26 迁移期的容量拥堵
+    runs-on: macos-15-intel  # macOS Intel x64 独立池（公开仓库标准免费标签），避开 arm64 全池拥堵
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

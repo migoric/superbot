@@ -343,6 +343,7 @@ async function boot() {
               evidenceSources: pack.sources,
               grounding: pack.grounding,
               ...(requireTools.length > 0 ? { requireTools } : {}),
+              ...((bb.codeOpts as { mode?: string } | undefined)?.mode === 'plan' ? { planMode: true } : {}),
               skipModelReview: shouldSkipModelReview({
                 taskText,
                 finalText: finalTextNow,
