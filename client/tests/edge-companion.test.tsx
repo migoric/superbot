@@ -256,6 +256,18 @@ test("右缘工作台：最近完成卡片可一键「追问一句」，带 cont
   expect(app.value("id:edge-input")).toBe("");
 });
 
+test("门面头像状态：空闲切回 App 图标睡觉态，有活在跑则切回专员玩偶", async () => {
+  const idleRoutes = fakeSuperdesk({ records: [] }).routes;
+  const app = await open("./edge-harness-app.tsx", { platform: "macos", width: 1280, height: 800, network: idleRoutes as any, clipboard: "" });
+  await app.waitFor("id:edge-sleep-avatar");
+  expect(app.texts()).toContain("小憩中 · 有活随时叫醒我");
+
+  const busyRoutes = fakeSuperdesk({ records: [runningRecord()] }).routes;
+  const app2 = await open("./edge-harness-app.tsx", { platform: "macos", width: 1280, height: 800, network: busyRoutes as any, clipboard: "" });
+  await app2.waitFor("id:edge-running-task_run_edge");
+  expect(app2.shows("id:edge-sleep-avatar")).toBe(false);
+});
+
 test("正在跑副标题：长参数 URL 清洗为域名，优先人话步骤名", () => {
   const t = fakeTask({
     id: "t1",

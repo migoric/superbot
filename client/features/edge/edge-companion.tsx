@@ -14,6 +14,7 @@ import {
 } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Window, displays, type WindowRef } from "nsh/desktop";
+import brandIcon from "../../assets/brand/app-icon.png";
 import zapSvg from "../../assets/icons/zap.svg";
 import xSvg from "../../assets/icons/breeze-x.svg";
 import copySvg from "../../assets/icons/copy.svg";
@@ -84,6 +85,91 @@ import {
   taskProgressRatio,
   type Rect,
 } from "./edge-state";
+
+/** 待机睡觉漂浮 z z Z：两枚小字母错峰上飘渐隐，安静不抢戏 */
+function SleepZzz(props: { size: number }) {
+  const z1 = createMotion({ initial: { opacity: 0 } });
+  const z2 = createMotion({ initial: { opacity: 0 } });
+  effect(() => {
+    if (reduceMotion()) return;
+    const frames = [
+      { opacity: 0, translateY: 3 },
+      { opacity: 0.85, translateY: -3 },
+      { opacity: 0, translateY: -10 },
+    ];
+    void z1.play({ duration: 2800, iterations: "infinite", easing: "easeInOut", keyframes: frames });
+    const timer = setTimeout(() => {
+      void z2.play({ duration: 2800, iterations: "infinite", easing: "easeInOut", keyframes: frames });
+    }, 1400);
+    cleanup(() => {
+      clearTimeout(timer);
+      z1.stop();
+      z2.stop();
+    });
+  });
+  return (
+    <View style={{ position: "absolute", width: 0, height: 0, right: 1, top: 0, pointerEvents: "none" }}>
+      <Text
+        class="absolute font-bold text-[#8fbfa6]"
+        style={{ fontSize: Math.max(9, Math.round(props.size * 0.28)), right: 4, top: 8, opacity: z1.opacity, transform: z1.transform }}
+      >
+        z
+      </Text>
+      <Text
+        class="absolute font-bold text-[#b8e0cd]"
+        style={{ fontSize: Math.max(11, Math.round(props.size * 0.34)), right: -3, top: -2, opacity: z2.opacity, transform: z2.transform }}
+      >
+        Z
+      </Text>
+    </View>
+  );
+}
+
+/**
+ * 右缘门面头像三态：
+ * - 待拍板：当前待批任务的专员玩偶瞪眼（waiting）；
+ * - 干活中：当前在跑任务的专员玩偶冒思考点（working）——按正在干活的角色变化；
+ * - 收工空闲：回到 App 品牌图标 + 睡觉 zzz 动画（SleepZzz）。
+ */
+function StageAvatar(props: { pixelSize: number }) {
+  const sleep = () => counts().approval === 0 && counts().running === 0;
+  const botId = () => {
+    const p = pickEdgeApprovalTasks(tasks(), 1)[0];
+    if (p?.botId) return p.botId;
+    const r = pickEdgeRunningTasks(tasks(), 1)[0];
+    return r?.botId || "assistant";
+  };
+  return (
+    <If
+      when={!sleep()}
+      else={
+        <View
+          testID="edge-sleep-avatar"
+          class="relative shrink-0 items-center justify-center"
+          style={{ width: props.pixelSize, height: props.pixelSize }}
+        >
+          <Image
+            src={brandIcon}
+            style={{
+              width: Math.round(props.pixelSize * 0.76),
+              height: Math.round(props.pixelSize * 0.76),
+              borderRadius: 7,
+            }}
+          />
+          <SleepZzz size={props.pixelSize} />
+        </View>
+      }
+    >
+      <BotAvatar
+        botId={botId()}
+        name={botById(botId())?.name}
+        hue={botById(botId())?.hue ?? 0}
+        mood={counts().approval > 0 ? "waiting" : "working"}
+        pixelSize={props.pixelSize}
+      />
+    </If>
+  );
+}
 
 /** 10px 低饱和进度小圆环：只表达「正在动」，不用高亮荧光绿 */
 function MiniRing() {
@@ -257,13 +343,7 @@ export function EdgeCapsuleView(props: {
             onPress={() => props.onOpenMain()}
             class="mt-2 size-10 items-center justify-center rounded-full hover:bg-[#1d352b]"
           >
-            <BotAvatar
-              botId="assistant"
-              name="中枢"
-              hue={0}
-              pixelSize={34}
-              mood={counts().approval > 0 ? "waiting" : counts().running > 0 ? "working" : "idle"}
-            />
+            <StageAvatar pixelSize={34} />
           </BaseButton>
 
           <View class="my-2 h-px w-5 bg-[#2d4a3e]" />
@@ -382,9 +462,6 @@ export function EdgeWorkbenchPanel(props: {
   const starters = () => templates().slice(0, 3);
   const allTargets = () => bots().filter((b) => b.kind !== "router" && b.id !== "router");
   const routerName = () => bots().find((b) => b.kind === "router")?.name ?? "中枢";
-  const routerHue = () => bots().find((b) => b.kind === "router")?.hue ?? 0;
-  const headerMood = () =>
-    counts().approval > 0 ? ("waiting" as const) : counts().running > 0 ? ("working" as const) : ("idle" as const);
   const targetLabel = () => {
     const id = edgeTarget();
     if (!id) return "✦ 自动路由 ▾";
@@ -479,12 +556,12 @@ export function EdgeWorkbenchPanel(props: {
       {/* 头部：品牌 + 状态感知副文案 + 更多/关闭 */}
       <View class="flex-row items-center justify-between px-5 pt-4 pb-3">
         <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
-          <BotAvatar botId="assistant" name={routerName()} hue={routerHue()} pixelSize={36} mood={headerMood()} />
+          <StageAvatar pixelSize={36} />
           <View class="min-w-0 flex-col gap-0.5">
             <Text class="truncate text-subhead font-bold text-[#f0faf5]">{routerName()} · 小助手</Text>
             <Text class="text-caption text-[#86a596]">
               {counts().running === 0 && counts().approval === 0
-                ? "0 个在跑 · 0 个待批，随时开工"
+                ? "小憩中 · 有活随时叫醒我"
                 : `${counts().running} 个在跑 · ${counts().approval} 个待批`}
             </Text>
           </View>
