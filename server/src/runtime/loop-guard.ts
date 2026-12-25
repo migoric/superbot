@@ -43,6 +43,31 @@ interface FetchBudgetState {
   webSearches: number;
 }
 
+export interface LoopGuardTripInfo {
+  tool: string;
+  kind: 'repeat' | 'near_repeat' | 'domain_budget' | 'total_budget' | 'search_budget';
+  attempt: number;
+  runKey: string;
+}
+
+/** 近似查询归一化：忽略大小写、首尾空白、多余空格与常见标点，防换标点/加空格绕过同参拦截 */
+export function normalizeQuerySignature(value: unknown): string {
+  if (value === null || typeof value !== 'object') return typeof value === 'string' ? value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim() : stableStringify(value);
+  const obj = value as Record<string, unknown>;
+  const norm: Record<string, unknown> = {};
+  for (const k of Object.keys(obj).sort()) {
+    const v = obj[k];
+    if (k === 'query' || k === 'question' || k === 'pattern' || k === 'task' || k === 'brief') {
+      norm[k] = typeof v === 'string' ? v.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim() : v;
+    } else if (k === 'path' || k === 'cwd' || k === 'url') {
+      norm[k] = typeof v === 'string' ? v.trim().replace(/\/+$/, '').toLowerCase() : v;
+    } else {
+      norm[k] = v;
+    }
+  }
+  return stableStringify(norm);
+}
+
 export function createLoopGuardMiddleware(
   opts: {
     allowRepeats?: number;
@@ -54,6 +79,9 @@ export function createLoopGuardMiddleware(
     maxTotalFetches?: number;
     /** 单个任务内 web_search 关键词搜索次数上限（默认 30） */
     maxWebSearches?: number;
+    /** 连续被拦截次数达到该值后给出强制收敛措辞（默认 3） */
+    escalateAfterBlocks?: number;
+    onTrip?: (info: LoopGuardTripInfo) => void;
   } = {},
 ): CapabilityMiddleware {
   const allowRepeats = opts.allowRepeats ?? 2;
@@ -61,9 +89,13 @@ export function createLoopGuardMiddleware(
   const maxFetchesPerDomain = opts.maxFetchesPerDomain ?? 20;
   const maxTotalFetches = opts.maxTotalFetches ?? 60;
   const maxWebSearches = opts.maxWebSearches ?? 30;
+  const escalateAfterBlocks = opts.escalateAfterBlocks ?? 3;
   const now = opts.now ?? Date.now;
   const counts = new Map<string, { count: number; at: number }>();
+  const normCounts = new Map<string, { count: number; at: number }>();
   const budgets = new Map<string, FetchBudgetState>();
+  const blocks = new Map<string, number>();
+  const reported = new Map<string, number>();
 
   return async (call, next) => {
     const tool = call.capability.name;
@@ -73,24 +105,38 @@ export function createLoopGuardMiddleware(
     const tokenFromBb = ctx?.get('runToken');
     const runKey = typeof tokenFromBb === 'string' && tokenFromBb ? tokenFromBb : (ctx?.runId ?? 'default-run');
     const ts = now();
-    if (counts.size > 4_000 || budgets.size > 2_000) {
-      for (const [k, v] of counts) {
-        if (ts - v.at > ttlMs) counts.delete(k);
+    if (counts.size > 4_000 || budgets.size > 2_000 || normCounts.size > 4_000) {
+      for (const [k, v] of counts) if (ts - v.at > ttlMs) counts.delete(k);
+      for (const [k, v] of normCounts) if (ts - v.at > ttlMs) normCounts.delete(k);
+      for (const [k, v] of budgets) if (ts - v.at > ttlMs) budgets.delete(k);
+      if (blocks.size > 4_000) {
+        for (const k of [...blocks.keys()].slice(0, 2_000)) blocks.delete(k);
       }
-      for (const [k, v] of budgets) {
-        if (ts - v.at > ttlMs) budgets.delete(k);
-      }
-      if (counts.size > 4_000) {
-        const keys = [...counts.keys()].slice(0, 2_000);
-        for (const k of keys) counts.delete(k);
-      }
-      if (budgets.size > 2_000) {
-        const keys = [...budgets.keys()].slice(0, 1_000);
-        for (const k of keys) budgets.delete(k);
+      if (reported.size > 8_000) {
+        for (const k of [...reported.keys()].slice(0, 4_000)) reported.delete(k);
       }
     }
 
-    // 抓取类工具的「换参数换 URL 空转」预算：同 runToken 下主+子代理共享（runToken 经 blackboard 透传进子循环）
+    const reportTrip = (kind: LoopGuardTripInfo['kind'], attempt: number): void => {
+      const rk = `${runKey}:${tool}:${kind}`;
+      const prev = reported.get(rk) ?? 0;
+      if (prev < 2) {
+        reported.set(rk, prev + 1);
+        try { opts.onTrip?.({ tool, kind, attempt, runKey }); } catch { /* 观测回调异常不影响护栏 */ }
+      }
+    };
+    const escalateMsg = (): string => {
+      const n = blocks.get(runKey) ?? 0;
+      if (n < escalateAfterBlocks) return '';
+      return `【防循环强制收敛：你已连续 ${n} 次被拦截】禁止再发起任何网页抓取、换皮重搜或重复检索；请立刻停止调用工具，直接基于手头材料写出最终结论，未核实处如实说明。`;
+    };
+    const block = (kind: LoopGuardTripInfo['kind'], msg: string, attempt: number): never => {
+      blocks.set(runKey, (blocks.get(runKey) ?? 0) + 1);
+      reportTrip(kind, attempt);
+      throw new Error(`${msg}${escalateMsg()}`);
+    };
+
+    // 抓取类工具的「换参数换 URL 空转」预算
     if (tool === 'fetch_webpage' || tool === 'web_search') {
       let b = budgets.get(runKey);
       if (!b || ts - b.at > ttlMs) {
@@ -100,31 +146,32 @@ export function createLoopGuardMiddleware(
       b.at = ts;
       if (tool === 'web_search') {
         if (b.webSearches + 1 > maxWebSearches) {
-          throw new Error(
+          block(
+            'search_budget',
             `搜索预算拦截：本任务 web_search 已调用 ${maxWebSearches} 次，继续换词重搜只会空耗额度。` +
               '请立即停止继续搜索，基于已拿到的搜索结果与网页材料写出结论，未核实的信息如实说明缺口。',
+            b.webSearches + 1,
           );
         }
         b.webSearches += 1;
       } else {
         const rawUrl = typeof (call.input as { url?: unknown } | null)?.url === 'string' ? String((call.input as { url: string }).url) : '';
         let host = '';
-        try {
-          host = new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, '');
-        } catch {
-          host = '';
-        }
-        // 先判后扣：被任一预算拦下的请求不占用另一项预算额度（并发同批调用也按同步扣减顺序精确计数）
+        try { host = new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, ''); } catch { host = ''; }
         if (host && (b.domains.get(host) ?? 0) + 1 > maxFetchesPerDomain) {
-          throw new Error(
+          block(
+            'domain_budget',
             `抓取预算拦截：本任务对站点 ${host} 的 fetch_webpage 调用已达 ${maxFetchesPerDomain} 次（换 URL 参数重复抓同一站点不会产生新信息）。` +
               '请停止抓取该站点，可改用 web_search 查其他来源，或直接基于已有材料写结论并注明该来源未完整核验。',
+            (b.domains.get(host) ?? 0) + 1,
           );
         }
         if (b.totalFetches + 1 > maxTotalFetches) {
-          throw new Error(
+          block(
+            'total_budget',
             `抓取预算拦截：本任务 fetch_webpage 总调用已达 ${maxTotalFetches} 次上限（主循环与并行子代理合计），继续批量抓网页只会空耗上下文与 token。` +
               '请立即停止所有网页抓取，汇总已有工具结果写出结论，未覆盖的来源如实说明。',
+            b.totalFetches + 1,
           );
         }
         b.totalFetches += 1;
@@ -136,11 +183,29 @@ export function createLoopGuardMiddleware(
     const prev = counts.get(key);
     const nextCount = prev && ts - prev.at <= ttlMs ? prev.count + 1 : 1;
     counts.set(key, { count: nextCount, at: ts });
-
     if (nextCount > allowRepeats) {
-      throw new Error(loopGuardMessage(tool, nextCount));
+      block('repeat', loopGuardMessage(tool, nextCount), nextCount);
     }
-    return next();
+
+    // 近似同参拦截：仅对带 query/question/pattern 的检索工具启用（URL 不同参数页不算近似）
+    if (tool === 'web_search' || tool === 'find_files' || tool === 'search_text' || tool === 'researcher') {
+      const nkey = `${runKey} ${tool} ${normalizeQuerySignature(call.input ?? {})}`;
+      const np = normCounts.get(nkey);
+      const nNext = np && ts - np.at <= ttlMs ? np.count + 1 : 1;
+      normCounts.set(nkey, { count: nNext, at: ts });
+      if (nNext > allowRepeats + 1) {
+        block('near_repeat', loopGuardMessage(tool, nNext) + '（识别到仅调整空格/标点或词序的近似重复查询）', nNext);
+      }
+    }
+
+    try {
+      const out = await next();
+      // 有真实新工具调用成功执行则重置连续拦截计数（打断了「连续空转」）
+      blocks.set(runKey, 0);
+      return out;
+    } catch (e) {
+      throw e;
+    }
   };
 }
 

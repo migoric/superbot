@@ -45,6 +45,10 @@ export interface AppSettings {
   codeDefaults: CodeDefaults;
   notifications: NotificationPrefs;
   remoteNotify: RemoteNotifyPrefs;
+  /** 后台经验提炼/技能蒸馏专用轻量模型名（空 = 后台自动任务零 token 规则降级；用户手动触发可借用主模型） */
+  utilityModel: string;
+  /** 单次任务累计 token 硬顶（含子代理；0 = 使用内置默认 交互 50 万 / 自动化 40 万） */
+  maxRunTokens: number;
 }
 
 const ENGINES: readonly string[] = ['auto', 'claude', 'codex', 'kimi', 'deepseek'];
@@ -92,6 +96,8 @@ function clone(value: AppSettings): AppSettings {
     codeDefaults: { ...value.codeDefaults },
     notifications: { ...value.notifications },
     remoteNotify: { ...value.remoteNotify },
+    utilityModel: value.utilityModel ?? '',
+    maxRunTokens: value.maxRunTokens ?? 0,
   };
 }
 
@@ -111,6 +117,8 @@ function load(): AppSettings {
     codeDefaults: { ...DEFAULTS },
     notifications: { ...NOTIF_DEFAULTS },
     remoteNotify: { ...REMOTE_DEFAULTS },
+    utilityModel: '',
+    maxRunTokens: 0,
   };
   const raw = readRawFile();
   // 兼容早期文件直接以 codeDefaults 字段平铺的写法
@@ -135,6 +143,8 @@ function load(): AppSettings {
       next.remoteNotify.events = savedRemote.events as RemoteNotifyEvents;
     }
   }
+  if (typeof raw.utilityModel === 'string') next.utilityModel = raw.utilityModel.trim().slice(0, 120);
+  if (typeof raw.maxRunTokens === 'number' && Number.isFinite(raw.maxRunTokens) && raw.maxRunTokens >= 0) next.maxRunTokens = Math.floor(raw.maxRunTokens);
   cache = next;
   return next;
 }
@@ -213,6 +223,19 @@ export function updateAppSettings(body: Record<string, unknown>): AppSettings {
       throw new Error('remoteNotify 必须是对象');
     }
     applyRemotePatch(cur.remoteNotify, body.remoteNotify as Record<string, unknown>);
+  }
+
+  if (body.utilityModel !== undefined) {
+    if (typeof body.utilityModel !== 'string' || body.utilityModel.trim().length > 120) {
+      throw new Error('utilityModel 必须是 120 字以内的模型名字符串（留空则清除）');
+    }
+    cur.utilityModel = body.utilityModel.trim();
+  }
+
+  if (body.maxRunTokens !== undefined) {
+    const n = Number(body.maxRunTokens);
+    if (!Number.isFinite(n) || n < 0 || n > 50_000_000) throw new Error('maxRunTokens 必须是 0–50000000 的数字（0 为默认）');
+    cur.maxRunTokens = Math.floor(n);
   }
 
   applyCodePatch(cur.codeDefaults, codeBody);

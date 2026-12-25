@@ -512,6 +512,8 @@ export interface AppSettingsDto {
   codeDefaults: CodeDefaultsDto;
   notifications: NotificationPrefsDto;
   remoteNotify: RemoteNotifyDto;
+  utilityModel?: string;
+  maxRunTokens?: number;
 }
 
 export interface RemoteSendResultDto {
@@ -680,16 +682,26 @@ export interface AuditDto {
 }
 
 /** GET /memory：记忆条目（分层 + 来源 + 可撤销） */
+export interface MemoryEntryDto {
+  id?: string;
+  key: string;
+  value: string;
+  tier: "working" | "episodic" | "semantic" | "profile";
+  origin: "user" | "tool" | "web" | "inferred";
+  source: string;
+  at: number;
+  confidence: number;
+  revoked?: boolean;
+  kind?: "fact" | "preference" | "guardrail";
+  scope?: { kind: "global" | "workspace" | "project" | "bot"; id?: string };
+  needConfirm?: boolean;
+  isClaim?: boolean;
+  supersededBy?: string;
+  confirmedAt?: number;
+}
+
 export interface MemoryDto {
-  entries: Array<{
-    key: string;
-    value: string;
-    tier: "working" | "episodic" | "semantic" | "profile";
-    origin: "user" | "tool" | "web" | "inferred";
-    source: string;
-    at: number;
-    confidence: number;
-    revoked?: boolean;
-  }>;
+  entries: MemoryEntryDto[];
   count: number;
+  pendingCount?: number;
 }

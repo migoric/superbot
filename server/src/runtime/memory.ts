@@ -12,11 +12,13 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { MemoryEntry, MemoryTier, StrategyOptions } from './types.js';
+import type { MemoryEntry, MemoryKind, MemoryScope, MemoryTier, StrategyOptions } from './types.js';
 
 /** 提炼策略：从一段对话/任务结果里抽出候选事实 */
 export interface ExtractStrategy {
   extract(text: string, origin: MemoryEntry['origin'], source: string, at: number): MemoryEntry[];
+  /** 可选异步 LLM 提炼（实现抛错或返回空时由调用方降级到同步规则提炼） */
+  extractAsync?(text: string, origin: MemoryEntry['origin'], source: string, at: number): Promise<MemoryEntry[]>;
 }
 
 /** 过滤器：敏感信息默认不存，存之前先问 —— 这里用规则挡，生产可接 PII 服务 */
@@ -74,7 +76,8 @@ export class RuleExtractor implements ExtractStrategy {
     const out: MemoryEntry[] = [];
     const push = (key: string, value: string, tier: MemoryTier): void => {
       if (out.some((e) => e.key === key)) return;
-      out.push({ key, value: value.trim(), tier, origin, source, at, confidence: 0.92 });
+      const kind: MemoryKind = key.startsWith('pref.') ? 'preference' : 'fact';
+      out.push({ key, value: value.trim(), tier, origin, source, at, confidence: 0.92, kind });
     };
     for (const m of text.matchAll(/我的([^，。,.\n]{1,16}?)(?:是|为)([^，。,\n]{1,40})/g)) {
       const topic = m[1]!.trim();
@@ -140,11 +143,79 @@ export interface RecallResult {
   ranked: Array<{ entry: MemoryEntry; score: number }>;
 }
 
+export interface MemoryWriteOptions {
+  needConfirm?: boolean;
+  kind?: MemoryKind;
+  scope?: MemoryScope;
+  /** 显式指定该批写入项直接挂起待确认（即使 confidence 高） */
+  forceConfirm?: boolean;
+  isClaim?: boolean;
+  /** 自动学习时设为 true：needConfirm 条目也持久化存档（带 needConfirm 标记，不召回），等待 confirm 闭环 */
+  persistPending?: boolean;
+  /** 自动学习时设为 true：isClaim=true 的主观主张强制先进入 needConfirm（防持久谄媚） */
+  gateClaims?: boolean;
+}
+
+export interface MemoryRecallScope {
+  spaceId?: string;
+  projectId?: string;
+  botId?: string;
+  allowBotIds?: string[];
+}
+
+export interface MemoryListOptions {
+  q?: string;
+  kind?: MemoryKind;
+  scopeKind?: MemoryScope['kind'];
+  includeRevoked?: boolean;
+  onlyPending?: boolean;
+  limit?: number;
+}
+
+export function inferMemoryKind(key: string): MemoryKind {
+  if (key.startsWith('rule:') || key.startsWith('guard.')) return 'guardrail';
+  if (key.startsWith('pref.')) return 'preference';
+  return 'fact';
+}
+
+function normalizedScope(scope?: MemoryScope): { kind: NonNullable<MemoryScope>['kind']; id: string } {
+  return { kind: scope?.kind ?? 'global', id: scope?.id?.trim() ?? '' };
+}
+
+function sameScope(a?: MemoryScope, b?: MemoryScope): boolean {
+  const na = normalizedScope(a);
+  const nb = normalizedScope(b);
+  return na.kind === nb.kind && na.id === nb.id;
+}
+
+/** 作用域匹配：非 global 作用域在调用方未提供匹配 scope 时 fail-closed（绝不跨项目/跨专员泄漏） */
+export function memoryScopeMatches(entryScope: MemoryScope | undefined, ctx?: MemoryRecallScope): boolean {
+  const ns = normalizedScope(entryScope);
+  if (ns.kind === 'global') return true;
+  if (!ns.id || !ctx) return false;
+  if (ns.kind === 'bot') return ctx.botId === ns.id || (ctx.allowBotIds?.includes(ns.id) ?? false);
+  if (ns.kind === 'workspace') return ctx.spaceId === ns.id;
+  if (ns.kind === 'project') return ctx.projectId === ns.id;
+  return false;
+}
+
+/** 防谄媚注入格式：主观主张/观点类记忆带显式「非客观定论」标注，避免模型盲从旧记录 */
+export function formatMemoryInjectionLine(e: MemoryEntry): string {
+  if (e.isClaim) {
+    return `- [用户此前记录的观点/主张，非客观定论；若与当前已核实证据冲突，以当前证据为准并礼貌提示用户] ${e.value}`;
+  }
+  if (e.kind === 'guardrail' || e.key.startsWith('guard.')) {
+    return `- [历史避坑经验，当前环境不适用时可忽略] ${e.value}`;
+  }
+  return `- ${e.value}`;
+}
+
 export class MemorySystem {
   private readonly entries: MemoryEntry[] = [];
   private readonly now: () => number;
   private readonly extractor: ExtractStrategy;
   private readonly file?: string;
+  private seq = 0;
 
   constructor(opts: StrategyOptions & { extractor?: ExtractStrategy; file?: string } = {}) {
     this.now = opts.now ?? Date.now;
@@ -175,12 +246,78 @@ export class MemorySystem {
     renameSync(tmp, this.file);
   }
 
-  /**
-   * 直接写一条已提炼好的事实（superdesk 的「以后……」规矩走这里）。
-   * 规矩本身就是人确认过的事实，不需要再过 RuleExtractor 的领域 pattern；
-   * 但仍走敏感过滤 + 旧值撤销的生命周期，与 writePath 同一套写入纪律。
-   */
-  writeFact(key: string, value: string, origin: MemoryEntry['origin'], source: string): WritePathResult {
+  private nextId(key: string, at: number): string {
+    this.seq += 1;
+    return `m_${shortHash(`${key}:${at}:${this.seq}`)}_${this.seq.toString(36)}`;
+  }
+
+  private commitCandidates(candidates: MemoryEntry[], opts: MemoryWriteOptions): WritePathResult {
+    const filtered = filterCandidates(candidates);
+    const written: MemoryEntry[] = [];
+    const superseded: MemoryEntry[] = [];
+    const droppedSet = new Set(filtered.dropped.map((d) => d.entry));
+    const toPending = new Set<MemoryEntry>(filtered.needConfirm);
+    for (const e of candidates) {
+      if (droppedSet.has(e)) continue;
+      if (opts.forceConfirm || (opts.gateClaims && e.isClaim)) toPending.add(e);
+    }
+    const pendingItems = candidates.filter((e) => toPending.has(e));
+    const pendingOut: MemoryEntry[] = [];
+
+    // 1) 待确认条目：persistPending=true 时持久化存档（needConfirm=true，召回排除）；否则只在返回值里报告不落库
+    if (opts.persistPending) {
+      for (const p of pendingItems) {
+        const entry: MemoryEntry = {
+          ...p,
+          id: this.nextId(p.key, p.at),
+          kind: p.kind ?? opts.kind ?? inferMemoryKind(p.key),
+          scope: p.scope ?? opts.scope,
+          needConfirm: true,
+          ...(p.isClaim !== undefined ? { isClaim: p.isClaim } : {}),
+        };
+        const dup = this.entries.find((x) => !x.revoked && x.needConfirm && x.key === entry.key && x.value === entry.value && sameScope(x.scope, entry.scope));
+        if (!dup) {
+          this.entries.push(entry);
+          pendingOut.push({ ...entry });
+        } else {
+          pendingOut.push({ ...dup });
+        }
+      }
+    } else {
+      for (const p of pendingItems) pendingOut.push({ ...p });
+    }
+
+    // 2) 正式条目：同 key 且同 scope 才 supersede，绝不跨项目覆盖，也绝不全文重写
+    for (const e of filtered.kept) {
+      if (toPending.has(e)) continue;
+      const entry: MemoryEntry = {
+        ...e,
+        id: this.nextId(e.key, e.at),
+        kind: e.kind ?? opts.kind ?? inferMemoryKind(e.key),
+        scope: e.scope ?? opts.scope,
+        needConfirm: false,
+      };
+      const olds = this.entries.filter((x) => x.key === entry.key && !x.revoked && !x.needConfirm && sameScope(x.scope, entry.scope));
+      let replaced = false;
+      for (const old of olds) {
+        if (old.value === entry.value) {
+          replaced = true;
+          break;
+        }
+        old.revoked = true;
+        old.supersededBy = entry.id;
+        superseded.push({ ...old });
+      }
+      if (replaced) continue;
+      this.entries.push(entry);
+      written.push(entry);
+    }
+    this.persist();
+    return { written, dropped: filtered.dropped, needConfirm: pendingOut.map((e) => ({ ...e })), superseded };
+  }
+
+  /** 直接写一条已提炼好的事实/规矩（人确认过的内容，默认直接生效；opts 可指定 scope/kind/needConfirm） */
+  writeFact(key: string, value: string, origin: MemoryEntry['origin'], source: string, opts: MemoryWriteOptions = {}): WritePathResult {
     const candidate: MemoryEntry = {
       key,
       value,
@@ -189,65 +326,74 @@ export class MemorySystem {
       source,
       at: this.now(),
       confidence: 0.95,
+      kind: opts.kind ?? inferMemoryKind(key),
+      ...(opts.scope ? { scope: opts.scope } : {}),
+      isClaim: opts.isClaim === true,
     };
-    const filtered = filterCandidates([candidate]);
-    const written: MemoryEntry[] = [];
-    const superseded: MemoryEntry[] = [];
-    for (const e of filtered.kept) {
-      const old = this.entries.find((x) => x.key === e.key && !x.revoked);
-      if (old) {
-        if (old.value === e.value) continue;
-        old.revoked = true;
-        superseded.push({ ...old });
-      }
-      this.entries.push(e);
-      written.push(e);
-    }
-    this.persist();
-    return { written, dropped: filtered.dropped, needConfirm: filtered.needConfirm, superseded };
+    return this.commitCandidates([candidate], { ...opts, forceConfirm: opts.needConfirm === true || opts.forceConfirm });
   }
 
-  /** A 写入路径：提炼 → 过滤 → 写入决策（新增/更新/忽略）→ 落库 */
-  writePath(text: string, origin: MemoryEntry['origin'], source: string): WritePathResult {
-    const candidates = this.extractor.extract(text, origin, source, this.now());
-    const filtered = filterCandidates(candidates);
-    const written: MemoryEntry[] = [];
-    const superseded: MemoryEntry[] = [];
-
-    for (const e of filtered.kept) {
-      const old = this.entries.find((x) => x.key === e.key && !x.revoked);
-      if (old) {
-        if (old.value === e.value) continue; // 忽略：值没变
-        old.revoked = true; // 旧值保留历史，标记撤销
-        superseded.push({ ...old });
-      }
-      this.entries.push(e);
-      written.push(e);
-    }
-    this.persist();
-    return { written, dropped: filtered.dropped, needConfirm: filtered.needConfirm, superseded };
+  /** A 写入路径（同步确定性策略）：提炼 → 过滤 → 写入决策 → 落库 */
+  writePath(text: string, origin: MemoryEntry['origin'], source: string, opts: MemoryWriteOptions = {}): WritePathResult {
+    const candidates = this.extractor.extract(text, origin, source, this.now()).map((c) => ({
+      ...c,
+      kind: c.kind ?? opts.kind ?? inferMemoryKind(c.key),
+    }));
+    return this.commitCandidates(candidates, opts);
   }
 
-  /** B 召回路径：查询改写 → 混合检索 → 重排+时效衰减 → 预算裁剪注入 */
+  /** A 写入路径（异步 LLM 策略）：优先 extractAsync，异常/空结果自动回退同步规则提炼 */
+  async writePathAsync(text: string, origin: MemoryEntry['origin'], source: string, opts: MemoryWriteOptions = {}): Promise<WritePathResult> {
+    let candidates: MemoryEntry[] = [];
+    if (this.extractor.extractAsync) {
+      try {
+        candidates = await this.extractor.extractAsync(text, origin, source, this.now());
+      } catch {
+        candidates = [];
+      }
+    }
+    if (candidates.length === 0) {
+      candidates = this.extractor.extract(text, origin, source, this.now());
+    }
+    candidates = candidates.map((c) => ({ ...c, kind: c.kind ?? opts.kind ?? inferMemoryKind(c.key) }));
+    return this.commitCandidates(candidates, opts);
+  }
+
+  /** 使用指定提炼策略（如允许借用主模型的 LlmExtractStrategy）做手动触发提炼，失败回退默认策略 */
+  async learnWith(
+    text: string,
+    origin: MemoryEntry['origin'],
+    source: string,
+    strategy: ExtractStrategy,
+    opts: MemoryWriteOptions = {},
+  ): Promise<WritePathResult> {
+    let candidates: MemoryEntry[] = [];
+    if (strategy.extractAsync) {
+      try { candidates = await strategy.extractAsync(text, origin, source, this.now()); } catch { candidates = []; }
+    }
+    if (candidates.length === 0) candidates = strategy.extract(text, origin, source, this.now());
+    return this.commitCandidates(candidates.map((c) => ({ ...c, kind: c.kind ?? opts.kind ?? inferMemoryKind(c.key) })), opts);
+  }
+
+  /** B 召回路径：只召回已生效（非 revoked 且非 needConfirm）且作用域匹配的条目 */
   recallPath(
     query: string,
-    opts: { maxEntries?: number; maxChars?: number; halfLifeMs?: number } = {},
+    opts: { maxEntries?: number; maxChars?: number; halfLifeMs?: number; scope?: MemoryRecallScope } = {},
   ): RecallResult {
     const maxEntries = opts.maxEntries ?? 3;
     const maxChars = opts.maxChars ?? 200;
     const halfLifeMs = opts.halfLifeMs ?? 30 * 24 * 60 * 60 * 1000;
     const now = this.now();
 
-    // 查询改写：通用关键词抽取（不做领域硬编码）。没有检索词则绝不注入。
     const rewritten = extractQueryTokens(query);
     if (rewritten.length === 0) {
       return { injected: [], citations: [], rewritten, ranked: [] };
     }
 
-    // 只把「真实命中至少一个检索词」的条目放进 rank —— 未命中项绝不靠基础分混进 injected
     const rank = this.entries
       .filter((e) => {
-        if (e.revoked) return false;
+        if (e.revoked || e.needConfirm) return false;
+        if (!memoryScopeMatches(e.scope, opts.scope)) return false;
         const hay = `${e.key}\n${e.value}`.toLowerCase();
         return rewritten.some((r) => hay.includes(r));
       })
@@ -258,18 +404,18 @@ export class MemorySystem {
         const age = Math.max(0, now - e.at);
         const freshness = 0.5 ** (age / halfLifeMs);
         const tierWeight = { working: 0.6, episodic: 0.8, semantic: 1, profile: 1.2 }[e.tier];
-        const score = (0.4 + 0.6 * coverage) * freshness * tierWeight * e.confidence;
+        const kindWeight = (e.kind ?? inferMemoryKind(e.key)) === 'guardrail' ? 1.12 : 1;
+        const score = (0.4 + 0.6 * coverage) * freshness * tierWeight * e.confidence * kindWeight;
         return { entry: e, score };
       })
       .sort((a, b) => b.score - a.score);
 
-    // 预算裁剪：只放最有用的 N 条 + 总字数上限
     const injected: MemoryEntry[] = [];
     let chars = 0;
     for (const r of rank) {
       if (injected.length >= maxEntries) break;
       if (chars + r.entry.value.length > maxChars) continue;
-      injected.push(r.entry);
+      injected.push({ ...r.entry });
       chars += r.entry.value.length;
     }
     return {
@@ -280,11 +426,11 @@ export class MemorySystem {
     };
   }
 
-  /** C 生命周期：夜间整理 —— working → episodic → semantic → profile */
+  /** C 生命周期：夜间整理 —— working → episodic → semantic → profile（只晋升已生效条目） */
   consolidate(): { promoted: Array<{ key: string; from: MemoryTier; to: MemoryTier }> } {
     const promoted: Array<{ key: string; from: MemoryTier; to: MemoryTier }> = [];
     for (const e of this.entries) {
-      if (e.revoked) continue;
+      if (e.revoked || e.needConfirm) continue;
       const next: Record<MemoryTier, MemoryTier | undefined> = {
         working: 'episodic',
         episodic: 'semantic',
@@ -297,16 +443,89 @@ export class MemorySystem {
         e.tier = to;
       }
     }
+    this.persist();
     return { promoted };
   }
 
-  /** 撤销入口：用户可见可改可删（撤销后仍在日志里，不再召回） */
-  revoke(key: string): boolean {
-    const e = this.entries.find((x) => x.key === key && !x.revoked);
+  /** 待确认记忆确认生效 */
+  confirm(idOrKey: string): MemoryEntry | null {
+    const e = this.entries.find((x) => !x.revoked && x.needConfirm && (x.id === idOrKey || x.key === idOrKey));
+    if (!e) return null;
+    e.needConfirm = false;
+    e.confirmedAt = this.now();
+    e.confidence = Math.max(e.confidence, 0.85);
+    this.persist();
+    return { ...e };
+  }
+
+  /** 拒绝待确认记忆（保留历史审计，标记撤销不再出现） */
+  rejectPending(idOrKey: string): boolean {
+    const e = this.entries.find((x) => !x.revoked && x.needConfirm && (x.id === idOrKey || x.key === idOrKey));
     if (!e) return false;
+    e.needConfirm = false;
     e.revoked = true;
     this.persist();
     return true;
+  }
+
+  /** 用户编辑一条已生效记忆的内容/分类/作用域（原地小改，不重写整库） */
+  updateEntry(
+    idOrKey: string,
+    patch: { value?: string; kind?: MemoryKind; scope?: MemoryScope; isClaim?: boolean },
+  ): MemoryEntry | null {
+    const e = this.entries.find((x) => !x.revoked && !x.needConfirm && (x.id === idOrKey || x.key === idOrKey));
+    if (!e) return null;
+    if (patch.value !== undefined) {
+      const v = patch.value.trim().slice(0, 500);
+      if (!v) return null;
+      e.value = v;
+    }
+    if (patch.kind) e.kind = patch.kind;
+    if (patch.scope) e.scope = patch.scope;
+    if (patch.isClaim !== undefined) e.isClaim = patch.isClaim;
+    this.persist();
+    return { ...e };
+  }
+
+  /** 撤销入口：优先按实例 id 精确撤销（同 key 不同 scope 互不波及），其次按 key 撤销所有生效项 */
+  revoke(keyOrId: string): boolean {
+    const byId = this.entries.find((x) => x.id === keyOrId && !x.revoked);
+    if (byId) {
+      byId.revoked = true;
+      byId.needConfirm = false;
+      this.persist();
+      return true;
+    }
+    let hit = false;
+    for (const e of this.entries) {
+      if (e.key === keyOrId && !e.revoked) {
+        e.revoked = true;
+        hit = true;
+      }
+    }
+    if (hit) this.persist();
+    return hit;
+  }
+
+  list(opts: MemoryListOptions = {}): MemoryEntry[] {
+    const q = opts.q?.trim().toLowerCase();
+    const limit = Math.max(1, Math.min(2_000, opts.limit ?? 500));
+    return this.entries
+      .filter((e) => {
+        if (!opts.includeRevoked && e.revoked) return false;
+        if (opts.onlyPending && !e.needConfirm) return false;
+        if (opts.kind && (e.kind ?? inferMemoryKind(e.key)) !== opts.kind) return false;
+        if (opts.scopeKind && (e.scope?.kind ?? 'global') !== opts.scopeKind) return false;
+        if (q && !`${e.key}\n${e.value}\n${e.source}`.toLowerCase().includes(q)) return false;
+        return true;
+      })
+      .sort((a, b) => Number(Boolean(b.needConfirm)) - Number(Boolean(a.needConfirm)) || b.at - a.at)
+      .slice(0, limit)
+      .map((e) => ({ ...e }));
+  }
+
+  pendingCount(): number {
+    return this.entries.filter((e) => !e.revoked && e.needConfirm).length;
   }
 
   snapshot(): MemoryEntry[] {

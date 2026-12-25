@@ -12,6 +12,8 @@ import { AuditLog, LEVEL_WHY } from './audit.js';
 import { CheckpointLog } from './checkpoint.js';
 import { ToolGateway } from './gateway.js';
 import { MemorySystem } from './memory.js';
+import { LlmExtractStrategy } from './memory-llm-extractor.js';
+import { FeedbackLedger } from './feedback-ledger.js';
 import { TrustPolicyStore } from './trust-policy.js';
 import { TriggerRouter, decideChannel, auditChannel } from './proactive.js';
 import { TrustBoundary } from './trust.js';
@@ -101,6 +103,9 @@ export const TOOL_RULES: Record<string, RiskLevel> = {
   search_text: 'L0',
   git_changes: 'L0',
   fetch_webpage: 'L0',
+  web_search: 'L0',
+  list_skills: 'L0',
+  load_skill: 'L0',
 };
 
 const TOOL_WHY: Record<string, string> = {
@@ -130,6 +135,7 @@ export interface SuperdeskRuntimeOptions {
   auditFile?: string;
   memoryFile?: string;
   trustFile?: string;
+  feedbackFile?: string;
   workflowVersion?: string;
 }
 
@@ -137,6 +143,7 @@ export class SuperdeskRuntime {
   readonly audit: AuditLog;
   readonly gateway: ToolGateway;
   readonly memory: MemorySystem;
+  readonly feedback: FeedbackLedger;
   readonly trust: TrustBoundary;
   readonly trustPolicy: TrustPolicyStore;
   readonly trigger: TriggerRouter;
@@ -146,7 +153,19 @@ export class SuperdeskRuntime {
   constructor(opts: SuperdeskRuntimeOptions = {}) {
     this.audit = new PersistentAuditLog(opts.auditFile ?? defaultAuditFile());
     this.gateway = new ToolGateway({ audit: this.audit, rules: TOOL_RULES });
-    this.memory = new MemorySystem({ file: opts.memoryFile ?? defaultMemoryFile() });
+    this.memory = new MemorySystem({
+      file: opts.memoryFile ?? defaultMemoryFile(),
+      // 生产默认带 LLM 提炼器（后台自动提炼仅走专用 utility model，未配置时自动降级规则提炼，零意外 token 开销）
+      extractor: new LlmExtractStrategy({ allowMainFallback: false }),
+    });
+    this.feedback = new FeedbackLedger({
+      file:
+        opts.feedbackFile !== undefined
+          ? opts.feedbackFile
+          : opts.auditFile === ':memory:'
+            ? ':memory:'
+            : siblingDataPath('SUPERDESK_FEEDBACK_LEDGER_FILE', 'feedback-ledger.jsonl'),
+    });
     this.trust = new TrustBoundary(this.audit);
     this.trustPolicy = new TrustPolicyStore(
       opts.trustFile !== undefined
@@ -216,6 +235,7 @@ export function resetRuntime(opts: SuperdeskRuntimeOptions = {}): SuperdeskRunti
     auditFile: opts.auditFile ?? ':memory:',
     memoryFile: opts.memoryFile ?? ':memory:',
     trustFile: opts.trustFile ?? ':memory:',
+    feedbackFile: opts.feedbackFile ?? ':memory:',
   });
   return instance;
 }
@@ -223,7 +243,10 @@ export function resetRuntime(opts: SuperdeskRuntimeOptions = {}): SuperdeskRunti
 export { AuditLog } from './audit.js';
 export { CheckpointLog } from './checkpoint.js';
 export { ToolGateway, classifyTool } from './gateway.js';
-export { MemorySystem, RuleExtractor, filterCandidates } from './memory.js';
+export { MemorySystem, RuleExtractor, filterCandidates, formatMemoryInjectionLine, memoryScopeMatches } from './memory.js';
+export { LlmExtractStrategy } from './memory-llm-extractor.js';
+export { FeedbackLedger } from './feedback-ledger.js';
+export type { FeedbackSignal, FeedbackEvent } from './feedback-ledger.js';
 export { TriggerRouter, decideChannel, auditChannel } from './proactive.js';
 export { TrustBoundary } from './trust.js';
 export { TrustPolicyStore, TrustAutoApprover, planAutoApprovals, APPROVAL_TOOL_CATALOG } from './trust-policy.js';

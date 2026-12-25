@@ -23,6 +23,8 @@ export const BACKUP_ALLOWLIST = [
   'coding-sessions.json',
   'mock-tasks.json',
   'audit.jsonl',
+  'web-source-stats.json',
+  'feedback-ledger.jsonl',
 ] as const;
 
 export const EXCLUDED_SECRET_FILES = [

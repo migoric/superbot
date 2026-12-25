@@ -55,6 +55,10 @@ const MIGRATE_FILES = [
   'coding-sessions.json',
   'checkpoints.json',
   'model-circuit.json',
+  'web-source-stats.json',
+  'feedback-ledger.jsonl',
+  'steer-queue.json',
+  'skill-store.json',
 ];
 
 export interface MigrationResult {

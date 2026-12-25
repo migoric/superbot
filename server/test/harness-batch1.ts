@@ -238,11 +238,11 @@ function anthMsg(content: Array<Record<string, unknown>>, stopReason: 'tool_use'
 
 // ---------- 6. 预算配置纯函数 ----------
 {
-  assert.equal(routerRunBudgets('automation').maxTotalTokens, 1_000_000);
-  assert.equal(routerRunBudgets('mac').maxTotalTokens, 2_000_000);
+  assert.equal(routerRunBudgets('automation').maxTotalTokens, 400_000);
+  assert.equal(routerRunBudgets('mac').maxTotalTokens, 500_000);
   assert.equal(routerRunBudgets('mac').maxCostUsd, undefined, '默认不强制美元硬顶');
   process.env.SUPERDESK_TASK_MAX_TOKENS = 'abc';
-  assert.equal(routerRunBudgets('mac').maxTotalTokens, 2_000_000, '非法环境变量回退默认');
+  assert.equal(routerRunBudgets('mac').maxTotalTokens, 500_000, '非法环境变量回退默认');
   process.env.SUPERDESK_TASK_MAX_TOKENS = '555555';
   process.env.SUPERDESK_TASK_MAX_COST_USD = '1.5';
   const custom = routerRunBudgets('mac');

@@ -23,9 +23,17 @@ export interface RiskRule {
  * 生命周期：working → episodic（夜间压缩）→ semantic（晋升）→ profile（用户可见可改）。
  */
 export type MemoryTier = 'working' | 'episodic' | 'semantic' | 'profile';
+export type MemoryKind = 'fact' | 'preference' | 'guardrail';
+export type MemoryScopeKind = 'global' | 'workspace' | 'project' | 'bot';
+export interface MemoryScope {
+  kind: MemoryScopeKind;
+  id?: string;
+}
 
 export interface MemoryEntry {
-  /** 事实的稳定键（同一事实更新时沿用，保留旧值历史） */
+  /** 条目实例 ID（区分同 key 不同 scope 的多条记忆；旧数据缺省回退 key） */
+  id?: string;
+  /** 事实的稳定键（同一事实同作用域更新时沿用，保留旧值历史） */
   key: string;
   value: string;
   tier: MemoryTier;
@@ -39,6 +47,17 @@ export interface MemoryEntry {
   confidence: number;
   /** 撤销入口：被撤销的条目仍在日志里，但不再召回 */
   revoked?: boolean;
+  /** 三槽分类：fact 客观事实 / preference 用户偏好 / guardrail 避坑规矩（旧数据缺省按 key 推断） */
+  kind?: MemoryKind;
+  /** 作用域隔离：缺省 global；非 global 条目只在调用方传入匹配 scope 时召回（防跨项目/跨会话串味） */
+  scope?: MemoryScope;
+  /** 待用户确认（needConfirm）：已持久化存档，但 confirm 之前绝不参与 recallPath 注入 */
+  needConfirm?: boolean;
+  /** 用户主观观点/事实主张标记：召回时附带「非客观定论」提示，防持久谄媚 */
+  isClaim?: boolean;
+  /** 被哪条新条目替代（supersede 链可追溯，不做全文覆盖重写） */
+  supersededBy?: string;
+  confirmedAt?: number;
 }
 
 /** 图 6/6：信任边界的来源标签 —— 外部内容一律 web，不可冒充 user */
