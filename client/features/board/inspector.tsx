@@ -38,6 +38,9 @@ import {
   formatTokens,
   progressOf,
   redispatch,
+  executePlan,
+  canExecutePlan,
+  sending,
   reject,
   selectedTask,
   taskCancelling,
@@ -515,6 +518,20 @@ function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy:
           onPress={props.onCopy}
         />
       </View>
+      <If when={canExecutePlan(task()) && !isViewer()}>
+        <View testID="execute-plan-banner" class="flex-row flex-wrap items-center gap-2.5 rounded-xl border border-border bg-muted/20 px-3 py-2.5">
+          <Button
+            testID="execute-plan-button"
+            label={sending() ? "派活中…" : "按此计划执行"}
+            size="sm"
+            disabled={sending()}
+            onPress={() => void executePlan(task().id)}
+          />
+          <Text class="min-w-0 flex-1 text-caption leading-relaxed text-muted-foreground">
+            切为修改模式（edit），沿用当前目录与上下文继续落地
+          </Text>
+        </View>
+      </If>
       <If when={task().verification || criteria().length > 0}>
         <View testID="task-verification-card" class="gap-2 rounded-xl border border-border bg-muted/20 px-3 py-2.5">
           <View class="flex-row flex-wrap items-center gap-2">

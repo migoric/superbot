@@ -577,3 +577,46 @@ test("桌面：自检有疑点的任务明确展示疑点列表与 L1 标识", a
   expect(texts).toContain("· L1 看板更新");
   expect(texts).toContain("⚠️ 字数要求「20 字以内」");
 });
+
+
+test("桌面：plan 只读方案交付显示「按此计划执行」，点击后以 edit 模式带原 cwd/contextId 派活", async () => {
+  const planDone: FakeRecord = {
+    taskId: "task_plan_only",
+    status: "succeeded",
+    createdAt: 5000,
+    startedAt: 5000,
+    finishedAt: 8000,
+    contextId: "chain_plan_exec",
+    codeOpts: { engine: "claude", mode: "plan", cwd: "/repo/proj" },
+    spec: {
+      messages: [{ role: "user", content: "给登录模块出个修复方案" }],
+      options: {
+        blackboard: {
+          taskText: "给登录模块出个修复方案",
+          contextId: "chain_plan_exec",
+          codeOpts: { engine: "claude", mode: "plan", cwd: "/repo/proj" },
+        },
+      },
+    },
+    result: { finalText: "修复方案：1. 在 src/login.ts 增加空值校验；2. 补两条单元测试。" },
+  };
+  const { routes } = fakeSuperdesk({ records: [planDone] });
+  const app = await desktop(routes);
+  await app.waitFor("id:execute-plan-button");
+  await app.press("id:execute-plan-button");
+  await app.waitUntil(() => app.requests().some((r) => r.method === "POST" && r.url.endsWith("/dispatch")));
+  const req = app.requests().find((r) => r.method === "POST" && r.url.endsWith("/dispatch"));
+  const body = JSON.parse(String(req?.body ?? "{}")) as {
+    task?: string;
+    botId?: string;
+    contextId?: string;
+    codeOpts?: { engine?: string; mode?: string; cwd?: string };
+  };
+  expect(body.codeOpts?.mode).toBe("edit");
+  expect(body.codeOpts?.engine).toBe("claude");
+  expect(body.codeOpts?.cwd).toBe("/repo/proj");
+  expect(body.contextId).toBe("chain_plan_exec");
+  expect(body.botId).toBe("coder");
+  expect(body.task?.includes("原始需求：给登录模块出个修复方案")).toBe(true);
+});
+

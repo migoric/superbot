@@ -135,7 +135,7 @@ export function writeTaskHandoff(rec: Record<string, unknown>, tasksFile?: strin
   const file = handoffFilePath(cid, tasksFile);
   if (!md || !file) return null;
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.${process.pid}.tmp`;
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
   writeFileSync(tmp, md, { encoding: 'utf8', mode: 0o600 });
   renameSync(tmp, file);
   return file;

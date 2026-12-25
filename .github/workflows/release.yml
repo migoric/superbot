@@ -34,7 +34,7 @@ concurrency:
 jobs:
   release:
     name: macOS 内嵌后端单包构建、签名与发布
-    runs-on: macos-latest
+    runs-on: macos-15  # 固定 macOS 15 arm64 池，避开 macos-latest 向 macos-26 迁移期的容量拥堵
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -250,19 +250,6 @@ jobs:
           test -x "$TMP_HOME/.superdesk/bin/node"
           test -f "$TMP_HOME/.superdesk/runtime/runtime-build.json"
           echo "✓ 全部验收通过（mode=${MODE}）"
-
-      - name: 上传演练产物（workflow_dispatch adhoc 模式，不发布 Release）
-        if: github.event_name == 'workflow_dispatch' && inputs.adhoc
-        uses: actions/upload-artifact@v4
-        with:
-          name: SuperBot-${{ steps.meta.outputs.version }}-selfsigned-macos
-          path: |
-            dist-release/macos/*.dmg
-            dist-release/macos/*.tar.gz
-            dist-release/macos/latest.json
-            dist-release/macos/SHA256SUMS.txt
-            dist-release/macos/release-manifest.json
-          if-no-files-found: error
 
       - name: 上传演练产物（workflow_dispatch adhoc 模式，不发布 Release）
         if: github.event_name == 'workflow_dispatch' && inputs.adhoc

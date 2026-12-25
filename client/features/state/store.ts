@@ -69,6 +69,7 @@ import {
 } from "../core/api";
 import {
   fromDto,
+  canExecutePlan,
   ROUTER_BOT,
   projectName,
   toTask as toTaskModel,
@@ -1317,6 +1318,45 @@ export async function redispatch(id: string): Promise<void> {
   } catch (e) {
     connection.set("offline");
     syncError.set(messageOf(e));
+  } finally {
+    sending.set(false);
+  }
+}
+
+/** 「按此计划执行」：plan 结果一键切 edit 模式，带同 contextId（自动带 HANDOFF 交接）与锁定 codeOpts 重新派给小码 */
+export async function executePlan(id: string): Promise<void> {
+  const t = tasks().find((x) => x.id === id);
+  if (!t || sending() || !canExecutePlan(t)) return;
+  if (isViewer()) {
+    actionError.set("当前是只读角色，不能执行计划");
+    return;
+  }
+  sending.set(true);
+  actionError.set(null);
+  try {
+    const rec = await fetchTask(id).catch(() => taskDetails()[id]);
+    const bb = rec?.spec?.options?.blackboard;
+    const originalText = (rec?.taskText ?? bb?.taskText ?? t.taskText ?? "").trim() || t.title;
+    const baseOpts = rec?.codeOpts ?? bb?.codeOpts ?? t.codeOpts ?? {};
+    const codeOpts = { ...baseOpts, mode: "edit" };
+    const res = await postDispatch(`按上一轮给出的实施方案落地执行（原始需求：${originalText.slice(0, 600)}）`, {
+      ...(t.contextId ? { contextId: t.contextId } : {}),
+      codeOpts,
+      botId: t.botId && t.botId !== "assistant" ? t.botId : "coder",
+    });
+    if (filter() === "done" || filter() === "approval" || filter() === "archived") {
+      filter.set("all");
+      botFilter.set(null);
+    }
+    selectedId.set(res.taskId);
+    detailOpen.set(true);
+    await refresh();
+  } catch (e) {
+    actionError.set(messageOf(e));
+    if (!isHttpClientError(e)) {
+      connection.set("offline");
+      syncError.set(messageOf(e));
+    }
   } finally {
     sending.set(false);
   }

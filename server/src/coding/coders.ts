@@ -535,6 +535,27 @@ function normalizeCwd(raw: string): string {
 }
 
 /**
+ * 清洗非交互 plan 模式的引擎噪音：Claude 在 -p --permission-mode plan 下拿不到 ExitPlanMode，
+ * 常在交付末尾补一句「另外执行引擎提示 ExitPlanMode 工具在当前会话不可用……」。
+ * 只剔除含 ExitPlanMode 且描述其不可用/不存在的整句，不误伤正文里真实的文件或工具名讨论。
+ */
+export function stripPlanModeNoise(text: string): string {
+  if (!text || !/ExitPlanMode/i.test(text)) return text;
+  const parts = text.split(/(?<=[。！？\n])/);
+  const kept = parts.filter((seg) => {
+    if (!/ExitPlanMode/i.test(seg)) return true;
+    return !/不可用|不存在|未提供|无法使用|不支持|没有.{0,8}工具|缺少.{0,8}工具|unavailable|not\s+(available|provided|supported|found)/i.test(seg);
+  });
+  const cleaned = kept
+    .join('')
+    .replace(/(?:另外|此外|同时)[，,]\s*$/u, '')
+    .replace(/补充说明[：:]\s*$/u, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trimEnd();
+  return cleaned || text;
+}
+
+/**
  * 在 cwd 里用本机 Claude Code 跑一项 coding 任务。
  * 只有 @Tool(approval:'required') 被用户批准后才会走到这里。
  */
@@ -550,11 +571,14 @@ export async function runClaudeCode(input: ClaudeCodeInput): Promise<ClaudeCodeR
   const historyText = !input.resumeSessionId && (input.history ?? []).length
     ? `\n\n此前同话题编程记录：\n${(input.history ?? []).map((t, i) => `${i + 1}. 需求：${t.user.slice(0, 600)}\n   结果：${t.assistant.slice(0, 800)}`).join('\n')}`
     : '';
+  const requirementLine = mode === 'plan'
+    ? `推理预算档位：${budget.label}。本次是只读方案模式：不要修改任何文件，直接输出完整可执行的实施方案（具体涉及哪些文件/模块、分步改动、验证方法、风险与未决项）。当前为非交互执行环境，没有 ExitPlanMode 工具，正文里严禁提及或解释 ExitPlanMode 或权限模式。`
+    : `推理预算档位：${budget.label}。做完后用中文用几行说清：改了哪些文件、跑过什么验证、还有什么没做或有风险。`;
   const prompt = [
     `${task}${historyText}`,
     '',
     '（这是 SuperBot 统一工作台派给你的 coding 任务，工作目录就是当前项目。',
-    `推理预算档位：${budget.label}。做完后用中文用几行说清：改了哪些文件、跑过什么验证、还有什么没做或有风险。）`,
+    `${requirementLine}）`,
   ].join('\n');
 
   const args = mode === 'plan'
@@ -568,7 +592,9 @@ export async function runClaudeCode(input: ClaudeCodeInput): Promise<ClaudeCodeR
     env: claudeEnv(),
     ...(input.signal ? { signal: input.signal } : {}),
   });
-  return interpret(res, bin, timeoutMs);
+  const out = interpret(res, bin, timeoutMs);
+  if (mode === 'plan') out.text = stripPlanModeNoise(out.text);
+  return out;
 }
 
 // ---------------------------------------------------------------- Codex CLI

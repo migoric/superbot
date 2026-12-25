@@ -93,6 +93,36 @@ try {
   const cleared = updateAutomation(auto.id, { precheck: null });
   assert.equal(cleared?.precheck, undefined);
   assert.equal(cleared?.precheckState, undefined);
+
+  // once 单次自动化预检重试宽限期：5 分钟间隔重试但锚点不顺延，到期自动停用并标 needsAttention
+  const { ONCE_PRECHECK_RETRY_WINDOW_MS } = await import('../src/automations/automations.js');
+  assert.equal(ONCE_PRECHECK_RETRY_WINDOW_MS, 30 * 60_000);
+  const realNow = Date.now();
+  const onceAuto = addAutomation({
+    title: '单次预检宽限期验证',
+    schedule: { freq: 'once', hour: 0, minute: 0, runAt: realNow + 120_000 },
+    precheck: { type: 'command', command: 'false' },
+  });
+  const t0 = onceAuto.nextRunAt;
+  assert.equal(onceAuto.schedule.runAt, t0);
+  for (const mins of [0, 5, 10, 15, 20, 25]) {
+    const s = recordAutomationSkip(onceAuto.id, '预检退出码 1', true, t0 + mins * 60_000, 'auto');
+    assert.equal(s?.enabled, true, `${mins} 分钟时应仍在宽限期内允许重试`);
+    assert.equal(s?.precheckRetrySince, t0, '重试锚点必须保持原定触发时刻不顺延');
+    assert.equal(Boolean(s?.needsAttention), false);
+  }
+  // 25 分钟那次已把下次重试排到 deadline（T0+30min），读取当前存储状态确认
+  const { listAutomations } = await import('../src/automations/automations.js');
+  const after25 = listAutomations().find((x) => x.id === onceAuto.id);
+  assert.equal(after25?.nextRunAt, t0 + 30 * 60_000, '第 6 次跳过后的重试时刻应收敛到 30 分钟截止点');
+  const givenUp = recordAutomationSkip(onceAuto.id, '预检退出码 1', true, t0 + 30 * 60_000, 'auto');
+  assert.equal(givenUp?.enabled, false, '到达宽限期仍未通过应自动停用 once');
+  assert.equal(givenUp?.needsAttention, true);
+  assert.equal(givenUp?.precheckRetrySince, undefined);
+  assert.match(givenUp?.runs?.[0]?.skipReason ?? '', /已自动停用/);
+  assert.equal(givenUp?.consecutiveFailures, 0, '预检跳过停用不算运行失败，不增连续失败计数');
+  assert.equal(givenUp?.lastTaskId, null);
+
   resetAutomationCache();
   ok('自动化零模型预检：只读沙箱拦截写盘、url_change 哈希基线、跳过历史不计失败且可清空配置');
 
@@ -263,6 +293,46 @@ try {
   assert.ok(ctxText?.includes('用户此前：原始追问'));
   assert.ok(!ctxText?.includes('用户此前：原始追问\n\n【HANDOFF'));
   ok('HANDOFF 状态文件：0600 原子落盘、trace 文件归因、路径防穿越与上下文防嵌套剥离');
+
+  // 同链并发落盘加固：随机临时文件名 + 原子 rename，不残留 .tmp、最终文件始终完整可读
+  const { readdirSync } = await import('node:fs');
+  const beforeTmpCount = readdirSync(handoffDir(tasksFile)).filter((f) => f.endsWith('.tmp')).length;
+  const chainConcurrency = 'chain_concurrent_handoff';
+  const results = await Promise.all(
+    Array.from({ length: 50 }, (_, i) =>
+      Promise.resolve().then(() =>
+        writeTaskHandoff(
+          {
+            taskId: `task_conc_${i}`,
+            status: i % 2 === 0 ? 'succeeded' : 'failed',
+            createdAt: 1000 + i,
+            finishedAt: 2000 + i,
+            spec: { options: { blackboard: { contextId: chainConcurrency, taskText: `并发任务 ${i}` } } },
+            result: { finalText: `第 ${i} 号并发任务的完整交接摘要，足够长度验证内容不交错。` },
+          },
+          tasksFile,
+        ),
+      ),
+    ),
+  );
+  const finalConcFile = handoffFilePath(chainConcurrency, tasksFile)!;
+  assert.ok(results.every((r) => r === finalConcFile));
+  const afterTmpCount = readdirSync(handoffDir(tasksFile)).filter((f) => f.endsWith('.tmp')).length;
+  assert.equal(afterTmpCount, beforeTmpCount, '并发落盘后绝不能残留 .tmp 临时文件');
+  const concMd = readFileSync(finalConcFile, 'utf8');
+  assert.match(concMd, /# 交接状态（HANDOFF）/);
+  assert.ok(concMd.length > 100 && concMd.endsWith('\n'));
+
+  // plan 模式引擎内部噪音清洗：剔除 ExitPlanMode 不可用说明，保留正文与真实文件名讨论
+  const { stripPlanModeNoise } = await import('../src/coding/coders.js');
+  const noisyPlan = '已完成只读分析。\n\n**方案**：1. 修改 src/login.ts；2. 补单元测试。\n\n补充说明：改动范围可控。另外执行引擎提示 `ExitPlanMode` 工具在当前会话不可用，但本任务就是纯只读查询，不影响结果。';
+  const cleanPlan = stripPlanModeNoise(noisyPlan);
+  assert.ok(!cleanPlan.includes('ExitPlanMode'), `清洗后不应再出现 ExitPlanMode：${cleanPlan}`);
+  assert.ok(cleanPlan.includes('**方案**：1. 修改 src/login.ts；2. 补单元测试。'));
+  assert.ok(cleanPlan.endsWith('补充说明：改动范围可控。'));
+  const keepFileName = stripPlanModeNoise('已修改 ExitPlanMode.ts 中的类型定义，未提及其它工具。');
+  assert.equal(keepFileName, '已修改 ExitPlanMode.ts 中的类型定义，未提及其它工具。');
+  ok('并发 HANDOFF 随机临时文件无残留 + plan 模式 ExitPlanMode 噪音精准清洗');
 
   // ---- 4. 隔离 MOCK 服务端到端验证 submitTask 与 HANDOFF 闭环 ----
   const projRoot = join(tmp, 'proj-roots');

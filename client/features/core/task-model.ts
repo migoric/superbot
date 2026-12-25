@@ -794,7 +794,7 @@ export function toTask(rec: TaskRecord, botList: Bot[] = []): Task {
     deliveryLevel: rec.deliveryLevel,
     verification: rec.result?.verification,
     taskText: rec.taskText ?? rec.spec?.options?.blackboard?.taskText,
-    codeOpts: rec.codeOpts,
+    codeOpts: rec.codeOpts ?? rec.spec?.options?.blackboard?.codeOpts,
     deliberation: rec.deliberation,
     contextId: rec.contextId,
     source: rec.source,
@@ -908,4 +908,10 @@ export function formatDuration(ms: number): string {
   const h = Math.floor(m / 60);
   if (h < 24) return `${h}h ${String(m % 60).padStart(2, "0")}m`;
   return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
+
+/** 只读 plan 交付且正文非空时，可一键切到 edit 模式沿用上下文执行计划 */
+export function canExecutePlan(t: Task): boolean {
+  return t.state === "done" && !t.cancelled && t.codeOpts?.mode === "plan" && !!t.resultText?.trim();
 }

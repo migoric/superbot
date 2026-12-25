@@ -76,6 +76,8 @@ export interface Automation {
   /** 到点自动跑前的零模型预检（手动「立即跑一次」绕过） */
   precheck?: AutomationPrecheck;
   precheckState?: PrecheckState;
+  /** once 预检首次重试锚定的原定触发时刻，用于计算重试宽限期上限 */
+  precheckRetrySince?: number;
 }
 
 export interface ParsedAutomation {
@@ -428,11 +430,18 @@ export function recordAutomationRun(
     missedCount: 0,
     runs,
   };
+  if (advance) delete updated.precheckRetrySince;
   const next = [...list];
   next[i] = updated;
   save(next);
   return updated;
 }
+
+/** once 预检未通过的重试宽限期：默认从原定触发时刻起 30 分钟内每 5 分钟重试一次，到期仍未通过自动停用 */
+export const ONCE_PRECHECK_RETRY_WINDOW_MS = Math.max(
+  60_000,
+  Number(process.env.SUPERDESK_AUTOMATION_ONCE_PRECHECK_WINDOW_MS ?? 30 * 60_000) || 30 * 60_000,
+);
 
 /** 零模型预检未通过：记一条 skipped 运行（无 taskId），推进排期；不算失败、不动 lastTaskId 与连续失败计数 */
 export function recordAutomationSkip(
@@ -448,16 +457,32 @@ export function recordAutomationSkip(
   if (i < 0) return null;
   const prev = list[i];
   const isOnce = prev.schedule.freq === 'once';
-  const item: AutomationRunItem = { at: now, trigger, status: 'skipped', settled: true, skipReason: reason.slice(0, 200) };
+  // 首次跳过时 prev.nextRunAt 就是原定触发时刻；后续重试沿用 precheckRetrySince，避免 5 分钟顺延把宽限期无限续命
+  const retryOrigin = prev.precheckRetrySince ?? prev.nextRunAt;
+  const deadline = retryOrigin + ONCE_PRECHECK_RETRY_WINDOW_MS;
+  const giveUpOnce = isOnce && advance && now >= deadline;
+  const winMinutes = Math.round(ONCE_PRECHECK_RETRY_WINDOW_MS / 60_000);
+  const skipReason = giveUpOnce
+    ? `${reason}（${winMinutes} 分钟预检重试宽限期内条件始终未满足，已自动停用）`.slice(0, 240)
+    : reason.slice(0, 200);
+  const item: AutomationRunItem = { at: now, trigger, status: 'skipped', settled: true, skipReason };
   const runs = [item, ...(prev.runs ?? [])].slice(0, 20);
+  const nextRunAt = advance
+    ? isOnce
+      ? Math.min(now + 5 * 60_000, deadline)
+      : nextOccurrence(prev.schedule, now)
+    : prev.nextRunAt;
   const updated: Automation = {
     ...prev,
     lastRunAt: now,
-    nextRunAt: advance ? (isOnce ? now + 5 * 60_000 : nextOccurrence(prev.schedule, now)) : prev.nextRunAt,
+    nextRunAt,
     runs,
     missedCount: 0,
+    ...(giveUpOnce ? { enabled: false, needsAttention: true, lastError: skipReason } : {}),
     ...(precheckState ? { precheckState } : {}),
+    ...(isOnce && advance && !giveUpOnce ? { precheckRetrySince: retryOrigin } : {}),
   };
+  if (!isOnce || !advance || giveUpOnce) delete updated.precheckRetrySince;
   const next = [...list];
   next[i] = updated;
   save(next);

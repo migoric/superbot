@@ -2370,7 +2370,25 @@ async function boot() {
         if (a.precheck) {
           const decision = await runAutomationPrecheck(a.precheck, a.precheckState, now);
           if (!decision.pass) {
-            recordAutomationSkip(a.id, decision.reason, true, now, 'auto', decision.state);
+            const skippedAuto = recordAutomationSkip(a.id, decision.reason, true, now, 'auto', decision.state);
+            if (skippedAuto && !skippedAuto.enabled) {
+              runtime().audit.append({
+                traceId: a.id,
+                actor: 'system',
+                action: `单次自动化预检超时未通过已停用：${a.title.slice(0, 30)}`,
+                decision: 'record',
+                level: 'L2',
+                detail: { automationId: a.id, reason: decision.reason },
+              });
+              const cfg = getRemoteNotify();
+              if (cfg.enabled) {
+                void sendRemoteMessages(
+                  '单次自动化预检未通过已停用',
+                  `「${a.title}」在预检重试宽限期内条件始终未满足（0 模型 token 消耗），已自动停用并标记待关注。最后原因：${decision.reason}`,
+                  cfg,
+                ).catch(() => undefined);
+              }
+            }
             runtime().audit.append({
               traceId: a.id,
               actor: 'system',
