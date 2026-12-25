@@ -1,0 +1,193 @@
+/**
+ * 「专员手艺库」与按需技能目录路由（仅负责人可管理，由 authorizeCollabRoute 统一拦截非 owner）。
+ * 安全语义：LLM/模板蒸馏产物一律先进 draft，人审 approve 后才成为线上 liveVersion；回滚保留全部历史快照。
+ */
+import type { HttpServices } from '../services.js';
+import type { RouteDef } from '../router.js';
+import { json, readBody } from '../router.js';
+import { runtime } from '../../runtime/index.js';
+import { skillStore } from '../../runtime/skill-store.js';
+import { distillSkillProposal } from '../../runtime/skill-distill.js';
+import { skillCatalog } from '../../tools/skill-catalog.js';
+
+export function createSkillRoutes(s: HttpServices): RouteDef[] {
+  const refreshAll = async (): Promise<void> => {
+    skillCatalog().refresh();
+    await s.rebuildRouter();
+  };
+
+  return [
+    {
+      method: 'GET',
+      pattern: '/skills',
+      handler: async (_req, res, ctx) => {
+        const includeArchived = ctx.url.searchParams.get('archived') === '1';
+        return json(res, 200, {
+          skills: skillStore().list({ includeArchived }),
+          catalog: skillCatalog().list(),
+        });
+      },
+    },
+    {
+      method: 'GET',
+      pattern: '/skills/:id',
+      handler: async (_req, res, ctx) => {
+        const id = decodeURIComponent(ctx.params.id);
+        const meta = skillStore().get(id);
+        if (!meta) return json(res, 404, { error: '手艺不存在' });
+        const draftContent = skillStore().readContent(id, { version: 'latest' });
+        const liveContent = meta.liveVersion !== null ? skillStore().readContent(id, { version: meta.liveVersion }) : null;
+        return json(res, 200, { skill: meta, draftContent, liveContent });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: '/skills/propose',
+      handler: async (req, res, _ctx) => {
+        const body = await readBody(req);
+        const records = (await s.runner.list()) as unknown as Array<Record<string, unknown>>;
+        const strArr = (v: unknown): string[] | undefined =>
+          Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 20) : undefined;
+        const result = await distillSkillProposal(
+          {
+            records,
+            ...(strArr(body.taskIds) ? { skillIds: strArr(body.taskIds) } : {}),
+            ...(typeof body.chainId === 'string' && body.chainId ? { chainId: body.chainId } : {}),
+            ...(typeof body.botId === 'string' && body.botId ? { botId: body.botId } : {}),
+            ...(typeof body.skillId === 'string' && body.skillId ? { existingSkillId: body.skillId } : {}),
+            ...(typeof body.nameHint === 'string' && body.nameHint.trim() ? { nameHint: body.nameHint.trim() } : {}),
+            ...(typeof body.instruction === 'string' && body.instruction.trim() ? { instruction: body.instruction.trim() } : {}),
+          },
+        );
+        if ('error' in result) return json(res, 400, { error: result.error });
+        runtime().audit.append({
+          traceId: `skill:${result.skill.id}`,
+          actor: 'human',
+          action: `提炼手艺候选提案「${result.skill.name}」（v${result.skill.latestVersion}，${result.distilledBy === 'llm' ? '模型蒸馏' : '模板整理'}）`,
+          decision: 'record',
+          detail: { skillId: result.skill.id, sourceTaskIds: result.sourceTaskIds, distilledBy: result.distilledBy },
+        });
+        return json(res, 200, { ok: true, ...result });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: '/skills/:id/approve',
+      handler: async (req, res, ctx) => {
+        const id = decodeURIComponent(ctx.params.id);
+        const body = await readBody(req);
+        const version = typeof body.version === 'number' && Number.isInteger(body.version) ? body.version : undefined;
+        const meta = skillStore().approve(id, version);
+        if (!meta) return json(res, 404, { error: '手艺或指定版本不存在' });
+        await refreshAll();
+        runtime().audit.append({
+          traceId: `skill:${id}`,
+          actor: 'human',
+          action: `启用专员手艺「${meta.name}」v${meta.liveVersion}`,
+          decision: 'allow',
+          detail: { skillId: id, liveVersion: meta.liveVersion },
+        });
+        return json(res, 200, { ok: true, skill: meta });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: '/skills/:id/pause',
+      handler: async (_req, res, ctx) => {
+        const id = decodeURIComponent(ctx.params.id);
+        const meta = skillStore().pause(id);
+        if (!meta) return json(res, 404, { error: '手艺不存在' });
+        await refreshAll();
+        runtime().audit.append({
+          traceId: `skill:${id}`,
+          actor: 'human',
+          action: `暂停专员手艺「${meta.name}」`,
+          decision: 'record',
+          detail: { skillId: id },
+        });
+        return json(res, 200, { ok: true, skill: meta });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: '/skills/:id/rollback',
+      handler: async (req, res, ctx) => {
+        const id = decodeURIComponent(ctx.params.id);
+        const body = await readBody(req);
+        const version = Number(body.version);
+        if (!Number.isInteger(version) || version < 1) return json(res, 400, { error: '请提供要回滚到的有效版本号 version' });
+        const meta = skillStore().rollback(id, version);
+        if (!meta) return json(res, 404, { error: '手艺或目标版本快照不存在' });
+        await refreshAll();
+        runtime().audit.append({
+          traceId: `skill:${id}`,
+          actor: 'human',
+          action: `回滚专员手艺「${meta.name}」到 v${version} 内容（生成新版本 v${meta.latestVersion}）`,
+          decision: 'allow',
+          detail: { skillId: id, targetVersion: version, newVersion: meta.latestVersion },
+        });
+        return json(res, 200, { ok: true, skill: meta });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: '/skills/:id/archive',
+      handler: async (_req, res, ctx) => {
+        const id = decodeURIComponent(ctx.params.id);
+        const meta = skillStore().archive(id);
+        if (!meta) return json(res, 404, { error: '手艺不存在' });
+        await refreshAll();
+        runtime().audit.append({
+          traceId: `skill:${id}`,
+          actor: 'human',
+          action: `归档专员手艺「${meta.name}」（线上立即停用）`,
+          decision: 'record',
+          detail: { skillId: id },
+        });
+        return json(res, 200, { ok: true, skill: meta });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: '/skills/:id/delete',
+      handler: async (_req, res, ctx) => {
+        const id = decodeURIComponent(ctx.params.id);
+        const ok = skillStore().remove(id);
+        if (!ok) return json(res, 400, { error: '手艺不存在或仍处于启用状态（启用中请先暂停）' });
+        await refreshAll();
+        return json(res, 200, { ok: true });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: '/skills/:id/edit',
+      handler: async (req, res, ctx) => {
+        const id = decodeURIComponent(ctx.params.id);
+        const cur = skillStore().get(id);
+        if (!cur) return json(res, 404, { error: '手艺不存在' });
+        const body = await readBody(req);
+        const content = typeof body.content === 'string' ? body.content.trim() : '';
+        if (content.length < 20) return json(res, 400, { error: '技能正文至少 20 字' });
+        if (content.length > 30_000) return json(res, 400, { error: '技能正文请控制在 30000 字以内' });
+        const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : cur.name;
+        const description = typeof body.description === 'string' && body.description.trim() ? body.description.trim() : cur.description;
+        const skill = skillStore().saveProposal({
+          skillId: id,
+          name,
+          description,
+          content: content.endsWith('\n') ? content : `${content}\n`,
+          ownerBots: cur.ownerBots,
+          triggers: cur.triggers,
+          note: '人工编辑保存',
+          distilledBy: 'manual',
+        });
+        if (body.approve === true) {
+          const approved = skillStore().approve(id, skill.latestVersion)!;
+          await refreshAll();
+          return json(res, 200, { ok: true, skill: approved });
+        }
+        return json(res, 200, { ok: true, skill });
+      },
+    },
+  ];
+}

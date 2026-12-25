@@ -648,7 +648,12 @@ export function authorizeCollabRoute(identity: CollabIdentity, method: string, p
     || pathname === '/context/file'
     || pathname === '/audit'
     || pathname === '/memory'
-    || pathname.startsWith('/memory/'));
+    || pathname.startsWith('/memory/')
+    || pathname === '/feedback'
+    || pathname === '/web/source-stats'
+    || pathname.startsWith('/web/source-stats/')
+    || pathname === '/skills'
+    || pathname.startsWith('/skills/'));
 
   if (ownerOnly) return { ok: false, status: 403, error: '该配置与空间管理操作仅限负责人执行' };
 

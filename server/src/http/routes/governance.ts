@@ -10,6 +10,10 @@ import { runtime } from '../../runtime/index.js';
 import { removeRule } from '../../bots/rules.js';
 import { readTextFileSafe } from '../../tools/research-tools.js';
 import { createDataBackup } from '../../tasks/export-backup.js';
+import type { MemoryKind, MemoryScope } from '../../runtime/types.js';
+import { LlmExtractStrategy } from '../../runtime/memory-llm-extractor.js';
+import { sourceStats } from '../../tools/source-stats.js';
+import type { FeedbackSignal } from '../../runtime/feedback-ledger.js';
 
 export function createGovernanceRoutes(s: HttpServices): RouteDef[] {
   void s;
@@ -30,8 +34,20 @@ export function createGovernanceRoutes(s: HttpServices): RouteDef[] {
     pattern: '/memory',
     handler: async (req, res, ctx) => {
       const { params, url, identity, spaceId } = ctx;
-      const entries = runtime().memory.snapshot();
-      json(res, 200, { entries, count: entries.length });
+      const sp = url.searchParams;
+      const kindRaw = sp.get('kind') ?? '';
+      const kind = kindRaw === 'fact' || kindRaw === 'preference' || kindRaw === 'guardrail' ? kindRaw : undefined;
+      const scopeRaw = sp.get('scopeKind') ?? '';
+      const scopeKind = scopeRaw === 'global' || scopeRaw === 'workspace' || scopeRaw === 'project' || scopeRaw === 'bot' ? scopeRaw : undefined;
+      const entries = runtime().memory.list({
+        ...(sp.get('q') ? { q: sp.get('q')! } : {}),
+        ...(kind ? { kind } : {}),
+        ...(scopeKind ? { scopeKind } : {}),
+        ...(sp.get('pending') === '1' ? { onlyPending: true } : {}),
+        ...(sp.get('includeRevoked') === '1' ? { includeRevoked: true } : {}),
+        ...(sp.get('limit') ? { limit: Number(sp.get('limit')) || 500 } : {}),
+      });
+      json(res, 200, { entries, count: entries.length, pendingCount: runtime().memory.pendingCount() });
       return;
     },
   },
@@ -41,9 +57,9 @@ export function createGovernanceRoutes(s: HttpServices): RouteDef[] {
     handler: async (req, res, ctx) => {
       const { params, url, identity, spaceId } = ctx;
       const body = await readBody(req);
-      const key = typeof body.key === 'string' ? body.key : '';
+      const key = typeof body.key === 'string' ? body.key : (typeof body.id === 'string' ? body.id : '');
       const rt = runtime();
-      const entry = rt.memory.snapshot().find((e) => e.key === key && !e.revoked);
+      const entry = rt.memory.list({ includeRevoked: true, limit: 2000 }).find((e) => !e.revoked && (e.id === key || e.key === key));
       if (!entry) return json(res, 404, { error: '这条记忆不存在或已经撤销' });
       rt.memory.revoke(key);
       // 画像记忆与长期规矩真值（rules.json）联动：规矩记忆撤销时同步删掉对应规矩，不再注入 prompt
@@ -64,7 +80,7 @@ export function createGovernanceRoutes(s: HttpServices): RouteDef[] {
       decision: 'record',
       detail: { key, removedRule },
       });
-      json(res, 200, { ok: true, removedRule, entries: rt.memory.snapshot() });
+      json(res, 200, { ok: true, removedRule, entries: rt.memory.list(), pendingCount: rt.memory.pendingCount() });
       return;
     },
   },
@@ -78,9 +94,15 @@ export function createGovernanceRoutes(s: HttpServices): RouteDef[] {
       if (!text) return json(res, 400, { error: '缺少记忆内容 text' });
       if (text.length > 300) return json(res, 400, { error: '一条记忆控制在 300 字以内更好记' });
       const topic = typeof body.topic === 'string' && body.topic.trim() ? body.topic.trim().slice(0, 40) : text.slice(0, 20);
-      const key = `fact:${topic}`;
+      const kind: MemoryKind | undefined = body.kind === 'preference' || body.kind === 'guardrail' || body.kind === 'fact' ? body.kind : undefined;
+      const prefix = kind === 'guardrail' ? 'guard' : kind === 'preference' ? 'pref' : 'fact';
+      const key = `${prefix}:${topic}`;
+      const scope = parseScopeBody(body.scope);
       const rt = runtime();
-      const r = rt.memory.writeFact(key, text, 'user', 'ui-memory');
+      const r = rt.memory.writeFact(key, text, 'user', 'ui-memory', {
+        ...(kind ? { kind } : {}),
+        ...(scope ? { scope } : {}),
+      });
       if (r.written.length === 0 && r.superseded.length === 0 && r.dropped.length > 0) {
       return json(res, 400, { error: `未写入：${r.dropped[0]?.why ?? '不符合记忆规则'}` });
       }
@@ -91,7 +113,7 @@ export function createGovernanceRoutes(s: HttpServices): RouteDef[] {
       decision: 'record',
       detail: { key, source: 'ui-memory' },
       });
-      return json(res, 200, { ok: true, key, entries: rt.memory.snapshot() });
+      return json(res, 200, { ok: true, key, entries: rt.memory.list(), pendingCount: rt.memory.pendingCount() });
     },
   },
   {
@@ -104,6 +126,114 @@ export function createGovernanceRoutes(s: HttpServices): RouteDef[] {
       const r = runtime().memory.recallPath(query);
       json(res, 200, { injected: r.injected, citations: r.citations, rewritten: r.rewritten });
       return;
+    },
+  },
+  {
+    method: 'POST',
+    pattern: '/memory/confirm',
+    handler: async (req, res) => {
+      const body = await readBody(req);
+      const id = typeof body.key === 'string' ? body.key : (typeof body.id === 'string' ? body.id : '');
+      const rt = runtime();
+      const confirmed = rt.memory.confirm(id);
+      if (!confirmed) return json(res, 404, { error: '找不到待确认的记忆（可能已处理）' });
+      rt.audit.append({ traceId: `memory:${confirmed.key}`, actor: 'human', action: `确认记忆生效：${confirmed.value.slice(0, 48)}`, decision: 'record', detail: { key: confirmed.key } });
+      return json(res, 200, { ok: true, entries: rt.memory.list(), pendingCount: rt.memory.pendingCount() });
+    },
+  },
+  {
+    method: 'POST',
+    pattern: '/memory/reject',
+    handler: async (req, res) => {
+      const body = await readBody(req);
+      const id = typeof body.key === 'string' ? body.key : (typeof body.id === 'string' ? body.id : '');
+      const rt = runtime();
+      const ok = rt.memory.rejectPending(id) || rt.memory.revoke(id);
+      if (!ok) return json(res, 404, { error: '找不到这条记忆' });
+      rt.audit.append({ traceId: `memory:${id}`, actor: 'human', action: `拒绝/删除待确认记忆（${id.slice(0, 32)}）`, decision: 'deny', detail: { id } });
+      return json(res, 200, { ok: true, entries: rt.memory.list(), pendingCount: rt.memory.pendingCount() });
+    },
+  },
+  {
+    method: 'POST',
+    pattern: '/memory/update',
+    handler: async (req, res) => {
+      const body = await readBody(req);
+      const id = typeof body.key === 'string' ? body.key : (typeof body.id === 'string' ? body.id : '');
+      const kind = body.kind === 'fact' || body.kind === 'preference' || body.kind === 'guardrail' ? body.kind : undefined;
+      const scope = body.scope !== undefined ? (parseScopeBody(body.scope) ?? { kind: 'global' as const }) : undefined;
+      const value = typeof body.text === 'string' ? body.text : typeof body.value === 'string' ? body.value : undefined;
+      const updated = runtime().memory.updateEntry(id, {
+        ...(value !== undefined ? { value } : {}),
+        ...(kind ? { kind } : {}),
+        ...(scope ? { scope } : {}),
+      });
+      if (!updated) return json(res, 400, { error: '未更新成功：记忆不存在、非生效状态或内容为空' });
+      return json(res, 200, { ok: true, entries: runtime().memory.list(), pendingCount: runtime().memory.pendingCount() });
+    },
+  },
+  {
+    method: 'POST',
+    pattern: '/memory/learn',
+    handler: async (req, res) => {
+      const body = await readBody(req);
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      if (text.length < 4) return json(res, 400, { error: '请提供要提炼的经验材料文本（至少 4 字）' });
+      if (text.length > 20_000) return json(res, 400, { error: '材料文本请控制在 20000 字以内' });
+      const rt = runtime();
+      const scope = parseScopeBody(body.scope) ?? (typeof body.botId === 'string' && body.botId ? { kind: 'bot' as const, id: body.botId } : undefined);
+      const extractor = new LlmExtractStrategy({ allowMainFallback: true });
+      const r = await rt.memory.learnWith(text, 'user', 'ui-learn', extractor, {
+        persistPending: body.apply !== true,
+        gateClaims: true,
+        ...(scope ? { scope } : {}),
+      });
+      rt.audit.append({
+        traceId: `memory:learn:${Date.now().toString(36)}`,
+        actor: 'human',
+        action: body.apply === true ? `手动提炼并立即写入 ${r.written.length} 条记忆` : `手动提炼经验：生成 ${r.needConfirm.length} 条待确认记忆`,
+        decision: 'record',
+        detail: { written: r.written.length, pending: r.needConfirm.length },
+      });
+      return json(res, 200, { ok: true, written: r.written.length, pending: r.needConfirm.length, entries: rt.memory.list(), pendingCount: rt.memory.pendingCount() });
+    },
+  },
+  {
+    method: 'GET',
+    pattern: '/web/source-stats',
+    handler: async (_req, res) => {
+      const st = sourceStats();
+      st.flush();
+      return json(res, 200, { domains: st.list({ limit: 80 }), avoid: st.avoidList(20), hint: st.promptHint() });
+    },
+  },
+  {
+    method: 'POST',
+    pattern: '/web/source-stats/reset',
+    handler: async (req, res) => {
+      const body = await readBody(req);
+      const st = sourceStats();
+      if (body.all === true) st.clearAll();
+      else if (typeof body.domain === 'string' && body.domain) st.resetDomain(body.domain);
+      else return json(res, 400, { error: '请传 domain 指定域名，或 all=true 清空全部' });
+      st.flush();
+      skillSourceRefreshHint();
+      return json(res, 200, { ok: true, domains: st.list({ limit: 80 }), avoid: st.avoidList(20), hint: st.promptHint() });
+    },
+  },
+  {
+    method: 'GET',
+    pattern: '/feedback',
+    handler: async (_req, res, ctx) => {
+      const lim = Number(ctx.url.searchParams.get('limit') ?? 100) || 100;
+      const signalRaw = ctx.url.searchParams.get('signal') ?? '';
+      const validSignals: FeedbackSignal[] = ['tool_approved','tool_rejected','task_steered','task_queued','task_followup','task_rerouted','task_cancelled_human','task_praised','task_criticized','outcome_succeeded','outcome_failed','outcome_cancelled','loop_guard_tripped','acceptance_failed'];
+      const signal = (validSignals as string[]).includes(signalRaw) ? (signalRaw as FeedbackSignal) : undefined;
+      return json(res, 200, {
+        events: runtime().feedback.list({ ...(signal ? { signal } : {}), limit: Math.min(500, Math.max(1, lim)) }),
+        summary7d: runtime().feedback.summary({ sinceMs: 7 * 24 * 60 * 60 * 1000 }),
+        summaryAll: runtime().feedback.summary(),
+      });
     },
   },
   {
@@ -164,4 +294,25 @@ export function createGovernanceRoutes(s: HttpServices): RouteDef[] {
     },
   },
   ];
+}
+
+function parseScopeBody(v: unknown): MemoryScope | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const o = v as Record<string, unknown>;
+  const kind = o.kind === 'workspace' || o.kind === 'project' || o.kind === 'bot' || o.kind === 'global' ? o.kind : undefined;
+  if (!kind || kind === 'global') return { kind: 'global' };
+  const id = typeof o.id === 'string' ? o.id.trim().slice(0, 120) : '';
+  if (!id) return undefined;
+  return { kind, id };
+}
+
+function skillSourceRefreshHint(): void {
+  try {
+    void runtime().audit.append({
+      traceId: 'source-stats:reset',
+      actor: 'human',
+      action: '重置网页来源可达性负面记录（立即生效于新任务提示与搜索标签）',
+      decision: 'record',
+    });
+  } catch { /* 忽略 */ }
 }

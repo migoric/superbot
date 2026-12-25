@@ -15,24 +15,29 @@
 import { SubAgent } from '@migor/agentia';
 import { findBot, type BotEffort } from '../bots/bots.js';
 import { rulesOf } from '../bots/rules.js';
-import { runtime } from '../runtime/index.js';
+import { runtime, formatMemoryInjectionLine } from '../runtime/index.js';
+import { sourceStats } from '../tools/source-stats.js';
 
 /**
  * 非「规矩」类长期偏好直达执行专员：Router 转述可能丢细节，专员在自己的隔离 system 里按入参关键词召回一次。
  * 与 rules.ts 的长期规矩分开（规矩已由 rulesLines 注入），只注入真正命中关键词的事实/偏好。
  */
-function workerMemoryLines(input: Record<string, unknown>): string[] {
+function workerMemoryLines(input: Record<string, unknown>, botId?: string): string[] {
   try {
     const query = Object.values(input)
       .filter((v): v is string => typeof v === 'string')
       .join('\n');
     if (!query.trim()) return [];
-    const recalled = runtime().memory.recallPath(query, { maxEntries: 3, maxChars: 360 });
+    const recalled = runtime().memory.recallPath(query, {
+      maxEntries: 3,
+      maxChars: 360,
+      scope: { ...(botId ? { botId, allowBotIds: [botId] } : {}) },
+    });
     const usable = recalled.injected.filter((e) => !e.key.startsWith('rule:'));
     if (usable.length === 0) return [];
     return [
-      '用户长期偏好与相关事实（与本次任务冲突时以任务里的最新明确要求为准）：',
-      ...usable.map((e) => `- ${e.value}`),
+      '用户长期偏好与相关事实（个人偏好与本次任务冲突时以本次明确要求为准；标注为「用户此前观点/主张」的仅供参考）：',
+      ...usable.map((e) => formatMemoryInjectionLine(e)),
     ];
   } catch {
     return [];
@@ -72,7 +77,7 @@ function delegateSystem(task: Record<string, unknown>): string {
     effortLine(bot.effort),
   ];
   lines.push(...rulesLines(bot.id));
-  lines.push(...workerMemoryLines(task));
+  lines.push(...workerMemoryLines(task, bot.id));
   lines.push('（运行提示：全部中间过程不外传；你的最终回复将作为报告原样交回主 agent。）');
   return lines.join('\n');
 }
@@ -89,12 +94,12 @@ function builtinSystem(botId: string, base: string[], withTools: boolean, extra?
     lines.push(
       '可用只读工具：web_search（关键词网页搜索，返回标题/链接/摘要候选，查网页资料首选）、fetch_webpage（精读已知网页正文，RSS 自动整理为条目）、find_files（按文件名子串/glob 全盘或指定目录找文件位置，首选）、search_text（搜文件内容，支持 ignore_case/include/regex，返回绝对路径:行号）、bash（只读沙箱 bash，可自由组合 find/grep/mdfind/ls/git log 等命令，禁写文件禁联网）、read_text_file（读文本，支持 offset/limit 行号分页）、list_directory（看单层目录，含隐藏项）、git_changes（git 近期提交与未提交改动）。',
       '找文件/找代码位置/搜某句话在哪个文件里：优先一次 find_files 或 search_text（或 bash 的 find/grep 组合）直接搜，不要靠猜目录反复 list_directory；拿到绝对路径后再用 read_text_file 按行读取。',
-      '凡是涉及真实网页、用户给的本地路径、或「工作区/git 改动汇总」，必须先调对应工具拿到真实材料再作答；纯概念推理题可以不调用。工具报错或提示「结果未列全」时如实报告范围与未搜全的事实，不要假装搜遍了全盘。',
+      '凡是涉及真实网页、用户给的本地路径、或「工作区/git 改动汇总」，必须先调对应工具拿到真实材料再作答；纯概念推理题可以不调用。工具报错或提示「结果未列全」时如实报告范围与未搜全的事实，不要假装搜遍了全盘。按需加载技能：涉及特定领域流程时可先 list_skills 查简介再 load_skill 读步骤（只读免审批）。',
     );
   }
   lines.push(effortLine(bot?.effort));
   lines.push(...rulesLines(botId));
-  if (taskInput) lines.push(...workerMemoryLines(taskInput));
+  if (taskInput) lines.push(...workerMemoryLines(taskInput, botId));
   return lines.join('\n');
 }
 
@@ -110,7 +115,7 @@ export class Workers {
       required: ['question'],
       additionalProperties: false,
     },
-    tools: ['research-tools'],
+    tools: ['research-tools', 'skill-tools'],
     maxIterations: 16,
     system: (input) =>
       builtinSystem(
@@ -123,7 +128,7 @@ export class Workers {
           '本地任务优先用 find_files / search_text / bash 精准定位；拿到够用的材料立即收口写结论，避免无意义重复搜同一个关键词。',
         ],
         true,
-        undefined,
+        [sourceStats().promptHint()].filter(Boolean),
         input,
       ),
   })
@@ -140,7 +145,7 @@ export class Workers {
       required: ['brief'],
       additionalProperties: false,
     },
-    tools: ['research-tools'],
+    tools: ['research-tools', 'skill-tools'],
     maxIterations: 14,
     system: (input) =>
       builtinSystem(
@@ -169,7 +174,7 @@ export class Workers {
       required: ['botId', 'task'],
       additionalProperties: false,
     },
-    tools: ['research-tools'],
+    tools: ['research-tools', 'skill-tools'],
     maxIterations: 18,
     system: (task) => delegateSystem(task),
   })

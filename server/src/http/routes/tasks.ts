@@ -13,7 +13,11 @@ import { publishCollabEvent } from '../../collab/collab-events.js';
 import { titleOfRecord } from '../../bots/hive.js';
 import { TEMPLATES } from '../../router/routing.js';
 import { mockContinue } from '../../mock.js';
-import { taskMetaView, updateTaskMeta, mockTaskIdSet } from '../../tasks/task-meta.js';
+import { taskMetaView, updateTaskMeta, mockTaskIdSet, markTaskSteeredTo } from '../../tasks/task-meta.js';
+import { writeTaskHandoff, handoffFilePath, buildHandoffBlock } from '../../tasks/handoff.js';
+import { contextIdOfRecord } from '../../tasks/context.js';
+import { extractSteerMaterial, buildSteerExtraContext } from '../../tasks/steer-context.js';
+import { steerQueue, drainSteerQueueWithRunner } from '../../tasks/steer-queue.js';
 import { abortChildrenForTask } from '../../tasks/live.js';
 import { withMeta, stripTraceView as stripTrace } from '../../tasks/view-helpers.js';
 import { deliberationViewForRecord } from '../../router/deliberate.js';
@@ -127,6 +131,17 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       try {
       const rec = await runner.cancel(id);
       abortChildrenForTask(id);
+      const body = await readBody(req);
+      try {
+        const bb = (cur.spec as { options?: { blackboard?: Record<string, unknown> } } | undefined)?.options?.blackboard;
+        runtime().feedback.record({
+          signal: 'task_cancelled_human',
+          taskId: id,
+          ...(typeof bb?.contextId === 'string' ? { chainId: bb.contextId } : {}),
+          ...(typeof bb?.botId === 'string' ? { botId: bb.botId } : {}),
+          text: typeof body.reason === 'string' ? body.reason.slice(0, 300) : undefined,
+        });
+      } catch { /* 反馈异常不影响取消 */ }
       runtime().audit.append({
         traceId: id,
         actor: 'human',
@@ -148,6 +163,37 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       }
       throw e;
       }
+    },
+  },
+  {
+    method: 'POST',
+    pattern: '/tasks/:id/feedback',
+    handler: async (req, res, ctx) => {
+      const { params, spaceId, identity } = ctx;
+      const id = decodeURIComponent(params.id);
+      const cur = await runner.poll(id);
+      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      const body = await readBody(req);
+      if (body.rating !== 'up' && body.rating !== 'down') return json(res, 400, { error: 'rating 只能是 up（这单不错）或 down（需要返工/不满意）' });
+      const note = typeof body.note === 'string' ? body.note.trim().slice(0, 400) : '';
+      const bb = (cur.spec as { options?: { blackboard?: Record<string, unknown> } } | undefined)?.options?.blackboard ?? {};
+      const botId = typeof bb.botId === 'string' ? bb.botId : (bb.routeDecision as { botId?: string } | undefined)?.botId;
+      runtime().feedback.record({
+        signal: body.rating === 'up' ? 'task_praised' : 'task_criticized',
+        taskId: id,
+        ...(typeof bb.contextId === 'string' ? { chainId: bb.contextId } : {}),
+        ...(botId ? { botId } : {}),
+        ...(note ? { text: note } : {}),
+        meta: { by: identity.name },
+      });
+      runtime().audit.append({
+        traceId: id,
+        actor: 'human',
+        action: `${body.rating === 'up' ? '点赞本次交付（正向手艺信号）' : '点踩本次交付（负向改进信号）'}${note ? `：${note.slice(0, 40)}` : ''}`,
+        decision: 'record',
+        detail: { rating: body.rating, botId },
+      });
+      return json(res, 200, { ok: true, rating: body.rating });
     },
   },
   {
@@ -218,9 +264,156 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       decision: rejectedCount > 0 ? 'deny' : 'allow',
       detail: { decidedBy, memberId: identity.id, memberName: identity.name, decidedIds, taskBeforeStatus: before?.status ?? 'unknown' },
       });
+      try {
+        const bb = (before.spec as { options?: { blackboard?: Record<string, unknown> } } | undefined)?.options?.blackboard;
+        const baseFb = {
+          taskId: approveTaskId,
+          ...(typeof bb?.contextId === 'string' ? { chainId: bb.contextId } : {}),
+          ...(typeof bb?.botId === 'string' ? { botId: bb.botId } : {}),
+        };
+        if (approvedCount > 0) runtime().feedback.record({ ...baseFb, signal: 'tool_approved', meta: { approvedCount, decidedBy } });
+        if (rejectedCount > 0) runtime().feedback.record({ ...baseFb, signal: 'tool_rejected', text: reason, meta: { rejectedCount, decidedBy } });
+      } catch { /* 反馈异常不影响审批 */ }
       publishCollabEvent('board', approveTaskId);
       json(res, 200, stripTrace(rec as unknown as Record<string, unknown>, false, identity.id));
       return;
+    },
+  },
+  {
+    method: 'GET',
+    pattern: '/tasks/:id/queue',
+    handler: async (req, res, ctx) => {
+      const { params, spaceId } = ctx;
+      const id = decodeURIComponent(params.id);
+      const cur = await runner.poll(id);
+      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      const chainId = contextIdOfRecord(cur as unknown as Record<string, unknown>) ?? id;
+      const items = steerQueue().listForChain(chainId);
+      return json(res, 200, { chainId, items, pendingCount: items.filter((i) => i.status === 'pending').length });
+    },
+  },
+  {
+    method: 'POST',
+    pattern: '/tasks/:id/queue/cancel',
+    handler: async (req, res, ctx) => {
+      const { params, spaceId } = ctx;
+      const id = decodeURIComponent(params.id);
+      const body = await readBody(req);
+      const queueId = typeof body.queueId === 'string' ? body.queueId : '';
+      const cur = await runner.poll(id);
+      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      const ok = steerQueue().cancel(queueId, spaceId);
+      return json(res, ok ? 200 : 404, { ok });
+    },
+  },
+  {
+    method: 'POST',
+    pattern: '/tasks/:id/steer',
+    handler: async (req, res, ctx) => {
+      const { params, spaceId, identity } = ctx;
+      const id = decodeURIComponent(params.id);
+      const cur = await runner.poll(id);
+      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      const body = await readBody(req);
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      if (!text) return json(res, 400, { error: '请输入要交代的指令内容' });
+      if (text.length > 4000) return json(res, 400, { error: '单次插话内容请控制在 4000 字以内' });
+      const mode = body.mode === 'queue' ? 'queue' : 'steer';
+      const recObj = cur as unknown as Record<string, unknown>;
+      const bb = (cur.spec as { options?: { blackboard?: Record<string, unknown> } } | undefined)?.options?.blackboard ?? {};
+      const chainId = contextIdOfRecord(recObj) ?? id;
+      const prevBotId = typeof bb.botId === 'string' ? bb.botId : (bb.routeDecision as { botId?: string } | undefined)?.botId;
+      const botId = typeof body.botId === 'string' && body.botId.trim() ? body.botId.trim() : prevBotId;
+      const prevCodeOpts = bb.codeOpts as { engine?: 'auto'|'claude'|'codex'|'kimi'|'deepseek'; mode?: 'edit'|'plan'; cwd?: string } | undefined;
+      const onAudit = (item: { id: string; originTaskId: string; chainId: string }, ok: boolean, detail: string): void => {
+        runtime().audit.append({
+          traceId: item.originTaskId,
+          actor: 'system',
+          action: detail,
+          decision: ok ? 'allow' : 'deny',
+          detail: { queueId: item.id, chainId: item.chainId },
+        });
+        publishCollabEvent('board', item.originTaskId);
+      };
+
+      if (mode === 'queue') {
+        const item = steerQueue().enqueue({
+          chainId,
+          originTaskId: id,
+          spaceId,
+          text,
+          source: 'followup',
+          ...(botId ? { botId } : {}),
+          ...(prevCodeOpts ? { codeOpts: prevCodeOpts } : {}),
+        });
+        // 若当前链已不在跑则立即触发一次 drain（当场续派，不必等下一个轮询周期）
+        await drainSteerQueueWithRunner({ runner, submit: s.submitTask, chainId, spaceId, onAudit });
+        const fresh = steerQueue().listForChain(chainId);
+        const after = fresh.find((x) => x.id === item.id);
+        return json(res, 200, {
+          ok: true,
+          mode: 'queue',
+          queued: true,
+          dispatched: after?.status === 'dispatched',
+          ...(after?.dispatchedTaskId ? { taskId: after.dispatchedTaskId } : {}),
+          queueItem: after,
+          items: fresh,
+        });
+      }
+
+      // mode === 'steer'：优雅中止当前执行 + 携带已抓 URL/正文摘录交接原地续派，绝不从零重搜
+      const isActive = cur.status === 'queued' || cur.status === 'running' || cur.status === 'suspended';
+      if (isActive) {
+        try {
+          await runner.cancel(id);
+        } catch (e) {
+          const st = (e as { status?: number }).status;
+          if (st !== 409) throw e;
+        }
+        abortChildrenForTask(id);
+      }
+      const settled = (await runner.poll(id)) ?? cur;
+      writeTaskHandoff(settled as unknown as Record<string, unknown>);
+      const material = extractSteerMaterial(settled as unknown as Record<string, unknown>);
+      const handoffBlock = buildHandoffBlock(chainId, s.tasksFile === ':memory:' ? undefined : s.tasksFile);
+      const extraContext = [buildSteerExtraContext(material, id), handoffBlock].filter(Boolean).join('\n\n');
+
+      runtime().feedback.record({
+        signal: 'task_steered',
+        taskId: id,
+        chainId,
+        ...(botId ? { botId } : {}),
+        text: text.slice(0, 400),
+        meta: { sourceUrlsCount: material.urls.length, excerptsCount: material.excerpts.length, by: identity.name },
+      });
+      runtime().audit.append({
+        traceId: id,
+        actor: 'human',
+        action: `在跑插话接管：${isActive ? '中止当前执行并' : '基于刚结束任务'}携带已抓材料继续——${text.slice(0, 40)}`,
+        decision: 'record',
+        level: 'L1',
+        detail: { previousStatus: cur.status, chainId, sourceUrlsCount: material.urls.length },
+      });
+
+      const next = await s.submitTask(text, {
+        source: 'steer',
+        contextId: chainId,
+        spaceId,
+        ...(botId ? { botId } : {}),
+        ...(prevCodeOpts ? { codeOpts: prevCodeOpts } : {}),
+        extraContext,
+        steeredFromTaskId: id,
+      });
+      markTaskSteeredTo(id, next.taskId);
+      publishCollabEvent('board', id);
+      return json(res, 200, {
+        ok: true,
+        mode: 'steer',
+        previousStatus: cur.status,
+        taskId: next.taskId,
+        task: stripTrace(next as unknown as Record<string, unknown>, false, identity.id),
+        handoffFile: handoffFilePath(chainId, s.tasksFile === ':memory:' ? undefined : s.tasksFile),
+      });
     },
   },
   {

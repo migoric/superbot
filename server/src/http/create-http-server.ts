@@ -16,6 +16,7 @@ import { createDispatchRoutes } from './routes/dispatch.js';
 import { createTaskRoutes } from './routes/tasks.js';
 import { createSettingsRoutes } from './routes/settings.js';
 import { createGovernanceRoutes } from './routes/governance.js';
+import { createSkillRoutes } from './routes/skills.js';
 import { createBotRoutes } from './routes/bots.js';
 import { createAutomationRoutes } from './routes/automations.js';
 import { createCoderRoutes } from './routes/coders.js';
@@ -65,6 +66,7 @@ export function createHttpServer(initialHost: string, services: HttpServices, we
     ...createTaskRoutes(services),
     ...createSettingsRoutes(services),
     ...createGovernanceRoutes(services),
+    ...createSkillRoutes(services),
     ...createBotRoutes(services),
     ...createAutomationRoutes(services),
     ...createCoderRoutes(services),

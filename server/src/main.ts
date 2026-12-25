@@ -27,6 +27,8 @@ import { allRules } from './bots/rules.js';
 import { TrustAutoApprover, runtime } from './runtime/index.js';
 import { ModelCircuitBreaker } from './runtime/resource-scheduler.js';
 import { writeTaskHandoff, pruneOldHandoffFiles } from './tasks/handoff.js';
+import { drainSteerQueueWithRunner } from './tasks/steer-queue.js';
+import { sourceStats } from './tools/source-stats.js';
 import { DispatchService } from './tasks/dispatch-service.js';
 import { mockTaskIdSet, pruneOrphanTaskMeta } from './tasks/task-meta.js';
 import { isMockRecord } from './tasks/task-space.js';
@@ -112,10 +114,60 @@ async function boot(): Promise<void> {
             writeTaskHandoff(rec as unknown as Record<string, unknown>);
           } catch { /* HANDOFF 落盘失败不影响终态处理 */ }
           try {
+            const recObj = rec as unknown as Record<string, unknown>;
+            const bb = ((recObj.spec as { options?: { blackboard?: Record<string, unknown> } } | undefined)?.options?.blackboard ?? {}) as Record<string, unknown>;
+            const rd = (bb.routeDecision ?? {}) as { botId?: unknown };
+            const botId = (typeof bb.botId === 'string' && bb.botId) || (typeof rd.botId === 'string' && rd.botId) || undefined;
+            const chainId = typeof bb.contextId === 'string' && bb.contextId ? bb.contextId : undefined;
+            const status = String(rec.status);
+            const u = (recObj.usageTotal ?? {}) as Record<string, number>;
+            const num = (...xs: unknown[]): number => (xs.find((v) => typeof v === 'number' && Number.isFinite(v)) as number | undefined) ?? 0;
+            const tokens = typeof u.totalTokens === 'number' ? u.totalTokens : num(u.inputTokens, u.input) + num(u.outputTokens, u.output) + num(u.cacheReadTokens, u.cacheRead) + num(u.cacheCreationTokens, u.cacheWrite);
+            const durationMs = typeof recObj.finishedAt === 'number' && typeof recObj.createdAt === 'number' ? recObj.finishedAt - recObj.createdAt : undefined;
+            rtBoot.feedback.record({
+              signal: status === 'succeeded' ? 'outcome_succeeded' : status === 'cancelled' ? 'outcome_cancelled' : 'outcome_failed',
+              taskId: rec.taskId,
+              ...(chainId ? { chainId } : {}),
+              ...(botId ? { botId } : {}),
+              ...(tokens > 0 ? { tokens } : {}),
+              ...(durationMs !== undefined ? { durationMs } : {}),
+            });
+            const resObj = (recObj.result ?? {}) as Record<string, unknown>;
+            const ver = (resObj.verification ?? {}) as { status?: string; issues?: unknown };
+            if (ver.status === 'issues_found') {
+              rtBoot.feedback.record({
+                signal: 'acceptance_failed',
+                taskId: rec.taskId,
+                ...(chainId ? { chainId } : {}),
+                ...(botId ? { botId } : {}),
+                text: Array.isArray(ver.issues) ? ver.issues.filter((x): x is string => typeof x === 'string').join('；').slice(0, 300) : '交付验收存在未满足项',
+              });
+            }
+            if (status !== 'cancelled' && ((resObj.struggle as { notable?: boolean } | undefined)?.notable || ver.status === 'issues_found')) {
+              const summary = `任务「${String(bb.taskText ?? '').slice(0, 120)}」执行中出现${(resObj.struggle as { notable?: boolean } | undefined)?.notable ? '重复检索/工具打转迹象' : ''}${ver.status === 'issues_found' ? '交付验收存在未满足项' : ''}。请提炼一条下次同类任务如何避免打转或漏项的简短可执行规矩；若纯属个案无可泛化经验请返回空。`;
+              void rtBoot.memory.writePathAsync(summary, 'tool', `task:${rec.taskId}`, {
+                persistPending: true,
+                gateClaims: true,
+                scope: botId ? { kind: 'bot', id: botId } : { kind: 'global' },
+              }).catch(() => undefined);
+            }
+          } catch { /* 反馈账本异常不影响终态通知 */ }
+          try {
             syncCollabUsage([rec as unknown as Record<string, unknown>]);
           } catch { /* 计量异常不影响终态通知 */ }
           publishCollabEvent('board', rec.taskId);
           void notifier.pushTaskNotification(rec as unknown as Record<string, unknown>);
+          // 排队交代自动续派：等 HANDOFF 与终态落盘稳定后异步 drain（按 chain 串行，不并发开分支）
+          const timer = setTimeout(() => {
+            void drainSteerQueueWithRunner({
+              runner,
+              submit: (t, o) => dispatch.submitTask(t, o),
+              onAudit: (item, ok, detail) => {
+                rtBoot.audit.append({ traceId: item.originTaskId, actor: 'system', action: detail, decision: ok ? 'allow' : 'deny', detail: { queueId: item.id, chainId: item.chainId } });
+              },
+            }).catch(() => undefined);
+          }, 60);
+          timer.unref?.();
         },
       },
     ],
@@ -197,6 +249,20 @@ async function boot(): Promise<void> {
       intervalMs: 3_000,
       immediate: true,
       run: () => notifier.remoteNotifyTick(),
+    },
+    {
+      name: 'steer-queue-drain',
+      intervalMs: 5_000,
+      run: async () => {
+        await drainSteerQueueWithRunner({
+          runner,
+          submit: (t, o) => dispatch.submitTask(t, o),
+          onAudit: (item, ok, detail) => {
+            rtBoot.audit.append({ traceId: item.originTaskId, actor: 'system', action: detail, decision: ok ? 'allow' : 'deny', detail: { queueId: item.id, chainId: item.chainId } });
+          },
+        }).catch(() => undefined);
+        sourceStats().flush();
+      },
     },
   ]);
   jobs.start();

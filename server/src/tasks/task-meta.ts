@@ -25,6 +25,7 @@ export interface TaskMeta {
   title?: string;
   archived?: boolean;
   pinned?: boolean;
+  steeredToTaskId?: string;
   updatedAt: number;
 }
 
@@ -85,13 +86,21 @@ export function mockTaskIdSet(): Set<string> {
   return new Set(loadMock());
 }
 
-export function taskMetaView(taskId: string): { customTitle?: string; archived: boolean; pinned: boolean } {
+export function taskMetaView(taskId: string): { customTitle?: string; archived: boolean; pinned: boolean; steeredToTaskId?: string } {
   const m = loadMeta()[taskId];
   return {
     ...(m?.title ? { customTitle: m.title } : {}),
     archived: Boolean(m?.archived),
     pinned: Boolean(m?.pinned),
+    ...(m?.steeredToTaskId ? { steeredToTaskId: m.steeredToTaskId } : {}),
   };
+}
+
+export function markTaskSteeredTo(taskId: string, newTaskId: string): void {
+  const all = loadMeta();
+  const cur: TaskMeta = { ...(all[taskId] ?? {}), updatedAt: Date.now(), steeredToTaskId: newTaskId };
+  all[taskId] = cur;
+  persistJson(metaFilePath(), all);
 }
 
 export function updateTaskMeta(

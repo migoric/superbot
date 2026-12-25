@@ -17,7 +17,7 @@
  * 统一交给多引擎编程层（Claude Code / Codex CLI / Kimi / DeepSeek 内置编程 Agent）；
  * system 里附上本机扫到的项目目录，Router 才能填对 cwd。
  */
-import { SystemPrompt, createApp } from '@migor/agentia';
+import { SystemPrompt, createApp, RunContext } from '@migor/agentia';
 import { providers } from './registry.js';
 import { customBots, listBots } from '../bots/bots.js';
 import { apiCoderSpec } from '../coding/code-agent.js';
@@ -29,6 +29,7 @@ import { runtime } from '../runtime/index.js';
 import { resourceLockMiddleware, sharedResourceLocks } from '../runtime/resource-scheduler.js';
 import { routerContextPolicy, routerMaxToolResultChars } from '../runtime/budget.js';
 import { createLoopGuardMiddleware } from '../runtime/loop-guard.js';
+import { skillCatalog } from '../tools/skill-catalog.js';
 import { localBridgeAvailable } from '../bridge/mac.js';
 
 function baseRules(hasLocalBridge: boolean): string {
@@ -144,14 +145,30 @@ export async function buildRouter() {
   return createApp({
     name: 'superdesk-router',
     providers,
-    toolSources: ['workers', 'local-tools', 'coding-tools'],
+    toolSources: ['workers', 'local-tools', 'coding-tools', 'skill-tools'],
     priceOverrides: superdeskPricing(),
     contextPolicy: routerContextPolicy(),
     maxToolResultChars: routerMaxToolResultChars(),
-    system: new SystemPrompt().add('role', ROUTER_SYSTEM(), true),
+    system: new SystemPrompt().add('role', ROUTER_SYSTEM(), true).add('skills', skillCatalog().promptSummary() || '按需技能目录：可调用 list_skills 查看本机可用技能，再用 load_skill 读取全文。', false),
     // 防打转（相同检索重复拦截）+ 图 4/6 工具网关 + 资源级互斥锁 + 实时步骤追踪；挂起仍走框架 approval:'required'
     middleware: [
-      createLoopGuardMiddleware(),
+      createLoopGuardMiddleware({
+        onTrip: (info) => {
+          try {
+            const bb = RunContext.current();
+            const botId = bb?.get('botId');
+            const cid = bb?.get('contextId');
+            runtime().feedback.record({
+              signal: 'loop_guard_tripped',
+              taskId: info.runKey,
+              ...(typeof cid === 'string' && cid ? { chainId: cid } : {}),
+              ...(typeof botId === 'string' && botId ? { botId } : {}),
+              text: `防打转护栏拦截 ${info.tool}（${info.kind}，第 ${info.attempt} 次）`,
+              meta: { kind: info.kind, tool: info.tool, attempt: info.attempt },
+            });
+          } catch { /* 账本异常不影响拦截 */ }
+        },
+      }),
       runtime().capabilityMiddleware(),
       resourceLockMiddleware(sharedResourceLocks, { audit: runtime().audit }),
       liveStepMiddleware(),

@@ -10,10 +10,12 @@ import { Workers } from '../workers/index.js';
 import { LocalTools } from '../workers/tools.js';
 import { CodingTools } from '../workers/coding.js';
 import { ResearchTools } from '../tools/research-tools.js';
+import { SkillTools } from '../tools/skill-tools.js';
 
 export const providers: Provider[] = [
   { provide: 'workers', useClass: Workers },
   { provide: 'local-tools', useClass: LocalTools },
   { provide: 'coding-tools', useClass: CodingTools },
   { provide: 'research-tools', useClass: ResearchTools },
+  { provide: 'skill-tools', useClass: SkillTools },
 ];

@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import type { AsyncRunner, TaskRecord } from '@migor/agentia';
 import { findBot } from '../bots/bots.js';
 import { flowForBot, mockClient, resetMockScript } from '../mock.js';
-import { runtime } from '../runtime/index.js';
+import { runtime, formatMemoryInjectionLine } from '../runtime/index.js';
 import { findCoalescibleRecord } from '../runtime/resource-scheduler.js';
 import { deriveAcceptanceCriteria, formatCriteriaBlock } from '../runtime/acceptance.js';
 import { getCodeDefaults } from '../settings/settings.js';
@@ -42,6 +42,10 @@ export interface DispatchSubmitOptions {
   /** 零模型合批：同一 coalesceKey 已有在跑（未挂起）任务时直接复用，不再起新模型轮次 */
   coalesce?: boolean;
   coalesceKey?: string;
+  /** 额外上下文块（如 steer 插话交接的已抓来源与正文摘录），插在承接上下文之后 */
+  extraContext?: string;
+  /** 该任务由哪条旧任务 steer 插话接管而来（写入 blackboard 便于溯源） */
+  steeredFromTaskId?: string;
 }
 
 export interface DispatchServiceDeps {
@@ -83,12 +87,16 @@ export class DispatchService {
   }
 
   /** 按任务文本召回非「规矩」类的长期偏好与事实（规矩已由 rules.ts 单独注入，避免重复） */
-  private buildMemoryBlock(taskText: string): string {
+  private buildMemoryBlock(taskText: string, scope?: { spaceId?: string; botId?: string }): string {
     try {
-      const recalled = runtime().memory.recallPath(taskText, { maxEntries: 3, maxChars: 400 });
+      const recalled = runtime().memory.recallPath(taskText, {
+        maxEntries: 4,
+        maxChars: 600,
+        scope: { ...(scope?.spaceId ? { spaceId: scope.spaceId } : {}), ...(scope?.botId ? { botId: scope.botId } : {}) },
+      });
       const usable = recalled.injected.filter((e) => !e.key.startsWith('rule:'));
       if (usable.length === 0) return '';
-      return `\n\n【与本次任务可能相关的用户偏好与长期记忆（仅供参考；若与本次要求冲突，以本次要求为准；派给专员执行时若相关，请在 question / brief / task 参数里原样转达）】\n${usable.map((e) => `- ${e.value}`).join('\n')}`;
+      return `\n\n【与本次任务可能相关的用户偏好与长期记忆（个人偏好若与本次要求冲突以本次要求为准；标注为「用户此前观点/主张」的仅供参考；派给专员执行时若相关，请在 question / brief / task 参数里原样转达）】\n${usable.map((e) => formatMemoryInjectionLine(e)).join('\n')}`;
     } catch {
       return '';
     }
@@ -159,7 +167,7 @@ export class DispatchService {
     const contextBlock = opts.contextId && carryContext ? await this.buildContextBlock(opts.contextId, spaceId) : undefined;
     const handoffBlock = opts.contextId && carryContext ? buildHandoffBlock(opts.contextId, tasksFileForHandoff) : undefined;
     const attachmentBlock = buildAttachmentBlock(opts.attachments ?? [], tasksFile);
-    const memoryBlock = this.buildMemoryBlock(task);
+    const memoryBlock = this.buildMemoryBlock(task, { spaceId, ...(target ? { botId: target.id } : {}) });
     const criteriaBlock = !opts.deliberateSeed && criteria.length > 0 ? formatCriteriaBlock(criteria) : '';
     const prefix = target && !mock && !opts.deliberateSeed ? `@${target.name} ` : '';
     const codeHint = hardRoute.hard
@@ -170,7 +178,8 @@ export class DispatchService {
     const baseContent = `${prefix}${task}${opts.deliberateSeed ? '' : codeHint}`;
     const targetBlock = target && !opts.deliberateSeed ? this.buildExplicitTargetBlock(target) : '';
     const handoffTail = handoffBlock ? `\n\n${handoffBlock}` : '';
-    const tail = `${handoffTail}${contextBlock ? `\n\n${contextBlock}` : ''}${attachmentBlock}${memoryBlock}${criteriaBlock}${targetBlock}`;
+    const extraContextBlock = opts.extraContext ? `\n\n${opts.extraContext}` : '';
+    const tail = `${handoffTail}${contextBlock ? `\n\n${contextBlock}` : ''}${extraContextBlock}${attachmentBlock}${memoryBlock}${criteriaBlock}${targetBlock}`;
     const content = !opts.deliberateSeed ? `${baseContent}${tail}` : baseContent;
     // 圆桌只把干净 topic 交给 Roundtable（topic 决定议题标题与 blackboard 持久化摘要），额外上下文走 contextText
     const mergedContextText = [handoffBlock, contextBlock, attachmentBlock.trim(), memoryBlock.trim()].filter(Boolean).join('\n\n');
@@ -208,6 +217,7 @@ export class DispatchService {
             routeDecision,
             taskText: task.slice(0, 4000),
             taskSource: opts.source,
+            ...(opts.steeredFromTaskId ? { steeredFromTaskId: opts.steeredFromTaskId } : {}),
             acceptanceCriteria: criteria,
             ...(opts.quiet ? { quiet: true } : {}),
             ...(opts.coalesceKey ? { coalesceKey: opts.coalesceKey } : {}),
@@ -230,6 +240,36 @@ export class DispatchService {
     );
     if (mock) markMockTask(rec.taskId);
     bindRunToken(rec.taskId, runToken);
+    if (!mock && opts.contextId && opts.source !== 'automation' && opts.source !== 'steer') {
+      try {
+        runtime().feedback.record({
+          signal: 'task_followup',
+          taskId: rec.taskId,
+          chainId: contextChainId,
+          ...(target ? { botId: target.id } : {}),
+          text: task.slice(0, 400),
+          meta: { source: opts.source },
+        });
+        // 改派专员检测：同一承接链上一条已执行任务的显式专员与本次不同 → task_rerouted
+        const all = (await this.runner.list()) as unknown as Array<Record<string, unknown>>;
+        const prevOnChain = all
+          .filter((r) => String(r.taskId ?? '') !== rec.taskId && (r.spec as { options?: { blackboard?: Record<string, unknown> } })?.options?.blackboard?.contextId === contextChainId)
+          .sort((a, b) => Number(b.createdAt ?? 0) - Number(a.createdAt ?? 0))[0];
+        const prevBb = (prevOnChain?.spec as { options?: { blackboard?: Record<string, unknown> } } | undefined)?.options?.blackboard;
+        const prevBot = typeof prevBb?.botId === 'string' ? prevBb.botId : (prevBb?.routeDecision as { botId?: string } | undefined)?.botId;
+        const curBot = target?.id ?? opts.botId;
+        if (prevBot && curBot && prevBot !== curBot && opts.botId) {
+          runtime().feedback.record({
+            signal: 'task_rerouted',
+            taskId: rec.taskId,
+            chainId: contextChainId,
+            botId: prevBot,
+            text: `用户从 ${prevBot} 改派给 ${curBot}`,
+            meta: { fromBotId: prevBot, toBotId: curBot },
+          });
+        }
+      } catch { /* 反馈账本异常不影响派活 */ }
+    }
     publishCollabEvent('board', rec.taskId);
     return { ...rec, coalesced: false };
   }

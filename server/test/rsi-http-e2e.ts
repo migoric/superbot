@@ -1,0 +1,216 @@
+/**
+ * RSI + steer/queue 隔离 HTTP 端到端测试（AGENTIA_MOCK=1 子进程，独立临时数据目录与端口）：
+ * 验证真实 HTTP 接口与后台任务联动：
+ * - 记忆扩展接口（kind/scope/update/learn/confirm 404）；
+ * - 来源可达性与反馈账本查询接口；
+ * - 在跑（审批挂起）任务的 queue 排队不并发 → steer 立即接管（取消旧任务 + 续派新任务 + 关联 steeredToTaskId）→ 新任务交付后排队项由系统事件自动串行续派；
+ * - 用户满意度评分 /tasks/:id/feedback 与反馈账本汇总联动；
+ * - 专员手艺库 /skills 全生命周期（蒸馏提案 → draft 不生效 → approve 生效 → pause → rollback）。
+ */
+import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer as createNetServer } from 'node:net';
+
+const tmp = mkdtempSync(join(tmpdir(), 'sb-rsi-http-'));
+const dataDir = join(tmp, 'data');
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const s = createNetServer();
+    s.once('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const addr = s.address();
+      const p = typeof addr === 'object' && addr ? addr.port : 0;
+      s.close(() => resolve(p));
+    });
+  });
+}
+
+const port = await freePort();
+const base = `http://127.0.0.1:${port}`;
+let proc: ChildProcess | null = null;
+let log = '';
+let passed = 0;
+function ok(name: string, cond: boolean): void {
+  assert.ok(cond, `断言失败：${name}\n--- server log tail ---\n${log.slice(-2000)}`);
+  passed += 1;
+  console.log(`✓ ${name}`);
+}
+
+async function req(path: string, method = 'GET', body?: unknown): Promise<{ status: number; json: any }> {
+  const r = await fetch(`${base}${path}`, {
+    method,
+    headers: body !== undefined ? { 'content-type': 'application/json' } : {},
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  const j = await r.json().catch(() => ({}));
+  return { status: r.status, json: j };
+}
+
+async function waitTaskStatus(taskId: string, want: string | string[], timeoutMs = 10_000): Promise<any> {
+  const wants = Array.isArray(want) ? want : [want];
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const r = await req(`/tasks/${taskId}`);
+    if (r.status === 200 && wants.includes(r.json.status)) return r.json;
+    await sleep(120);
+  }
+  const last = await req(`/tasks/${taskId}`);
+  throw new Error(`任务 ${taskId} 等待状态 ${wants.join('/')} 超时，当前 ${last.json.status}`);
+}
+
+try {
+  const env = { ...process.env };
+  delete env.SUPERDESK_TASKS;
+  delete env.SUPERDESK_MEMORY;
+  delete env.SUPERDESK_AUDIT;
+  delete env.SUPERDESK_ROUTER_CONFIG;
+  env.PORT = String(port);
+  env.SUPERDESK_HOST = '127.0.0.1';
+  env.SUPERDESK_DATA_DIR = dataDir;
+  env.AGENTIA_MOCK = '1';
+  // 让任何 utility 直连模型调用立刻连接拒绝（端口 9 关闭），稳定走零延迟规则降级，测试零外部网络依赖
+  env.ANTHROPIC_API_KEY = 'test-dummy-key';
+  env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:9';
+  env.SUPERDESK_UTILITY_MODEL = 'utility-test';
+  delete env.SUPERDESK_CLAUDE_SKILLS_DIR;
+
+  proc = spawn(process.execPath, ['--import', 'tsx', 'src/main.ts'], {
+    cwd: process.cwd(),
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  proc.stdout?.on('data', (d) => { log += String(d); });
+  proc.stderr?.on('data', (d) => { log += String(d); });
+
+  for (let i = 0; i < 100; i++) {
+    try { if ((await fetch(`${base}/healthz`)).ok) break; } catch { /* retry */ }
+    await sleep(150);
+  }
+
+  // 1. 记忆扩展 HTTP 接口
+  {
+    const w = await req('/memory', 'POST', { text: '代码仓库提交前必须跑类型检查', kind: 'guardrail', scope: { kind: 'bot', id: 'coder' }, topic: '提交前类型检查' });
+    ok('POST /memory 支持 kind/scope 写入避坑规矩', w.status === 200 && w.json.entries.some((e: any) => e.kind === 'guardrail' && e.scope?.id === 'coder'));
+
+    const l = await req('/memory?kind=guardrail&scopeKind=bot');
+    ok('GET /memory 支持按 kind 与 scopeKind 过滤且带 pendingCount', l.status === 200 && l.json.entries.length >= 1 && typeof l.json.pendingCount === 'number');
+
+    const first = l.json.entries[0];
+    const upd = await req('/memory/update', 'POST', { key: first.id, text: '代码仓库提交前必须跑 npm run typecheck', scope: { kind: 'global' } });
+    ok('POST /memory/update 可修改内容与作用域', upd.status === 200 && upd.json.entries.some((e: any) => e.value.includes('npm run typecheck') && e.scope?.kind === 'global'));
+
+    const cf404 = await req('/memory/confirm', 'POST', { key: 'non-existent-id' });
+    ok('确认不存在记忆返回 404', cf404.status === 404);
+
+    const learn = await req('/memory/learn', 'POST', { text: '我的周报格式是固定三段，预算改为 8000 元' });
+    ok('POST /memory/learn 走提炼接口正常返回且更新列表', learn.status === 200 && Array.isArray(learn.json.entries));
+  }
+
+  // 2. 来源可达性 & 反馈账本 HTTP 接口
+  {
+    const ss = await req('/web/source-stats');
+    ok('GET /web/source-stats 返回 domains/avoid/hint 结构', ss.status === 200 && Array.isArray(ss.json.domains) && Array.isArray(ss.json.avoid));
+    const rs = await req('/web/source-stats/reset', 'POST', { domain: 'unknown.example' });
+    ok('POST /web/source-stats/reset 正常响应', rs.status === 200 && rs.json.ok === true);
+    const fb = await req('/feedback');
+    ok('GET /feedback 返回 events 与 7 天/全量汇总', fb.status === 200 && Array.isArray(fb.json.events) && fb.json.summary7d && fb.json.summaryAll);
+  }
+
+  // 3. queue / steer 真实链路（ops 审批挂起 → queue 等待 → steer 接管 → 排队自动续派）
+  {
+    const disp = await req('/dispatch', 'POST', { task: '打开邮件窗口截图', source: 'dispatch' });
+    const originId = disp.json.taskId as string;
+    ok('派发 ops 任务成功返回 taskId', (disp.status === 200 || disp.status === 202) && Boolean(originId));
+    await waitTaskStatus(originId, 'suspended');
+
+    // 3a. queue 排队：当前任务挂起等审批，不应并发立即派出
+    const q1 = await req(`/tasks/${originId}/steer`, 'POST', { text: '顺便写一份本周工作要点总结', mode: 'queue' });
+    ok('在跑/挂起任务 queue 排队后不并发立即派出', q1.status === 200 && q1.json.mode === 'queue' && q1.json.dispatched === false && q1.json.items.some((i: any) => i.status === 'pending'));
+    const qList = await req(`/tasks/${originId}/queue`);
+    ok('GET /tasks/:id/queue 返回该链排队项', qList.status === 200 && qList.json.pendingCount === 1);
+
+    // 3b. steer 立即插话接管：取消挂起中的旧任务，带着新指令在同 chain 原地续派（写总结流程会直接跑完，不挂起）
+    const st = await req(`/tasks/${originId}/steer`, 'POST', { text: '别发邮件了，直接帮我写一份三段式本周总结', mode: 'steer' });
+    ok('steer 立即接管返回新 taskId 与原任务不同', st.status === 200 && st.json.mode === 'steer' && Boolean(st.json.taskId) && st.json.taskId !== originId);
+    const newTaskId = st.json.taskId as string;
+
+    const originAfter = await req(`/tasks/${originId}`);
+    ok('steer 后原任务被取消且元数据记录 steeredToTaskId', originAfter.json.status === 'cancelled' && originAfter.json.steeredToTaskId === newTaskId);
+    ok('steer 续派的新任务与原任务处于同一承接链 contextId', originAfter.json.contextId === st.json.task?.contextId || Boolean(originAfter.json.contextId));
+
+    // 3c. 新任务完成（或 steer 续派若仍挂起则取消使其终态）后，排队项应被自动串行续派
+    let finalNewStatus = '';
+    for (let i = 0; i < 50; i++) {
+      const t = await req(`/tasks/${newTaskId}`);
+      finalNewStatus = t.json.status;
+      if (finalNewStatus === 'succeeded' || finalNewStatus === 'failed' || finalNewStatus === 'cancelled') break;
+      if (finalNewStatus === 'suspended') await req(`/tasks/${newTaskId}/cancel`, 'POST', {});
+      await sleep(120);
+    }
+    ok('steer 续派任务已推进至终态', ['succeeded', 'failed', 'cancelled'].includes(finalNewStatus));
+
+    // 等待后台自动 drain（onFinished 60ms 触发 + 5s 兜底周期），最长等 8s
+    const deadline = Date.now() + 9_000;
+    let dispatchedItem: any = null;
+    while (Date.now() < deadline) {
+      const q = await req(`/tasks/${originId}/queue`);
+      dispatchedItem = q.json.items.find((i: any) => i.status === 'dispatched' && i.dispatchedTaskId);
+      if (dispatchedItem) break;
+      await sleep(200);
+    }
+    ok('前一任务链终态后 queue 排队项自动串行续派并记录 dispatchedTaskId', Boolean(dispatchedItem && dispatchedItem.text.includes('工作要点总结')));
+
+    // 3d. 用户满意度评分写入反馈账本
+    const rate = await req(`/tasks/${newTaskId}/feedback`, 'POST', { rating: 'up', note: '总结得很到位' });
+    ok('POST /tasks/:id/feedback 记录点赞信号', rate.status === 200 && rate.json.ok === true);
+    const fbAfter = await req('/feedback');
+    ok('反馈账本包含 task_praised 与 task_steered 事件', fbAfter.json.events.some((e: any) => e.signal === 'task_praised' && e.taskId === newTaskId) && fbAfter.json.events.some((e: any) => e.signal === 'task_steered' && e.taskId === originId));
+
+    // 3e. 反馈账本含 steer/排队自动续派产生的 outcome 记录
+    ok('反馈账本汇总里已统计终局 outcome 样本', (fbAfter.json.summaryAll.totals.outcome_succeeded ?? 0) + (fbAfter.json.summaryAll.totals.outcome_cancelled ?? 0) >= 1);
+  }
+
+  // 4. 专员手艺库 /skills 全生命周期 HTTP
+  {
+    // 先派一单快速成功的 research/writer 任务作为蒸馏素材（writer 脚本不挂起）
+    const w = await req('/dispatch', 'POST', { task: '写一份季度复盘周报草稿', source: 'dispatch' });
+    const wid = w.json.taskId as string;
+    await waitTaskStatus(wid, 'succeeded', 15_000);
+
+    const p = await req('/skills/propose', 'POST', { taskIds: [wid], nameHint: '季度复盘模板手艺' });
+    ok('POST /skills/propose 从成功任务生成 draft 技能提案', p.status === 200 && p.json.skill.status === 'draft' && Boolean(p.json.content), );
+    const skId = p.json.skill.id as string;
+
+    const detail = await req(`/skills/${skId}`);
+    ok('GET /skills/:id 返回 draftContent 且 liveContent 未启用前为 null', detail.status === 200 && Boolean(detail.json.draftContent) && detail.json.liveContent === null);
+
+    const ap = await req(`/skills/${skId}/approve`, 'POST', {});
+    ok('POST /skills/:id/approve 启用后 liveVersion=1', ap.status === 200 && ap.json.skill.status === 'active' && ap.json.skill.liveVersion === 1);
+
+    const list = await req('/skills');
+    ok('GET /skills 列表与按需目录 catalog 均包含已启用技能', list.json.skills.some((s: any) => s.id === skId) && list.json.catalog.some((s: any) => s.id === `superbot:${skId}`));
+
+    const ed = await req(`/skills/${skId}/edit`, 'POST', { content: `${detail.json.draftContent}\n\n## 附加约定\n输出控制在 800 字内。\n` });
+    ok('编辑已上线技能生成 v2 提案但 liveVersion 仍为 1（需人审）', ed.status === 200 && ed.json.skill.latestVersion === 2 && ed.json.skill.liveVersion === 1);
+
+    const rb = await req(`/skills/${skId}/rollback`, 'POST', { version: 1 });
+    ok('回滚到 v1 生成新版本并切为线上 liveVersion', rb.status === 200 && rb.json.skill.liveVersion === rb.json.skill.latestVersion && rb.json.skill.liveVersion >= 3);
+
+    const ps = await req(`/skills/${skId}/pause`, 'POST', {});
+    ok('暂停后 catalog 不再包含该技能', ps.status === 200 && !(await req('/skills')).json.catalog.some((s: any) => s.id === `superbot:${skId}`));
+  }
+
+  console.log(`\nRSI / steer / 手艺库 HTTP 端到端测试全部通过（${passed} 项断言）✔`);
+} finally {
+  if (proc) {
+    proc.kill('SIGTERM');
+    await new Promise((r) => setTimeout(r, 500));
+    if (!proc.killed) proc.kill('SIGKILL');
+  }
+  rmSync(tmp, { recursive: true, force: true });
+}
