@@ -9,6 +9,7 @@
  * `engine: 'auto'` 按 claude → codex → kimi → deepseek 顺序挑第一个 ready 的引擎；显式指定引擎时若未就绪直接报错，
  * 绝不静默换引擎冒充。审批闸在 superdesk 这一层（@Tool approval:'required'）：用户批准后才会真正执行。
  */
+import { assertProjectCwd } from '../lib/path-utils.js';
 import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { readdir as readdirAsync, stat as statAsync } from 'node:fs/promises';
@@ -519,20 +520,6 @@ function interpret(r: ProcResult, bin: string, timeoutMs: number): ClaudeCodeRes
   throw new Error(`Claude Code 没跑通：${detail.slice(0, 1200)}`);
 }
 
-function normalizeCwd(raw: string): string {
-  const input = raw.trim();
-  if (!input) throw new Error('cwd 不能为空：要指定一个项目目录的绝对路径');
-  const expanded = input.startsWith('~') ? join(homedir(), input.slice(1)) : input;
-  if (!isAbsolute(expanded)) throw new Error(`cwd 必须是绝对路径，收到「${input}」`);
-  const dir = resolve(expanded);
-  if (dir === '/' || dir === homedir() || dir === resolve(homedir(), '..')) {
-    throw new Error(`cwd 不能是整个根目录/家目录（${dir}），请指定具体项目目录`);
-  }
-  if (!existsSync(dir) || !statSync(dir).isDirectory()) {
-    throw new Error(`cwd 目录不存在：${dir}`);
-  }
-  return dir;
-}
 
 /**
  * 清洗非交互 plan 模式的引擎噪音：Claude 在 -p --permission-mode plan 下拿不到 ExitPlanMode，
@@ -560,7 +547,7 @@ export function stripPlanModeNoise(text: string): string {
  * 只有 @Tool(approval:'required') 被用户批准后才会走到这里。
  */
 export async function runClaudeCode(input: ClaudeCodeInput): Promise<ClaudeCodeResult> {
-  const cwd = normalizeCwd(input.cwd);
+  const cwd = assertProjectCwd(input.cwd);
   const task = input.task.trim();
   if (!task) throw new Error('task 不能为空：写清要它在项目里做什么、做到什么算完');
   const mode: CodingMode = input.mode === 'plan' ? 'plan' : 'edit';
@@ -634,7 +621,7 @@ function interpretCodex(r: ProcResult, lastFile: string, bin: string, timeoutMs:
 }
 
 export async function runCodexCli(input: ClaudeCodeInput): Promise<ClaudeCodeResult> {
-  const cwd = normalizeCwd(input.cwd);
+  const cwd = assertProjectCwd(input.cwd);
   const task = input.task.trim();
   if (!task) throw new Error('task 不能为空：写清要它在项目里做什么、做到什么算完');
   const mode: CodingMode = input.mode === 'plan' ? 'plan' : 'edit';

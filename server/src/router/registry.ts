@@ -9,7 +9,7 @@ import type { Provider } from '@migor/agentia';
 import { Workers } from '../workers/index.js';
 import { LocalTools } from '../workers/tools.js';
 import { CodingTools } from '../workers/coding.js';
-import { ResearchTools } from '../workers/research-tools.js';
+import { ResearchTools } from '../tools/research-tools.js';
 
 export const providers: Provider[] = [
   { provide: 'workers', useClass: Workers },

@@ -94,6 +94,10 @@ jobs:
           restore-keys: |
             nsh-cargo-arm64-${{ runner.os }}-
 
+      - name: 协议契约与版本号一致性门禁
+        run: |
+          node scripts/sync-protocol.mjs --check
+          node scripts/sync-version.mjs --check
       - name: 后端类型检查与全量离线回归
         working-directory: server
         run: npm run typecheck && npm run verify:all

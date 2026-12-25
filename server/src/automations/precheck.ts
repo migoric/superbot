@@ -10,8 +10,8 @@ import { existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { isAbsolute, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { runBashSafeDetailed } from '../workers/shell-runner.js';
-import { fetchWebpageSafe } from '../workers/research-tools.js';
+import { runBashSafeDetailed } from '../tools/shell-runner.js';
+import { fetchWebpageSafe } from '../tools/research-tools.js';
 import type { AutomationPrecheck, PrecheckState } from './automations.js';
 
 export interface PrecheckDecision {

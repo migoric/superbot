@@ -19,12 +19,18 @@ import { fileURLToPath } from 'node:url';
 export const DATA_DIR = process.env.SUPERDESK_DATA_DIR?.trim() || join(homedir(), '.superdesk', 'data');
 export const TASKS_FILE = process.env.SUPERDESK_TASKS?.trim() || join(DATA_DIR, 'tasks.jsonl');
 
-/** 派生同目录数据文件路径（保留 ':memory:' 哨兵字符串语义，供 rules/bots/automations 等直接 existsSync） */
+/** 当前生效的 tasks 文件路径（优先读取运行时最新环境变量，避免模块 import 期一次性冻结后测试/配置变更不生效） */
+export function currentTasksFile(): string {
+  return process.env.SUPERDESK_TASKS?.trim() || TASKS_FILE;
+}
+
+/** 派生同目录数据文件路径（保留 ':memory:' 哨兵字符串语义；每次调用动态解析，不缓存冻结路径） */
 export function siblingDataPath(envKey: string, name: string): string {
   const explicit = process.env[envKey]?.trim();
   if (explicit) return explicit;
-  if (TASKS_FILE === ':memory:') return ':memory:';
-  return join(dirname(TASKS_FILE), name);
+  const tf = currentTasksFile();
+  if (tf === ':memory:') return ':memory:';
+  return join(dirname(tf), name);
 }
 
 /** 启动一次性迁移清单：涵盖任务、审计、记忆、设置、规矩、专员、放权、自动化与编程状态 */

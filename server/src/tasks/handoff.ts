@@ -9,7 +9,7 @@
  * - 续派（带 contextId 且非 automation）时把 HANDOFF 摘要注入上下文块，并给出完整文件绝对路径供 read_text_file 按需读取，
  *   让模型接着干而不是重复已完成的工作。
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -158,4 +158,26 @@ export function buildHandoffBlock(contextId: string, tasksFile?: string): string
   if (!file || !md) return undefined;
   const body = md.length > 3000 ? `${md.slice(0, 3000)}\n…（HANDOFF 摘录到此，全文见下方文件）` : md;
   return `【HANDOFF 交接状态（本话题最近一次进展快照，避免重复已完成工作）】\n${body}\n完整交接状态文件：${file}（需要更多上下文时可用 read_text_file 读取；本轮只执行上面用户的新要求）`;
+}
+
+
+/** 清理超过 maxAgeMs 未更新的承接链 HANDOFF 文件，防止长期运行 handoffs/ 目录无界增长（默认 30 天） */
+export function pruneOldHandoffFiles(maxAgeMs = 30 * 24 * 60 * 60 * 1000, tasksFile?: string): number {
+  const dir = handoffDir(tasksFile);
+  if (!dir || !existsSync(dir)) return 0;
+  const cutoff = Date.now() - maxAgeMs;
+  let removed = 0;
+  try {
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith('.md')) continue;
+      try {
+        const p = join(dir, f);
+        if (statSync(p).mtimeMs < cutoff) {
+          unlinkSync(p);
+          removed++;
+        }
+      } catch { /* 单个文件清理失败忽略 */ }
+    }
+  } catch { /* 目录扫描失败忽略 */ }
+  return removed;
 }

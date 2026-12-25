@@ -33,8 +33,8 @@ import {
 } from '@migor/agentia';
 import { findBot, listBots, type BotDef } from '../bots/bots.js';
 import { rulesOf } from '../bots/rules.js';
-import { fetchWebpageSafe, findFilesSafe, gitChangesSafe, listDirectorySafe, readTextFileSafe, searchTextSafe } from '../workers/research-tools.js';
-import { runBashSafe } from '../workers/shell-runner.js';
+import { fetchWebpageSafe, findFilesSafe, gitChangesSafe, listDirectorySafe, readTextFileSafe, searchTextSafe } from '../tools/research-tools.js';
+import { runBashSafe } from '../tools/shell-runner.js';
 import { fallbackModelsFor } from './model-chain.js';
 
 export type DeliberationPhase = 'propose' | 'critique' | 'synthesize';

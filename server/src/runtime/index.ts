@@ -1,16 +1,9 @@
 /**
- * superdesk 的六图策略层装配（常驻型个人 Agent）。
+ * SuperBot 策略层装配：审计（append-only JSONL + 启动回放归一）、工具能力网关、信任边界、
+ * 记忆系统、显式放权策略、触发过滤/租约原语（trigger）与打扰分级（channelFor）。
  *
- * 与 examples/super-agent 的 runtime 同源，但落点是**真服务**而不是 demo：
- *   - 审计 append-only 落盘（.superdesk/audit.jsonl），重启不丢 —— 图 6/6 的行为记录
- *   - 工具网关挂 createApp 的 middleware 缝（L3 真拒绝、L0-L2 仍走框架审批）
- *   - 信任边界挂 /dispatch 入口（外部内容标 origin=web，不可冒充用户）
- *   - 记忆层兼容现有 rules.ts：「以后……」规矩 = profile 层记忆的真值
- *   - 主动调度的打扰分级（proactive.ts decideChannel）通过 /proactive/channel 提供查询与推送分级；
- *     定时自动化实际去重靠 submitTask 的 coalesceKey 合批门禁与连错自动暂停（不虚构未接线的 proactiveGate 拦截链）；
- *     Agent 任务重启恢复走 AsyncRunner 的 FileTaskStore + resumePending()（整轮续跑）；CheckpointLog 作为确定性步骤工具类保留，不冒充框架级步骤回放。
- *
- * 设计纪律：现有端点返回结构、testID、verify 门禁一行不改；策略层是叠加，不是替换。
+ * 运行时挂载位置：能力网关经 capabilityMiddleware() 挂到 agentia 中间件缝；
+ * 触发去重与预算/验收护栏由 DispatchService 与 Router callable 负责，不重复伪造框架步骤回放。
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -25,13 +18,13 @@ import { TrustBoundary } from './trust.js';
 import type { AuditEvent, DisturbanceSignal, RiskLevel } from './types.js';
 
 /** 审计跟随 tasks 的目录：verify 用临时 tasks 文件时审计也落临时目录，不污染项目 */
-import { siblingDataPath, TASKS_FILE } from '../paths.js';
-const AUDIT_FILE =
-  process.env.SUPERDESK_AUDIT ??
-  (TASKS_FILE === ':memory:' ? ':memory:' : join(dirname(TASKS_FILE), 'audit.jsonl'));
-const MEMORY_FILE =
-  process.env.SUPERDESK_MEMORY ??
-  (TASKS_FILE === ':memory:' ? ':memory:' : join(dirname(TASKS_FILE), 'memory.json'));
+import { siblingDataPath } from '../paths.js';
+function defaultAuditFile(): string {
+  return process.env.SUPERDESK_AUDIT?.trim() || siblingDataPath('SUPERDESK_AUDIT_FILE', 'audit.jsonl');
+}
+function defaultMemoryFile(): string {
+  return process.env.SUPERDESK_MEMORY?.trim() || siblingDataPath('SUPERDESK_MEMORY_FILE', 'memory.json');
+}
 
 /** 审计落盘：每次 append 立即写一行 JSONL；重启后可回放。框架 TraceSink 是引擎账，这是业务账。 */
 class PersistentAuditLog extends AuditLog {
@@ -151,9 +144,9 @@ export class SuperdeskRuntime {
   readonly workflowVersion: string;
 
   constructor(opts: SuperdeskRuntimeOptions = {}) {
-    this.audit = new PersistentAuditLog(opts.auditFile ?? AUDIT_FILE);
+    this.audit = new PersistentAuditLog(opts.auditFile ?? defaultAuditFile());
     this.gateway = new ToolGateway({ audit: this.audit, rules: TOOL_RULES });
-    this.memory = new MemorySystem({ file: opts.memoryFile ?? MEMORY_FILE });
+    this.memory = new MemorySystem({ file: opts.memoryFile ?? defaultMemoryFile() });
     this.trust = new TrustBoundary(this.audit);
     this.trustPolicy = new TrustPolicyStore(
       opts.trustFile !== undefined
@@ -195,26 +188,6 @@ export class SuperdeskRuntime {
     }
     const r = this.trust.sanitize(task, 'web', source, traceId);
     return { text: r.text, origin: r.origin, hits: r.hits, stripped: r.stripped };
-  }
-
-  /**
-   * 触发去重 + 打扰决策的原语组合（供需要该策略的入口直接调用；当前定时自动化链路使用 coalesceKey 去重 + output-gate 分级投递）。
-   */
-  proactiveGate(
-    automationId: string,
-    title: string,
-    signal: DisturbanceSignal,
-    traceId: string,
-  ) {
-    const route = this.trigger.route(
-      { id: automationId, kind: 'timer', at: Date.now(), signal, prompt: title },
-      traceId,
-    );
-    if (!route.accept) {
-      return { accept: false as const, why: route.why, channel: 'silent' as const };
-    }
-    const d = auditChannel(this.audit, automationId, traceId, signal);
-    return { accept: true as const, why: route.why, channel: d.channel, leaseKey: route.leaseKey };
   }
 
   /** 打扰决策（给面板/门禁查询，不产生副作用） */

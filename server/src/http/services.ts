@@ -1,0 +1,27 @@
+/**
+ * HTTP 路由层共享服务接口：路由模块只依赖本接口，不再隐式捕获 boot() 闭包变量。
+ */
+import type { AppCallable, AsyncRunner, FileTaskStore } from '@migor/agentia';
+import type { TrustAutoApprover } from '../runtime/trust-policy.js';
+import type { ModelCircuitBreaker } from '../runtime/resource-scheduler.js';
+import type { DispatchService, DispatchSubmitOptions } from '../tasks/dispatch-service.js';
+import type { TaskRecord } from '@migor/agentia';
+
+export interface HttpServices {
+  runner: AsyncRunner;
+  store: FileTaskStore;
+  trustApprover: TrustAutoApprover;
+  modelBreaker: ModelCircuitBreaker;
+  mock: boolean;
+  port: number;
+  runtimeBuild: string | null;
+  tasksFile: string;
+  getRouterApp(): AppCallable;
+  rebuildRouter(): Promise<void>;
+  submitTask(task: string, opts: DispatchSubmitOptions): Promise<TaskRecord & { coalesced: boolean }>;
+  projectRefs(): Array<{ name: string; path: string }>;
+  getListeningHost(): string;
+  /** 远程开关变更后关闭并重新 listen 到目标地址（含失败回滚原地址） */
+  scheduleRemoteRebind(targetHost: string): void;
+  isRebindingRemote(): boolean;
+}

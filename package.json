@@ -19,8 +19,12 @@
     "package:ios:release": "./scripts/package-ios-release.sh",
     "install:local": "./scripts/install-local.sh",
     "acceptance:live": "npm --prefix server run acceptance:live",
-    "verify": "npm run check:client && npm run test:client && npm run test:server",
-    "package:macos:integrated": "./scripts/build-integrated-macos.sh"
+    "verify": "npm run verify:protocol && npm run verify:version && npm run check:client && npm run test:client && npm run test:server",
+    "package:macos:integrated": "./scripts/build-integrated-macos.sh",
+    "sync:protocol": "node scripts/sync-protocol.mjs",
+    "verify:protocol": "node scripts/sync-protocol.mjs --check",
+    "sync:version": "node scripts/sync-version.mjs",
+    "verify:version": "node scripts/sync-version.mjs --check"
   },
   "engines": {
     "node": ">=22"

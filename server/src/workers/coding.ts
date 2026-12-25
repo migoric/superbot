@@ -19,7 +19,7 @@ import { childSignalForRun, currentRunToken, finishLiveStep, startLiveStep, task
 import { collectGitChanges } from '../coding/git-inspect.js';
 import { getCodingSession, recordCodingSession } from '../coding/coding-sessions.js';
 import { saveCodingRun } from '../coding/coding-runs.js';
-import { normalizeCwd } from '../runtime/resource-scheduler.js';
+import { normalizeCwd } from '../lib/path-utils.js';
 
 /**
  * 计算本次编程任务怎么续接上轮会话（纯函数，便于单测）：
@@ -82,7 +82,8 @@ export class CodingTools {
   })
   async code_agent(input: { cwd: string; task: string; mode?: CodingMode; engine?: CoderEngine }): Promise<string> {
     const rc = RunContext.current();
-    const explicit = rc?.get('codeOpts') as ExplicitCodeOpts | undefined;
+    const rd = rc?.get('routeDecision') as { codeOpts?: ExplicitCodeOpts } | undefined;
+    const explicit = rd?.codeOpts ?? (rc?.get('codeOpts') as ExplicitCodeOpts | undefined);
     const runToken = currentRunToken() ?? (typeof rc?.get('runToken') === 'string' ? String(rc?.get('runToken')) : undefined);
     const cwd = explicit?.cwd || input.cwd;
     const mode: CodingMode = explicit?.mode ?? (input.mode === 'plan' ? 'plan' : 'edit');

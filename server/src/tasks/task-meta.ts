@@ -7,15 +7,19 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { TASKS_FILE } from '../paths.js';
+import { siblingDataPath } from '../paths.js';
 function resolveDataPath(envKey: string, name: string): string | undefined {
-  const explicit = process.env[envKey];
-  const file = explicit ?? (TASKS_FILE === ':memory:' ? ':memory:' : join(dirname(TASKS_FILE), name));
+  const file = siblingDataPath(envKey, name);
   return file === ':memory:' ? undefined : file;
 }
 
-const META_FILE = resolveDataPath('SUPERDESK_TASK_META', 'task-meta.json');
-const MOCK_FILE = resolveDataPath('SUPERDESK_MOCK_TASKS', 'mock-tasks.json');
+function metaFilePath(): string | undefined {
+  return resolveDataPath('SUPERDESK_TASK_META', 'task-meta.json');
+}
+
+function mockFilePath(): string | undefined {
+  return resolveDataPath('SUPERDESK_MOCK_TASKS', 'mock-tasks.json');
+}
 
 export interface TaskMeta {
   title?: string;
@@ -25,14 +29,18 @@ export interface TaskMeta {
 }
 
 let metaCache: Record<string, TaskMeta> | null = null;
+let metaCacheFor: string | undefined;
 let mockCache: Set<string> | null = null;
+let mockCacheFor: string | undefined;
 
 function loadMeta(): Record<string, TaskMeta> {
-  if (metaCache) return metaCache;
+  const file = metaFilePath();
+  if (metaCache && metaCacheFor === file) return metaCache;
+  metaCacheFor = file;
   metaCache = {};
-  if (META_FILE && existsSync(META_FILE)) {
+  if (file && existsSync(file)) {
     try {
-      const raw = JSON.parse(readFileSync(META_FILE, 'utf8')) as unknown;
+      const raw = JSON.parse(readFileSync(file, 'utf8')) as unknown;
       if (raw && typeof raw === 'object') metaCache = raw as Record<string, TaskMeta>;
     } catch {
       /* 损坏时以空表起步，不删原文件 */
@@ -50,11 +58,13 @@ function persistJson(file: string | undefined, value: unknown): void {
 }
 
 function loadMock(): Set<string> {
-  if (mockCache) return mockCache;
+  const file = mockFilePath();
+  if (mockCache && mockCacheFor === file) return mockCache;
+  mockCacheFor = file;
   mockCache = new Set();
-  if (MOCK_FILE && existsSync(MOCK_FILE)) {
+  if (file && existsSync(file)) {
     try {
-      const raw = JSON.parse(readFileSync(MOCK_FILE, 'utf8')) as unknown;
+      const raw = JSON.parse(readFileSync(file, 'utf8')) as unknown;
       const arr = Array.isArray(raw) ? raw : (raw as { taskIds?: unknown })?.taskIds;
       if (Array.isArray(arr)) for (const x of arr) if (typeof x === 'string') mockCache.add(x);
     } catch {
@@ -68,7 +78,7 @@ export function markMockTask(taskId: string): void {
   const set = loadMock();
   if (set.has(taskId)) return;
   set.add(taskId);
-  persistJson(MOCK_FILE, [...set]);
+  persistJson(mockFilePath(), [...set]);
 }
 
 export function mockTaskIdSet(): Set<string> {
@@ -98,12 +108,28 @@ export function updateTaskMeta(
   if (patch.archived !== undefined) cur.archived = Boolean(patch.archived);
   if (patch.pinned !== undefined) cur.pinned = Boolean(patch.pinned);
   all[taskId] = cur;
-  persistJson(META_FILE, all);
+  persistJson(metaFilePath(), all);
   return taskMetaView(taskId);
 }
 
 /** 测试隔离：清缓存（文件本身由测试临时目录自行清理） */
 export function resetTaskMetaCache(): void {
   metaCache = null;
+  metaCacheFor = undefined;
   mockCache = null;
+  mockCacheFor = undefined;
+}
+
+/** 孤儿元数据 GC：清除已不存在于任务库（且非降级空库）的 taskId 对应 meta，返回清理条数 */
+export function pruneOrphanTaskMeta(validTaskIds: Set<string>): number {
+  const all = loadMeta();
+  let removed = 0;
+  for (const id of Object.keys(all)) {
+    if (!validTaskIds.has(id)) {
+      delete all[id];
+      removed++;
+    }
+  }
+  if (removed > 0) persistJson(metaFilePath(), all);
+  return removed;
 }

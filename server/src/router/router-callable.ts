@@ -1,0 +1,230 @@
+/**
+ * Router 顶层执行包装（AppCallable）：圆桌直通 / 模型冷却熔断 / 无副作用失败自动降级 /
+ * 交付前证据包复核 / 挣扎信号观测。通过 getApp() 动态读取最新 Router 实例，重建后立即生效。
+ */
+import type { AppCallable } from '@migor/agentia';
+import type { MacBridge } from '../bridge/mac.js';
+import { localBridgeAvailable } from '../bridge/mac.js';
+import { abortChildrenForToken } from '../tasks/live.js';
+import { mockRoundtableModel, readDeliberateSeed, runRoundtable } from './deliberate.js';
+import { mockBridge, mockClient } from '../mock.js';
+import { actualModelFromResult, fallbackModelsFor, isModelChannelError, isSideEffectFreeFailure, nativeFallbackLinks } from './model-chain.js';
+import { ModelCircuitBreaker } from '../runtime/resource-scheduler.js';
+import { routerRunBudgets } from '../runtime/budget.js';
+import { runtime } from '../runtime/index.js';
+import {
+  deriveAcceptanceCriteria, shouldSkipModelReview, toolNamesFromResult, verifyDelivery,
+} from '../runtime/acceptance.js';
+import { buildEvidencePack } from '../runtime/evidence.js';
+import { summarizeRunStruggle } from '../runtime/loop-guard.js';
+
+export function createRouterCallable(opts: {
+  getApp: () => AppCallable;
+  macBridge: MacBridge;
+  modelBreaker: ModelCircuitBreaker;
+  mock: boolean;
+}): AppCallable {
+  const { getApp, macBridge, modelBreaker } = opts;
+  const MOCK = opts.mock;
+  const callable: AppCallable = {
+    name: getApp().name,
+    run: async (messages, opts) => {
+      const runToken = typeof opts?.blackboard?.runToken === 'string' ? opts.blackboard.runToken : undefined;
+      const onAbort = (): void => abortChildrenForToken(runToken);
+      if (opts?.signal) {
+        if (opts.signal.aborted) onAbort();
+        else opts.signal.addEventListener('abort', onAbort, { once: true });
+      }
+      try {
+        const deliberateSeed = readDeliberateSeed(opts?.blackboard?.deliberate);
+        if (deliberateSeed) {
+          const rawTopic = messages
+            .map((m) => (typeof m.content === 'string' ? m.content : ''))
+            .filter(Boolean)
+            .join('\n');
+          const topic = rawTopic.replace(/^@\S+\s+/, '') || rawTopic;
+          const contextText = typeof opts?.blackboard?.contextText === 'string' ? opts.blackboard.contextText : undefined;
+          const result = await runRoundtable({
+            seed: deliberateSeed,
+            topic,
+            ...(contextText ? { contextText } : {}),
+            ...(opts?.signal ? { signal: opts.signal } : {}),
+            ...(MOCK ? { callModel: mockRoundtableModel } : {}),
+          });
+          runtime().audit.append({
+            traceId: result.trace.traceId,
+            actor: 'agent',
+            action: result.stopReason === 'end_turn' ? `圆桌定稿：${topic.slice(0, 48)}` : `圆桌未收敛（${result.stopReason}）：${topic.slice(0, 40)}`,
+            decision: 'record',
+            detail: { participants: deliberateSeed.botIds.length, rounds: deliberateSeed.critiqueRounds + 2 },
+          });
+          return {
+            run: { runId: result.trace.traceId, status: result.stopReason === 'end_turn' ? 'succeeded' : 'failed' },
+            result,
+          };
+        }
+        const bridge = MOCK ? mockBridge : localBridgeAvailable() ? macBridge : undefined;
+        const primaryModel = process.env.AGENTIA_MODEL?.trim() || 'kimi-k2.5';
+        const rawCandidates = MOCK ? [primaryModel] : [primaryModel, ...fallbackModelsFor(primaryModel)].slice(0, 3);
+        const { usable: modelCandidates, skipped: cooledModels } = MOCK
+          ? { usable: rawCandidates, skipped: [] }
+          : modelBreaker.filterCandidates(rawCandidates);
+        if (cooledModels.length > 0) {
+          try {
+            runtime().audit.append({
+              traceId: runToken ?? 'model-gate',
+              actor: 'system',
+              action: `零模型门禁：${cooledModels.map((c) => c.model).join('、')} 处于通道冷却期，直接跳过`,
+              decision: 'allow',
+              detail: { skipped: cooledModels, chosen: modelCandidates },
+            });
+          } catch { /* 审计异常不阻断 */ }
+        }
+        const routerMaxIters = Number(process.env.SUPERDESK_ROUTER_MAX_ITERS) || 16;
+        let out: Awaited<ReturnType<AppCallable['run']>> | undefined;
+        let usedFallbackFrom: string | undefined;
+        for (let i = 0; i < modelCandidates.length; i++) {
+          const m = modelCandidates[i]!;
+          if (opts?.signal?.aborted) break;
+          const runBudgets = routerRunBudgets(typeof opts?.blackboard?.taskSource === 'string' ? opts.blackboard.taskSource : undefined);
+          out = await getApp().run(messages, {
+            ...opts,
+            maxTotalTokens: opts?.maxTotalTokens ?? runBudgets.maxTotalTokens,
+            ...(opts?.maxCostUsd !== undefined ? { maxCostUsd: opts.maxCostUsd } : runBudgets.maxCostUsd !== undefined ? { maxCostUsd: runBudgets.maxCostUsd } : {}),
+            model: m,
+            maxIterations: opts?.maxIterations ?? routerMaxIters,
+            ...(MOCK ? { client: mockClient } : {}),
+            ...(!MOCK ? { fallbacks: nativeFallbackLinks(m, modelBreaker.coolingModelSet()) } : {}),
+            blackboard: { ...(opts?.blackboard ?? {}), ...(bridge ? { bridge } : {}) },
+          });
+          if (!MOCK) {
+            if (isModelChannelError(out)) {
+              const blob = JSON.stringify(out.result?.error ?? out.result?.stopReason ?? '').slice(0, 200);
+              modelBreaker.recordFailure(actualModelFromResult(out, m, true), blob);
+            } else if (out.result?.stopReason === 'end_turn') {
+              modelBreaker.recordSuccess(m);
+              modelBreaker.recordSuccess(actualModelFromResult(out, m, false));
+            }
+          }
+          if (i + 1 < modelCandidates.length && !opts?.signal?.aborted && isSideEffectFreeFailure(out)) {
+            const nextModel = modelCandidates[i + 1]!;
+            console.warn(`[router] 模型 ${m} 通道失败（未执行有副作用工具），自动降级到备用模型 ${nextModel}`);
+            usedFallbackFrom = usedFallbackFrom ?? m;
+            try {
+              runtime().audit.append({
+                traceId: out.result?.trace?.traceId ?? runToken ?? 'router-fallback',
+                actor: 'system',
+                action: `模型自动降级：${m} 调用失败，切换备用模型 ${nextModel}`,
+                decision: 'record',
+                detail: { from: m, to: nextModel },
+              });
+            } catch {
+              // 审计落盘失败不阻断主流程降级
+            }
+            await new Promise((r) => setTimeout(r, 500));
+            continue;
+          }
+          break;
+        }
+        if (out && usedFallbackFrom && out.result && out.result.stopReason === 'end_turn') {
+          (out.result as unknown as Record<string, unknown>).modelFallbackFrom = usedFallbackFrom;
+        }
+        // 交付前自检：规则检查（空正文/未完成占位/超字数）+ 真实模式下一次轻量模型复核（纯文本不过可自动修订一次，绝不重跑工具）
+        if (out && out.result && !deliberateSeed && (out.run?.status === 'succeeded' || out.result.stopReason === 'end_turn')) {
+          try {
+            const resObj = out.result as unknown as Record<string, unknown>;
+            const bb = opts?.blackboard ?? {};
+            const taskText =
+              typeof bb.taskText === 'string' && bb.taskText
+                ? bb.taskText
+                : messages.map((m) => (typeof m.content === 'string' ? m.content : '')).filter(Boolean).join('\n').slice(0, 4000);
+            const criteria = Array.isArray(bb.acceptanceCriteria)
+              ? bb.acceptanceCriteria.filter((x): x is string => typeof x === 'string').slice(0, 4)
+              : deriveAcceptanceCriteria(taskText);
+            const pack = buildEvidencePack(resObj);
+            const toolNames = toolNamesFromResult(resObj);
+            const routeDecisionBb = bb.routeDecision as { hardCode?: unknown; codeOpts?: { mode?: string } } | undefined;
+            const hardRouteBb = bb.codeHardRoute as { hard?: unknown } | undefined;
+            const requireTools = (routeDecisionBb ? routeDecisionBb.hardCode === true : hardRouteBb?.hard === true) ? ['code_agent'] : [];
+            const finalTextNow = typeof resObj.finalText === 'string' ? resObj.finalText : '';
+            const verified = await verifyDelivery({
+              taskText,
+              finalText: finalTextNow,
+              criteria,
+              ...(typeof bb.taskSource === 'string' ? { source: bb.taskSource } : {}),
+              toolNames,
+              evidenceText: pack.text,
+              evidenceSources: pack.sources,
+              grounding: pack.grounding,
+              ...(requireTools.length > 0 ? { requireTools } : {}),
+              ...( (routeDecisionBb?.codeOpts?.mode ?? (bb.codeOpts as { mode?: string } | undefined)?.mode) === 'plan' ? { planMode: true } : {}),
+              skipModelReview: shouldSkipModelReview({
+                taskText,
+                finalText: finalTextNow,
+                criteria,
+                toolNames,
+                grounding: pack.grounding,
+                ...(requireTools.length > 0 ? { requireTools } : {}),
+              }),
+              ...(MOCK ? { mock: true } : {}),
+              ...(opts?.signal ? { signal: opts.signal } : {}),
+            });
+            resObj.finalText = verified.finalText;
+            resObj.verification = verified.verification;
+            if (verified.verification.status !== 'skipped' || verified.verification.revised) {
+              try {
+                runtime().audit.append({
+                  traceId: runToken ?? 'acceptance',
+                  actor: 'system',
+                  action: `交付自检：${verified.verification.status}${verified.verification.revised ? '（已自动修订）' : ''}`,
+                  decision: verified.verification.status === 'passed' ? 'allow' : 'confirm',
+                  detail: { status: verified.verification.status, issues: verified.verification.issues, mode: verified.verification.mode },
+                });
+              } catch { /* 审计异常不影响交付 */ }
+            }
+          } catch {
+            // 自检层自身异常绝不拖挂已完成的交付
+          }
+        }
+        // 挣扎信号汇总（struggleSignals）与预算护栏触发审计：可观测、可归因，不改变引擎原生 stopReason
+        if (out?.result) {
+          try {
+            const resObj = out.result as unknown as Record<string, unknown>;
+            const struggle = summarizeRunStruggle(resObj.trace);
+            if (struggle) {
+              resObj.struggle = struggle;
+              if (struggle.notable) {
+                const ver = resObj.verification as { notes?: string } | undefined;
+                if (ver && typeof ver === 'object') {
+                  const tag = `执行效率提示：本轮有 ${struggle.repeatedInputs} 次重复工具调用${struggle.toolErrors >= 3 ? `、${struggle.toolErrors} 次工具报错` : ''}`;
+                  ver.notes = ver.notes ? `${ver.notes}；${tag}` : tag;
+                }
+                runtime().audit.append({
+                  traceId: resObj.trace && typeof (resObj.trace as { traceId?: string }).traceId === 'string' ? (resObj.trace as { traceId: string }).traceId : (runToken ?? 'struggle'),
+                  actor: 'system',
+                  action: `执行挣扎信号：重复工具调用 ${struggle.repeatedInputs} 次 / 工具报错 ${struggle.toolErrors} 次`,
+                  decision: 'record',
+                  detail: { repeatedInputs: struggle.repeatedInputs, toolErrors: struggle.toolErrors, toolRecoveries: struggle.toolRecoveries, rereadsAfterCompaction: struggle.rereadsAfterCompaction },
+                });
+              }
+            }
+            if (resObj.stopReason === 'budget_exceeded') {
+              runtime().audit.append({
+                traceId: runToken ?? 'budget',
+                actor: 'system',
+                action: '预算护栏触发：本次任务累计 token/费用达到上限，已安全停止后续工具调用',
+                decision: 'record',
+                detail: { stopReason: out.result.stopReason, usage: (resObj.trace as { totalUsage?: unknown } | undefined)?.totalUsage ?? null },
+              });
+            }
+          } catch { /* 观测增强不阻断交付 */ }
+        }
+        return out!;
+      } finally {
+        opts?.signal?.removeEventListener('abort', onAbort);
+      }
+    },
+  };
+
+  return callable;
+}

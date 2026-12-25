@@ -10,7 +10,7 @@
  * 因此既可接真 DuoRemote，也可在 mock 模式塞一个假 bridge。
  */
 import { Tool, RunContext } from '@migor/agentia';
-import { runBashSafe } from './shell-runner.js';
+import { runBashSafe } from '../tools/shell-runner.js';
 import { childSignalForRun, currentRunToken } from '../tasks/live.js';
 
 export interface AxSnapshot {

@@ -28,6 +28,10 @@ jobs:
       - name: 安装后端依赖（npm registry 包 @migor/agentia）
         working-directory: server
         run: npm ci --no-audit --no-fund
+      - name: 协议契约与版本号一致性门禁
+        run: |
+          node scripts/sync-protocol.mjs --check
+          node scripts/sync-version.mjs --check
       - name: Typecheck
         working-directory: server
         run: npm run typecheck

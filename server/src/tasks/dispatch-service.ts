@@ -1,0 +1,236 @@
+/**
+ * DispatchService —— 派活唯一提交口（替代原 main.ts 内的 submitTask 闭包）。
+ *
+ * 所有派活入口（/dispatch、手动跑自动化、定时调度、HTTP webhook）统一走这里。
+ * 执行顺序显式分阶段，决策结果写入 blackboard.routeDecision：
+ *   CoalesceGate（零模型合批）→ HardRoute（确定性代码路由）→ Acceptance（验收标准）
+ *   → Context（承接上下文 / HANDOFF / 记忆 / 附件组装）→ Submit（交 AsyncRunner 持久化调度）
+ */
+import { randomUUID } from 'node:crypto';
+import type { AsyncRunner, TaskRecord } from '@migor/agentia';
+import { findBot } from '../bots/bots.js';
+import { flowForBot, mockClient, resetMockScript } from '../mock.js';
+import { runtime } from '../runtime/index.js';
+import { findCoalescibleRecord } from '../runtime/resource-scheduler.js';
+import { deriveAcceptanceCriteria, formatCriteriaBlock } from '../runtime/acceptance.js';
+import { getCodeDefaults } from '../settings/settings.js';
+import { DEFAULT_SPACE_ID } from '../collab/collab-store.js';
+import { publishCollabEvent } from '../collab/collab-events.js';
+import { markMockTask } from './task-meta.js';
+import { bindRunToken } from './live.js';
+import { buildContextText } from './context.js';
+import { buildHandoffBlock, handoffFilePath } from './handoff.js';
+import { resolveHardCodeRoute, buildHardCodeBlock } from '../coding/hard-route.js';
+import { localBridgeAvailable } from '../bridge/mac.js';
+import type { DeliberateSeed } from '../router/deliberate.js';
+import type { CodeOptsInput, TaskAttachmentInput } from './task-input.js';
+import { buildAttachmentBlock } from './task-input.js';
+import { taskSpaceOfRecord } from './task-space.js';
+import type { DispatchRouteDecision } from './route-decision.js';
+
+export interface DispatchSubmitOptions {
+  source: string;
+  botId?: string;
+  contextId?: string;
+  idempotencyKey?: string;
+  deliberateSeed?: DeliberateSeed;
+  codeOpts?: CodeOptsInput;
+  attachments?: TaskAttachmentInput[];
+  spaceId?: string;
+  /** L0 静默归档：不弹横幅、不远程推送，只在看板留痕 */
+  quiet?: boolean;
+  /** 零模型合批：同一 coalesceKey 已有在跑（未挂起）任务时直接复用，不再起新模型轮次 */
+  coalesce?: boolean;
+  coalesceKey?: string;
+}
+
+export interface DispatchServiceDeps {
+  runner: AsyncRunner;
+  tasksFile: string;
+  mock: boolean;
+  projectRefs: () => Array<{ name: string; path: string }>;
+}
+
+export class DispatchService {
+  constructor(private readonly deps: DispatchServiceDeps) {}
+
+  private get runner(): AsyncRunner {
+    return this.deps.runner;
+  }
+
+  async buildContextBlock(contextId: string, spaceId = DEFAULT_SPACE_ID): Promise<string | undefined> {
+    const records = (await this.runner.list()) as unknown as Array<Record<string, unknown>>;
+    return buildContextText(records.filter((r) => taskSpaceOfRecord(r) === spaceId), contextId);
+  }
+
+  /** 显式点名专员的硬路由契约：Router 无单次 allowedTools 参数，故用强制工具映射 + 禁改派指令钉死交付路径 */
+  private buildExplicitTargetBlock(target: NonNullable<ReturnType<typeof findBot>>): string {
+    const how =
+      target.id === 'writer'
+        ? '必须调用 writer 工具（brief 写清写作要求与素材），不得改派给 researcher 或 translator'
+        : target.id === 'research'
+          ? '必须调用 researcher 工具（question 写清要找的文件/关键词线索与目录），不要自己泛泛回答或改派 writer'
+          : target.id === 'translator'
+            ? '必须调用 translator 工具（text 传原文，target 传目标语言），不要自己代翻'
+            : target.kind === 'ops'
+              ? this.deps.mock || localBridgeAvailable()
+                ? '直接用本机 screen_snapshot / screen_click / screen_set_text 工具完成界面操作（写操作照常请求批准），不要派给纯文本专员'
+                : '本机界面桥未接入：直接用一句话如实说明界面操作暂未开放，不要调用不存在的执行桥'
+              : target.kind === 'code'
+                ? '必须调用 code_agent 工具完成编程任务（按用户要求填 engine/mode/cwd），不要自己只写建议代码了事'
+                : `必须调用 delegate 工具（botId 严格填 "${target.id}"，task 写清背景、材料与交付要求），不得传给其它 botId`;
+    return `\n\n【指定专员执行】用户在输入框明确点名了专员「${target.name}」（id=${target.id}）。本轮${how}。若该工具/引擎当前未就绪、不可用，或执行审批被用户拒绝，请如实说明原因与下一步建议后结束，绝不允许偷换路径、改派其它专员冒充已交付。`;
+  }
+
+  /** 按任务文本召回非「规矩」类的长期偏好与事实（规矩已由 rules.ts 单独注入，避免重复） */
+  private buildMemoryBlock(taskText: string): string {
+    try {
+      const recalled = runtime().memory.recallPath(taskText, { maxEntries: 3, maxChars: 400 });
+      const usable = recalled.injected.filter((e) => !e.key.startsWith('rule:'));
+      if (usable.length === 0) return '';
+      return `\n\n【与本次任务可能相关的用户偏好与长期记忆（仅供参考；若与本次要求冲突，以本次要求为准；派给专员执行时若相关，请在 question / brief / task 参数里原样转达）】\n${usable.map((e) => `- ${e.value}`).join('\n')}`;
+    } catch {
+      return '';
+    }
+  }
+
+  async submitTask(
+    task: string,
+    opts: DispatchSubmitOptions,
+  ): Promise<TaskRecord & { coalesced: boolean }> {
+    const { mock, tasksFile, projectRefs } = this.deps;
+    const spaceId = opts.spaceId ?? DEFAULT_SPACE_ID;
+
+    // ---- Stage 1: CoalesceGate（零模型合批：同 coalesceKey 已有在跑任务直接复用） ----
+    if (opts.coalesce && opts.coalesceKey) {
+      const records = (await this.runner.list()) as unknown as Array<Record<string, unknown>>;
+      const existing = findCoalescibleRecord(records, {
+        coalesceKey: opts.coalesceKey,
+        spaceId,
+        defaultSpaceId: DEFAULT_SPACE_ID,
+      });
+      if (existing) {
+        try {
+          runtime().audit.append({
+            traceId: String(existing.taskId ?? ''),
+            actor: 'system',
+            action: `零模型门禁：合批去重（${opts.coalesceKey} 已有在跑任务，合并本次触发）`,
+            decision: 'allow',
+            detail: { coalesceKey: opts.coalesceKey, source: opts.source, reusedTaskId: existing.taskId },
+          });
+        } catch { /* 审计异常不影响合批 */ }
+        return { ...(existing as unknown as TaskRecord), coalesced: true };
+      }
+    }
+
+    const target = opts.botId && opts.botId !== 'assistant' ? findBot(opts.botId) : undefined;
+    if (mock && !opts.deliberateSeed) {
+      const forced = target ? flowForBot(target.id) ?? 'delegate' : null;
+      resetMockScript(0, task, forced, target?.id);
+    }
+
+    // ---- Stage 2: HardRoute（代码确定性硬路由 + 显式 codeOpts 合并） ----
+    const hardRoute = opts.deliberateSeed
+      ? { hard: false as const, cwdSource: 'unset' as const, lockCwd: false, codeOpts: undefined, reason: 'none' as const }
+      : resolveHardCodeRoute({
+          task,
+          ...(target ? { botId: target.id } : {}),
+          ...(opts.codeOpts ? { codeOpts: opts.codeOpts } : {}),
+          codeDefaults: getCodeDefaults(),
+          projects: projectRefs(),
+        });
+    const mergedCodeOpts = hardRoute.hard && hardRoute.codeOpts ? hardRoute.codeOpts : opts.codeOpts;
+
+    // ---- Stage 3: Acceptance（交付验收标准） ----
+    const criteria = deriveAcceptanceCriteria(task, {
+      source: opts.source,
+      ...(mergedCodeOpts?.cwd ? { codeCwd: mergedCodeOpts.cwd } : {}),
+      ...(opts.botId ? { botId: opts.botId } : {}),
+      ...(opts.deliberateSeed ? { deliberate: true } : {}),
+    });
+
+    // ---- Stage 4: Context（承接上下文 / HANDOFF / 附件 / 记忆组装） ----
+    // 首轮也生成承接链 ID（chainContextId）：保证首轮编程会话就能按 contextId 记录，第一次追问即可续上
+    const contextChainId = opts.contextId?.trim() || `chain_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    const tasksFileForHandoff = tasksFile === ':memory:' ? undefined : tasksFile;
+    const handoffFile = handoffFilePath(contextChainId, tasksFileForHandoff);
+    // 定时/自动化每次是独立周期任务，不把上一次周期结果拼进 prompt（避免「汇总今日」混入昨日结论）
+    const carryContext = opts.source !== 'automation';
+    const contextBlock = opts.contextId && carryContext ? await this.buildContextBlock(opts.contextId, spaceId) : undefined;
+    const handoffBlock = opts.contextId && carryContext ? buildHandoffBlock(opts.contextId, tasksFileForHandoff) : undefined;
+    const attachmentBlock = buildAttachmentBlock(opts.attachments ?? [], tasksFile);
+    const memoryBlock = this.buildMemoryBlock(task);
+    const criteriaBlock = !opts.deliberateSeed && criteria.length > 0 ? formatCriteriaBlock(criteria) : '';
+    const prefix = target && !mock && !opts.deliberateSeed ? `@${target.name} ` : '';
+    const codeHint = hardRoute.hard
+      ? buildHardCodeBlock(hardRoute)
+      : opts.codeOpts
+        ? `\n\n（用户已在面板指定编程参数：engine=${opts.codeOpts.engine ?? 'auto'}，mode=${opts.codeOpts.mode ?? 'edit'}${opts.codeOpts.cwd ? `，cwd=${opts.codeOpts.cwd}` : ''}。若本任务调用 code_agent 请严格使用这组参数；纯文本任务忽略。）`
+        : '';
+    const baseContent = `${prefix}${task}${opts.deliberateSeed ? '' : codeHint}`;
+    const targetBlock = target && !opts.deliberateSeed ? this.buildExplicitTargetBlock(target) : '';
+    const handoffTail = handoffBlock ? `\n\n${handoffBlock}` : '';
+    const tail = `${handoffTail}${contextBlock ? `\n\n${contextBlock}` : ''}${attachmentBlock}${memoryBlock}${criteriaBlock}${targetBlock}`;
+    const content = !opts.deliberateSeed ? `${baseContent}${tail}` : baseContent;
+    // 圆桌只把干净 topic 交给 Roundtable（topic 决定议题标题与 blackboard 持久化摘要），额外上下文走 contextText
+    const mergedContextText = [handoffBlock, contextBlock, attachmentBlock.trim(), memoryBlock.trim()].filter(Boolean).join('\n\n');
+
+    const routeDecision: DispatchRouteDecision = {
+      kind: opts.deliberateSeed ? 'deliberate' : hardRoute.hard || mergedCodeOpts ? 'code' : target ? 'target' : 'router',
+      hardCode: hardRoute.hard,
+      ...(mergedCodeOpts ? { codeOpts: mergedCodeOpts } : {}),
+      ...(target ? { botId: target.id } : {}),
+      contextId: contextChainId,
+      reason: hardRoute.hard
+        ? `hard_route:${hardRoute.reason}`
+        : opts.deliberateSeed
+          ? 'deliberate'
+          : target
+            ? 'explicit_target'
+            : opts.codeOpts
+              ? 'explicit_code_opts'
+              : 'router_default',
+      stages: ['coalesce', 'hard_route', 'acceptance', 'context', 'submit'],
+    };
+
+    // ---- Stage 5: Submit（持久化并交 AsyncRunner） ----
+    const runToken = `rt_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    const rec = this.runner.submit(
+      [{ role: 'user', content }],
+      {
+        source: opts.source,
+        ...(opts.idempotencyKey !== undefined ? { idempotencyKey: opts.idempotencyKey } : {}),
+        options: {
+          ...(mock && !opts.deliberateSeed ? { client: mockClient } : {}),
+          blackboard: {
+            runToken,
+            spaceId,
+            routeDecision,
+            taskText: task.slice(0, 4000),
+            taskSource: opts.source,
+            acceptanceCriteria: criteria,
+            ...(opts.quiet ? { quiet: true } : {}),
+            ...(opts.coalesceKey ? { coalesceKey: opts.coalesceKey } : {}),
+            ...(opts.deliberateSeed ? { deliberate: opts.deliberateSeed } : {}),
+            contextId: contextChainId,
+            ...(opts.botId && target ? { botId: target.id } : {}),
+            ...(mergedCodeOpts ? { codeOpts: mergedCodeOpts } : {}),
+            ...(hardRoute.hard
+              ? { codeHardRoute: { hard: true, reason: hardRoute.reason, cwdSource: hardRoute.cwdSource, lockCwd: hardRoute.lockCwd } }
+              : {}),
+            ...(handoffFile ? { handoffFile } : {}),
+            ...(opts.attachments && opts.attachments.length > 0 ? { attachmentInputs: opts.attachments } : {}),
+            ...(opts.attachments && opts.attachments.length > 0
+              ? { attachments: opts.attachments.map((a) => ({ name: a.name, chars: a.text.length, ...(a.path ? { path: a.path } : {}) })) }
+              : {}),
+            ...(mergedContextText && opts.deliberateSeed ? { contextText: mergedContextText } : {}),
+          },
+        },
+      },
+    );
+    if (mock) markMockTask(rec.taskId);
+    bindRunToken(rec.taskId, runToken);
+    publishCollabEvent('board', rec.taskId);
+    return { ...rec, coalesced: false };
+  }
+}

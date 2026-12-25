@@ -617,6 +617,42 @@ export async function refreshAutomationsNow(): Promise<void> {
 }
 
 /** 拉看板第一页 + bot 名单（核心）；旁路数据按当前视图与节流懒拉，避免空闲时每 1.5s 打满 9 个端点 */
+/**
+ * 任务列表内容指纹（替代每 1.5s 对每个任务做全量 JSON.stringify）：
+ * 只拼接影响卡片/看板渲染的字段摘要，finalText 取长度+首尾片段，liveSteps 取步数+末步状态。
+ */
+function taskFingerprint(rec: TaskRecord): string {
+  const r = rec.result;
+  const finalText = typeof r?.finalText === "string" ? r.finalText : "";
+  const live = Array.isArray(rec.liveSteps) ? rec.liveSteps : [];
+  const lastLive = live.length > 0 ? (live[live.length - 1] as unknown as Record<string, unknown>) : undefined;
+  const pend = Array.isArray(rec.pendingApprovals) ? rec.pendingApprovals.length : 0;
+  const u = (rec.usageTotal ?? {}) as Record<string, unknown>;
+  return [
+    rec.status,
+    rec.customTitle ?? "",
+    rec.pinned ? 1 : 0,
+    rec.archived ? 1 : 0,
+    rec.suspendedSince ?? 0,
+    rec.finishedAt ?? 0,
+    pend,
+    finalText.length,
+    finalText.slice(0, 40),
+    finalText.slice(-48),
+    r?.verification?.status ?? "",
+    r?.verification?.revised ? 1 : 0,
+    r?.verification?.notes?.length ?? 0,
+    rec.deliberation?.updatedAt ?? 0,
+    rec.collab?.version ?? "",
+    live.length,
+    String(lastLive?.state ?? lastLive?.status ?? ""),
+    u.inputTokens ?? 0,
+    u.outputTokens ?? 0,
+    rec.codeOpts?.engine ?? "",
+    rec.codeOpts?.mode ?? "",
+  ].join("|");
+}
+
 export async function refresh(): Promise<void> {
   if (inflight) {
     again = true;
@@ -655,7 +691,7 @@ export async function refresh(): Promise<void> {
       }
     }
     const mapped = Object.keys(seen).map((id) => {
-      const rawJson = JSON.stringify(seen[id]);
+      const rawJson = taskFingerprint(seen[id]);
       const prevObj = taskObjCache.get(id);
       if (prevObj && taskRawCache.get(id) === rawJson) return prevObj;
       const nextObj = toTask(seen[id]);

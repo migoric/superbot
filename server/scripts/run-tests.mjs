@@ -1,0 +1,60 @@
+#!/usr/bin/env node
+/**
+ * 后端离线测试自动发现与顺序执行器。
+ *
+ * 替代原来 package.json 里 20+ 个手写 npm run xxx && tsx test/yyy.ts 的串链：
+ * - 自动发现 test/*.test 之外的约定脚本 test/*.ts（排除共享辅助模块 helpers/ 目录），新增测试文件无需登记即自动进 verify:all；
+ * - 每个文件独立子进程运行（环境变量/模块单例/端口互不影响，同时规避同进程 import 缓存污染）；
+ * - 输出逐文件耗时与总汇总，首个失败即终止并保留退出码；
+ * - 支持 `--match <子串>` 只跑匹配文件，或 `--` 后传额外参数给测试脚本。
+ */
+import { readdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+
+const SERVER_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const TEST_DIR = join(SERVER_ROOT, 'test');
+
+const args = process.argv.slice(2);
+let match = '';
+const passthrough = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--match') match = args[++i] ?? '';
+  else if (args[i] === '--') passthrough.push(...args.slice(i + 1)), i = args.length;
+}
+
+const files = readdirSync(TEST_DIR)
+  .filter((f) => f.endsWith('.ts') && f !== 'helpers.ts')
+  .filter((f) => !match || f.includes(match))
+  .sort();
+
+if (files.length === 0) {
+  console.error(`[tests] 未找到匹配测试文件（match=${match || 'all'}）`);
+  process.exit(1);
+}
+
+console.log(`[tests] 自动发现 ${files.length} 个测试文件，开始逐个子进程隔离执行…\n`);
+const t0 = Date.now();
+const results = [];
+
+for (const f of files) {
+  const start = Date.now();
+  process.stdout.write(`━━━ ${f} ━━━\n`);
+  const r = spawnSync(process.execPath, ['--import', 'tsx', join('test', f), ...passthrough], {
+    cwd: SERVER_ROOT,
+    env: process.env,
+    stdio: 'inherit',
+  });
+  const secs = ((Date.now() - start) / 1000).toFixed(1);
+  if (r.status !== 0) {
+    console.error(`\n[tests] ✗ ${f} 失败（exit=${r.status ?? r.signal}，耗时 ${secs}s）。已执行 ${results.length + 1}/${files.length} 个文件。`);
+    process.exit(r.status || 1);
+  }
+  results.push({ file: f, secs });
+  process.stdout.write(`✓ ${f} 通过（${secs}s）\n\n`);
+}
+
+const totalSecs = ((Date.now() - t0) / 1000).toFixed(1);
+console.log(`[tests] 全部 ${results.length} 个测试文件通过，总耗时 ${totalSecs}s：`);
+for (const r of results) console.log(`  ✓ ${r.file} (${r.secs}s)`);

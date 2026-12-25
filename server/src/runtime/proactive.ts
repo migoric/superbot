@@ -45,10 +45,24 @@ export class TriggerRouter {
   }
   private readonly dedupeTtl: number;
   private readonly leaseTtl: number;
+  private lastPruneAt = 0;
+
+  /** 定期清理过期去重标记与过期租约，防止常驻进程长跑后 seen/leases 无界增长 */
+  private pruneExpired(now: number): void {
+    if (now - this.lastPruneAt < 60_000 && this.seen.size < 5000 && this.leases.size < 5000) return;
+    this.lastPruneAt = now;
+    for (const [k, at] of this.seen) {
+      if (now - at >= this.dedupeTtl) this.seen.delete(k);
+    }
+    for (const [k, exp] of this.leases) {
+      if (exp <= now) this.leases.delete(k);
+    }
+  }
 
   /** 第一级过滤：规则挡重投 / 挡过频 / 挡静默heartbeat，绝不把每条都丢给模型 */
   route(event: ProactiveEvent, traceId: string): RouteDecision {
     const now = this.now();
+    this.pruneExpired(now);
     const last = this.seen.get(event.id);
     if (last !== undefined && now - last < this.dedupeTtl) {
       this.audit.append({

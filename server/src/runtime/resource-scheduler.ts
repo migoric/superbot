@@ -14,11 +14,8 @@ import { dirname, resolve } from 'node:path';
 import type { CapabilityMiddleware } from '@migor/agentia';
 import type { AuditLog } from './audit.js';
 
-export function normalizeCwd(cwd: string): string {
-  const home = process.env.HOME ?? '';
-  const expanded = cwd.trim().startsWith('~/') && home ? `${home}/${cwd.trim().slice(2)}` : cwd.trim();
-  return resolve(expanded || '/');
-}
+import { normalizeCwd } from '../lib/path-utils.js';
+export { normalizeCwd };
 
 /** 工具 → 需要互斥占用的资源键（空数组 = 不占资源锁） */
 export function resourceKeysForTool(toolName: string, input: unknown): string[] {

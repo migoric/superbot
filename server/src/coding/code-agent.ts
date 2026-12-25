@@ -22,8 +22,8 @@ import {
 import type { CodingMode } from './coders.js';
 import type { CodingSessionTurn } from './coding-sessions.js';
 import { finishLiveStep, startLiveStep } from '../tasks/live.js';
-import { searchTextSafe } from '../workers/research-tools.js';
-import { runBashSafe } from '../workers/shell-runner.js';
+import { searchTextSafe } from '../tools/research-tools.js';
+import { runBashSafe } from '../tools/shell-runner.js';
 import { apiCoderRunPolicy } from '../runtime/budget.js';
 
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh';

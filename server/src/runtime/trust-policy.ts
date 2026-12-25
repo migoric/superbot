@@ -52,10 +52,8 @@ export const APPROVAL_TOOL_CATALOG: readonly ApprovalToolCandidate[] = [
 
 const CATALOG_NAMES = new Set(APPROVAL_TOOL_CATALOG.map((t) => t.name));
 
-/** 规范化目录路径：解析 . / .. 与尾斜杠，杜绝用 ../ 拼路径绕过目录比对 */
-export function normalizeCwd(p: string): string {
-  return resolve(p.trim());
-}
+import { normalizeCwd } from '../lib/path-utils.js';
+export { normalizeCwd };
 
 export interface TrustPolicySnapshot {
   autoApprove: string[];
