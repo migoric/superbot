@@ -11,6 +11,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { skillStore } from '../runtime/skill-store.js';
+import { listProjects } from '../coding/coders.js';
 import type { SkillStore } from '../runtime/skill-store.js';
 
 export interface SkillCatalogItem {
@@ -20,6 +21,9 @@ export interface SkillCatalogItem {
   source: 'claude' | 'superbot';
   ownerBots?: string[];
   triggers?: string[];
+  /** 展示用来源标签（如 项目名 · 项目技能 / 全局 Claude 技能） */
+  scopeLabel?: string;
+  canary?: boolean;
 }
 
 function defaultClaudeDir(): string {
@@ -55,8 +59,17 @@ export function parseSkillFrontmatter(raw: string): { name?: string; description
 
 export class SkillCatalog {
   constructor(
-    private readonly opts: { claudeDir?: string; store?: SkillStore; now?: () => number } = {},
+    private readonly opts: { claudeDir?: string; projectRoots?: () => Array<{ name: string; path: string }>; store?: SkillStore; now?: () => number } = {},
   ) {}
+
+  private projectRoots(): Array<{ name: string; path: string }> {
+    try {
+      if (this.opts.projectRoots) return this.opts.projectRoots();
+      return listProjects(24).map((p) => ({ name: p.name, path: p.path }));
+    } catch {
+      return [];
+    }
+  }
 
   private cache?: { at: number; items: SkillCatalogItem[] };
   private readonly claudeById = new Map<string, string>();
@@ -88,10 +101,40 @@ export class SkillCatalog {
               name: fm.name || entry,
               description: fm.description || '本机 Claude Code 技能（详情用 load_skill 查看）',
               source: 'claude',
+              scopeLabel: '全局 Claude 技能',
             });
           } catch { /* 单个技能目录异常跳过 */ }
         }
       } catch { /* 目录不可读忽略 */ }
+    }
+
+    // 1b) 各已登记项目根目录下的 .claude/skills（项目专属技能，同样只读按需加载）
+    const seenProjDirs = new Set<string>();
+    for (const proj of this.projectRoots()) {
+      if (!proj.path) continue;
+      const pDir = join(proj.path, '.claude', 'skills');
+      if (seenProjDirs.has(pDir) || !existsSync(pDir)) continue;
+      seenProjDirs.add(pDir);
+      try {
+        for (const entry of readdirSync(pDir).sort()) {
+          const sub = join(pDir, entry);
+          try {
+            if (!statSync(sub).isDirectory()) continue;
+            const f = join(sub, 'SKILL.md');
+            if (!existsSync(f)) continue;
+            const fm = parseSkillFrontmatter(readFileSync(f, 'utf8'));
+            const id = `claude-proj:${encodeURIComponent(proj.path)}:${entry}`;
+            this.claudeById.set(id, f);
+            out.push({
+              id,
+              name: fm.name || entry,
+              description: fm.description || `${proj.name} 项目专属技能`,
+              source: 'claude',
+              scopeLabel: `${proj.name} · 项目技能`,
+            });
+          } catch { /* 单个项目技能目录异常跳过 */ }
+        }
+      } catch { /* 项目技能目录不可读忽略 */ }
     }
 
     // 2) SuperBot 已批准启用的自进化技能
@@ -105,6 +148,7 @@ export class SkillCatalog {
         source: 'superbot',
         ownerBots: meta.ownerBots,
         triggers: meta.triggers,
+        canary: meta.status === 'canary',
       });
     }
 
@@ -129,16 +173,20 @@ export class SkillCatalog {
     }).slice(0, 40);
   }
 
-  readSkill(id: string): { item: SkillCatalogItem; content: string; skillDir: string } | null {
+  readSkill(id: string, ctx?: { taskId?: string }): { item: SkillCatalogItem; content: string; skillDir: string; canaryMiss?: boolean } | null {
     const items = this.list();
     const item = items.find((x) => x.id === id);
     if (!item) return null;
     if (item.source === 'superbot') {
       const storeId = id.slice('superbot:'.length);
       const st = this.opts.store ?? skillStore();
+      const metaNow = st.get(storeId);
+      if (metaNow && metaNow.status === 'canary' && ctx?.taskId && !st.inCanaryBucket(storeId, ctx.taskId)) {
+        return { item, content: '', skillDir: st.skillFolderPath(storeId), canaryMiss: true };
+      }
       const content = st.readContent(storeId);
       if (!content) return null;
-      st.recordUse(storeId);
+      st.recordUse(storeId, ctx?.taskId);
       return { item, content, skillDir: st.skillFolderPath(storeId) };
     }
     const file = this.claudeById.get(id);
@@ -177,12 +225,12 @@ export class SkillCatalog {
     if (sb.length > 0) {
       lines.push('已启用的 SuperBot 专属手艺（task 匹配其触发词时优先 load_skill）：');
       for (const s of sb.slice(0, 20)) {
-        lines.push(`- ${s.name}（${s.id}）：${s.description}${s.triggers?.length ? ` [触发词：${s.triggers.slice(0, 4).join('、')}]` : ''}`);
+        lines.push(`- ${s.name}（${s.id}）${s.canary ? '（灰度试用中）' : ''}：${s.description}${s.triggers?.length ? ` [触发词：${s.triggers.slice(0, 4).join('、')}]` : ''}`);
       }
     }
     const cl = all.filter((x) => x.source === 'claude');
     if (cl.length > 0) {
-      lines.push(`本机 Claude Code 技能共 ${cl.length} 个（按需 list_skills 搜索），例如：${cl.slice(0, 10).map((s) => s.name).join('、')}。`);
+      lines.push(`本机/项目 Claude 技能共 ${cl.length} 个（含各项目 .claude/skills，按需 list_skills 搜索），例如：${cl.slice(0, 10).map((s) => s.name).join('、')}。`);
     }
     return lines.join('\n');
   }

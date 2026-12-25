@@ -13,6 +13,7 @@ import { createDataBackup } from '../../tasks/export-backup.js';
 import type { MemoryKind, MemoryScope } from '../../runtime/types.js';
 import { LlmExtractStrategy } from '../../runtime/memory-llm-extractor.js';
 import { sourceStats } from '../../tools/source-stats.js';
+import { scanExternalClaudeSessions } from '../../tasks/external-sessions.js';
 import type { FeedbackSignal } from '../../runtime/feedback-ledger.js';
 
 export function createGovernanceRoutes(s: HttpServices): RouteDef[] {
@@ -234,6 +235,14 @@ export function createGovernanceRoutes(s: HttpServices): RouteDef[] {
         summary7d: runtime().feedback.summary({ sinceMs: 7 * 24 * 60 * 60 * 1000 }),
         summaryAll: runtime().feedback.summary(),
       });
+    },
+  },
+  {
+    method: 'GET',
+    pattern: '/external-sessions',
+    handler: async (_req, res, ctx) => {
+      const lim = Number(ctx.url.searchParams.get('limit') ?? 15) || 15;
+      return json(res, 200, scanExternalClaudeSessions({ limit: Math.min(40, Math.max(1, lim)), force: ctx.url.searchParams.get('refresh') === '1' }));
     },
   },
   {

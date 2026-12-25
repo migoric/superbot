@@ -29,6 +29,8 @@ import { ModelCircuitBreaker } from './runtime/resource-scheduler.js';
 import { writeTaskHandoff, pruneOldHandoffFiles } from './tasks/handoff.js';
 import { drainSteerQueueWithRunner } from './tasks/steer-queue.js';
 import { sourceStats } from './tools/source-stats.js';
+import { skillStore } from './runtime/skill-store.js';
+import { skillCatalog } from './tools/skill-catalog.js';
 import { DispatchService } from './tasks/dispatch-service.js';
 import { mockTaskIdSet, pruneOrphanTaskMeta } from './tasks/task-meta.js';
 import { isMockRecord } from './tasks/task-space.js';
@@ -212,6 +214,9 @@ async function boot(): Promise<void> {
 
   const { server } = createHttpServer(HOST, services, join(__dirname, 'web', 'index.html'));
 
+  let lastRouterFeedbackSize = rtBoot.feedback.size();
+  let lastRouterRebuildMs = 0;
+  let lastCanaryEvalMs = 0;
   const jobs = new BackgroundJobs([
     {
       name: 'store-compact',
@@ -262,6 +267,25 @@ async function boot(): Promise<void> {
           },
         }).catch(() => undefined);
         sourceStats().flush();
+        const nowMs = Date.now();
+        // 灰度手艺滚动治理（每 30s 检查一次）：根据真实人类反馈自动回滚劣化灰度或转正健康灰度
+        if (nowMs - lastCanaryEvalMs > 30_000) {
+          lastCanaryEvalMs = nowMs;
+          try {
+            const changes = skillStore().evaluateCanary(rtBoot.feedback.list({ limit: 5_000 }));
+            if (changes.length > 0) {
+              for (const c of changes) rtBoot.audit.append({ traceId: 'skill-canary', actor: 'system', action: c, decision: 'allow' });
+              skillCatalog().refresh();
+              await rebuildRouter();
+            }
+          } catch { /* 灰度治理异常不影响后台主循环 */ }
+        }
+        // 自适应路由提示更新（每 60s 且反馈新增 ≥8 条才重建一次 volatile 段，不抖 prompt cache 稳定段）
+        if (nowMs - lastRouterRebuildMs > 60_000 && rtBoot.feedback.size() - lastRouterFeedbackSize >= 8) {
+          lastRouterRebuildMs = nowMs;
+          lastRouterFeedbackSize = rtBoot.feedback.size();
+          try { await rebuildRouter(); } catch { /* 忽略 */ }
+        }
       },
     },
   ]);

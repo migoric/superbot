@@ -1,22 +1,27 @@
 /**
- * R2 自进化技能库（Versioned Skill Store）—— 版本快照 + 「线上版本 / 候选提案」双指针隔离。
+ * R2 自进化技能库（Versioned Skill Store）—— 版本快照 + 「线上版本 / 候选提案」双指针隔离 + 灰度试用闭环。
  *
  * 设计要点：
  * - 目录：`~/.superdesk/data/skills/`（跟随 TASKS_FILE 所在目录，测试传临时目录自动隔离）；
  *   每个技能 `<id>/SKILL.md`（当前线上内容镜像）与 `<id>/versions/v<N>.md`（不可变版本快照）。
  * - 双指针安全语义：
  *   - `latestVersion`：最新提案版本（可以是草稿，也可以是新版本提案）；
- *   - `liveVersion`：当前真正对线上 Agent 生效的版本（draft 时为 null；active 时指向已批准版本）。
+ *   - `liveVersion`：当前真正对线上 Agent 生效的版本（draft 时为 null；active/canary 时指向已批准版本）。
  *   新提案入库时若技能已 active，**线上仍继续用旧 liveVersion**，绝不未经人审就覆盖线上手艺。
  * - 回滚不删历史：rollback(vX) 会把 vX 内容另存为 latestVersion+1 并切 liveVersion，版本链只增不减、永远可追溯。
- * - 状态机：draft（候选，不注入线上） → active（启用） ⇄ paused（暂停但保留 liveVersion）；archive 归档。
+ * - 状态机：draft（候选，不注入线上） → active（启用） / canary（小比例分桶试用，线上按 taskId 哈希稳定分流）
+ *   ⇄ paused（暂停但保留 liveVersion）；archive 归档。
+ * - 灰度自动治理（由调用方用反馈账本事件驱动）：
+ *   - 负向人类反馈（点踩/插话纠正）样本 ≥3 且占比 ≥40% → 自动回滚到上一稳定版本（无上一稳定版则暂停下线）；
+ *   - 人类反馈样本 ≥10 且负向率 <15% → 灰度自动转正为 active。
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { currentTasksFile } from '../paths.js';
+import type { FeedbackEvent } from './feedback-ledger.js';
 
-export type SkillStatus = 'draft' | 'active' | 'paused' | 'archived';
+export type SkillStatus = 'draft' | 'active' | 'canary' | 'paused' | 'archived';
 
 export interface SkillVersionInfo {
   version: number;
@@ -25,6 +30,23 @@ export interface SkillVersionInfo {
   sourceTaskIds: string[];
   distilledBy: 'llm' | 'template' | 'manual';
   chars: number;
+}
+
+export interface SkillValidationReport {
+  version: number;
+  at: number;
+  mode: 'simulation' | 'static';
+  scoreBaseline: number;
+  scoreCandidate: number;
+  delta: number;
+  tokenOverheadPct: number;
+  verdict: 'pass' | 'fail';
+  securityPass: boolean;
+  securityIssues: string[];
+  sampleTaskIds: string[];
+  /** 是否属于模拟/静态回放（本系统所有回放都不真实执行外部写操作） */
+  simulated: boolean;
+  report: string;
 }
 
 export interface EvolvingSkill {
@@ -38,8 +60,13 @@ export interface EvolvingSkill {
   updatedAt: number;
   latestVersion: number;
   liveVersion: number | null;
+  /** 进入灰度前的稳定线上版本（自动回滚目标；首次上线无旧版本则为 null） */
+  previousLiveVersion?: number | null;
+  canaryRatio?: number;
+  usageLog?: Array<{ taskId: string; at: number }>;
+  lastValidation?: SkillValidationReport;
   versions: SkillVersionInfo[];
-  stats: { uses: number; lastUsedAt?: number };
+  stats: { uses: number; praises?: number; criticisms?: number; lastUsedAt?: number };
 }
 
 interface SkillStoreFile { version: 1; skills: Record<string, EvolvingSkill> }
@@ -54,6 +81,16 @@ export function composeSkillMd(name: string, description: string, body: string):
   const safeDesc = description.replace(/\s+/g, ' ').replace(/"/g, "'").slice(0, 200);
   const cleanBody = body.trim();
   return `---\nname: ${name.replace(/\n/g, ' ').slice(0, 60)}\ndescription: "${safeDesc}"\n---\n\n${cleanBody}\n`;
+}
+
+/** 稳定字符串哈希（FNV-1a 32 位）—— 同一任务对同一技能的分桶结果恒定，不随刷新抖动 */
+export function stableBucketHash(input: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h;
 }
 
 export class SkillStore {
@@ -101,12 +138,20 @@ export class SkillStore {
     const tmp = `${vf}.tmp`;
     writeFileSync(tmp, content, { encoding: 'utf8', mode: 0o600 });
     renameSync(tmp, vf);
-    if (liveMirror) {
-      const cf = join(this.skillDir(id), 'SKILL.md');
-      const ctmp = `${cf}.tmp`;
-      writeFileSync(ctmp, content, { encoding: 'utf8', mode: 0o600 });
-      renameSync(ctmp, cf);
-    }
+    if (liveMirror) this.writeLiveMirror(id, content);
+  }
+
+  private writeLiveMirror(id: string, content: string): void {
+    const cf = join(this.skillDir(id), 'SKILL.md');
+    mkdirSync(dirname(cf), { recursive: true });
+    const tmp = `${cf}.tmp`;
+    writeFileSync(tmp, content, { encoding: 'utf8', mode: 0o600 });
+    renameSync(tmp, cf);
+  }
+
+  private readVersionRaw(id: string, v: number): string | null {
+    const vf = this.versionFile(id, v);
+    try { return existsSync(vf) ? readFileSync(vf, 'utf8') : null; } catch { return null; }
   }
 
   list(opts: { includeArchived?: boolean } = {}): EvolvingSkill[] {
@@ -121,7 +166,6 @@ export class SkillStore {
     return s ? { ...s, versions: s.versions.map((v) => ({ ...v })), stats: { ...s.stats } } : null;
   }
 
-  /** 读取指定版本（缺省读线上生效版本 liveVersion；读草稿预览传 opts.version='latest'） */
   readContent(id: string, opts: { version?: number | 'latest' } = {}): string | null {
     const s = this.skills[id];
     if (!s || s.status === 'archived') return null;
@@ -129,12 +173,9 @@ export class SkillStore {
       ? (opts.version === 'latest' ? s.latestVersion : (s.liveVersion ?? (s.status === 'draft' ? s.latestVersion : null)))
       : opts.version;
     if (v === null) return null;
-    const vf = this.versionFile(id, v);
-    if (!existsSync(vf)) return null;
-    try { return readFileSync(vf, 'utf8'); } catch { return null; }
+    return this.readVersionRaw(id, v);
   }
 
-  /** 新建提案（或给已有技能提交新版本提案）；绝不自动覆盖线上 liveVersion */
   saveProposal(input: {
     skillId?: string;
     name: string;
@@ -149,12 +190,10 @@ export class SkillStore {
     const now = this.now();
     const name = input.name.trim().slice(0, 60) || '未命名手艺';
     const desc = input.description.trim().slice(0, 200) || name;
-    const hash = createHash('sha1').update(input.content).digest('hex').slice(0, 10);
     let id = input.skillId?.trim() || '';
     if (id && !this.skills[id]) id = '';
-    if (!id) {
-      id = `sk_${createHash('sha1').update(`${name}:${now}:${Math.random()}`).digest('hex').slice(0, 10)}`;
-    }
+    if (!id) id = `sk_${createHash('sha1').update(`${name}:${now}:${Math.random()}`).digest('hex').slice(0, 10)}`;
+
     const existing = this.skills[id];
     const v = existing ? existing.latestVersion + 1 : 1;
     const versionInfo: SkillVersionInfo = {
@@ -192,42 +231,52 @@ export class SkillStore {
         };
     this.skills[id] = next;
     this.writeVersionSnapshot(id, v, input.content, next.liveVersion === null || next.liveVersion === v);
-    // 若线上有旧 liveVersion，SKILL.md 镜像保持线上版本内容不被草稿覆盖
     if (next.liveVersion !== null && next.liveVersion !== v) {
       const liveContent = this.readVersionRaw(id, next.liveVersion);
       if (liveContent !== null) this.writeLiveMirror(id, liveContent);
     }
     this.persist();
-    void hash;
     return this.get(id)!;
   }
 
-  private readVersionRaw(id: string, v: number): string | null {
-    const vf = this.versionFile(id, v);
-    try { return existsSync(vf) ? readFileSync(vf, 'utf8') : null; } catch { return null; }
-  }
-
-  private writeLiveMirror(id: string, content: string): void {
-    const cf = join(this.skillDir(id), 'SKILL.md');
-    mkdirSync(dirname(cf), { recursive: true });
-    const tmp = `${cf}.tmp`;
-    writeFileSync(tmp, content, { encoding: 'utf8', mode: 0o600 });
-    renameSync(tmp, cf);
-  }
-
-  /** 人审通过：启用指定版本（缺省最新提案版本）作为线上 liveVersion */
-  approve(id: string, version?: number): EvolvingSkill | null {
+  setValidation(id: string, report: SkillValidationReport): EvolvingSkill | null {
     const s = this.skills[id];
     if (!s) return null;
-    const v = version ?? s.latestVersion;
+    s.lastValidation = report;
+    this.persist();
+    return this.get(id);
+  }
+
+  /** 人审通过：启用指定版本（支持传数字版本号，或对象 { version, canary, ratio }） */
+  approve(id: string, versionOrOpts?: number | { version?: number; canary?: boolean; ratio?: number }): EvolvingSkill | null {
+    const s = this.skills[id];
+    if (!s) return null;
+    const opts = typeof versionOrOpts === 'object' && versionOrOpts !== null ? versionOrOpts : { version: versionOrOpts };
+    const v = opts.version ?? s.latestVersion;
     const content = this.readVersionRaw(id, v);
     if (content === null) return null;
+    const prevLive = s.liveVersion;
     s.liveVersion = v;
-    s.status = 'active';
+    if (opts.canary) {
+      s.status = 'canary';
+      s.canaryRatio = Math.max(0.05, Math.min(0.9, opts.ratio ?? 0.2));
+      s.previousLiveVersion = prevLive !== v ? prevLive : (s.previousLiveVersion ?? null);
+      s.usageLog = [];
+    } else {
+      s.status = 'active';
+      s.previousLiveVersion = null;
+    }
     s.updatedAt = this.now();
     this.writeLiveMirror(id, content);
     this.persist();
     return this.get(id);
+  }
+
+  inCanaryBucket(id: string, taskKey: string): boolean {
+    const s = this.skills[id];
+    if (!s || s.status !== 'canary') return true;
+    const ratio = s.canaryRatio ?? 0.2;
+    return stableBucketHash(`${id}:${taskKey}`) % 100 < Math.round(ratio * 100);
   }
 
   pause(id: string): EvolvingSkill | null {
@@ -251,7 +300,6 @@ export class SkillStore {
     return this.get(id);
   }
 
-  /** 一键回滚：把目标版本内容复制为新版本快照并切 liveVersion（append-only 历史不丢） */
   rollback(id: string, targetVersion: number): EvolvingSkill | null {
     const s = this.skills[id];
     if (!s) return null;
@@ -269,13 +317,13 @@ export class SkillStore {
     s.latestVersion = v;
     s.liveVersion = v;
     s.status = 'active';
+    s.previousLiveVersion = null;
     s.updatedAt = this.now();
     this.writeVersionSnapshot(id, v, content, true);
     this.persist();
     return this.get(id);
   }
 
-  /** 删除未上线的技能及其快照（active 需先暂停） */
   remove(id: string): boolean {
     const s = this.skills[id];
     if (!s || s.status === 'active') return false;
@@ -287,19 +335,89 @@ export class SkillStore {
     return true;
   }
 
-  recordUse(id: string): void {
+  recordUse(id: string, taskId?: string): void {
     const s = this.skills[id];
-    if (!s || s.status !== 'active') return;
+    if (!s || (s.status !== 'active' && s.status !== 'canary')) return;
     s.stats.uses += 1;
     s.stats.lastUsedAt = this.now();
+    if (taskId) {
+      const log = (s.usageLog ?? []).filter((x) => x.taskId !== taskId);
+      log.push({ taskId, at: this.now() });
+      s.usageLog = log.slice(-60);
+    }
     this.persist();
   }
 
-  /** 当前线上生效技能（供 SkillCatalog 合并进 list_skills / load_skill） */
+  /** 用真实人类反馈事件对处于灰度（canary）的技能做自动治理：返回发生变更的说明列表 */
+  evaluateCanary(feedbackEvents: FeedbackEvent[]): string[] {
+    const changes: string[] = [];
+    const byTask = new Map<string, FeedbackEvent[]>();
+    for (const e of feedbackEvents) {
+      const arr = byTask.get(e.taskId) ?? [];
+      arr.push(e);
+      byTask.set(e.taskId, arr);
+    }
+
+    for (const s of Object.values(this.skills)) {
+      if (s.status !== 'canary') continue;
+      const taskIds = [...new Set((s.usageLog ?? []).map((x) => x.taskId))];
+      let pos = 0;
+      let neg = 0;
+      for (const tid of taskIds) {
+        const evs = byTask.get(tid) ?? [];
+        // 只看真实人类反馈（点赞/点踩/插话纠正），不把自动状态当成人审结论
+        const humanEvs = evs.filter((e) => e.signal === 'task_praised' || e.signal === 'task_criticized' || e.signal === 'task_steered');
+        if (humanEvs.length === 0) continue;
+        const last = humanEvs.sort((a, b) => a.at - b.at)[humanEvs.length - 1]!;
+        if (last.signal === 'task_praised') pos += 1;
+        else neg += 1;
+      }
+      const decisions = pos + neg;
+      if (decisions >= 3 && neg >= 3 && neg / decisions >= 0.4) {
+        const target = s.previousLiveVersion;
+        if (target !== null && target !== undefined) {
+          const prevLive = s.liveVersion;
+          this.rollback(s.id, target);
+          changes.push(`灰度手艺「${s.name}」负向人类反馈占比 ${Math.round((neg / decisions) * 100)}%（${neg}/${decisions}），已自动回滚到上一稳定版 v${target}（试用版本 v${prevLive} 已下线）`);
+        } else {
+          this.pause(s.id);
+          changes.push(`首次上线的灰度手艺「${s.name}」负向人类反馈占比 ${Math.round((neg / decisions) * 100)}%（${neg}/${decisions}），已自动暂停停用`);
+        }
+      } else if (decisions >= 10 && neg / decisions < 0.15) {
+        s.status = 'active';
+        s.previousLiveVersion = null;
+        s.updatedAt = this.now();
+        this.persist();
+        changes.push(`灰度手艺「${s.name}」通过试用（${decisions} 次人类反馈仅 ${neg} 次负向），已自动转正为正式启用`);
+      }
+    }
+    return changes;
+  }
+
+  /** 技能盘点建议（不自动删除/合并，只给用户可一键处理的提示）：长期未使用 + 触发词高度重叠 */
+  consolidationSuggestions(): { unused: Array<{ id: string; name: string }>; overlapping: Array<{ aId: string; aName: string; bId: string; bName: string; sharedTriggers: string[] }> } {
+    const now = this.now();
+    const all = Object.values(this.skills).filter((s) => s.status !== 'archived');
+    const unused = all
+      .filter((s) => (s.status === 'active' || s.status === 'paused') && s.stats.uses === 0 && now - s.createdAt > 14 * 24 * 3600 * 1000)
+      .map((s) => ({ id: s.id, name: s.name }));
+    const overlapping: Array<{ aId: string; aName: string; bId: string; bName: string; sharedTriggers: string[] }> = [];
+    for (let i = 0; i < all.length; i++) {
+      for (let j = i + 1; j < all.length; j++) {
+        const a = all[i]!;
+        const b = all[j]!;
+        const shared = a.triggers.filter((t) => t && b.triggers.includes(t));
+        if (shared.length >= 2) overlapping.push({ aId: a.id, aName: a.name, bId: b.id, bName: b.name, sharedTriggers: shared.slice(0, 5) });
+      }
+    }
+    return { unused, overlapping: overlapping.slice(0, 10) };
+  }
+
+  /** 当前对线上开放的技能（active + canary；分桶判断在 readSkill 时按 taskId 执行） */
   activeSkills(): Array<{ meta: EvolvingSkill; skillDir: string; content: string }> {
     const out: Array<{ meta: EvolvingSkill; skillDir: string; content: string }> = [];
     for (const s of Object.values(this.skills)) {
-      if (s.status !== 'active' || s.liveVersion === null) continue;
+      if ((s.status !== 'active' && s.status !== 'canary') || s.liveVersion === null) continue;
       const content = this.readVersionRaw(s.id, s.liveVersion);
       if (!content) continue;
       out.push({ meta: this.get(s.id)!, skillDir: this.skillDir(s.id), content });

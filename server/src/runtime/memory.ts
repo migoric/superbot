@@ -390,22 +390,47 @@ export class MemorySystem {
       return { injected: [], citations: [], rewritten, ranked: [] };
     }
 
-    const rank = this.entries
-      .filter((e) => {
-        if (e.revoked || e.needConfirm) return false;
-        if (!memoryScopeMatches(e.scope, opts.scope)) return false;
-        const hay = `${e.key}\n${e.value}`.toLowerCase();
-        return rewritten.some((r) => hay.includes(r));
-      })
-      .map((e) => {
-        const hay = `${e.key}\n${e.value}`.toLowerCase();
-        const hits = rewritten.filter((r) => hay.includes(r)).length;
-        const coverage = hits / Math.min(rewritten.length, 8);
+    const pool = this.entries.filter((e) => !e.revoked && !e.needConfirm && memoryScopeMatches(e.scope, opts.scope));
+    const countTerm = (hay: string, term: string): number => {
+      if (!term) return 0;
+      let count = 0;
+      let pos = 0;
+      while (count < 10) {
+        const idx = hay.indexOf(term, pos);
+        if (idx < 0) break;
+        count += 1;
+        pos = idx + Math.max(1, term.length);
+      }
+      return count;
+    };
+    const docLen = (v: string): number => Math.max(8, v.length / 2.2);
+    const avgdl = pool.length > 0 ? pool.reduce((acc, e) => acc + docLen(e.value), 0) / pool.length : 30;
+    const N = Math.max(1, pool.length);
+    const k1 = 1.2;
+    const b = 0.7;
+    const dfMap = new Map<string, number>();
+    const prepped = pool.map((e) => {
+      const hay = `${e.key}\n${e.value}`.toLowerCase();
+      const tfs = rewritten.map((term) => ({ term, tf: countTerm(hay, term) })).filter((x) => x.tf > 0);
+      for (const x of tfs) dfMap.set(x.term, (dfMap.get(x.term) ?? 0) + 1);
+      return { e, tfs, dl: docLen(e.value) };
+    });
+    const rank = prepped
+      .filter((x) => x.tfs.length > 0)
+      .map(({ e, tfs, dl }) => {
+        // 标准 BM25（idf 平滑）+ 原有时效/层级/置信度权重，兼顾相关度精度与生命周期
+        let bm25 = 0;
+        for (const { term, tf } of tfs) {
+          const df = dfMap.get(term) ?? 1;
+          const idf = Math.log(1 + (N - df + 0.5) / (df + 0.5));
+          bm25 += idf * ((tf * (k1 + 1)) / (tf + k1 * (1 - b + b * (dl / Math.max(1, avgdl)))));
+        }
+        const coverage = tfs.length / Math.min(rewritten.length, 8);
         const age = Math.max(0, now - e.at);
         const freshness = 0.5 ** (age / halfLifeMs);
         const tierWeight = { working: 0.6, episodic: 0.8, semantic: 1, profile: 1.2 }[e.tier];
         const kindWeight = (e.kind ?? inferMemoryKind(e.key)) === 'guardrail' ? 1.12 : 1;
-        const score = (0.4 + 0.6 * coverage) * freshness * tierWeight * e.confidence * kindWeight;
+        const score = bm25 * (0.65 + 0.35 * coverage) * freshness * tierWeight * e.confidence * kindWeight;
         return { entry: e, score };
       })
       .sort((a, b) => b.score - a.score);

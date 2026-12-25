@@ -18,6 +18,7 @@ import { writeTaskHandoff, handoffFilePath, buildHandoffBlock } from '../../task
 import { contextIdOfRecord } from '../../tasks/context.js';
 import { extractSteerMaterial, buildSteerExtraContext } from '../../tasks/steer-context.js';
 import { steerQueue, drainSteerQueueWithRunner } from '../../tasks/steer-queue.js';
+import { computeChainContextStats, compactTaskChain } from '../../tasks/chain-compact.js';
 import { abortChildrenForTask } from '../../tasks/live.js';
 import { withMeta, stripTraceView as stripTrace } from '../../tasks/view-helpers.js';
 import { deliberationViewForRecord } from '../../router/deliberate.js';
@@ -277,6 +278,43 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       publishCollabEvent('board', approveTaskId);
       json(res, 200, stripTrace(rec as unknown as Record<string, unknown>, false, identity.id));
       return;
+    },
+  },
+  {
+    method: 'GET',
+    pattern: '/tasks/:id/context-stats',
+    handler: async (_req, res, ctx) => {
+      const { params, spaceId } = ctx;
+      const id = decodeURIComponent(params.id);
+      const cur = await runner.poll(id);
+      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      const chainId = contextIdOfRecord(cur as unknown as Record<string, unknown>) ?? id;
+      const raw = (await runner.list()) as unknown as Array<Record<string, unknown>>;
+      const spaceRecs = raw.filter((r) => taskSpaceOfRecord(r) === spaceId);
+      return json(res, 200, computeChainContextStats(spaceRecs, chainId, s.tasksFile === ':memory:' ? undefined : s.tasksFile));
+    },
+  },
+  {
+    method: 'POST',
+    pattern: '/tasks/:id/context/compact',
+    handler: async (_req, res, ctx) => {
+      const { params, spaceId } = ctx;
+      const id = decodeURIComponent(params.id);
+      const cur = await runner.poll(id);
+      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      const chainId = contextIdOfRecord(cur as unknown as Record<string, unknown>) ?? id;
+      const raw = (await runner.list()) as unknown as Array<Record<string, unknown>>;
+      const spaceRecs = raw.filter((r) => taskSpaceOfRecord(r) === spaceId);
+      const result = await compactTaskChain({ allRecords: spaceRecs, chainId, tasksFile: s.tasksFile === ':memory:' ? undefined : s.tasksFile });
+      if ('error' in result) return json(res, 400, { error: result.error });
+      runtime().audit.append({
+        traceId: id,
+        actor: 'human',
+        action: `手动压缩本话题上下文：${result.beforeChars} → ${result.afterChars} 字（省 ${result.savedPct}%）`,
+        decision: 'record',
+        detail: { chainId, savedPct: result.savedPct, method: result.method },
+      });
+      return json(res, 200, result);
     },
   },
   {

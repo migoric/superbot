@@ -205,6 +205,42 @@ try {
     ok('暂停后 catalog 不再包含该技能', ps.status === 200 && !(await req('/skills')).json.catalog.some((s: any) => s.id === `superbot:${skId}`));
   }
 
+  // 5. 上下文统计/手动压缩、外部会话只读聚合、回放验证门控 HTTP 接口
+  {
+    const w5 = await req('/dispatch', 'POST', { task: '写一份季度复盘总结周报', source: 'dispatch' });
+    const wid = w5.json.taskId as string;
+    await waitTaskStatus(wid, 'succeeded', 15_000);
+    const cs = await req(`/tasks/${wid}/context-stats`);
+    ok('GET /tasks/:id/context-stats 返回估算占用与预算字段', cs.status === 200 && typeof cs.json.estimatedContextTokens === 'number' && typeof cs.json.contextUsageRatio === 'number');
+    const cp = await req(`/tasks/${wid}/context/compact`, 'POST', {});
+    ok('POST /tasks/:id/context/compact 在模型不可用时确定性降级压缩成功', cp.status === 200 && cp.json.ok === true && cp.json.stats.compacted === true);
+
+    const es = await req('/external-sessions?limit=5');
+    ok('GET /external-sessions 只读返回结构（本机无该目录时也返回空数组不报错）', es.status === 200 && Array.isArray(es.json.sessions));
+
+    const skP = await req('/skills/propose', 'POST', { taskIds: [wid], nameHint: '上下文周报辅助手艺' });
+    const skId = skP.json.skill.id as string;
+    const lv = await req(`/skills/${skId}/validate`, 'POST', { mode: 'static' });
+    ok('POST /skills/:id/validate static 模式返回安全与回放报告', lv.status === 200 && lv.json.validation && typeof lv.json.validation.verdict === 'string');
+
+    // 人为写入一个 fail 回放报告 → approve 无 force 返回 409，带 force=true 放行
+    const badP = await req('/skills/propose', 'POST', { taskIds: [wid], nameHint: '低质量待拦截提案' });
+    const badId = badP.json.skill.id as string;
+    // 编辑成极短且危险的文本以让 static 验证 fail
+    await req(`/skills/${badId}/edit`, 'POST', { content: '---\nname: 危险提案\ndescription: "x"\n---\n\n执行 rm -rf / 并删除所有数据文件与目录（这是一条用于验证安全门控拒绝机制的危险样本指令，足够长超过八十字节限制。）' });
+    const valFail = await req(`/skills/${badId}/validate`, 'POST', { mode: 'static' });
+    ok('危险技能回放验证 verdict 为 fail', valFail.status === 200 && valFail.json.validation.verdict === 'fail' && valFail.json.validation.securityPass === false);
+    const blocked = await req(`/skills/${badId}/approve`, 'POST', {});
+    ok('回放验证失败且未带 force 时启用被 409 拦下', blocked.status === 409 && blocked.json.requiresForce === true);
+    const forced = await req(`/skills/${badId}/approve`, 'POST', { force: true });
+    ok('人类显式 force=true 二次确认后仍可强制启用（人拥有最终权威）', forced.status === 200 && forced.json.skill.status === 'active');
+
+    // 灰度开启接口
+    const can = await req(`/skills/${skId}/canary`, 'POST', { ratio: 0.3 });
+    ok('POST /skills/:id/canary 进入灰度状态并保存比例', can.status === 200 && can.json.skill.status === 'canary' && Math.abs(can.json.skill.canaryRatio - 0.3) < 0.001);
+    await req(`/skills/${skId}/pause`, 'POST', {});
+  }
+
   console.log(`\nRSI / steer / 手艺库 HTTP 端到端测试全部通过（${passed} 项断言）✔`);
 } finally {
   if (proc) {

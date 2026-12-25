@@ -191,6 +191,10 @@ export class FeedbackLedger {
     return { totals, byBot: byBot.slice(0, opts.limitBots ?? 20), windowMs: opts.sinceMs ?? null };
   }
 
+  size(): number {
+    return this.events.length;
+  }
+
   clearForTest(): void {
     this.events.length = 0;
     if (this.file && existsSync(this.file)) writeFileSync(this.file, '', 'utf8');

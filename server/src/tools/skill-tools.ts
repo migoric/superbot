@@ -4,6 +4,7 @@
  * - load_skill：按 list_skills 返回的 id 加载完整 SKILL.md 步骤与附带资源目录提示。
  */
 import { Tool } from '@migor/agentia';
+import { RunContext } from '@migor/agentia';
 import { skillCatalog } from './skill-catalog.js';
 
 export class SkillTools {
@@ -31,7 +32,7 @@ export class SkillTools {
     }
     return [
       `可用技能共 ${items.length} 项（仅列简介，命中后用 load_skill 传对应 id 读取完整步骤）：`,
-      ...items.map((it) => `- id: ${it.id} ｜ ${it.name} ｜ ${it.source === 'claude' ? '本机技能' : '专员手艺'} ｜ ${it.description}`),
+      ...items.map((it) => `- id: ${it.id} ｜ ${it.name} ｜ ${it.scopeLabel ?? (it.source === 'claude' ? '本机技能' : '专员手艺')}${it.canary ? '（灰度试用）' : ''} ｜ ${it.description}`),
     ].join('\n');
   }
 
@@ -53,8 +54,11 @@ export class SkillTools {
   async load_skill(input: { id: string }): Promise<string> {
     const id = String(input?.id ?? '').trim();
     if (!id) throw new Error('id 不能为空，请先调用 list_skills 获取技能 id');
-    const found = skillCatalog().readSkill(id);
+    const ctx = RunContext.current();
+    const ctxTaskId = (ctx?.get('runToken') as string | undefined) || ctx?.runId;
+    const found = skillCatalog().readSkill(id, { taskId: ctxTaskId });
     if (!found) throw new Error(`找不到技能 ${id}（可能已被暂停、归档或删除），请重新调用 list_skills 查看最新清单`);
+    if (found.canaryMiss) return `技能「${found.item.name}」正在小范围灰度试用，本任务未分进灰度桶。请按常规方式完成本次任务即可（无需重试加载）。`;
     return `技能：${found.item.name}（${found.item.source === 'claude' ? '本机技能' : 'SuperBot 专员手艺'}）\n\n${found.content}`;
   }
 }

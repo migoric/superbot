@@ -9,6 +9,7 @@ import { runtime } from '../../runtime/index.js';
 import { skillStore } from '../../runtime/skill-store.js';
 import { distillSkillProposal } from '../../runtime/skill-distill.js';
 import { skillCatalog } from '../../tools/skill-catalog.js';
+import { replayValidateSkill } from '../../runtime/skill-replay.js';
 
 export function createSkillRoutes(s: HttpServices): RouteDef[] {
   const refreshAll = async (): Promise<void> => {
@@ -25,6 +26,7 @@ export function createSkillRoutes(s: HttpServices): RouteDef[] {
         return json(res, 200, {
           skills: skillStore().list({ includeArchived }),
           catalog: skillCatalog().list(),
+          consolidation: skillStore().consolidationSuggestions(),
         });
       },
     },
@@ -77,7 +79,14 @@ export function createSkillRoutes(s: HttpServices): RouteDef[] {
         const id = decodeURIComponent(ctx.params.id);
         const body = await readBody(req);
         const version = typeof body.version === 'number' && Number.isInteger(body.version) ? body.version : undefined;
-        const meta = skillStore().approve(id, version);
+        const cur = skillStore().get(id);
+        const targetV = version ?? cur?.latestVersion ?? 1;
+        if (cur?.lastValidation && cur.lastValidation.version === targetV && cur.lastValidation.verdict === 'fail' && body.force !== true) {
+          return json(res, 409, { error: '该版本回放验证未跑赢基线或未通过安全结构检查，请审阅验证报告后确认是否仍要强制启用（force=true）。', requiresForce: true, validation: cur.lastValidation });
+        }
+        const useCanary = body.canary === true;
+        const ratio = typeof body.ratio === 'number' && Number.isFinite(body.ratio) ? body.ratio : undefined;
+        const meta = skillStore().approve(id, useCanary ? { ...(version !== undefined ? { version } : {}), canary: true, ...(ratio !== undefined ? { ratio } : {}) } : version);
         if (!meta) return json(res, 404, { error: '手艺或指定版本不存在' });
         await refreshAll();
         runtime().audit.append({
@@ -86,6 +95,50 @@ export function createSkillRoutes(s: HttpServices): RouteDef[] {
           action: `启用专员手艺「${meta.name}」v${meta.liveVersion}`,
           decision: 'allow',
           detail: { skillId: id, liveVersion: meta.liveVersion },
+        });
+        return json(res, 200, { ok: true, skill: meta });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: '/skills/:id/validate',
+      handler: async (req, res, ctx) => {
+        const id = decodeURIComponent(ctx.params.id);
+        const meta = skillStore().get(id);
+        if (!meta) return json(res, 404, { error: '手艺不存在' });
+        const content = skillStore().readContent(id, { version: 'latest' });
+        if (!content) return json(res, 400, { error: '找不到该版本技能内容' });
+        const body = await readBody(req);
+        const mode = body.mode === 'static' ? 'static' : 'simulation';
+        const records = (await s.runner.list()) as unknown as Array<Record<string, unknown>>;
+        const report = await replayValidateSkill({ skill: meta, content, allRecords: records, mode });
+        const updated = skillStore().setValidation(id, report)!;
+        runtime().audit.append({
+          traceId: `skill:${id}`,
+          actor: 'human',
+          action: `手艺「${meta.name}」回放验证：${report.verdict === 'pass' ? '通过' : '未通过'}（Δ ${report.delta}，安全 ${report.securityPass ? '过' : '不过'}）`,
+          decision: report.verdict === 'pass' ? 'allow' : 'deny',
+          detail: { skillId: id, mode: report.mode, delta: report.delta, verdict: report.verdict },
+        });
+        return json(res, 200, { ok: true, skill: updated, validation: report });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: '/skills/:id/canary',
+      handler: async (req, res, ctx) => {
+        const id = decodeURIComponent(ctx.params.id);
+        const body = await readBody(req);
+        const version = typeof body.version === 'number' && Number.isInteger(body.version) ? body.version : undefined;
+        const meta = skillStore().approve(id, { ...(version !== undefined ? { version } : {}), canary: true, ...(typeof body.ratio === 'number' ? { ratio: body.ratio } : {}) });
+        if (!meta) return json(res, 404, { error: '手艺或指定版本不存在' });
+        await refreshAll();
+        runtime().audit.append({
+          traceId: `skill:${id}`,
+          actor: 'human',
+          action: `手艺「${meta.name}」开启灰度试用（比例 ${Math.round((meta.canaryRatio ?? 0.2) * 100)}%，按任务哈希稳定分桶）`,
+          decision: 'allow',
+          detail: { skillId: id, ratio: meta.canaryRatio, liveVersion: meta.liveVersion },
         });
         return json(res, 200, { ok: true, skill: meta });
       },
