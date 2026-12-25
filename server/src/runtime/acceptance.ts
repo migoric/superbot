@@ -67,18 +67,24 @@ export function deriveAcceptanceCriteria(
     research: ['结论直接回应核心问题，并给出关键依据或文件/网页来源', '查不到或不确定的部分如实说明，不拿猜测冒充事实'],
     general: ['逐项覆盖用户的原始要求与关键约束，无跑题或漏项', '交付完整清楚，不含「待补充」类占位符或未完成结尾'],
   };
+  const strictOutput = /不超过\s*\d{1,5}\s*字|\d{1,5}\s*字以内|只输出|只回答|一句话/.test(taskText);
+  // 严格短输出/纯结果任务只保留显式约束 + 最多 1 条领域核心判据，避免通用套话稀释字数与格式约束
+  const maxDefaults = strictOutput && domain === 'general' ? 0 : strictOutput ? 1 : 4;
   const out: string[] = [...explicit];
   for (const d of domainDefaults[domain]) {
-    if (out.length >= 4) break;
+    if (out.length - explicit.length >= maxDefaults || out.length >= 4) break;
     if (!out.some((x) => x.slice(0, 10) === d.slice(0, 10))) out.push(d);
   }
   return out.slice(0, 4);
 }
 
-/** 拼进首轮消息里的简短交付契约（不污染议题标题，圆桌不拼） */
+/**
+ * 拼进首轮消息里的简短交付契约（不污染议题标题，圆桌不拼）。
+ * 注意：判据必须声明为「内部核对用，不外写自证备注」——否则模型会在短正文后附「核对：…无占位符」「依据：…链接」，把严格字数交付撑爆。
+ */
 export function formatCriteriaBlock(criteria: string[]): string {
   if (criteria.length === 0) return '';
-  return `\n\n【交付判据】交付前逐项核对，达不到的如实说明缺口，不要硬说完成：\n${criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}`;
+  return `\n\n【交付判据（仅供内部核对，不写进交付正文）】请在交付前自行核对这些标准，严禁把「核对」「自检」「依据/来源附注」「未超字数/无占位符」等自证说明附在成品后面（用户明确要求写出依据的除外），只输出用户要求的正文本身；若确实达不到则在正文中简要如实说明缺口：\n${criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}`;
 }
 
 export function runDeterministicChecks(input: {

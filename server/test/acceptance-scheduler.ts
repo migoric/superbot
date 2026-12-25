@@ -197,6 +197,7 @@ await check('判据提炼：显式约束优先，按领域补默认判据，控�
   const confirm = deriveAcceptanceCriteria('以后回复都要简短，不要客套话');
   assert.equal(confirm.length, 1);
   assert.ok(formatCriteriaBlock(codeC).includes('1. '));
+  assert.ok(formatCriteriaBlock(codeC).includes('不写进交付正文') && formatCriteriaBlock(codeC).includes('严禁把'), '判据块必须声明内部核对不外写自证备注');
 
   assert.ok(runDeterministicChecks({ taskText: '总结控制在 20 字以内', finalText: '这是一段明显超过二十个汉字的汇报正文内容，专门用来触发字数上限自检。' }).some((x) => x.includes('字数要求')));
   assert.deepEqual(runDeterministicChecks({ taskText: '简短确认', finalText: '记下了', confirmOnly: true }), []);

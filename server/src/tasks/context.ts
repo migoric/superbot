@@ -26,7 +26,7 @@ function userAskOf(r: Record<string, unknown>): string {
   const msgs = (r.spec as { messages?: Array<{ content?: unknown }> } | undefined)?.messages ?? [];
   const raw = msgs.map((m) => (typeof m.content === 'string' ? m.content : '')).find((s) => s.trim()) ?? '';
   const beforeInjected =
-    raw.split(/\n*\s*【(?:HANDOFF 交接状态|承接上下文|用户随任务附带的参考资料|与本次任务可能相关的用户偏好|交付验收判据)/)[0] ?? '';
+    raw.split(/\n*\s*【(?:HANDOFF 交接状态|承接上下文|用户随任务附带的参考资料|与本次任务可能相关的用户偏好|交付验收判据|交付判据)/)[0] ?? '';
   const clean = beforeInjected.split(/\n*\s*（用户已在面板指定编程参数/)[0] ?? '';
   return clean.replace(/^@\S+\s+/, '').trim().slice(0, 800);
 }
