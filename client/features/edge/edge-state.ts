@@ -31,8 +31,10 @@ export const edgeEnabled = signal(true);
 export const edgeHovered = signal(false);
 /** 悬浮工作台是否打开 */
 export const edgeWorkbenchOpen = signal(false);
-/** 工作台正在播放退场动画（窗口尚未销毁，用于可中断收回） */
+/** 工作台正在播放退场动画（视图尚未卸载，用于可中断收回） */
 export const edgeClosing = signal(false);
+/** 工作台卡片是否挂载在常驻右缘窗口内（关闭时先播完反向形变再卸载，原生窗口永不重建） */
+export const edgeCardMounted = signal(false);
 /** 从通知横幅点入时要高亮定位的任务 id */
 export const edgeFocusTaskId = signal<string | null>(null);
 /** 自增计数：请求把已打开的工作台带到悬浮层级最前（供系统通知点击触发） */
@@ -142,4 +144,54 @@ export function resetEdgeTransient(): void {
   edgeHovered.set(false);
   edgeFocusTaskId.set(null);
   edgeError.set(null);
+}
+
+
+export interface DockLayout {
+  window: Rect;
+  cardWidth: number;
+  cardHeight: number;
+  /** 卡片在窗口内的上边距 */
+  cardTop: number;
+  /** 卡片右侧到胶囊槽位的间距（即 CARD_GAP） */
+  slotX: number;
+  slotWidth: number;
+  /** 胶囊中心在窗口内的局部 y 坐标 */
+  capCenterY: number;
+  /** 胶囊收起态中心对应胶囊卡片左缘的水平坐标差，用于 morph transformOrigin */
+  originInCard: [number, number];
+}
+
+/**
+ * 单常驻窗口（Edge Dock）的整体几何：
+ * - 窗口固定贴在右缘一次定位，之后永不 resize / 永不 move；
+ * - 胶囊槽位固定在窗口右列，卡片固定在左列，二者间距恒为 CARD_GAP；
+ * - 卡片 morph 的 transformOrigin 指向胶囊中心（卡片局部坐标），实现「从胶囊长出、收回胶囊」的连续形变。
+ */
+export function dockLayoutFor(visible: Rect): DockLayout {
+  const cardWidth = Math.min(WORKBENCH_W, Math.max(340, visible.width - 120));
+  const cardHeight = Math.min(WORKBENCH_MAX_H, Math.max(420, visible.height - 56));
+  const cardTop = 12;
+  const slotWidth = CAPSULE_EXPANDED_W;
+  const W = cardWidth + CARD_GAP + slotWidth;
+  const H = cardHeight + cardTop * 2;
+  const windowX = Math.round(visible.x + visible.width - EDGE_MARGIN - W);
+
+  const capScreenCenterY = visible.y + visible.height * 0.32 + CAPSULE_H / 2;
+  const capCenterY = Math.round(H * 0.42);
+  let windowY = Math.round(capScreenCenterY - capCenterY);
+  const minY = visible.y + 12;
+  const maxY = Math.max(minY, visible.y + visible.height - H - 12);
+  windowY = Math.min(maxY, Math.max(minY, windowY));
+
+  return {
+    window: { x: windowX, y: windowY, width: W, height: H },
+    cardWidth,
+    cardHeight,
+    cardTop,
+    slotX: cardWidth + CARD_GAP,
+    slotWidth,
+    capCenterY,
+    originInCard: [cardWidth + CARD_GAP + CAPSULE_W / 2, capCenterY - cardTop],
+  };
 }

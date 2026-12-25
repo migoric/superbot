@@ -23,7 +23,7 @@ import inboxSvg from "../../assets/icons/inbox.svg";
 import alertSvg from "../../assets/icons/breeze-alert.svg";
 import { Kbd } from "../../ui/kbd";
 import { SHADOW_FLOAT } from "../../ui/atmosphere";
-import { SPRING, riseIn } from "../../ui/motion";
+import { SPRING } from "../../ui/motion";
 
 type SvgAsset = Parameters<typeof Image>[0]["src"];
 
@@ -51,10 +51,10 @@ import {
 import type { Task } from "../core/task-model";
 import {
   CAPSULE_EXPANDED_W,
+  CARD_GAP,
   CAPSULE_H,
   CAPSULE_W,
   WORKBENCH_W,
-  capsuleRectFor,
   edgeClipboardText,
   edgeClosing,
   edgeDeciding,
@@ -70,12 +70,13 @@ import {
   edgeTarget,
   edgeWorkbenchOpen,
   hydrateEdgePrefs,
+  dockLayoutFor,
+  edgeCardMounted,
   pickEdgeApprovalTasks,
   pickEdgeRunningTasks,
   approvalSummary,
   runningStepText,
   taskProgressRatio,
-  workbenchRectFor,
   type Rect,
 } from "./edge-state";
 
@@ -89,6 +90,7 @@ function showMainWindow() {
 }
 
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+let edgeHoverTimer: ReturnType<typeof setTimeout> | null = null;
 function flashNotice(msg: string) {
   if (noticeTimer) clearTimeout(noticeTimer);
   edgeNotice.set(msg);
@@ -172,7 +174,7 @@ export function EdgeCapsuleView(props: {
   return (
     <View
       testID="edge-capsule-root"
-      class="h-full w-full flex-col items-end justify-center"
+      class="flex-row items-center justify-end"
       onMouseEnter={() => props.onHoverChange(true)}
       onMouseLeave={() => props.onHoverChange(false)}
     >
@@ -287,38 +289,35 @@ export function EdgeWorkbenchPanel(props: {
   onClose: () => void;
   onOpenMain: () => void;
   onOpenTaskInMain: (taskId: string) => void;
+  /** morph 缩放锚点（相对卡片左上角的点坐标，指向胶囊中心） */
+  origin?: [number, number];
 }) {
   const inputRef = signal<InputRef | null>(null);
-  // 从右侧胶囊方向拉出展开（可中断弹簧）；关闭时往胶囊方向收回
+  const origin = props.origin ?? [WORKBENCH_W + 32, 220];
+  // 连续形变（morph）：缩放原点锚在胶囊中心，卡片直接从胶囊位置弹性长成；
+  // 所有通道共用同一条物理弹簧时间轴，严格同步起停、可被打断且保留速度。
+  const morphSpring = { stiffness: 310, damping: 27, mass: 0.85 };
   const pullIn = createMotion({
     enter: {
-      spring: { stiffness: 290, damping: 25, mass: 0.88 },
+      spring: morphSpring,
       keyframes: [
-        { opacity: 0, translateX: 56, scale: 0.93 },
-        { opacity: 1, translateX: 0, scale: 1 },
+        { opacity: 0, scaleX: 0.17, scaleY: 0.26, translateX: 14 },
+        { opacity: 1, scaleX: 1, scaleY: 1, translateX: 0 },
       ],
     },
   });
-  const inputSectionIn = riseIn({ delay: 35, distance: 10 });
-  const runningSectionIn = riseIn({ delay: 75, distance: 10 });
-  const approvalSectionIn = riseIn({ delay: 115, distance: 10 });
+  // 内容层只做纯透明度淡入（不做位移，杜绝文字和外框不同步漂移）
+  const contentFade = createMotion({
+    enter: { delay: 75, duration: 170, keyframes: [{ opacity: 0 }, { opacity: 1 }] },
+  });
 
   effect(() => {
     if (edgeClosing()) {
       void pullIn.play({
-        duration: 150,
+        spring: { stiffness: 380, damping: 32, mass: 0.85 },
         keyframes: [
-          { opacity: 1, translateX: 0, scale: 1 },
-          { opacity: 0, translateX: 36, scale: 0.96 },
-        ],
-      });
-    } else {
-      pullIn.reset();
-      pullIn.play({
-        spring: { stiffness: 290, damping: 25, mass: 0.88 },
-        keyframes: [
-          { opacity: 0, translateX: 40, scale: 0.95 },
-          { opacity: 1, translateX: 0, scale: 1 },
+          { opacity: 1, scaleX: 1, scaleY: 1, translateX: 0 },
+          { opacity: 0, scaleX: 0.17, scaleY: 0.26, translateX: 14 },
         ],
       });
     }
@@ -404,7 +403,7 @@ export function EdgeWorkbenchPanel(props: {
     <View
       testID="edge-workbench"
       class="h-full w-full flex-col overflow-hidden rounded-[24px] border border-[#2f5545] bg-[#13211b]"
-      style={{ ...pullIn.style, boxShadow: SHADOW_FLOAT }}
+      style={{ ...pullIn.style, transformOrigin: origin, boxShadow: SHADOW_FLOAT }}
       onKeyDown={(e) => {
         if (e.key === "Escape") props.onClose();
       }}
@@ -442,8 +441,9 @@ export function EdgeWorkbenchPanel(props: {
         </View>
       </If>
 
+      <View class="min-h-0 flex-1 flex-col" style={contentFade.style}>
       {/* 派活输入区（固定不滚） */}
-      <View class="px-5 pb-2" style={inputSectionIn.style}>
+      <View class="px-5 pb-2">
         <View class="flex-row flex-wrap items-center gap-1.5 pb-2.5">
           <BaseButton
             testID="edge-target-auto"
@@ -532,7 +532,6 @@ export function EdgeWorkbenchPanel(props: {
 
       {/* 下方可滚动：正在跑 + 等你拍板 */}
       <Scroll testID="edge-scroll" class="min-h-0 flex-1 px-5">
-        <View style={runningSectionIn.style}>
         <View class="flex-row items-center justify-between pt-2 pb-2">
           <Text class="text-caption font-semibold text-[#9ab8aa]">正在跑</Text>
           <Text class="text-caption text-[#6ee7b7]">{`${counts().running} 个在飞`}</Text>
@@ -588,8 +587,6 @@ export function EdgeWorkbenchPanel(props: {
           </Each>
         </If>
 
-        </View>
-        <View style={approvalSectionIn.style}>
         <View class="flex-row items-center justify-between pt-2 pb-2">
           <Text class="text-caption font-semibold text-[#d6c39a]">等你拍板</Text>
           <Text class={`text-caption ${counts().approval > 0 ? "font-bold text-[#fbbf24]" : "text-[#7c998c]"}`}>
@@ -663,7 +660,6 @@ export function EdgeWorkbenchPanel(props: {
           </Each>
         </If>
 
-        </View>
         <View class="mt-1 mb-3 flex-row items-center justify-between border-t border-[#213a2f] pt-2.5">
           <BaseButton
             testID="edge-notify-pref-btn"
@@ -684,195 +680,65 @@ export function EdgeWorkbenchPanel(props: {
           </BaseButton>
         </View>
       </Scroll>
+      </View>
     </View>
   );
 }
 
-/** 右缘多窗口宿主：挂在主窗口组件树里（不绘制可见内容），统一管理胶囊窗与工作台窗的生命周期和贴边位置 */
+/**
+ * 右缘常驻单窗口宿主（Edge Dock）：
+ * - 只创建一个原生 overlay 窗口，定位后永不 resize / move；透明区域靠 box-none 穿透给下层软件，不占桌面；
+ * - 悬停展开胶囊、点开 morph 拉出工作台全部是同一 React 树内的纯 GPU transform / opacity 动画；
+ * - 关闭工作台只播反向形变后卸载卡片视图，原生窗口保留待命，下次打开零创建开销。
+ */
 export function EdgeCompanionHost() {
   if (!IS_DESKTOP) return <If when={false}>{null}</If>;
 
-  const capsuleWin = signal<WindowRef | null>(null);
-  const workbenchWin = signal<WindowRef | null>(null);
+  const dockWin = signal<WindowRef | null>(null);
   let hoverTimer: ReturnType<typeof setTimeout> | null = null;
-  let blurTimer: ReturnType<typeof setTimeout> | null = null;
-  let closingWorkbenchByCode = false;
+  let closeTimer: ReturnType<typeof setTimeout> | null = null;
+  let closeSeq = 0;
 
-  const syncCapsuleBounds = () => {
-    const w = capsuleWin() ?? Window.get("edge-capsule");
+  const syncWindowFrame = () => {
+    const w = dockWin() ?? Window.get("edge-dock");
     if (!w || !edgeEnabled()) return;
-    const target = capsuleRectFor(primaryVisibleRect(), edgeHovered());
-    w.setBounds({ origin: { x: target.x, y: target.y }, size: { width: target.width, height: target.height }, animated: true });
+    const target = dockLayoutFor(primaryVisibleRect()).window;
+    w.setBounds({ origin: { x: target.x, y: target.y }, size: { width: target.width, height: target.height } });
     if (!w.state()?.visible) w.show();
   };
 
-  const syncWorkbenchBounds = (animated = false) => {
-    const w = workbenchWin() ?? Window.get("edge-workbench");
-    if (!w || !edgeWorkbenchOpen()) return;
-    const capW = capsuleWin() ?? Window.get("edge-capsule");
-    const capState = capW?.state()?.bounds ?? null;
-    const capRect: Rect | null = capState
-      ? { x: capState.origin.x, y: capState.origin.y, width: capState.size.width, height: capState.size.height }
-      : null;
-    const target = workbenchRectFor(primaryVisibleRect(), capRect);
-    w.setBounds({ origin: { x: target.x, y: target.y }, size: { width: target.width, height: target.height }, animated });
-  };
 
-  const openWorkbenchNative = (): WindowRef => {
-    const w = Window.open(
-      () => (
-        <EdgeWorkbenchPanel
-          onClose={() => edgeWorkbenchOpen.set(false)}
-          onOpenMain={() => {
-            edgeWorkbenchOpen.set(false);
-            showMainWindow();
-          }}
-          onOpenTaskInMain={(taskId) => {
-            edgeWorkbenchOpen.set(false);
-            openTaskInDesktop(taskId);
-            showMainWindow();
-          }}
-        />
-      ),
-      {
-        id: "edge-workbench",
-        kind: "overlay",
-        title: "SuperBot 小助手工作台",
-        frame: "none",
-        transparent: true,
-        level: "floating",
-        focusable: true,
-        activate: false,
-        resizable: false,
-        movable: false,
-        minimizable: false,
-        maximizable: false,
-        taskbar: false,
-        closeOnBlur: false,
-        closeOnEscape: true,
-        closeOnPress: true,
-        workspaces: "current",
-        minSize: null,
-        sizeToContent: false,
-        defaultSize: { width: WORKBENCH_W, height: 680 },
-      },
-    );
-    workbenchWin.set(w);
-    w.on("close", () => {
-      if (closingWorkbenchByCode) {
-        closingWorkbenchByCode = false;
-        return;
-      }
-      workbenchWin.set(null);
-      if (edgeWorkbenchOpen()) edgeWorkbenchOpen.set(false);
-    });
-    // 只在「拿到过键盘焦点后又失去焦点」时自动收起：点胶囊打开时不抢焦点，也不会一开就误关
-    let hadFocus = false;
-    w.on("focusChange", ({ focused }) => {
-      if (focused) {
-        hadFocus = true;
-        if (blurTimer) {
-          clearTimeout(blurTimer);
-          blurTimer = null;
-        }
-        return;
-      }
-      if (hadFocus && edgeWorkbenchOpen()) {
-        if (blurTimer) clearTimeout(blurTimer);
-        blurTimer = setTimeout(() => {
-          blurTimer = null;
-          if (edgeWorkbenchOpen() && !w.state()?.focused) edgeWorkbenchOpen.set(false);
-        }, 200);
-      }
-    });
-    return w;
-  };
-
-  const ensureWorkbenchOpen = (bringToFront: boolean) => {
-    let w = workbenchWin() ?? Window.get("edge-workbench");
-    if (!w) {
-      closingWorkbenchByCode = false;
-      try {
-        w = openWorkbenchNative();
-      } catch (e) {
-        console.warn("[edge] open workbench window failed", e);
-        workbenchWin.set(null);
-        return;
-      }
-      if (!w) {
-        workbenchWin.set(null);
-        return;
-      }
-    }
-    edgeError.set(null);
-    // 关键顺序：先把窗口摆到目标位置再 show，避免在屏幕默认位置闪现一下再跳走
-    syncWorkbenchBounds(false);
-    if (bringToFront) {
-      w.set({ activate: true });
-      w.show();
-      w.focus();
-    } else {
-      w.show();
-    }
-  };
-
-  const openWorkbenchFromUser = (focusApprovals?: boolean) => {
-    if (focusApprovals) {
-      const first = pickEdgeApprovalTasks(tasks(), 1)[0];
-      edgeFocusTaskId.set(first ? first.id : null);
-    }
-    edgeError.set(null);
-    edgeWorkbenchOpen.set(true);
-    ensureWorkbenchOpen(true);
-  };
-
-  // 初始化偏好 & 胶囊窗口生命周期
+  // 初始化偏好 & 常驻单窗口生命周期
   effect(() => {
     void hydrateEdgePrefs();
     if (!edgeEnabled()) {
       edgeHovered.set(false);
       edgeWorkbenchOpen.set(false);
-      const existingCap = capsuleWin() ?? Window.get("edge-capsule");
-      if (existingCap) existingCap.close();
-      capsuleWin.set(null);
+      edgeCardMounted.set(false);
+      edgeClosing.set(false);
+      closeSeq += 1;
+      if (closeTimer) {
+        clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      const existing = dockWin() ?? Window.get("edge-dock");
+      if (existing) existing.close();
+      dockWin.set(null);
       return;
     }
-    let cw = capsuleWin() ?? Window.get("edge-capsule");
-    if (!cw) {
+    let w = dockWin() ?? Window.get("edge-dock");
+    if (!w) {
       try {
-        cw = Window.open(
-          () => (
-            <EdgeCapsuleView
-              expanded={edgeHovered()}
-              onOpenMain={() => showMainWindow()}
-              onOpenWorkbench={(focusApprovals) => openWorkbenchFromUser(focusApprovals)}
-              onHoverChange={(hovered) => {
-                if (hoverTimer) {
-                  clearTimeout(hoverTimer);
-                  hoverTimer = null;
-                }
-                if (hovered) {
-                  hoverTimer = setTimeout(() => {
-                    edgeHovered.set(true);
-                    hoverTimer = null;
-                  }, 80);
-                } else {
-                  hoverTimer = setTimeout(() => {
-                    edgeHovered.set(false);
-                    hoverTimer = null;
-                  }, 280);
-                }
-              }}
-            />
-          ),
+        w = Window.open(
+          () => <EdgeDockSurface />,
           {
-            id: "edge-capsule",
+            id: "edge-dock",
             kind: "overlay",
             title: "SuperBot 右缘助手",
             frame: "none",
             transparent: true,
             level: "floating",
-            focusable: false,
+            focusable: true,
             activate: false,
             resizable: false,
             movable: false,
@@ -882,60 +748,59 @@ export function EdgeCompanionHost() {
             closeOnBlur: false,
             closeOnEscape: false,
             closeOnPress: false,
+            pointerEvents: "box-none",
             workspaces: "current",
-            minSize: null,
-            sizeToContent: false,
-            defaultSize: { width: CAPSULE_W, height: CAPSULE_H },
+            defaultSize: { width: 736, height: 700 },
           },
         );
-        capsuleWin.set(cw);
-        cw.on("close", () => {
-          capsuleWin.set(null);
+        dockWin.set(w);
+        w.on("close", () => {
+          dockWin.set(null);
+        });
+        // 键盘焦点从卡片上离开后自动收回卡片（保留胶囊常驻）
+        let cardHadFocus = false;
+        w.on("focusChange", ({ focused }) => {
+          if (focused) {
+            if (edgeCardMounted()) cardHadFocus = true;
+            return;
+          }
+          if (cardHadFocus && edgeWorkbenchOpen() && edgeEnabled()) {
+            cardHadFocus = false;
+            setTimeout(() => {
+              const cur = dockWin() ?? Window.get("edge-dock");
+              if (edgeWorkbenchOpen() && !cur?.state()?.focused) edgeWorkbenchOpen.set(false);
+            }, 180);
+          }
         });
       } catch (e) {
-        console.warn("[edge] open capsule window failed", e);
-        capsuleWin.set(null);
+        console.warn("[edge] open dock window failed", e);
+        dockWin.set(null);
         return;
       }
     }
-    syncCapsuleBounds();
+    syncWindowFrame();
   });
 
-  // 屏幕变化或悬停态变化时，始终贴住可视区右缘
+  // 显示器变化时校准一次常驻窗口 frame（平时悬停、开合完全不碰 setBounds）
   effect(() => {
     displays();
-    edgeHovered();
-    if (edgeEnabled()) syncCapsuleBounds();
+    if (edgeEnabled()) syncWindowFrame();
   });
 
-  let closeSeq = 0;
-  let closeTimer: ReturnType<typeof setTimeout> | null = null;
-  // 工作台开关信号与原生窗口双向同步（点击胶囊 / 点通知横幅 / Esc / 失焦 / 设置关闭统一收口）
+  // 工作台开合：打开立即挂载卡片；关闭先播 170ms 收拢回胶囊动画，再卸载卡片视图
   effect(() => {
-    const shouldOpen = edgeEnabled() && edgeWorkbenchOpen();
-    if (shouldOpen) {
+    const open = edgeWorkbenchOpen();
+    if (open) {
       closeSeq += 1;
       if (closeTimer) {
         clearTimeout(closeTimer);
         closeTimer = null;
       }
       edgeClosing.set(false);
-      ensureWorkbenchOpen(false);
+      edgeCardMounted.set(true);
       return;
     }
-    const w = workbenchWin() ?? Window.get("edge-workbench");
-    if (!w) {
-      workbenchWin.set(null);
-      edgeClosing.set(false);
-      return;
-    }
-    // 关闭助手总开关或窗口不可见时立即收掉，不播退场
-    if (!edgeEnabled() || !w.state()?.visible) {
-      if (closeTimer) clearTimeout(closeTimer);
-      closeTimer = null;
-      closingWorkbenchByCode = true;
-      w.close();
-      workbenchWin.set(null);
+    if (!edgeCardMounted()) {
       edgeClosing.set(false);
       return;
     }
@@ -945,32 +810,120 @@ export function EdgeCompanionHost() {
     closeTimer = setTimeout(() => {
       closeTimer = null;
       if (seq !== closeSeq || edgeWorkbenchOpen()) return;
-      const cur = workbenchWin() ?? Window.get("edge-workbench");
-      if (cur) {
-        closingWorkbenchByCode = true;
-        cur.close();
-      }
-      workbenchWin.set(null);
+      edgeCardMounted.set(false);
       edgeClosing.set(false);
-    }, 170);
+    }, 175);
   });
 
-  // 通知点击显式 bump edgePresentNonce：把已打开的工作台推到悬浮层最前并聚焦
+  // 系统通知点击（edgePresentNonce 自增）：把窗口带到最前并聚焦
   effect(() => {
     const nonce = edgePresentNonce();
-    if (nonce > 0 && edgeWorkbenchOpen() && edgeEnabled()) ensureWorkbenchOpen(true);
+    if (nonce > 0 && edgeEnabled() && edgeWorkbenchOpen()) {
+      edgeCardMounted.set(true);
+      const w = dockWin() ?? Window.get("edge-dock");
+      if (w) {
+        if (!w.state()?.visible) w.show();
+        w.focus();
+      }
+    }
   });
 
   cleanup(() => {
-    if (closeTimer) clearTimeout(closeTimer);
     if (hoverTimer) clearTimeout(hoverTimer);
-    if (blurTimer) clearTimeout(blurTimer);
+    if (closeTimer) clearTimeout(closeTimer);
     if (noticeTimer) clearTimeout(noticeTimer);
-    const wb = workbenchWin() ?? Window.get("edge-workbench");
-    if (wb) wb.close();
-    const cw = capsuleWin() ?? Window.get("edge-capsule");
-    if (cw) cw.close();
+    const w = dockWin() ?? Window.get("edge-dock");
+    if (w) w.close();
   });
 
   return <View testID="edge-companion-host" class="h-0 w-0 overflow-hidden" />;
+}
+
+/** 常驻窗口内的单棵树布局：左列工作台 morph 舞台 + 右列胶囊槽位（所有透明区域 box-none 穿透） */
+function EdgeDockSurface() {
+  const layout = () => dockLayoutFor(primaryVisibleRect());
+
+  const onHoverChange = (hovered: boolean) => {
+    // 延迟逻辑与宿主一致：80ms 内滑入、220ms 后收回
+    if (edgeHoverTimer) {
+      clearTimeout(edgeHoverTimer);
+      edgeHoverTimer = null;
+    }
+    if (hovered) {
+      edgeHoverTimer = setTimeout(() => {
+        edgeHovered.set(true);
+        edgeHoverTimer = null;
+      }, 60);
+    } else {
+      edgeHoverTimer = setTimeout(() => {
+        edgeHovered.set(false);
+        edgeHoverTimer = null;
+      }, 220);
+    }
+  };
+
+  const openWorkbench = (focusApprovals?: boolean) => {
+    if (focusApprovals) {
+      const first = pickEdgeApprovalTasks(tasks(), 1)[0];
+      edgeFocusTaskId.set(first ? first.id : null);
+    }
+    edgeError.set(null);
+    edgeClosing.set(false);
+    edgeWorkbenchOpen.set(true);
+    edgeCardMounted.set(true);
+    const w = Window.get("edge-dock");
+    if (w) {
+      w.focus();
+    }
+  };
+
+  return (
+    <View testID="edge-dock-root" class="h-full w-full flex-row items-start" style={{ pointerEvents: "box-none" }}>
+      {/* 左列：固定槽位宽度，开合不改变右侧胶囊位置；外层透明区 box-none 穿透 */}
+      <View
+        class="flex-col"
+        style={{
+          width: layout().cardWidth,
+          height: layout().cardHeight,
+          marginTop: layout().cardTop,
+          pointerEvents: "box-none",
+        }}
+      >
+        <If when={edgeCardMounted()}>
+          <EdgeWorkbenchPanel
+            origin={layout().originInCard}
+            onClose={() => edgeWorkbenchOpen.set(false)}
+            onOpenMain={() => {
+              edgeWorkbenchOpen.set(false);
+              showMainWindow();
+            }}
+            onOpenTaskInMain={(taskId) => {
+              edgeWorkbenchOpen.set(false);
+              openTaskInDesktop(taskId);
+              showMainWindow();
+            }}
+          />
+        </If>
+      </View>
+
+      {/* 右列：胶囊槽位，右对齐，收起与悬停展开右缘永远对齐同一屏幕坐标 */}
+      <View
+        class="flex-col items-end justify-center"
+        style={{
+          width: layout().slotWidth,
+          height: 172,
+          marginLeft: CARD_GAP,
+          marginTop: layout().capCenterY - 86,
+          pointerEvents: "box-none",
+        }}
+      >
+        <EdgeCapsuleView
+          expanded={edgeHovered()}
+          onOpenMain={() => showMainWindow()}
+          onOpenWorkbench={(focusApprovals) => openWorkbench(focusApprovals)}
+          onHoverChange={onHoverChange}
+        />
+      </View>
+    </View>
+  );
 }

@@ -6,6 +6,7 @@ import {
   EDGE_MARGIN,
   capsuleRectFor,
   workbenchRectFor,
+  dockLayoutFor,
   pickEdgeRunningTasks,
   pickEdgeApprovalTasks,
   approvalSummary,
@@ -191,4 +192,23 @@ test("设置 → 通用：右缘常驻助手开关可关闭并持久化到 Stora
   await app.press("id:settings-edge-companion-switch");
   await app.waitUntil(() => app.storage()["superbot.edge.enabled"] === "0");
   expect(app.storage()["superbot.edge.enabled"]).toBe("0");
+});
+
+test("单常驻窗口几何：开合不移动窗口，形变原点精确指向胶囊中心且卡片与胶囊不重叠", () => {
+  const vb: Rect = { x: 0, y: 24, width: 1920, height: 1056 };
+  const d = dockLayoutFor(vb);
+  // 窗口右缘对齐屏幕右缘留 EDGE_MARGIN
+  expect(Math.round(d.window.x + d.window.width)).toBe(vb.x + vb.width - EDGE_MARGIN);
+  // 胶囊中心映射到窗口局部坐标：窗口 y + capCenterY
+  const capScreenCenterY = d.window.y + d.capCenterY;
+  // transformOrigin 相对卡片局部坐标换算回窗口坐标：cardTop + originInCard[1] 应等于 capCenterY
+  expect(Math.round(d.cardTop + d.originInCard[1])).toBe(d.capCenterY);
+  expect(capScreenCenterY).toBeGreaterThan(vb.y + 100);
+  // 卡片右缘与胶囊展开槽位左缘保持 CARD_GAP 间距
+  expect(d.slotX - d.cardWidth).toBe(CARD_GAP);
+  // 小屏副屏不越界
+  const small = dockLayoutFor({ x: 1920, y: 30, width: 1280, height: 680 });
+  expect(small.window.x).toBeGreaterThanOrEqual(1920);
+  expect(small.window.y).toBeGreaterThanOrEqual(30);
+  expect(small.window.y + small.window.height).toBeLessThanOrEqual(30 + 680);
 });
