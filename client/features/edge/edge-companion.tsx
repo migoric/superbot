@@ -83,6 +83,9 @@ import {
   approvalSummary,
   runningStepText,
   taskProgressRatio,
+  activeMentionRange,
+  filterMentionCandidates,
+  mentionBotInText,
   type Rect,
 } from "./edge-state";
 
@@ -409,6 +412,9 @@ export function EdgeWorkbenchPanel(props: {
   const inputRef = signal<InputRef | null>(null);
   const botMenuOpen = signal(false);
   const moreOpen = signal(false);
+  const mentionCaret = signal(0);
+  const mentionActiveId = signal<string | null>(null);
+  const mentionDismissed = signal(false);
   const origin = props.origin ?? [WORKBENCH_W + 32, 200];
   // 连续形变：缩放原点锚在胶囊中心；所有通道同一弹簧时间轴同步起停
   const pullIn = createMotion({
@@ -462,8 +468,48 @@ export function EdgeWorkbenchPanel(props: {
   const starters = () => templates().slice(0, 3);
   const allTargets = () => bots().filter((b) => b.kind !== "router" && b.id !== "router");
   const routerName = () => bots().find((b) => b.kind === "router")?.name ?? "中枢";
+  const mentionRange = () => activeMentionRange(edgeDraft(), mentionCaret());
+  const mentionCandidates = () => {
+    if (!edgeWorkbenchOpen() || mentionDismissed()) return [];
+    const m = mentionRange();
+    if (!m) return [];
+    return filterMentionCandidates(allTargets(), m.query, 8);
+  };
+  const mentionMenuOpen = () => mentionCandidates().length > 0;
+  const activeMentionCandidate = () => {
+    const list = mentionCandidates();
+    const id = mentionActiveId();
+    return list.find((b) => b.id === id) ?? list[0] ?? null;
+  };
+
+  const pickMention = (bot: { id: string; name: string }) => {
+    const m = activeMentionRange(edgeDraft(), mentionCaret()) ?? { start: 0, end: 0, query: "" };
+    const insert = `@${bot.name} `;
+    const next = edgeDraft().slice(0, m.start) + insert + edgeDraft().slice(m.end);
+    const nextCaret = m.start + insert.length;
+    edgeDraft.set(next);
+    mentionCaret.set(nextCaret);
+    mentionActiveId.set(null);
+    mentionDismissed.set(false);
+    edgeTarget.set(null); // 清掉旧的胶囊手动指定，避免旧 botId 覆盖文本里的 @点名
+    botMenuOpen.set(false);
+    setTimeout(() => {
+      inputRef()?.focus();
+      inputRef()?.setSelection(nextCaret, nextCaret);
+    }, 30);
+  };
+
+  const moveMentionSelection = (delta: number) => {
+    const list = mentionCandidates();
+    if (list.length === 0) return;
+    const curId = activeMentionCandidate()?.id;
+    const idx = Math.max(0, list.findIndex((b) => b.id === curId));
+    const nextIdx = (idx + delta + list.length) % list.length;
+    mentionActiveId.set(list[nextIdx]!.id);
+  };
+
   const targetLabel = () => {
-    const id = edgeTarget();
+    const id = edgeTarget() ?? mentionBotInText(edgeDraft(), allTargets())?.id ?? null;
     if (!id) return "✦ 自动路由 ▾";
     const b = botById(id);
     return b ? `${b.name} ▾` : "✦ 自动路由 ▾";
@@ -484,12 +530,18 @@ export function EdgeWorkbenchPanel(props: {
   };
 
   const send = async () => {
+    if (mentionMenuOpen()) {
+      const b = activeMentionCandidate();
+      if (b) pickMention(b);
+      return;
+    }
     if (edgeSending()) return;
     const q = edgeDraft().trim();
     if (!q) {
       edgeError.set("先写一句要派的话，再回车派出");
       return;
     }
+    const effectiveBotId = edgeTarget() ?? mentionBotInText(q, allTargets())?.id ?? null;
     botMenuOpen.set(false);
     moreOpen.set(false);
     edgeSending.set(true);
@@ -497,7 +549,7 @@ export function EdgeWorkbenchPanel(props: {
     try {
       await submitEdgeDispatch(
         q,
-        edgeTarget(),
+        effectiveBotId,
         edgeIncludeClipboard() ? edgeClipboardText() : undefined,
         edgeFollowUp()?.contextId ?? null,
       );
@@ -546,7 +598,21 @@ export function EdgeWorkbenchPanel(props: {
       class="h-full w-full flex-col overflow-hidden rounded-[24px] border border-[#2f5545] bg-[#13211b]"
       style={{ ...pullIn.style, transformOrigin: origin, boxShadow: SHADOW_FLOAT }}
       onKeyDown={(e) => {
+        if (mentionMenuOpen()) {
+          if (e.key === "ArrowDown") {
+            moveMentionSelection(1);
+            return;
+          }
+          if (e.key === "ArrowUp") {
+            moveMentionSelection(-1);
+            return;
+          }
+        }
         if (e.key === "Escape") {
+          if (mentionMenuOpen()) {
+            mentionDismissed.set(true);
+            return;
+          }
           if (botMenuOpen()) botMenuOpen.set(false);
           else if (moreOpen()) moreOpen.set(false);
           else props.onClose();
@@ -627,10 +693,17 @@ export function EdgeWorkbenchPanel(props: {
             value={edgeDraft()}
             placeholder={edgeFollowUp() ? "接着上一句问，比如：再精简成三条…" : "说一句话派活，@ 可点名专员…"}
             onChange={({ value }) => {
+              const prevLen = edgeDraft().length;
+              const prevCaret = mentionCaret();
               edgeDraft.set(value);
+              if (value.length !== prevLen) {
+                mentionCaret.set(Math.max(0, Math.min(value.length, prevCaret + (value.length - prevLen))));
+              }
+              if (mentionDismissed()) mentionDismissed.set(false);
               if (edgeError()) edgeError.set(null);
               if (botMenuOpen()) botMenuOpen.set(false);
             }}
+            onSelectionChange={({ start }) => mentionCaret.set(start)}
             onSubmit={() => void send()}
             submitBehavior="submit"
             returnKeyType="send"
@@ -693,6 +766,42 @@ export function EdgeWorkbenchPanel(props: {
             </BaseButton>
           </View>
         </View>
+
+        {/* @ 点名专员候选下拉：跟随输入框下方，点击或回车填入 @名字 */}
+        <If when={mentionMenuOpen()}>
+          <View
+            testID="edge-mention-menu"
+            class="mt-2 flex-col rounded-xl border border-[#3d6e5b] bg-[#162820] p-1.5"
+          >
+            <View class="mb-1 flex-row items-center justify-between px-2 pt-0.5">
+              <Text class="text-caption text-[#8fb3a2]">点名专员</Text>
+              <Text class="text-caption text-[#6f8e7f]">回车填入 · Esc 收起</Text>
+            </View>
+            <Scroll class="max-h-[216px]">
+              <Each of={mentionCandidates()} key={(b) => b.id}>
+                {(b) => {
+                  const active = () => activeMentionCandidate()?.id === b().id;
+                  return (
+                    <BaseButton
+                      testID={`edge-mention-${b().id}`}
+                      accessibilityLabel={`点名 ${b().name}`}
+                      onPress={() => pickMention(b())}
+                      class={`mb-0.5 w-full flex-row items-center gap-2.5 rounded-lg px-2 py-1.5 ${
+                        active() ? "bg-[#214536]" : "bg-transparent"
+                      }`}
+                    >
+                      <BotAvatar botId={b().id} name={b().name} hue={b().hue ?? 0} mood="idle" pixelSize={22} />
+                      <Text class={`text-small ${active() ? "font-semibold text-[#e8f7ef]" : "text-[#d6ebe0]"}`}>
+                        {b().name}
+                      </Text>
+                      <Text class="ml-auto text-caption text-[#8fb3a2]">{b().role}</Text>
+                    </BaseButton>
+                  );
+                }}
+              </Each>
+            </Scroll>
+          </View>
+        </If>
 
         {/* 下方滚动区：按需出现的分区 + 最近完成 + 起手式 */}
         <Scroll testID="edge-scroll" class="min-h-0 flex-1">

@@ -13,6 +13,9 @@ import {
   pickEdgeApprovalTasks,
   approvalSummary,
   runningStepText,
+  activeMentionRange,
+  filterMentionCandidates,
+  mentionBotInText,
   type Rect,
 } from "../features/edge/edge-state";
 import type { Task } from "../features/core/task-model";
@@ -254,6 +257,51 @@ test("右缘工作台：最近完成卡片可一键「追问一句」，带 cont
   expect(body.contextId.length).toBeGreaterThan(0);
   await app.waitUntil(() => !app.shows("id:edge-followup-clear"));
   expect(app.value("id:edge-input")).toBe("");
+});
+
+test("@ 联想纯函数：邮箱里的 @ 不触发，按名字/职责过滤，长名字优先识别文本里的点名", () => {
+  expect(activeMentionRange("@", 1)).toEqual({ start: 0, end: 1, query: "" });
+  expect(activeMentionRange("帮我看看 @信", 7)?.query).toBe("信");
+  expect(activeMentionRange("mail foo@bar.com", 12)).toBeNull();
+  expect(activeMentionRange("@知微 已经打空格", 9)).toBeNull();
+
+  const pool = [
+    { id: "research", name: "知微", role: "调研分析" },
+    { id: "translator", name: "信雅", role: "翻译" },
+    { id: "coder", name: "鲁班", role: "写代码" },
+  ];
+  expect(filterMentionCandidates(pool, "信").map((b) => b.id)).toEqual(["translator"]);
+  expect(filterMentionCandidates(pool, "coder")[0]?.id).toBe("coder");
+  expect(filterMentionCandidates(pool, "写代码")[0]?.id).toBe("coder");
+  expect(mentionBotInText("@知微 帮忙查一下", pool)?.id).toBe("research");
+  expect(mentionBotInText("普通一句话", pool)).toBeNull();
+});
+
+test("右缘 @ 点名：输入 @ 弹出专员列表，点选填入草稿，回车提交后 dispatch 带对应 botId", async () => {
+  const routes = fakeSuperdesk({ records: [] }).routes;
+  const app = await open("./edge-harness-app.tsx", { platform: "macos", width: 1280, height: 800, network: routes as any, clipboard: "" });
+  try {
+    await app.waitFor("id:edge-input");
+    expect(app.shows("id:edge-mention-menu")).toBe(false);
+    await app.type("id:edge-input", "@");
+    await app.waitFor("id:edge-mention-menu");
+    expect(app.shows("id:edge-mention-research")).toBe(true);
+    expect(app.shows("id:edge-mention-translator")).toBe(true);
+
+    await app.press("id:edge-mention-research");
+    await app.waitUntil(() => (app.value("id:edge-input") ?? "").startsWith("@知微"));
+    expect(app.value("id:edge-input") ?? "").toBe("@知微 ");
+    expect(app.shows("id:edge-mention-menu")).toBe(false);
+
+    await app.type("id:edge-input", "帮我查一下今天的 AI 新闻");
+    await app.submit("id:edge-input");
+    await app.waitUntil(() => app.requests().some((r) => r.method === "POST" && r.url.endsWith("/dispatch")));
+    const req = app.requests().filter((r) => r.method === "POST" && r.url.endsWith("/dispatch")).pop()!;
+    const body = JSON.parse(String(req.body)) as { text?: string; task?: string; botId?: string };
+    expect(body.botId).toBe("research");
+  } finally {
+    // 由测试框架回收
+  }
 });
 
 test("门面头像状态：空闲切回 App 图标睡觉态，有活在跑则切回专员玩偶", async () => {
