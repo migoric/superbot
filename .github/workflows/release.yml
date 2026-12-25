@@ -58,12 +58,15 @@ jobs:
           key: nsh-${{ runner.os }}-${{ runner.arch }}-v1
 
       - name: 安装 NSH（官方安装脚本）
+        id: nsh-setup
         run: |
           if ! command -v "$HOME/.local/bin/nsh" >/dev/null 2>&1; then
             curl -fsSL https://nsh.dev/install.sh | sh
           fi
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/nsh" --version
+          NV="$( "$HOME/.local/bin/nsh" --version | head -n 1 | tr ' ' '-' )"
+          echo "version=$NV" >> "$GITHUB_OUTPUT"
+          echo "installed nsh version: $NV"
 
       # Intel 交叉打 arm64 包：nsh 预置 runner 只有宿主 x86_64 版本；有 Cargo 且装了 aarch64-apple-darwin target 时，
       # nsh 会自动用 Cargo 交叉编译 arm64 原生壳子（Intel Mac 的 Xcode ld 与系统 SDK 支持双架构链接）。
@@ -83,28 +86,63 @@ jobs:
           rustc --version
           rustup target list --installed | grep -q '^aarch64-apple-darwin$'
 
-      - name: 缓存 Rust 交叉编译依赖与产物
+      # Cargo target 目录统一固定为 ~/.nsh/cargo-target（打包步骤 export CARGO_TARGET_DIR 同值），
+      # 缓存 key 只绑 nsh 工具链版本（绝不绑 client/nsh.json 的 version/build），使跨版本发版命中依赖 crate 增量编译缓存。
+      - name: 缓存 Rust 交叉编译依赖与 Cargo target 产物
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            ~/.nsh/builds
-          key: nsh-cargo-arm64-${{ runner.os }}-${{ hashFiles('client/nsh.json') }}
+            ~/.nsh/cargo-target
+          key: nsh-cargo-arm64-v2-${{ runner.os }}-${{ steps.nsh-setup.outputs.version }}
           restore-keys: |
-            nsh-cargo-arm64-${{ runner.os }}-
+            nsh-cargo-arm64-v2-${{ runner.os }}-
+            nsh-cargo-arm64-v2-
 
       - name: 协议契约与版本号一致性门禁
         run: |
           node scripts/sync-protocol.mjs --check
           node scripts/sync-version.mjs --check
-      - name: 后端类型检查与全量离线回归
-        working-directory: server
-        run: npm run typecheck && npm run verify:all
+      # tag 指向的 commit 若已在 main 上通过 verify 双 job，直接复用该结论、不再重跑约 4 分钟的全量测试；
+      # 未验证过的 commit（如直接给旁支 commit 发演练）自动跑完整测试兜底。类型检查每次都跑。
+      - name: 检查当前 commit 是否已有主干 verify 全绿记录
+        id: verify-gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ALREADY="false"
+          for i in 1 2 3; do
+            OK="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/verify.yml/runs?head_sha=${GITHUB_SHA}&status=success&per_page=10" --jq '.workflow_runs | length' 2>/dev/null || echo 0)"
+            if [ "$OK" -ge 1 ] 2>/dev/null; then ALREADY="true"; break; fi
+            sleep 3
+          done
+          echo "alreadyVerified=$ALREADY" >> "$GITHUB_OUTPUT"
+          echo "alreadyVerified=$ALREADY"
 
-      - name: 前端类型检查与无头 UI 测试
+      - name: 后端类型检查
+        working-directory: server
+        run: npm run typecheck
+
+      - name: 后端全量离线回归（commit 已通过主干 verify 时跳过）
+        if: steps.verify-gate.outputs.alreadyVerified != 'true'
+        working-directory: server
+        run: npm run verify:all
+
+      - name: 前端类型检查
         working-directory: client
-        run: nsh check . && nsh test .
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          nsh check .
+
+      - name: 前端无头 UI 测试（commit 已通过主干 verify 时跳过）
+        if: steps.verify-gate.outputs.alreadyVerified != 'true'
+        working-directory: client
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          nsh test .
 
       - name: 解析并校验版本与 tag
         id: meta
@@ -233,9 +271,25 @@ jobs:
           RELEASE_NOTES: ${{ steps.notes.outputs.path }}
         run: |
           export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          export CARGO_TARGET_DIR="$HOME/.nsh/cargo-target"
+          export NSH_PACKAGE_VERBOSE=1
           # 原生 arm64 构建才直接用当前 node 作内嵌二进制；交叉构建由 embed 脚本下载官方 arm64 Node 并验 SHA-256
           if [ "$(uname -m)" = "arm64" ]; then export SUPERDESK_BUNDLE_NODE="$(command -v node)"; fi
+          # 心跳输出：Rust 交叉编译即使安静阶段也每 45s 打一行进度，避免 GitHub 日志长时间无输出像卡死
+          (
+            SEC=0
+            while true; do
+              sleep 45
+              SEC=$((SEC + 45))
+              echo "[build-heartbeat] 内嵌单包构建进行中（已运行 ${SEC}s）"
+            done
+          ) &
+          HB_PID=$!
+          trap 'kill "$HB_PID" 2>/dev/null || true' EXIT
           ./scripts/build-integrated-macos.sh
+          kill "$HB_PID" 2>/dev/null || true
+          wait "$HB_PID" 2>/dev/null || true
+          trap - EXIT
 
       - name: 验收签名证书锚、DMG、更新包与内嵌后端离线安装
         shell: bash

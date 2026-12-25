@@ -38,7 +38,11 @@ PKG_DIR="$OUT/pkg"
 rm -rf "$PKG_DIR"
 mkdir -p "$PKG_DIR"
 echo "==> 1/5 nsh package（签名身份：${IDENTITY}）"
-(cd "$ROOT/client" && nsh package --target macos --sign "$IDENTITY" --out "$PKG_DIR" "${MAC_ARCH_ARGS[@]}")
+NSH_VERBOSE_ARGS=()
+if [ "${NSH_PACKAGE_VERBOSE:-}" = "1" ]; then
+  NSH_VERBOSE_ARGS=(--verbose)
+fi
+(cd "$ROOT/client" && nsh package --target macos --sign "$IDENTITY" --out "$PKG_DIR" "${NSH_VERBOSE_ARGS[@]}" "${MAC_ARCH_ARGS[@]}")
 
 APP_PATH="$(find "$PKG_DIR" -maxdepth 3 -name '*.app' -print | head -n 1)"
 if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
