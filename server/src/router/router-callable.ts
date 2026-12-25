@@ -20,6 +20,19 @@ import {
 import { buildEvidencePack } from '../runtime/evidence.js';
 import { summarizeRunStruggle } from '../runtime/loop-guard.js';
 
+/**
+ * 识别「网页新闻/快讯汇总」轻量意图（硬通道）：这类任务要求 30–60s 内直出精炼简报，
+ * 不应倒手慢思考子代理或写几千字研究报告。本地文件/编程/git 相关一律排除，防误伤。
+ */
+export function isQuickNewsTask(text: string): boolean {
+  const t = text.trim();
+  if (!t || t.length > 90) return false;
+  if (/代码|仓库|commit|PR\b|issue|bug|测试|本地文件|目录|git|工作区|论文|paper|深度调研|深度分析/i.test(t)) return false;
+  const topic = /新闻|资讯|动态|头条|快讯|简报/.test(t);
+  const freshness = /今天|今日|最新|近期|最近|现在|当下|刚刚|拉一下|总结一下|汇总/.test(t);
+  return topic && freshness;
+}
+
 export function createRouterCallable(opts: {
   getApp: () => AppCallable;
   macBridge: MacBridge;
@@ -93,21 +106,47 @@ export function createRouterCallable(opts: {
           } catch { /* 审计异常不阻断 */ }
         }
         const routerMaxIters = Number(process.env.SUPERDESK_ROUTER_MAX_ITERS) || 16;
+        const rawTaskText =
+          (typeof opts?.blackboard?.taskText === 'string' && opts.blackboard.taskText.trim()) ||
+          [...messages].reverse().map((m) => (typeof m.content === 'string' ? m.content : '')).find((s) => s.trim()) || '';
+        const quickNews = isQuickNewsTask(rawTaskText);
+        const runMessages = quickNews
+          ? messages.map((m, idx) =>
+              idx === 0 && typeof m.content === 'string'
+                ? {
+                    ...m,
+                    content:
+                      `${m.content}\n\n【快讯硬通道（系统强制）】本轮是轻量新闻快讯：禁止调用 researcher / delegate 子代理；请第一轮就直接并行调用 2 次 web_search（中文核心词一次、英文核心词一次，不要抓 RSS 地址），拿到候选摘要后立刻用不超过 600 字中文写一份精炼简报（5–8 条要点，每条一句话带日期与来源链接，末尾一句趋势点评），禁止写长篇研究报告，禁止发起多轮扩搜。`,
+                  }
+                : m,
+            )
+          : messages;
+        if (quickNews) {
+          try {
+            runtime().audit.append({
+              traceId: runToken ?? 'quick-news',
+              actor: 'system',
+              action: '快讯硬通道生效：禁派子代理、搜索预算收紧至 6 次、输出限 600 字并跳过模型复核',
+              decision: 'allow',
+              detail: { taskText: rawTaskText.slice(0, 80) },
+            });
+          } catch { /* 审计异常不影响执行 */ }
+        }
         let out: Awaited<ReturnType<AppCallable['run']>> | undefined;
         let usedFallbackFrom: string | undefined;
         for (let i = 0; i < modelCandidates.length; i++) {
           const m = modelCandidates[i]!;
           if (opts?.signal?.aborted) break;
           const runBudgets = routerRunBudgets(typeof opts?.blackboard?.taskSource === 'string' ? opts.blackboard.taskSource : undefined);
-          out = await getApp().run(messages, {
+          out = await getApp().run(runMessages, {
             ...opts,
-            maxTotalTokens: opts?.maxTotalTokens ?? runBudgets.maxTotalTokens,
+            maxTotalTokens: opts?.maxTotalTokens ?? (quickNews ? Math.min(runBudgets.maxTotalTokens, 120_000) : runBudgets.maxTotalTokens),
             ...(opts?.maxCostUsd !== undefined ? { maxCostUsd: opts.maxCostUsd } : runBudgets.maxCostUsd !== undefined ? { maxCostUsd: runBudgets.maxCostUsd } : {}),
             model: m,
-            maxIterations: opts?.maxIterations ?? routerMaxIters,
+            maxIterations: opts?.maxIterations ?? (quickNews ? 5 : routerMaxIters),
             client: MOCK ? mockClient : (opts?.client ?? getSharedTimeoutClient()),
             ...(!MOCK ? { fallbacks: nativeFallbackLinks(m, modelBreaker.coolingModelSet()) } : {}),
-            blackboard: { ...(opts?.blackboard ?? {}), ...(bridge ? { bridge } : {}) },
+            blackboard: { ...(opts?.blackboard ?? {}), ...(quickNews ? { quickNewsMode: true } : {}), ...(bridge ? { bridge } : {}) },
           });
           if (!MOCK) {
             if (isModelChannelError(out)) {
@@ -170,7 +209,7 @@ export function createRouterCallable(opts: {
               grounding: pack.grounding,
               ...(requireTools.length > 0 ? { requireTools } : {}),
               ...( (routeDecisionBb?.codeOpts?.mode ?? (bb.codeOpts as { mode?: string } | undefined)?.mode) === 'plan' ? { planMode: true } : {}),
-              skipModelReview: shouldSkipModelReview({
+              skipModelReview: quickNews || shouldSkipModelReview({
                 taskText,
                 finalText: finalTextNow,
                 criteria,

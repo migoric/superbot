@@ -174,10 +174,21 @@ export function createLoopGuardMiddleware(
       );
     };
 
+    // 快讯硬通道标记：由 router-callable 识别「新闻快讯汇总」后写入 blackboard，工具层物理禁子代理、收紧搜索预算
+    const quickNewsMode = RunContext.current()?.get('quickNewsMode') === true;
+    const effectiveMaxResearcher = quickNewsMode ? 0 : maxResearcherCalls;
+    const effectiveMaxSearches = quickNewsMode ? Math.min(maxWebSearches, 6) : maxWebSearches;
+    const effectiveMaxFetches = quickNewsMode ? Math.min(maxTotalFetches, 4) : maxTotalFetches;
+
     // researcher 子代理派生硬上限：防「派子代理→子代理超轮失败→再派子代理」嵌套放大（主/子共享 runKey）
     if (tool === 'researcher') {
       const b = getBudget();
-      if (b.researcherCalls + 1 > maxResearcherCalls) {
+      if (b.researcherCalls + 1 > effectiveMaxResearcher) {
+        if (quickNewsMode) {
+          return (
+            '【快讯模式禁止派 researcher 子代理】请由你主代理直接并行调用 web_search（中英文核心词各一次，共不超过 3 次），拿到摘要后立刻写 600 字以内的精炼新闻简报交付，不要来回倒手子代理。'
+          );
+        }
         reportTrip('researcher_budget', b.researcherCalls + 1);
         return (
           `【调研员派生预算已达上限（本任务最多 ${maxResearcherCalls} 次 researcher），不再派出新调研员】\n` +
@@ -194,10 +205,10 @@ export function createLoopGuardMiddleware(
     if (tool === 'fetch_webpage' || tool === 'web_search') {
       const b = getBudget();
       if (tool === 'web_search') {
-        if (b.webSearches + 1 > maxWebSearches) {
+        if (b.webSearches + 1 > effectiveMaxSearches) {
           reportTrip('search_budget', b.webSearches + 1);
           blocks.set(runKey, (blocks.get(runKey) ?? 0) + 1);
-          return budgetStopResult(`本任务 web_search 已调用 ${maxWebSearches} 次，继续换词重搜只会空耗额度。`);
+          return budgetStopResult(`本任务 web_search 已调用 ${effectiveMaxSearches} 次（快讯/紧凑预算上限），继续换词重搜只会空耗额度。`);
         }
         b.webSearches += 1;
       } else {
@@ -212,10 +223,10 @@ export function createLoopGuardMiddleware(
             (b.domains.get(host) ?? 0) + 1,
           );
         }
-        if (b.totalFetches + 1 > maxTotalFetches) {
+        if (b.totalFetches + 1 > effectiveMaxFetches) {
           reportTrip('total_budget', b.totalFetches + 1);
           blocks.set(runKey, (blocks.get(runKey) ?? 0) + 1);
-          return budgetStopResult(`本任务 fetch_webpage 总调用已达 ${maxTotalFetches} 次上限（主循环与子代理合计），继续批量抓网页只会空耗上下文与 token。`);
+          return budgetStopResult(`本任务 fetch_webpage 总调用已达 ${effectiveMaxFetches} 次上限（主循环与子代理合计），继续批量抓网页只会空耗上下文与 token。`);
         }
         b.totalFetches += 1;
         if (host) b.domains.set(host, (b.domains.get(host) ?? 0) + 1);
@@ -255,8 +266,8 @@ export function createLoopGuardMiddleware(
           if (b.notes.length > 24) b.notes = b.notes.slice(-24);
         }
         // 搜索预算用到 2/3 起在结果尾部给出软收口预警，提前逼模型收敛而非撞墙
-        if (tool === 'web_search' && b.webSearches >= Math.ceil(maxWebSearches * 0.66) && typeof out === 'string') {
-          return `${out}\n\n【检索预算提醒】本任务累计搜索已用 ${b.webSearches}/${maxWebSearches} 次（超 2/3）：请停止扩新主题，最多再补 1–2 个关键缺口，随后立即写出总结并注明未核实项。`;
+        if (tool === 'web_search' && b.webSearches >= Math.ceil(effectiveMaxSearches * 0.66) && typeof out === 'string') {
+          return `${out}\n\n【检索预算提醒】本任务累计搜索已用 ${b.webSearches}/${effectiveMaxSearches} 次：请立即停止扩搜，基于已拿到的候选摘要直接写出最终简报并注明未核实项。`;
         }
       }
       return out;

@@ -18,6 +18,7 @@ import {
 } from '../src/tools/research-tools.js';
 import { createLoopGuardMiddleware } from '../src/runtime/loop-guard.js';
 import { buildHandoffMarkdown } from '../src/tasks/handoff.js';
+import { isQuickNewsTask } from '../src/router/router-callable.js';
 import { providers } from '../src/router/registry.js';
 
 const realFetch = globalThis.fetch;
@@ -290,5 +291,11 @@ try {
     await new Promise<void>((resolve) => srv.close(() => resolve()));
   }
 }
+
+assert.equal(isQuickNewsTask('看看今天的ai的主流的一些新闻，帮我拉一下总结一下'), true);
+assert.equal(isQuickNewsTask('总结一下今天最新科技资讯'), true);
+assert.equal(isQuickNewsTask('分析一下 git 工作区今天的改动'), false);
+assert.equal(isQuickNewsTask('今天新闻仓库的代码测试怎么修'), false);
+console.log('✓ 快讯意图识别单测通过（命中轻量新闻、排除 git/代码任务）');
 
 console.log('\n全部网页调研与防烧 token 护栏测试通过 ✔');
