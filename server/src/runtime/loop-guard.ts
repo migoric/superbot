@@ -106,7 +106,7 @@ export function createLoopGuardMiddleware(
   const maxFetchesPerDomain = opts.maxFetchesPerDomain ?? 20;
   const maxTotalFetches = opts.maxTotalFetches ?? 60;
   const maxWebSearches = opts.maxWebSearches ?? envPositiveInt('SUPERDESK_MAX_WEB_SEARCHES', 30);
-  const maxResearcherCalls = opts.maxResearcherCalls ?? envPositiveInt('SUPERDESK_MAX_RESEARCHER_CALLS', 3);
+  const maxResearcherCalls = opts.maxResearcherCalls ?? envPositiveInt('SUPERDESK_MAX_RESEARCHER_CALLS', 2);
   const escalateAfterBlocks = opts.escalateAfterBlocks ?? 3;
   const now = opts.now ?? Date.now;
   const counts = new Map<string, { count: number; at: number }>();

@@ -3,6 +3,8 @@
  * 交付前证据包复核 / 挣扎信号观测。通过 getApp() 动态读取最新 Router 实例，重建后立即生效。
  */
 import type { AppCallable } from '@migor/agentia';
+import { createAnthropicClient } from '@migor/agentia';
+import { envPositiveInt } from '../runtime/budget.js';
 import type { MacBridge } from '../bridge/mac.js';
 import { localBridgeAvailable } from '../bridge/mac.js';
 import { abortChildrenForToken } from '../tasks/live.js';
@@ -26,6 +28,16 @@ export function createRouterCallable(opts: {
 }): AppCallable {
   const { getApp, macBridge, modelBreaker } = opts;
   const MOCK = opts.mock;
+  // agentia 默认 createAnthropicClient() 不设 timeout，网关流式请求一旦静默挂起会无限干等（runTimeoutMs 默认 15 分钟才兜底）。
+  // 这里显式给 client 配单次请求超时（默认 120s，可用 SUPERDESK_LLM_REQUEST_TIMEOUT_MS 调）：超时抛 TimeoutError，
+  // 触发 agentia 原生 fallbacks 换备用模型（子代理 ctx.client 与 fallback 环都会复用该 client）。
+  let sharedTimeoutClient: ReturnType<typeof createAnthropicClient> | null = null;
+  const getSharedTimeoutClient = (): ReturnType<typeof createAnthropicClient> => {
+    if (!sharedTimeoutClient) {
+      sharedTimeoutClient = createAnthropicClient({ timeout: envPositiveInt('SUPERDESK_LLM_REQUEST_TIMEOUT_MS', 120_000) });
+    }
+    return sharedTimeoutClient;
+  };
   const callable: AppCallable = {
     name: getApp().name,
     run: async (messages, opts) => {
@@ -93,7 +105,7 @@ export function createRouterCallable(opts: {
             ...(opts?.maxCostUsd !== undefined ? { maxCostUsd: opts.maxCostUsd } : runBudgets.maxCostUsd !== undefined ? { maxCostUsd: runBudgets.maxCostUsd } : {}),
             model: m,
             maxIterations: opts?.maxIterations ?? routerMaxIters,
-            ...(MOCK ? { client: mockClient } : {}),
+            client: MOCK ? mockClient : (opts?.client ?? getSharedTimeoutClient()),
             ...(!MOCK ? { fallbacks: nativeFallbackLinks(m, modelBreaker.coolingModelSet()) } : {}),
             blackboard: { ...(opts?.blackboard ?? {}), ...(bridge ? { bridge } : {}) },
           });

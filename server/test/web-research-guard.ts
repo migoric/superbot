@@ -261,4 +261,34 @@ try {
   console.log('✓ researcher 派生硬顶、子代理超轮材料回收、取消保护与不误导交接测试通过');
 }
 
+// ---------- 6. 模型 client 原生 timeout：对静默挂起的流式请求按时中止并抛 TimeoutError ----------
+{
+  const { createServer } = await import('node:http');
+  const { createAnthropicClient } = await import('@migor/agentia');
+  const srv = createServer((_req, res) => {
+    // 故意只写响应头或干脆不写任何数据，模拟网关假死挂住流
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.flushHeaders();
+  });
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()));
+  const port = (srv.address() as { port: number }).port;
+  try {
+    const client = createAnthropicClient({ apiKey: 'test-dummy', baseURL: `http://127.0.0.1:${port}`, timeout: 400, maxRetries: 0 });
+    const t0 = Date.now();
+    let err: unknown = null;
+    try {
+      const s = client.messages.stream({ model: 'hang-model', max_tokens: 32, system: 'x', messages: [{ role: 'user', content: 'hi' }] } as never);
+      await s.finalMessage();
+    } catch (e) { err = e; }
+    const elapsed = Date.now() - t0;
+    const name = err instanceof Error ? err.name : '';
+    assert.ok(err !== null && (name === 'TimeoutError' || /timeout|timed out/i.test(String(err))), `挂起流应抛超时错误（实际 name=${name} msg=${String(err)}）`);
+    assert.ok(elapsed >= 300 && elapsed < 3_000, `超时应在 ~400ms 触发而非无限挂起（实际 ${elapsed}ms）`);
+    console.log(`✓ 模型流式请求静默挂起在 ${elapsed}ms 被超时中止（name=${name}），不再干挂 15 分钟`);
+  } finally {
+    srv.closeAllConnections?.();
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+  }
+}
+
 console.log('\n全部网页调研与防烧 token 护栏测试通过 ✔');
