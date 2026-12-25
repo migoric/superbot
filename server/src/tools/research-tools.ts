@@ -638,6 +638,8 @@ export async function gitChangesSafe(input: { cwd: string; days?: number }): Pro
 
 // ---------------------------------------------------------------- 网页正文与 RSS 清洗 / 搜索 / 缓存与域名熔断
 
+import { sourceStats } from './source-stats.js';
+
 const FETCH_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 SuperBot/1.0';
 const PAGE_TTL_MS = 5 * 60_000;
@@ -674,6 +676,7 @@ function checkDomainCircuit(host: string): void {
 }
 
 function recordDomainFailure(host: string): void {
+  sourceStats().record(host, false);
   if (!host) return;
   const now = Date.now();
   const prev = DOMAIN_FAILS.get(host);
@@ -687,7 +690,11 @@ function recordDomainFailure(host: string): void {
 }
 
 function recordDomainSuccess(...hosts: string[]): void {
-  for (const h of hosts) if (h) DOMAIN_FAILS.delete(h);
+  for (const h of hosts) {
+    if (!h) continue;
+    DOMAIN_FAILS.delete(h);
+    sourceStats().record(h, true);
+  }
 }
 
 export function decodeXmlEntities(input: string): string {
@@ -899,7 +906,7 @@ export async function webSearchSafe(queryInput: string, maxResultsInput?: number
       } else {
         const shown = items.slice(0, maxResults);
         const lines = shown.map((it, i) => {
-          const meta = `   链接：${it.link}${it.date ? ` · 收录时间：${it.date}` : ''}`;
+          const meta = `   链接：${it.link}${it.date ? ` · 收录时间：${it.date}` : ''}${sourceStats().badgeForUrl(it.link)}`;
           return `${i + 1}. ${it.title}\n${meta}${it.summary ? `\n   摘要：${it.summary}` : ''}`;
         });
         const multiWordHint =
