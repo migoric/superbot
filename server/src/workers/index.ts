@@ -87,7 +87,7 @@ function builtinSystem(botId: string, base: string[], withTools: boolean, extra?
   if (extra?.length) lines.push(...extra);
   if (withTools) {
     lines.push(
-      '可用只读工具：find_files（按文件名子串/glob 全盘或指定目录找文件位置，首选）、search_text（搜文件内容，支持 ignore_case/include/regex，返回绝对路径:行号）、bash（只读沙箱 bash，可自由组合 find/grep/mdfind/ls/git log 等命令，禁写文件禁联网）、read_text_file（读文本，支持 offset/limit 行号分页）、list_directory（看单层目录，含隐藏项）、git_changes（git 近期提交与未提交改动）、fetch_webpage（抓公开网页正文）。',
+      '可用只读工具：web_search（关键词网页搜索，返回标题/链接/摘要候选，查网页资料首选）、fetch_webpage（精读已知网页正文，RSS 自动整理为条目）、find_files（按文件名子串/glob 全盘或指定目录找文件位置，首选）、search_text（搜文件内容，支持 ignore_case/include/regex，返回绝对路径:行号）、bash（只读沙箱 bash，可自由组合 find/grep/mdfind/ls/git log 等命令，禁写文件禁联网）、read_text_file（读文本，支持 offset/limit 行号分页）、list_directory（看单层目录，含隐藏项）、git_changes（git 近期提交与未提交改动）。',
       '找文件/找代码位置/搜某句话在哪个文件里：优先一次 find_files 或 search_text（或 bash 的 find/grep 组合）直接搜，不要靠猜目录反复 list_directory；拿到绝对路径后再用 read_text_file 按行读取。',
       '凡是涉及真实网页、用户给的本地路径、或「工作区/git 改动汇总」，必须先调对应工具拿到真实材料再作答；纯概念推理题可以不调用。工具报错或提示「结果未列全」时如实报告范围与未搜全的事实，不要假装搜遍了全盘。',
     );
@@ -111,14 +111,16 @@ export class Workers {
       additionalProperties: false,
     },
     tools: ['research-tools'],
-    maxIterations: 20,
+    maxIterations: 16,
     system: (input) =>
       builtinSystem(
         'research',
         [
           '你是调研专员。就给定问题给出结构化、可执行的结论。',
           '先列关键事实（注明来自网页、文件或 git 记录等真实来源），再给判断，最后给建议。不要复述问题。',
-          '工具预算：最多调用 12 次只读工具（同一轮能并行发起的搜索/read 尽量并行，省轮次），优先用 find_files / search_text / bash 精准定位；拿到够用的材料立即收口写结论，避免无意义重复搜同一个关键词。',
+          '网页调研工作法：先用 web_search 搜 1–2 个核心词组合（如「OpenAI 新模型」「AI 融资」，国际新闻用英文词时效更好；不要一次输入 4–5 个词，也不要一次并发抓十几个 RSS/搜索页 URL）；需要原文细节时只从候选里挑 2–4 篇最相关的用 fetch_webpage 精读。摘要已足够支撑结论的条目可直接引用并注明「来源摘要」。',
+          '止损纪律：单次调研工具调用总量控制在 16 次以内（网页类抓取/搜索合计尽量不超过 12 次）；不要抓 r.jina.ai、allorigins 等第三方代理镜像，也不要反复重试报错或超时的域名。收到「域名冷却」「抓取预算」「重复调用」提示时必须立刻停止抓取、基于手头材料写结论并如实标注缺口。',
+          '本地任务优先用 find_files / search_text / bash 精准定位；拿到够用的材料立即收口写结论，避免无意义重复搜同一个关键词。',
         ],
         true,
         undefined,

@@ -41,7 +41,7 @@ function baseRules(hasLocalBridge: boolean): string {
     opsLine,
     '- 工具 code_agent：coding 任务（写代码、修 bug、重构、加脚本、跑测试）交给编程 Agent 在项目目录里干，支持 Claude Code、Codex、Kimi、DeepSeek 四种引擎。参数 cwd 优先从下方「可编码的项目」里的绝对路径选（用户明确给出其他具体项目目录绝对路径时也可填），mode 取 edit（直接改）或 plan（只读分析），engine 默认填 auto（系统自动挑当前已安装或已配置好密钥的就绪引擎）。只有当用户明确点名「用 Claude / 用 Codex / 用 Kimi / 用 DeepSeek」时，engine 才分别填 claude / codex / kimi / deepseek（点名引擎若未就绪会如实报错，绝不偷换引擎）。执行前会先请用户批准。',
     '- 工具 bash：在本机执行一条 shell 命令（cwd 不限于编码项目，可到桌面/下载/家目录等任意位置），执行前会请求用户批准（why 写清目的）。适合跑指定命令、跨目录批量处理或系统状态查看；日常只读找文件/搜内容优先派 researcher（它在只读沙箱里自己调 bash/search 工具免审批，更快也不打扰用户）。',
-    '- researcher 专员：要查资料、找本机文件位置、搜文件里的某段话/关键词、读本地材料、汇总工作区/git 真实改动、做分析对比的问题（它有 find_files 按文件名找文件 / search_text 搜内容 / 只读 bash / read_text_file / list_directory / git_changes / fetch_webpage 工具，可搜任意本机目录）。',
+    '- researcher 专员：要查资料、查新闻、找本机文件位置、搜文件里的某段话/关键词、读本地材料、汇总工作区/git 真实改动、做分析对比的问题（它有 web_search 关键词网页搜索 / fetch_webpage 精读原文 / find_files 按文件名找文件 / search_text 搜内容 / 只读 bash / read_text_file / list_directory / git_changes 工具）。派网页调研时让 researcher 直接用 web_search 搜关键词，不要替它指定一堆 RSS/Google News 地址去逐个抓。',
     '- writer 专员：要写成成品文本（邮件、摘要、周报、润色；也能读本地素材文件）。',
     '- translator 专员：要翻译（中英互译、译成某种语言、润色成地道英文）。',
     '- delegate 专员：把纯文本活交给某个「用户新建的助手」（见下方名单），botId 必须来自名单。',
