@@ -5,8 +5,10 @@ import {
   Text,
   View,
   cleanup,
+  createMotion,
   effect,
   platform,
+  reduceMotion,
   signal,
   type InputRef,
 } from "nsh";
@@ -20,6 +22,8 @@ import refreshSvg from "../../assets/icons/refresh.svg";
 import inboxSvg from "../../assets/icons/inbox.svg";
 import alertSvg from "../../assets/icons/breeze-alert.svg";
 import { Kbd } from "../../ui/kbd";
+import { SHADOW_FLOAT } from "../../ui/atmosphere";
+import { SPRING, riseIn } from "../../ui/motion";
 
 type SvgAsset = Parameters<typeof Image>[0]["src"];
 
@@ -52,6 +56,7 @@ import {
   WORKBENCH_W,
   capsuleRectFor,
   edgeClipboardText,
+  edgeClosing,
   edgeDeciding,
   edgeDraft,
   edgeEnabled,
@@ -117,6 +122,53 @@ export function EdgeCapsuleView(props: {
   onOpenWorkbench: (focusApprovals?: boolean) => void;
   onHoverChange: (hovered: boolean) => void;
 }) {
+  const colMotion = createMotion({
+    enter: {
+      spring: SPRING.gentle,
+      keyframes: [
+        { opacity: 0, scale: 0.92, translateX: 14 },
+        { opacity: 1, scale: 1, translateX: 0 },
+      ],
+    },
+  });
+  const pillMotion = createMotion({
+    enter: {
+      spring: SPRING.snappy,
+      keyframes: [
+        { opacity: 0, scaleX: 0.78, scaleY: 0.92, translateX: 22 },
+        { opacity: 1, scaleX: 1, scaleY: 1, translateX: 0 },
+      ],
+    },
+  });
+  const dotGlow = createMotion({});
+  effect(() => {
+    if (counts().running > 0 && !reduceMotion()) {
+      void dotGlow.play("glow", { duration: 1800 });
+      cleanup(() => dotGlow.stop());
+    } else {
+      dotGlow.stop();
+    }
+  });
+  const badgePop = createMotion({
+    enter: {
+      spring: SPRING.snappy,
+      keyframes: [
+        { opacity: 0, scale: 0.4 },
+        { opacity: 1, scale: 1 },
+      ],
+    },
+  });
+  let prevApproval = counts().approval;
+  let firstSync = true;
+  effect(() => {
+    const next = counts().approval;
+    if (!firstSync && next > prevApproval && !reduceMotion()) {
+      void badgePop.play("pulse", { duration: 380 });
+    }
+    firstSync = false;
+    prevApproval = next;
+  });
+
   return (
     <View
       testID="edge-capsule-root"
@@ -129,7 +181,7 @@ export function EdgeCapsuleView(props: {
         else={
           <View
             class="rounded-full border border-[#2d4a3e] bg-[#15241e] flex-col items-center overflow-hidden"
-            style={{ width: CAPSULE_W, height: CAPSULE_H }}
+            style={{ ...colMotion.style, width: CAPSULE_W, height: CAPSULE_H }}
           >
             <BaseButton
               testID="edge-logo-btn"
@@ -148,7 +200,10 @@ export function EdgeCapsuleView(props: {
               onPress={() => props.onOpenWorkbench(false)}
               class="flex-row items-center gap-1.5 rounded-full px-2 py-1 hover:bg-[#1d352b]"
             >
-              <View class={`size-1.5 rounded-full ${counts().running > 0 ? "bg-[#34d399]" : "bg-[#4b675b]"}`} />
+              <View
+                class={`size-1.5 rounded-full ${counts().running > 0 ? "bg-[#34d399]" : "bg-[#4b675b]"}`}
+                style={dotGlow.style}
+              />
               <If when={counts().running > 0}>
                 <Text testID="edge-running-count" class="text-small font-bold text-[#6ee7b7]">
                   {String(counts().running)}
@@ -169,7 +224,10 @@ export function EdgeCapsuleView(props: {
                   size={16}
                 />
                 <If when={counts().approval > 0}>
-                  <View class="min-w-[16px] items-center justify-center rounded-full bg-[#f59e0b] px-1">
+                  <View
+                    class="min-w-[16px] items-center justify-center rounded-full bg-[#f59e0b] px-1"
+                    style={badgePop.style}
+                  >
                     <Text testID="edge-approval-badge" class="text-[10px] font-bold text-[#1a1205]">
                       {counts().approval > 99 ? "99+" : String(counts().approval)}
                     </Text>
@@ -183,7 +241,7 @@ export function EdgeCapsuleView(props: {
         <View
           testID="edge-hover-pill"
           class="flex-row items-center justify-between gap-2 rounded-full border border-[#3d6e5b] bg-[#15241e] px-2.5"
-          style={{ width: CAPSULE_EXPANDED_W, height: 54 }}
+          style={{ ...pillMotion.style, width: CAPSULE_EXPANDED_W, height: 54 }}
         >
           <BaseButton
             testID="edge-expand-dispatch-btn"
@@ -231,6 +289,41 @@ export function EdgeWorkbenchPanel(props: {
   onOpenTaskInMain: (taskId: string) => void;
 }) {
   const inputRef = signal<InputRef | null>(null);
+  // 从右侧胶囊方向拉出展开（可中断弹簧）；关闭时往胶囊方向收回
+  const pullIn = createMotion({
+    enter: {
+      spring: { stiffness: 290, damping: 25, mass: 0.88 },
+      keyframes: [
+        { opacity: 0, translateX: 56, scale: 0.93 },
+        { opacity: 1, translateX: 0, scale: 1 },
+      ],
+    },
+  });
+  const inputSectionIn = riseIn({ delay: 35, distance: 10 });
+  const runningSectionIn = riseIn({ delay: 75, distance: 10 });
+  const approvalSectionIn = riseIn({ delay: 115, distance: 10 });
+
+  effect(() => {
+    if (edgeClosing()) {
+      void pullIn.play({
+        duration: 150,
+        keyframes: [
+          { opacity: 1, translateX: 0, scale: 1 },
+          { opacity: 0, translateX: 36, scale: 0.96 },
+        ],
+      });
+    } else {
+      pullIn.reset();
+      pullIn.play({
+        spring: { stiffness: 290, damping: 25, mass: 0.88 },
+        keyframes: [
+          { opacity: 0, translateX: 40, scale: 0.95 },
+          { opacity: 1, translateX: 0, scale: 1 },
+        ],
+      });
+    }
+  });
+
   const running = () => pickEdgeRunningTasks(tasks(), 4);
   const approvals = () => {
     const list = [...pickEdgeApprovalTasks(tasks(), 8)];
@@ -311,7 +404,7 @@ export function EdgeWorkbenchPanel(props: {
     <View
       testID="edge-workbench"
       class="h-full w-full flex-col overflow-hidden rounded-[24px] border border-[#2f5545] bg-[#13211b]"
-      style={{ boxShadow: "0 24px 64px rgba(0,0,0,0.45)" }}
+      style={{ ...pullIn.style, boxShadow: SHADOW_FLOAT }}
       onKeyDown={(e) => {
         if (e.key === "Escape") props.onClose();
       }}
@@ -350,7 +443,7 @@ export function EdgeWorkbenchPanel(props: {
       </If>
 
       {/* 派活输入区（固定不滚） */}
-      <View class="px-5 pb-2">
+      <View class="px-5 pb-2" style={inputSectionIn.style}>
         <View class="flex-row flex-wrap items-center gap-1.5 pb-2.5">
           <BaseButton
             testID="edge-target-auto"
@@ -439,6 +532,7 @@ export function EdgeWorkbenchPanel(props: {
 
       {/* 下方可滚动：正在跑 + 等你拍板 */}
       <Scroll testID="edge-scroll" class="min-h-0 flex-1 px-5">
+        <View style={runningSectionIn.style}>
         <View class="flex-row items-center justify-between pt-2 pb-2">
           <Text class="text-caption font-semibold text-[#9ab8aa]">正在跑</Text>
           <Text class="text-caption text-[#6ee7b7]">{`${counts().running} 个在飞`}</Text>
@@ -494,6 +588,8 @@ export function EdgeWorkbenchPanel(props: {
           </Each>
         </If>
 
+        </View>
+        <View style={approvalSectionIn.style}>
         <View class="flex-row items-center justify-between pt-2 pb-2">
           <Text class="text-caption font-semibold text-[#d6c39a]">等你拍板</Text>
           <Text class={`text-caption ${counts().approval > 0 ? "font-bold text-[#fbbf24]" : "text-[#7c998c]"}`}>
@@ -567,6 +663,7 @@ export function EdgeWorkbenchPanel(props: {
           </Each>
         </If>
 
+        </View>
         <View class="mt-1 mb-3 flex-row items-center justify-between border-t border-[#213a2f] pt-2.5">
           <BaseButton
             testID="edge-notify-pref-btn"
@@ -605,11 +702,11 @@ export function EdgeCompanionHost() {
     const w = capsuleWin() ?? Window.get("edge-capsule");
     if (!w || !edgeEnabled()) return;
     const target = capsuleRectFor(primaryVisibleRect(), edgeHovered());
-    w.setBounds({ origin: { x: target.x, y: target.y }, size: { width: target.width, height: target.height } });
+    w.setBounds({ origin: { x: target.x, y: target.y }, size: { width: target.width, height: target.height }, animated: true });
     if (!w.state()?.visible) w.show();
   };
 
-  const syncWorkbenchBounds = () => {
+  const syncWorkbenchBounds = (animated = false) => {
     const w = workbenchWin() ?? Window.get("edge-workbench");
     if (!w || !edgeWorkbenchOpen()) return;
     const capW = capsuleWin() ?? Window.get("edge-capsule");
@@ -618,7 +715,7 @@ export function EdgeCompanionHost() {
       ? { x: capState.origin.x, y: capState.origin.y, width: capState.size.width, height: capState.size.height }
       : null;
     const target = workbenchRectFor(primaryVisibleRect(), capRect);
-    w.setBounds({ origin: { x: target.x, y: target.y }, size: { width: target.width, height: target.height } });
+    w.setBounds({ origin: { x: target.x, y: target.y }, size: { width: target.width, height: target.height }, animated });
   };
 
   const openWorkbenchNative = (): WindowRef => {
@@ -708,6 +805,8 @@ export function EdgeCompanionHost() {
       }
     }
     edgeError.set(null);
+    // 关键顺序：先把窗口摆到目标位置再 show，避免在屏幕默认位置闪现一下再跳走
+    syncWorkbenchBounds(false);
     if (bringToFront) {
       w.set({ activate: true });
       w.show();
@@ -715,7 +814,6 @@ export function EdgeCompanionHost() {
     } else {
       w.show();
     }
-    syncWorkbenchBounds();
   };
 
   const openWorkbenchFromUser = (focusApprovals?: boolean) => {
@@ -810,18 +908,51 @@ export function EdgeCompanionHost() {
     if (edgeEnabled()) syncCapsuleBounds();
   });
 
+  let closeSeq = 0;
+  let closeTimer: ReturnType<typeof setTimeout> | null = null;
   // 工作台开关信号与原生窗口双向同步（点击胶囊 / 点通知横幅 / Esc / 失焦 / 设置关闭统一收口）
   effect(() => {
-    if (!edgeEnabled() || !edgeWorkbenchOpen()) {
-      const w = workbenchWin() ?? Window.get("edge-workbench");
-      if (w) {
-        closingWorkbenchByCode = true;
-        w.close();
+    const shouldOpen = edgeEnabled() && edgeWorkbenchOpen();
+    if (shouldOpen) {
+      closeSeq += 1;
+      if (closeTimer) {
+        clearTimeout(closeTimer);
+        closeTimer = null;
       }
-      workbenchWin.set(null);
+      edgeClosing.set(false);
+      ensureWorkbenchOpen(false);
       return;
     }
-    ensureWorkbenchOpen(false);
+    const w = workbenchWin() ?? Window.get("edge-workbench");
+    if (!w) {
+      workbenchWin.set(null);
+      edgeClosing.set(false);
+      return;
+    }
+    // 关闭助手总开关或窗口不可见时立即收掉，不播退场
+    if (!edgeEnabled() || !w.state()?.visible) {
+      if (closeTimer) clearTimeout(closeTimer);
+      closeTimer = null;
+      closingWorkbenchByCode = true;
+      w.close();
+      workbenchWin.set(null);
+      edgeClosing.set(false);
+      return;
+    }
+    if (edgeClosing()) return;
+    edgeClosing.set(true);
+    const seq = ++closeSeq;
+    closeTimer = setTimeout(() => {
+      closeTimer = null;
+      if (seq !== closeSeq || edgeWorkbenchOpen()) return;
+      const cur = workbenchWin() ?? Window.get("edge-workbench");
+      if (cur) {
+        closingWorkbenchByCode = true;
+        cur.close();
+      }
+      workbenchWin.set(null);
+      edgeClosing.set(false);
+    }, 170);
   });
 
   // 通知点击显式 bump edgePresentNonce：把已打开的工作台推到悬浮层最前并聚焦
@@ -831,6 +962,7 @@ export function EdgeCompanionHost() {
   });
 
   cleanup(() => {
+    if (closeTimer) clearTimeout(closeTimer);
     if (hoverTimer) clearTimeout(hoverTimer);
     if (blurTimer) clearTimeout(blurTimer);
     if (noticeTimer) clearTimeout(noticeTimer);

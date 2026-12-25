@@ -31,6 +31,8 @@ export const edgeEnabled = signal(true);
 export const edgeHovered = signal(false);
 /** 悬浮工作台是否打开 */
 export const edgeWorkbenchOpen = signal(false);
+/** 工作台正在播放退场动画（窗口尚未销毁，用于可中断收回） */
+export const edgeClosing = signal(false);
 /** 从通知横幅点入时要高亮定位的任务 id */
 export const edgeFocusTaskId = signal<string | null>(null);
 /** 自增计数：请求把已打开的工作台带到悬浮层级最前（供系统通知点击触发） */
