@@ -17,6 +17,7 @@ import {
   webSearchSafe,
 } from '../src/tools/research-tools.js';
 import { createLoopGuardMiddleware } from '../src/runtime/loop-guard.js';
+import { buildHandoffMarkdown } from '../src/tasks/handoff.js';
 import { providers } from '../src/router/registry.js';
 
 const realFetch = globalThis.fetch;
@@ -193,6 +194,71 @@ try {
   const ws = researchApp.tools.find((t) => t.name === 'web_search');
   assert.ok(ws && ws.approval !== 'required', 'research-tools 必须挂载免审批的 web_search');
   console.log('✓ 防打转抓取预算：换参数刷同一域名与全任务总抓取超上限均被拦截，模型正常收口交付');
+}
+
+// ---------- 5. researcher 派生硬顶 + 子代理超轮材料回收 + 用户取消不被吞 + 取消交接不误导 ----------
+{
+  const mw = createLoopGuardMiddleware({ maxResearcherCalls: 2, maxWebSearches: 3 });
+  const okSignal = new AbortController().signal;
+  const callMw = (tool: string, input: Record<string, unknown>, next: () => Promise<unknown>, signal: AbortSignal = okSignal) =>
+    (mw as unknown as (c: unknown, n: () => Promise<unknown>) => Promise<unknown>)(
+      { capability: { name: tool }, input, ctx: { signal } },
+      next,
+    );
+
+  await callMw('web_search', { query: 'AI 新闻 OpenAI' }, async () => '网页搜索候选：1. OpenAI 发布新一代模型 链接 https://example.com/oai 摘要：多模态能力提升');
+  let researcherRuns = 0;
+  const r1 = await callMw('researcher', { question: '今天 AI 新闻' }, async () => { researcherRuns++; return '第一次调研简报'; });
+  assert.equal(r1, '第一次调研简报', '预算内 researcher 正常透传结果');
+
+  const r2 = await callMw('researcher', { question: '再查芯片新闻' }, async () => {
+    researcherRuns++;
+    throw new Error('subagent(researcher) max_iterations: 达到循环上限（maxIterations=16）仍未收尾');
+  });
+  assert.equal(typeof r2, 'string');
+  assert.ok(String(r2).includes('自动回收检索材料') && String(r2).includes('OpenAI 发布新一代模型'), `超轮子代理应回收共享检索材料而非只报错：${r2}`);
+
+  const r3 = await callMw('researcher', { question: '第三次派调研员' }, async () => { researcherRuns++; return '不应执行到'; });
+  assert.equal(researcherRuns, 2, '超过 maxResearcherCalls 后不得再真正启动子代理');
+  assert.ok(String(r3).includes('调研员派生预算已达上限') && String(r3).includes('禁止') === false && String(r3).includes('OpenAI 发布'), '第三次派生被硬顶拦下并给出已有材料兜底');
+
+  const freshMw = createLoopGuardMiddleware({ maxResearcherCalls: 3 });
+  await assert.rejects(
+    (freshMw as unknown as (c: unknown, n: () => Promise<unknown>) => Promise<unknown>)(
+      { capability: { name: 'researcher' }, input: { question: '用户取消场景' }, ctx: { signal: AbortSignal.abort() } },
+      async () => { throw new Error('run 已被取消'); },
+    ),
+    /已被取消/,
+    '用户主动取消必须继续向上抛出终止，不得被回收逻辑吞掉',
+  );
+
+  await callMw('web_search', { query: 'q2' }, async () => 's2');
+  await callMw('web_search', { query: 'q3' }, async () => 's3');
+  let extraSearchRan = false;
+  const overSearch = await callMw('web_search', { query: 'q4' }, async () => { extraSearchRan = true; return 's4'; });
+  assert.equal(extraSearchRan, false, '超搜索预算后底层搜索不再执行');
+  assert.ok(String(overSearch).includes('检索预算已到上限') && String(overSearch).includes('强制要求'), '搜索预算耗尽返回正常收口指令与材料摘要');
+
+  const handoff = buildHandoffMarkdown({
+    taskId: 'task_cancel_demo',
+    status: 'cancelled',
+    spec: { options: { blackboard: { contextId: 'chain_cancel_demo', taskText: '看看今天 AI 新闻' } } },
+    result: { finalText: '刚才那位调研员搜索轮次用超了，我再收紧预算派一次。' },
+  });
+  assert.ok(handoff && handoff.includes('未完成最终交付') && handoff.includes('被中途取消'), 'cancelled 任务交接必须标明未完成');
+  assert.ok(!handoff!.includes('上次交付自检通过'), 'cancelled 任务绝不能在交接里写自检通过误导续派');
+
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { handoffFilePath } = await import('../src/tasks/handoff.js');
+  const tdir = mkdtempSync(join(tmpdir(), 'sb-legacy-ho-'));
+  const legacyFile = handoffFilePath('chain_legacy_bad', join(tdir, 'tasks.jsonl'))!;
+  mkdirSync(join(legacyFile, '..'), { recursive: true });
+  writeFileSync(legacyFile, '- 最近任务：t（cancelled）\n## 下一步\n- 上次交付自检通过，可在已有成果上直接推进');
+  const { readHandoffMarkdown } = await import('../src/tasks/handoff.js');
+  assert.equal(readHandoffMarkdown('chain_legacy_bad', join(tdir, 'tasks.jsonl')), null, '磁盘遗留的旧版错误交接快照在读取侧被自动过滤');
+  console.log('✓ researcher 派生硬顶、子代理超轮材料回收、取消保护与不误导交接测试通过');
 }
 
 console.log('\n全部网页调研与防烧 token 护栏测试通过 ✔');

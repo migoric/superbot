@@ -89,15 +89,25 @@ export function buildHandoffMarkdown(rec: Record<string, unknown>, now = Date.no
   const finalText = typeof result.finalText === 'string' ? result.finalText.trim() : '';
   const errRaw = result.error ?? rec.error;
   const errText = typeof errRaw === 'string' ? errRaw : errRaw ? JSON.stringify(errRaw) : '';
-  const summary = (finalText || errText || '（无文本产出）').slice(0, 2200);
+  // 被取消/失败的任务没有「已交付结论」：不能把模型中途自言自语「我再派一次调研员」当成结果摘要误导下一轮照做
+  const summary = (
+    status === 'cancelled'
+      ? `本次任务在执行途中被取消，未完成最终交付（无已确认结论）。取消前最后一段过程性发言（仅为过程线索，非已验证交付物）：${finalText || '（无）'}`
+      : (finalText || errText || '（无文本产出）')
+  ).slice(0, 2200);
 
   const issues = Array.isArray(ver.issues) ? ver.issues.filter((x): x is string => typeof x === 'string') : [];
   const nextSteps: string[] = [];
+  if (status === 'cancelled') {
+    nextSteps.push('上次任务被中途取消、未交付也未验收。不要照抄取消前的中间打算（如「再派一次调研员」），也不要从零重做大范围扩搜；若用户仍要原目标，请基于已知材料简明作答，最多补 1–2 次关键核验后直接给结论。');
+  }
   if (status === 'failed') nextSteps.push(`上次执行失败，先排查原因再决定重试或换方案：${errText.replace(/\s+/g, ' ').slice(0, 240) || '见交付摘要'}`);
   if (status === 'suspended') nextSteps.push('任务仍挂在审批等待上，续派前注意是否已有待批动作。');
   if (issues.length > 0) nextSteps.push(...issues.slice(0, 4).map((i) => `验收疑点待处理：${i}`));
   if (struggle?.notable) nextSteps.push(`上次存在工具打转迹象（重复检索 ${struggle.repeatedInputs ?? 0} 次、工具报错 ${struggle.toolErrors ?? 0} 次），本轮换关键词或缩小目录范围，勿重复同参调用。`);
-  if (nextSteps.length === 0) nextSteps.push('上次交付自检通过，可在已有成果上直接推进下一步或回应用户追问。');
+  if (nextSteps.length === 0) {
+    nextSteps.push(status === 'succeeded' ? '上次交付自检通过，可在已有成果上直接推进下一步或回应用户追问。' : `上次任务状态为 ${status}（非成功交付），不要视为已完成结论。`);
+  }
 
   return [
     '# 交接状态（HANDOFF）',
@@ -145,7 +155,10 @@ export function readHandoffMarkdown(contextId: string, tasksFile?: string): stri
   const file = handoffFilePath(contextId, tasksFile);
   if (!file || !existsSync(file)) return null;
   try {
-    return readFileSync(file, 'utf8');
+    const raw = readFileSync(file, 'utf8');
+    // 旧版模板缺陷曾把 cancelled 任务误写成「自检通过」并混入中间独白；读侧过滤掉这类误导快照（不删用户文件）
+    if (raw.includes('（cancelled）') && raw.includes('上次交付自检通过')) return null;
+    return raw;
   } catch {
     return null;
   }
