@@ -29,11 +29,24 @@ export interface AutomationSchedule {
 }
 
 export interface AutomationRunItem {
-  taskId: string;
+  /** 预检跳过时不产生任务，故 taskId 可缺省 */
+  taskId?: string;
   at: number;
   trigger: 'auto' | 'manual';
   status?: string;
   settled?: boolean;
+  skipReason?: string;
+}
+
+/** 零模型预检条件：command 走只读 bash 沙箱退出码判定；url_change 比对网页正文哈希 */
+export type AutomationPrecheck =
+  | { type: 'command'; command: string; cwd?: string }
+  | { type: 'url_change'; url: string };
+
+export interface PrecheckState {
+  lastHash?: string;
+  lastCheckAt?: number;
+  lastResult?: string;
 }
 
 export interface Automation {
@@ -60,6 +73,9 @@ export interface Automation {
   createdByName?: string;
   /** 所属协作空间 ID，缺省归入 default */
   spaceId?: string;
+  /** 到点自动跑前的零模型预检（手动「立即跑一次」绕过） */
+  precheck?: AutomationPrecheck;
+  precheckState?: PrecheckState;
 }
 
 export interface ParsedAutomation {
@@ -300,6 +316,7 @@ export function addAutomation(input: {
   now?: number;
   createdByName?: string;
   spaceId?: string;
+  precheck?: AutomationPrecheck;
 }): Automation {
   const now = input.now ?? Date.now();
   const schedule = normalizeSchedule(input.schedule);
@@ -322,6 +339,7 @@ export function addAutomation(input: {
     consecutiveFailures: 0,
     needsAttention: false,
     missedCount: 0,
+    ...(input.precheck ? { precheck: input.precheck } : {}),
   };
   save([...load(), a]);
   return a;
@@ -329,13 +347,23 @@ export function addAutomation(input: {
 
 export function updateAutomation(
   id: string,
-  patch: { title?: unknown; botId?: unknown; schedule?: unknown; enabled?: unknown },
+  patch: { title?: unknown; botId?: unknown; schedule?: unknown; enabled?: unknown; precheck?: AutomationPrecheck | null },
 ): Automation | null {
   const list = load();
   const i = list.findIndex((a) => a.id === id);
   if (i < 0) return null;
   const cur = list[i];
   const next: Automation = { ...cur };
+  if (patch.precheck !== undefined) {
+    if (patch.precheck === null) {
+      delete next.precheck;
+      delete next.precheckState;
+    } else {
+      next.precheck = patch.precheck;
+      // 预检目标变了，旧哈希基线作废（url_change 下一轮重新建基线）
+      delete next.precheckState;
+    }
+  }
   if (patch.title !== undefined) {
     const t = typeof patch.title === 'string' ? patch.title.trim().slice(0, 200) : '';
     if (t.length < 2) fail400('指令标题至少两个字');
@@ -400,6 +428,48 @@ export function recordAutomationRun(
     missedCount: 0,
     runs,
   };
+  const next = [...list];
+  next[i] = updated;
+  save(next);
+  return updated;
+}
+
+/** 零模型预检未通过：记一条 skipped 运行（无 taskId），推进排期；不算失败、不动 lastTaskId 与连续失败计数 */
+export function recordAutomationSkip(
+  id: string,
+  reason: string,
+  advance: boolean,
+  now = Date.now(),
+  trigger: 'auto' | 'manual' = advance ? 'auto' : 'manual',
+  precheckState?: PrecheckState,
+): Automation | null {
+  const list = load();
+  const i = list.findIndex((a) => a.id === id);
+  if (i < 0) return null;
+  const prev = list[i];
+  const isOnce = prev.schedule.freq === 'once';
+  const item: AutomationRunItem = { at: now, trigger, status: 'skipped', settled: true, skipReason: reason.slice(0, 200) };
+  const runs = [item, ...(prev.runs ?? [])].slice(0, 20);
+  const updated: Automation = {
+    ...prev,
+    lastRunAt: now,
+    nextRunAt: advance ? (isOnce ? now + 5 * 60_000 : nextOccurrence(prev.schedule, now)) : prev.nextRunAt,
+    runs,
+    missedCount: 0,
+    ...(precheckState ? { precheckState } : {}),
+  };
+  const next = [...list];
+  next[i] = updated;
+  save(next);
+  return updated;
+}
+
+/** 单独更新预检状态（如 url_change 最新基线哈希），不改动运行记录 */
+export function saveAutomationPrecheckState(id: string, state: PrecheckState): Automation | null {
+  const list = load();
+  const i = list.findIndex((a) => a.id === id);
+  if (i < 0) return null;
+  const updated: Automation = { ...list[i], precheckState: state };
   const next = [...list];
   next[i] = updated;
   save(next);

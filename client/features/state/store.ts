@@ -41,7 +41,7 @@ import {
   postRoute,
   postTaskMeta,
   type AuditDto,
-  type AutomationDto,
+  type AutomationDto, type AutomationPrecheckDto,
   type AutomationScheduleDto,
   type CodeDefaultsDto,
   type NotificationPrefsDto,
@@ -2043,6 +2043,8 @@ export const autoStructPreset = signal<AutoPreset>("daily");
 export const autoStructTime = signal("09:00");
 export const autoStructWeekday = signal(1);
 export const autoStructRunAtText = signal("");
+export const autoPrecheckType = signal<"none" | "command" | "url_change">("none");
+export const autoPrecheckValue = signal("");
 export const autoRunsOpenId = signal<string | null>(null);
 
 function pad2(n: number): string {
@@ -2064,7 +2066,11 @@ export function openAutomationEditor(a?: AutomationDto): void {
     autoStructTime.set("09:00");
     autoStructWeekday.set(1);
     autoStructRunAtText.set(localInputValue(Date.now() + 3600_000));
+    autoPrecheckType.set("none");
+    autoPrecheckValue.set("");
   } else {
+    autoPrecheckType.set(a.precheck?.type ?? "none");
+    autoPrecheckValue.set(a.precheck ? (a.precheck.type === "command" ? a.precheck.command : a.precheck.url) : "");
     autoEditingId.set(a.id);
     autoStructTitle.set(a.title);
     autoStructBotId.set(a.botId ?? null);
@@ -2128,13 +2134,28 @@ export async function saveAutomationStructured(): Promise<void> {
   if (automationSaving()) return;
   const schedule = buildStructuredSchedule();
   if (!schedule) return;
+  let precheck: AutomationPrecheckDto | null = null;
+  const pv = autoPrecheckValue().trim();
+  if (autoPrecheckType() === "command") {
+    if (!pv) {
+      automationError.set("预检命令不能为空；不需要预检请把类型切回「无预检」");
+      return;
+    }
+    precheck = { type: "command", command: pv };
+  } else if (autoPrecheckType() === "url_change") {
+    if (!/^https?:\/\//i.test(pv)) {
+      automationError.set("网页变化预检需要填写 http:// 或 https:// 开头的地址");
+      return;
+    }
+    precheck = { type: "url_change", url: pv };
+  }
   automationSaving.set(true);
   automationError.set(null);
   try {
     const editing = autoEditingId();
     const botId = autoStructBotId();
-    if (editing) await patchAutomation(editing, { title, botId, schedule });
-    else await postAutomationStructured({ title, botId, schedule });
+    if (editing) await patchAutomation(editing, { title, botId, schedule, precheck });
+    else await postAutomationStructured({ title, botId, schedule, ...(precheck ? { precheck } : {}) });
     autoFormOpen.set(false);
     autoEditingId.set(null);
     await refreshAutomationsNow();

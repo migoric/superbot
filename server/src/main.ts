@@ -78,6 +78,8 @@ import {
   listAutomations,
   parseAutomation,
   recordAutomationRun,
+  recordAutomationSkip,
+  saveAutomationPrecheckState,
   removeAutomation,
   setAutomationEnabled,
   settleAutomationRun,
@@ -97,6 +99,9 @@ import {
 } from './automations/webhooks.js';
 import { TrustAutoApprover, gatewayPolicyView, runtime } from './runtime/index.js';
 import { buildContextText, contextIdOfRecord } from './tasks/context.js';
+import { normalizePrecheck, runAutomationPrecheck } from './automations/precheck.js';
+import { resolveHardCodeRoute, buildHardCodeBlock } from './coding/hard-route.js';
+import { buildHandoffBlock, handoffFilePath, writeTaskHandoff } from './tasks/handoff.js';
 import { routerRunBudgets } from './runtime/budget.js';
 import { buildEvidencePack } from './runtime/evidence.js';
 import { summarizeRunStruggle } from './runtime/loop-guard.js';
@@ -325,6 +330,8 @@ async function boot() {
               : deriveAcceptanceCriteria(taskText);
             const pack = buildEvidencePack(resObj);
             const toolNames = toolNamesFromResult(resObj);
+            const hardRouteBb = bb.codeHardRoute as { hard?: unknown } | undefined;
+            const requireTools = hardRouteBb?.hard === true ? ['code_agent'] : [];
             const finalTextNow = typeof resObj.finalText === 'string' ? resObj.finalText : '';
             const verified = await verifyDelivery({
               taskText,
@@ -335,12 +342,14 @@ async function boot() {
               evidenceText: pack.text,
               evidenceSources: pack.sources,
               grounding: pack.grounding,
+              ...(requireTools.length > 0 ? { requireTools } : {}),
               skipModelReview: shouldSkipModelReview({
                 taskText,
                 finalText: finalTextNow,
                 criteria,
                 toolNames,
                 grounding: pack.grounding,
+                ...(requireTools.length > 0 ? { requireTools } : {}),
               }),
               ...(MOCK ? { mock: true } : {}),
               ...(opts?.signal ? { signal: opts.signal } : {}),
@@ -545,6 +554,9 @@ async function boot() {
       {
         onFinished: (rec) => {
           if (!MOCK && mockTaskIdSet().has(rec.taskId)) return;
+          try {
+            writeTaskHandoff(rec as unknown as Record<string, unknown>);
+          } catch { /* HANDOFF 落盘失败不影响终态处理 */ }
           try {
             syncCollabUsage([rec as unknown as Record<string, unknown>]);
           } catch { /* 计量异常不影响终态通知 */ }
@@ -783,30 +795,47 @@ async function boot() {
       const forced = target ? flowForBot(target.id) ?? 'delegate' : null;
       resetMockScript(0, task, forced, target?.id);
     }
+    // 代码确定性硬路由：显式 codeOpts 或点名 coder 时锁定 engine/mode（及能确定的 cwd），并写 blackboard 供 code_agent 工具层强制覆盖
+    const hardRoute = opts.deliberateSeed
+      ? { hard: false as const, cwdSource: 'unset' as const, lockCwd: false, codeOpts: undefined, reason: 'none' as const }
+      : resolveHardCodeRoute({
+          task,
+          ...(target ? { botId: target.id } : {}),
+          ...(opts.codeOpts ? { codeOpts: opts.codeOpts } : {}),
+          codeDefaults: getCodeDefaults(),
+          projects: projectRefs(),
+        });
+    const mergedCodeOpts = hardRoute.hard && hardRoute.codeOpts ? hardRoute.codeOpts : opts.codeOpts;
     const criteria = deriveAcceptanceCriteria(task, {
       source: opts.source,
-      ...(opts.codeOpts?.cwd ? { codeCwd: opts.codeOpts.cwd } : {}),
+      ...(mergedCodeOpts?.cwd ? { codeCwd: mergedCodeOpts.cwd } : {}),
       ...(opts.botId ? { botId: opts.botId } : {}),
       ...(opts.deliberateSeed ? { deliberate: true } : {}),
     });
     // 首轮也生成承接链 ID（chainContextId）：保证首轮编程会话就能按 contextId 记录，第一次追问即可续上
     const contextChainId = opts.contextId?.trim() || `chain_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    const tasksFileForHandoff = TASKS_FILE === ':memory:' ? undefined : TASKS_FILE;
+    const handoffFile = handoffFilePath(contextChainId, tasksFileForHandoff);
     // 定时/自动化每次是独立周期任务，不把上一次周期结果拼进 prompt（避免「汇总今日」混入昨日结论）
     const carryContext = opts.source !== 'automation';
     const contextBlock = opts.contextId && carryContext ? await buildContextBlock(opts.contextId, spaceId) : undefined;
+    const handoffBlock = opts.contextId && carryContext ? buildHandoffBlock(opts.contextId, tasksFileForHandoff) : undefined;
     const attachmentBlock = buildAttachmentBlock(opts.attachments ?? []);
     const memoryBlock = buildMemoryBlock(task);
     const criteriaBlock = !opts.deliberateSeed && criteria.length > 0 ? formatCriteriaBlock(criteria) : '';
     const prefix = target && !MOCK && !opts.deliberateSeed ? `@${target.name} ` : '';
-    const codeHint = opts.codeOpts
-      ? `\n\n（用户已在面板指定编程参数：engine=${opts.codeOpts.engine ?? 'auto'}，mode=${opts.codeOpts.mode ?? 'edit'}${opts.codeOpts.cwd ? `，cwd=${opts.codeOpts.cwd}` : ''}。若本任务调用 code_agent 请严格使用这组参数；纯文本任务忽略。）`
-      : '';
+    const codeHint = hardRoute.hard
+      ? buildHardCodeBlock(hardRoute)
+      : opts.codeOpts
+        ? `\n\n（用户已在面板指定编程参数：engine=${opts.codeOpts.engine ?? 'auto'}，mode=${opts.codeOpts.mode ?? 'edit'}${opts.codeOpts.cwd ? `，cwd=${opts.codeOpts.cwd}` : ''}。若本任务调用 code_agent 请严格使用这组参数；纯文本任务忽略。）`
+        : '';
     const baseContent = `${prefix}${task}${opts.deliberateSeed ? '' : codeHint}`;
     const targetBlock = target && !opts.deliberateSeed ? buildExplicitTargetBlock(target) : '';
-    const tail = `${contextBlock ? `\n\n${contextBlock}` : ''}${attachmentBlock}${memoryBlock}${criteriaBlock}${targetBlock}`;
+    const handoffTail = handoffBlock ? `\n\n${handoffBlock}` : '';
+    const tail = `${handoffTail}${contextBlock ? `\n\n${contextBlock}` : ''}${attachmentBlock}${memoryBlock}${criteriaBlock}${targetBlock}`;
     const content = !opts.deliberateSeed ? `${baseContent}${tail}` : baseContent;
     // 圆桌只把干净 topic 交给 Roundtable（topic 决定议题标题与 blackboard 持久化摘要），额外上下文走 contextText
-    const mergedContextText = [contextBlock, attachmentBlock.trim(), memoryBlock.trim()].filter(Boolean).join('\n\n');
+    const mergedContextText = [handoffBlock, contextBlock, attachmentBlock.trim(), memoryBlock.trim()].filter(Boolean).join('\n\n');
     const runToken = `rt_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const rec = runner.submit(
       [{ role: 'user', content }],
@@ -826,7 +855,11 @@ async function boot() {
             ...(opts.deliberateSeed ? { deliberate: opts.deliberateSeed } : {}),
             contextId: contextChainId,
             ...(opts.botId && target ? { botId: target.id } : {}),
-            ...(opts.codeOpts ? { codeOpts: opts.codeOpts } : {}),
+            ...(mergedCodeOpts ? { codeOpts: mergedCodeOpts } : {}),
+            ...(hardRoute.hard
+              ? { codeHardRoute: { hard: true, reason: hardRoute.reason, cwdSource: hardRoute.cwdSource, lockCwd: hardRoute.lockCwd } }
+              : {}),
+            ...(handoffFile ? { handoffFile } : {}),
             ...(opts.attachments && opts.attachments.length > 0 ? { attachmentInputs: opts.attachments } : {}),
             ...(opts.attachments && opts.attachments.length > 0
               ? { attachments: opts.attachments.map((a) => ({ name: a.name, chars: a.text.length, ...(a.path ? { path: a.path } : {}) })) }
@@ -2005,7 +2038,7 @@ async function boot() {
         json(res, 200, {
           automations: listAutomations().filter((a) => (a.spaceId ?? DEFAULT_SPACE_ID) === spaceId).map((a) => ({
             ...a,
-            runs: (a.runs ?? []).map((r) => ({ ...r, status: statusById.get(r.taskId) ?? r.status ?? null })),
+            runs: (a.runs ?? []).map((r) => ({ ...r, status: r.taskId ? statusById.get(r.taskId) ?? r.status ?? null : r.status ?? null })),
             lastStatus: a.lastTaskId ? statusById.get(a.lastTaskId) ?? null : null,
           })),
         });
@@ -2020,7 +2053,8 @@ async function boot() {
           if (body.schedule && typeof body.schedule === 'object') {
             const title = typeof body.title === 'string' ? body.title.trim() : '';
             if (title.length < 2) return json(res, 400, { error: '缺少 automation 指令标题（title）' });
-            const automation = addAutomation({ title, schedule: body.schedule as never, botId: target?.id ?? null, createdByName: identity.name, spaceId });
+            const precheck = normalizePrecheck(body.precheck);
+            const automation = addAutomation({ title, schedule: body.schedule as never, botId: target?.id ?? null, createdByName: identity.name, spaceId, ...(precheck ? { precheck } : {}) });
             app = await buildRouter();
             json(res, 201, { automation });
             return;
@@ -2049,7 +2083,15 @@ async function boot() {
           if (typeof body.botId === 'string' && body.botId && body.botId !== 'assistant' && !findBot(body.botId)) {
             return json(res, 400, { error: `没有叫「${body.botId}」的专员` });
           }
-          const updated = updateAutomation(autoPatchId, body);
+          const patchBody: { title?: unknown; botId?: unknown; schedule?: unknown; enabled?: unknown; precheck?: import('./automations/automations.js').AutomationPrecheck | null } = {
+            title: body.title,
+            botId: body.botId,
+            schedule: body.schedule,
+            enabled: body.enabled,
+          };
+          if (body.precheck !== undefined) patchBody.precheck = body.precheck === null ? null : normalizePrecheck(body.precheck);
+          const cleanPatch = Object.fromEntries(Object.entries(patchBody).filter(([, v]) => v !== undefined));
+          const updated = updateAutomation(autoPatchId, cleanPatch);
           if (!updated) return json(res, 404, { error: '自动化不存在' });
           app = await buildRouter();
           json(res, 200, { automation: updated });
@@ -2287,7 +2329,7 @@ async function boot() {
       // 1) 结算在跑过的自动化历史状态（连续失败自动暂停 / 成功恢复）
       for (const a of listAutomations()) {
         for (const item of a.runs ?? []) {
-          if (item.settled) continue;
+          if (item.settled || !item.taskId) continue;
           const rec = await runner.poll(item.taskId);
           const st = rec?.status;
           if (st === 'succeeded' || st === 'failed' || st === 'cancelled') {
@@ -2324,6 +2366,38 @@ async function boot() {
           continue;
         }
         const autoSpace = a.spaceId ?? DEFAULT_SPACE_ID;
+        // 零模型预检：条件不满足时不派模型任务、不花一个模型 token，记 skipped 历史并推进排期
+        if (a.precheck) {
+          const decision = await runAutomationPrecheck(a.precheck, a.precheckState, now);
+          if (!decision.pass) {
+            recordAutomationSkip(a.id, decision.reason, true, now, 'auto', decision.state);
+            runtime().audit.append({
+              traceId: a.id,
+              actor: 'system',
+              action: `自动化零模型预检跳过：${decision.reason.slice(0, 90)}`,
+              decision: 'record',
+              detail: { automationId: a.id, reason: decision.reason, precheckType: a.precheck.type },
+            });
+            console.log(`[automation] 零模型预检跳过（0 token）：${a.title} — ${decision.reason}`);
+            continue;
+          }
+          // 预检通过时把新状态（如 url_change 的新哈希基线）一并保存到本次运行记录
+          const rec = await submitTask(a.title, {
+            source: 'automation',
+            botId: a.botId ?? undefined,
+            contextId: `auto-${a.id}`,
+            spaceId: autoSpace,
+            coalesce: true,
+            coalesceKey: `auto:${a.id}`,
+          });
+          if (!rec.coalesced) {
+            recordTaskRequester(rec.taskId, { id: `automation:${a.id}`, name: a.createdByName ? `${a.createdByName}（定时）` : '定时调度', role: 'member', via: 'member' }, autoSpace);
+          }
+          recordAutomationRun(a.id, rec.taskId, true, now, 'auto');
+          saveAutomationPrecheckState(a.id, decision.state);
+          console.log(`[automation] ${a.human} 预检通过开工：${a.title} → ${rec.taskId}（${decision.reason}）`);
+          continue;
+        }
         const rec = await submitTask(a.title, {
           source: 'automation',
           botId: a.botId ?? undefined,

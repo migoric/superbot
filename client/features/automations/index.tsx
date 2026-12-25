@@ -11,6 +11,8 @@ import {
   autoFormOpen,
   autoRunsOpenId,
   autoStructBotId,
+  autoPrecheckType,
+  autoPrecheckValue,
   autoStructPreset,
   autoStructRunAtText,
   autoStructTime,
@@ -34,7 +36,7 @@ import {
   toggleAutomationRuns,
   type AutoPreset,
 } from "../state/store";
-import type { AutomationDto, AutomationRunDto } from "../core/api";
+import type { AutomationDto, AutomationPrecheckDto, AutomationRunDto } from "../core/api";
 import { WebhookPanel } from "./webhooks";
 
 /**
@@ -50,6 +52,12 @@ function formatWhen(ms: number): string {
 function targetLabel(a: AutomationDto): string {
   if (!a.botId) return "小助自动分工";
   return `交给 ${botById(a.botId)?.name ?? a.botId}`;
+}
+
+function precheckSummary(p: AutomationPrecheckDto | undefined): string {
+  if (!p) return "";
+  if (p.type === "command") return `零模型预检 · 命令通过才跑：${p.command}（手动跑不预检）`;
+  return `零模型预检 · 网页变化才跑：${p.url}（手动跑不预检）`;
 }
 
 function ScheduleRow(props: { item: () => AutomationDto; index: number }) {
@@ -75,6 +83,7 @@ function ScheduleRow(props: { item: () => AutomationDto; index: number }) {
   };
   const runsOpen = () => autoRunsOpenId() === a().id;
   const runStatusLabel = (r: AutomationRunDto) => {
+    if (r.status === "skipped") return "预检跳过";
     if (r.status === "succeeded") return "已完成";
     if (r.status === "failed" || r.status === "cancelled") return "失败";
     if (r.status === "suspended") return "待批准";
@@ -122,6 +131,11 @@ function ScheduleRow(props: { item: () => AutomationDto; index: number }) {
           </View>
           <If when={a().needsAttention === true || (a().consecutiveFailures ?? 0) >= 3}>
             <Text class="text-caption font-medium text-approval">连续失败已自动暂停 · 重新启用或编辑后会重新排期</Text>
+          </If>
+          <If when={a().precheck !== undefined}>
+            <Text testID={`automation-precheck-badge-${a().id}`} class="text-caption text-signal-ink">
+              {precheckSummary(a().precheck)}
+            </Text>
           </If>
           <If when={!a().needsAttention && (a().missedCount ?? 0) > 0}>
             <Text class="text-caption text-faint">{`关机期间错过 ${a().missedCount ?? 0} 次 · 已跳过不补跑`}</Text>
@@ -179,19 +193,40 @@ function ScheduleRow(props: { item: () => AutomationDto; index: number }) {
             when={(a().runs?.length ?? 0) > 0}
             else={<Text class="py-1 text-small text-faint">还没有跑过，到点或点「立即跑一次」后会记录在这里。</Text>}
           >
-            <Each of={(a().runs ?? []).slice(0, 6)} key={(r) => `${r.taskId}:${r.at}`}>
+            <Each of={(a().runs ?? []).slice(0, 6)} key={(r) => `${r.taskId ?? "skip"}:${r.at}`}>
               {(r, i) => (
-                <BaseButton
-                  testID={`automation-run-item-${i()}`}
-                  onPress={() => openTaskInDesktop(r().taskId)}
-                  class="h-8 flex-row items-center gap-3 rounded-lg px-2 text-left hover:bg-secondary/80"
+                <If
+                  when={Boolean(r().taskId) && r().status !== "skipped"}
+                  else={
+                    <View
+                      testID={`automation-run-skipped-${i()}`}
+                      class="min-h-8 flex-row items-center gap-3 rounded-lg px-2 py-1 text-left"
+                    >
+                      <Text class="w-20 shrink-0 text-caption tabular-nums text-muted-foreground" style={{ fontFamily: MONO }}>
+                        {formatWhen(r().at)}
+                      </Text>
+                      <Text class="min-w-0 flex-1 text-small text-muted-foreground" style={{ numberOfLines: 2 }}>
+                        {`预检跳过：${r().skipReason ?? "条件未满足"}`}
+                      </Text>
+                      <Text class="shrink-0 text-caption text-faint">0 模型 token</Text>
+                    </View>
+                  }
                 >
-                  <Text class="w-20 shrink-0 text-caption tabular-nums text-muted-foreground" style={{ fontFamily: MONO }}>
-                    {formatWhen(r().at)}
-                  </Text>
-                  <Text class="flex-1 text-small text-foreground">{runStatusLabel(r())}</Text>
-                  <Text class="text-caption text-signal-ink">查看任务 ↗</Text>
-                </BaseButton>
+                  <BaseButton
+                    testID={`automation-run-item-${i()}`}
+                    onPress={() => {
+                      const id = r().taskId;
+                      if (id) openTaskInDesktop(id);
+                    }}
+                    class="h-8 flex-row items-center gap-3 rounded-lg px-2 text-left hover:bg-secondary/80"
+                  >
+                    <Text class="w-20 shrink-0 text-caption tabular-nums text-muted-foreground" style={{ fontFamily: MONO }}>
+                      {formatWhen(r().at)}
+                    </Text>
+                    <Text class="flex-1 text-small text-foreground">{runStatusLabel(r())}</Text>
+                    <Text class="text-caption text-signal-ink">查看任务 ↗</Text>
+                  </BaseButton>
+                </If>
               )}
             </Each>
           </If>
@@ -326,6 +361,58 @@ function StructuredPanel() {
           />
         </View>
       </If>
+
+      <View class="gap-2 rounded-xl border border-border/50 bg-secondary/25 p-3">
+        <Text class="text-caption font-medium text-muted-foreground">零模型预检（可选，到点先判条件，不满足就不花模型 token）</Text>
+        <View class="flex-row flex-wrap items-center gap-2">
+          <BaseButton
+            testID="automation-precheck-type-none"
+            onPress={() => autoPrecheckType.set("none")}
+            class={`h-8 rounded-lg px-2.5 ${autoPrecheckType() === "none" ? "bg-primary" : "bg-card border border-border/60"}`}
+          >
+            <Text class={`text-small ${autoPrecheckType() === "none" ? "text-primary-foreground" : "text-muted-foreground"}`}>无预检</Text>
+          </BaseButton>
+          <BaseButton
+            testID="automation-precheck-type-command"
+            onPress={() => autoPrecheckType.set("command")}
+            class={`h-8 rounded-lg px-2.5 ${autoPrecheckType() === "command" ? "bg-primary" : "bg-card border border-border/60"}`}
+          >
+            <Text class={`text-small ${autoPrecheckType() === "command" ? "text-primary-foreground" : "text-muted-foreground"}`}>命令通过才跑</Text>
+          </BaseButton>
+          <BaseButton
+            testID="automation-precheck-type-url_change"
+            onPress={() => autoPrecheckType.set("url_change")}
+            class={`h-8 rounded-lg px-2.5 ${autoPrecheckType() === "url_change" ? "bg-primary" : "bg-card border border-border/60"}`}
+          >
+            <Text class={`text-small ${autoPrecheckType() === "url_change" ? "text-primary-foreground" : "text-muted-foreground"}`}>网页变化才跑</Text>
+          </BaseButton>
+        </View>
+        <If when={autoPrecheckType() === "command"}>
+          <Input
+            testID="automation-precheck-input"
+            value={autoPrecheckValue()}
+            onChange={({ value }) => autoPrecheckValue.set(value)}
+            placeholder="如 git status --porcelain | grep . 或有新文件检查"
+            class="h-10 rounded-xl border border-border bg-background/50 px-3 text-small text-foreground placeholder:text-faint"
+          />
+        </If>
+        <If when={autoPrecheckType() === "url_change"}>
+          <Input
+            testID="automation-precheck-input"
+            value={autoPrecheckValue()}
+            onChange={({ value }) => autoPrecheckValue.set(value)}
+            placeholder="https://example.com/changelog"
+            class="h-10 rounded-xl border border-border bg-background/50 px-3 text-small text-foreground placeholder:text-faint"
+          />
+        </If>
+        <If when={autoPrecheckType() !== "none"}>
+          <Text class="text-caption leading-relaxed text-faint">
+            {autoPrecheckType() === "command"
+              ? "预检在内核只读 bash 沙箱里执行（禁写盘/禁联网），退出码 0 才派活；手动「立即跑一次」不经过预检。"
+              : "首次运行建立网页内容基线，之后内容哈希无变化就跳过（0 模型 token）；手动「立即跑一次」不经过预检。"}
+          </Text>
+        </If>
+      </View>
 
       <Text class="text-caption leading-relaxed text-faint">
         到点自动开工；关机错过的时间不补跑；连续 3 次失败会自动暂停并在这里提醒你。

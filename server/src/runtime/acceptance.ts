@@ -108,19 +108,28 @@ export function runDeterministicChecks(input: {
   return issues;
 }
 
-/** 提取一次 run 里执行过的工具名（区分只读子代理与有副作用工具） */
+/** 提取一次 run 里执行过的工具名（子代理 capability span + 本地工具 tool.input/tool.output 事件，区分只读子代理与有副作用工具） */
 export function toolNamesFromResult(result: unknown): string[] {
   const spans = (result as { trace?: { spans?: Array<Record<string, unknown>> } } | undefined)?.trace?.spans ?? [];
   const names = new Set<string>();
   for (const s of spans) {
-    if (s?.kind !== 'capability') continue;
-    const attrs = (s.attributes ?? {}) as Record<string, unknown>;
-    const tool = typeof attrs.tool === 'string' && attrs.tool ? attrs.tool : '';
-    const name = String(s.name ?? '');
-    const subagent = typeof attrs.subagent === 'string' && attrs.subagent ? attrs.subagent : '';
-    if (tool) names.add(tool);
-    if (name && !names.has(name)) names.add(name);
-    if (subagent) names.add(subagent);
+    if (s?.kind === 'capability') {
+      const attrs = (s.attributes ?? {}) as Record<string, unknown>;
+      const tool = typeof attrs.tool === 'string' && attrs.tool ? attrs.tool : '';
+      const name = String(s.name ?? '');
+      const subagent = typeof attrs.subagent === 'string' && attrs.subagent ? attrs.subagent : '';
+      if (tool) names.add(tool);
+      if (name && !names.has(name)) names.add(name);
+      if (subagent) names.add(subagent);
+    }
+    // 本地 worker 工具（code_agent / bash 等）不产生 capability span，只在 span 事件里记录调用；
+    // 漏掉事件会把已发生的 code_agent 误判成未调用，也会漏判 SIDE_EFFECT_TOOLS 保护。
+    const events = Array.isArray(s?.events) ? (s.events as Array<Record<string, unknown>>) : [];
+    for (const ev of events) {
+      if (ev?.name !== 'tool.input' && ev?.name !== 'tool.output') continue;
+      const body = (ev.body ?? {}) as Record<string, unknown>;
+      if (typeof body.tool === 'string' && body.tool) names.add(body.tool);
+    }
   }
   return [...names];
 }
@@ -232,6 +241,8 @@ export interface VerifyDeliveryInput {
   evidenceSources?: string[];
   /** 工具证据统计（网页抓取成功率、检索空结果数等），用于零结果硬拦截与跳过模型复核前的把关 */
   grounding?: GroundingSignals;
+  /** 硬路由必须实际调用到的工具（如代码硬路由要求 code_agent）：trace 未调用则确定性判硬伤，不自动改写正文 */
+  requireTools?: string[];
   signal?: AbortSignal;
   now?: () => number;
 }
@@ -249,8 +260,13 @@ export function shouldSkipModelReview(input: {
   source?: string;
   toolNames?: string[];
   grounding?: GroundingSignals;
+  requireTools?: string[];
 }): boolean {
   if (process.env.SUPERDESK_VERIFY_MODEL === '0') return true;
+  if ((input.requireTools ?? []).length > 0) {
+    const have = new Set(input.toolNames ?? []);
+    if ((input.requireTools ?? []).some((t) => !have.has(t))) return false;
+  }
   const text = input.finalText.trim();
   if (!text || input.criteria.length > 2) return false;
   // 抓取/检索证据本身存在硬伤时绝不走「简短免复核」
@@ -288,7 +304,11 @@ export async function verifyDelivery(
   }
 
   const groundingIssues = researchGroundingIssues(input.grounding, finalText);
-  const detIssues = [...runDeterministicChecks({ taskText, finalText, confirmOnly }), ...groundingIssues];
+  const inputToolNames = input.toolNames ?? [];
+  const missingIssues = (input.requireTools ?? [])
+    .filter((t) => !inputToolNames.includes(t))
+    .map((t) => `指定编程硬路由要求实际调用 ${t}，但本轮执行记录未调用该工具（模型只给了文字答复，未真正执行编程）`);
+  const detIssues = [...runDeterministicChecks({ taskText, finalText, confirmOnly }), ...groundingIssues, ...missingIssues];
   if (input.mock || input.skipModelReview || process.env.SUPERDESK_VERIFY_DELIVERY === '0' || !finalText.trim()) {
     return finish(
       {
@@ -296,7 +316,9 @@ export async function verifyDelivery(
         mode: 'rules',
         criteria,
         issues: detIssues,
-        ...(groundingIssues.length > 0
+        ...(missingIssues.length > 0
+          ? { notes: '硬路由执行核验未通过：未实际调用要求的编程工具' }
+          : groundingIssues.length > 0
           ? { notes: '证据核验未通过：工具抓取/检索结果与交付结论不一致' }
           : input.mock
             ? { notes: '演示模式：已做规则自检' }
@@ -359,7 +381,7 @@ export async function verifyDelivery(
 
     // 纯文本交付才允许一次「无工具修订」；涉及代码/命令/点屏或证据硬伤的任务只标疑点，绝不改写事实
     const canAutoRevise =
-      groundingIssues.length === 0 && !sideEffect && !confirmOnly && finalText.length <= 24_000 && mergedIssues.length > 0;
+      groundingIssues.length === 0 && missingIssues.length === 0 && !sideEffect && !confirmOnly && finalText.length <= 24_000 && mergedIssues.length > 0;
     if (canAutoRevise) {
       try {
         const revisedRaw = await callModel({

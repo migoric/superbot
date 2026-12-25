@@ -233,11 +233,21 @@ export interface BashRunInput {
   timeout_seconds?: number;
 }
 
-/** 执行 bash 并返回模型可读的完整结果（非零退出码不抛异常，如实返回退出码与 stderr） */
-export async function runBashSafe(
+export interface BashRunDetail {
+  code: number | null;
+  signal?: string | null;
+  timedOut: boolean;
+  blockedReason?: string;
+  text: string;
+  cwd: string;
+  durationMs: number;
+}
+
+/** 结构化版 bash 执行（供自动化零模型预检读取真实退出码，非零退出码不抛异常） */
+export async function runBashSafeDetailed(
   input: BashRunInput,
   opts: { readOnly: boolean; defaultCwd?: string; signal?: AbortSignal },
-): Promise<string> {
+): Promise<BashRunDetail> {
   const command = String(input.command ?? '').trim();
   if (!command) throw new Error('command 不能为空');
   if (command.length > 20_000) throw new Error('command 过长（上限 20000 字符）');
@@ -268,10 +278,24 @@ export async function runBashSafe(
       args = ['-p', profile, '/bin/bash', '-c', command];
     }
     const blockedReason = checkReadOnlyCommandAllowed(command, sandboxed);
-    if (blockedReason) return `$ ${command}\n[已被只读护栏拦截]\n${blockedReason}`;
+    if (blockedReason) return { code: null, timedOut: false, blockedReason, text: '', cwd, durationMs: 0 };
   }
 
   const r = await spawnCapture(bin, args, { cwd, timeoutMs, ...(opts.signal ? { signal: opts.signal } : {}) });
+  return { code: r.code, timedOut: r.timedOut, text: r.text, cwd, durationMs: r.durationMs };
+}
+
+/** 执行 bash 并返回模型可读的完整结果（非零退出码不抛异常，如实返回退出码与 stderr） */
+export async function runBashSafe(
+  input: BashRunInput,
+  opts: { readOnly: boolean; defaultCwd?: string; signal?: AbortSignal },
+): Promise<string> {
+  const command = String(input.command ?? '').trim();
+  const d = await runBashSafeDetailed(input, opts);
+  if (d.blockedReason) return `$ ${command}\n[已被只读护栏拦截]\n${d.blockedReason}`;
+  const cwd = d.cwd;
+  const timeoutMs = Math.min(opts.readOnly ? 60 : 120, Math.max(1, Math.round(Number(input.timeout_seconds) || (opts.readOnly ? 30 : 60)))) * 1000;
+  const r = d;
   const status = r.timedOut
     ? `超时（>${Math.round(timeoutMs / 1000)}s 已强制终止）`
     : r.code === 0

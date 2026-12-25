@@ -1291,6 +1291,7 @@ function fakeSuperdesk(seed?: {
         text?: string;
         title?: string;
         botId?: string | null;
+        precheck?: Record<string, unknown>;
         schedule?: { freq: string; hour?: number; minute?: number; intervalMinutes?: number; runAt?: number };
       };
       if (body.schedule) {
@@ -1316,6 +1317,7 @@ function fakeSuperdesk(seed?: {
           lastTaskId: null,
           nextRunAt: Date.now() + 3600_000,
           runs: [],
+          ...(body.precheck ? { precheck: body.precheck } : {}),
         };
         autoList.push(auto);
         return { status: 201, body: { automation: auto } };
@@ -1658,9 +1660,14 @@ function fakeSuperdesk(seed?: {
         title?: string;
         botId?: string | null;
         enabled?: boolean;
+        precheck?: Record<string, unknown> | null;
         schedule?: { freq: string; hour?: number; minute?: number; intervalMinutes?: number };
       };
       if (body.title !== undefined) auto.title = body.title;
+      if (body.precheck !== undefined) {
+        if (body.precheck === null) delete auto.precheck;
+        else auto.precheck = body.precheck;
+      }
       if (body.botId !== undefined) auto.botId = body.botId;
       if (typeof body.enabled === "boolean") auto.enabled = body.enabled;
       if (body.schedule) {

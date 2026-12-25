@@ -1202,12 +1202,18 @@ export interface AutomationScheduleDto {
 }
 
 export interface AutomationRunDto {
-  taskId: string;
+  /** 预检跳过时没有创建任务，taskId 为空 */
+  taskId?: string;
   at: number;
   trigger: string;
   status?: string | null;
   settled?: boolean;
+  skipReason?: string;
 }
+
+export type AutomationPrecheckDto =
+  | { type: "command"; command: string; cwd?: string }
+  | { type: "url_change"; url: string };
 
 export interface AutomationDto {
   id: string;
@@ -1228,12 +1234,15 @@ export interface AutomationDto {
   missedCount?: number;
   lastMissedAt?: number | null;
   spaceId?: string;
+  precheck?: AutomationPrecheckDto;
+  precheckState?: { lastHash?: string; lastCheckAt?: number; lastResult?: string };
 }
 
 export async function postAutomationStructured(input: {
   title: string;
   botId?: string | null;
   schedule: AutomationScheduleDto;
+  precheck?: AutomationPrecheckDto | null;
 }): Promise<AutomationDto> {
   const res = await apiFetch(`${API_BASE}/automations`, {
     method: "POST",
@@ -1247,7 +1256,13 @@ export async function postAutomationStructured(input: {
 
 export async function patchAutomation(
   id: string,
-  patch: { title?: string; botId?: string | null; schedule?: AutomationScheduleDto; enabled?: boolean },
+  patch: {
+    title?: string;
+    botId?: string | null;
+    schedule?: AutomationScheduleDto;
+    enabled?: boolean;
+    precheck?: AutomationPrecheckDto | null;
+  },
 ): Promise<AutomationDto> {
   const res = await apiFetch(`${API_BASE}/automations/${encodeURIComponent(id)}`, {
     method: "PATCH",
