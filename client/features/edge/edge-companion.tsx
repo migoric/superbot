@@ -194,7 +194,7 @@ export function EdgeCapsuleView(props: {
     >
       {/* 悬停时在左侧探出一枚轻提示气泡（不是按钮横条，可点可不点，移开即隐） */}
       <If when={props.expanded}>
-        <View style={tipIn.style} class="mr-2 shrink-0">
+        <View style={{ ...tipIn.style, marginRight: 2 }} class="shrink-0">
           <BaseButton
             testID="edge-hover-tip"
             accessibilityLabel="快捷派活，打开小助手工作台"
