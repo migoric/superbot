@@ -462,6 +462,7 @@ export async function submitEdgeDispatch(
   text: string,
   botId: string | null,
   clipboardText?: string,
+  followUpContextId?: string | null,
 ): Promise<{ taskId: string }> {
   const q = text.trim();
   if (!q) throw new Error("先说一句话再派出");
@@ -469,8 +470,10 @@ export async function submitEdgeDispatch(
   const clip = clipboardText?.trim() ?? "";
   const attachments = clip ? [{ name: "剪贴板文本.txt", text: clip.slice(0, 200_000) }] : undefined;
   const res = await postDispatch(q, {
-    botId: botId ?? undefined,
-    source: "edge-companion",
+    // 追问续派：带 contextId 与 source=followup，沿用后端「接着交代」契约，由后端找回原会话专员
+    botId: followUpContextId ? undefined : (botId ?? undefined),
+    source: followUpContextId ? "followup" : "edge-companion",
+    ...(followUpContextId ? { contextId: followUpContextId } : {}),
     ...(codeOpts ? { codeOpts } : {}),
     ...(attachments ? { attachments } : {}),
   });

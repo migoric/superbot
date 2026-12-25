@@ -53,6 +53,9 @@ export const edgeNotice = signal<string | null>(null);
 /** 当前读到的剪贴板文本与是否作为附件带上 */
 export const edgeClipboardText = signal("");
 export const edgeIncludeClipboard = signal(true);
+/** 追问上一条已完成任务的上下文（带 contextId 续派给原专员） */
+export const edgeFollowUp = signal<{ contextId: string; botId: string; title: string } | null>(null);
+
 /** 正在提交审批决定的 taskId -> 决定内容，用于按钮 loading 态 */
 export const edgeDeciding = signal<Record<string, boolean>>({});
 
@@ -196,4 +199,43 @@ export function dockLayoutFor(visible: Rect): DockLayout {
     capCenterY,
     originInCard: [cardWidth + CARD_GAP + CAPSULE_W / 2, capCenterY - cardTop],
   };
+}
+
+
+/** 最近完成的未归档任务（有产出文本，按完成时间新的在前） */
+export function pickEdgeDoneTasks(tasks: readonly Task[], limit = 2): Task[] {
+  return tasks
+    .filter((t) => !t.archived && t.state === "done" && Boolean(t.resultText && t.resultText.trim()))
+    .sort((a, b) => (b.finishedAt ?? b.createdAt) - (a.finishedAt ?? a.createdAt))
+    .slice(0, limit);
+}
+
+/** 提取交付结果首行摘要（去掉 markdown 标记，控制长度） */
+export function doneSummaryText(t: Task): string {
+  const line = (t.resultText ?? "")
+    .split("\n")
+    .map((l) => l.replace(/^[#>*\-\s]+/, "").trim())
+    .find((l) => l.length > 0) ?? "已完成";
+  return line.length > 56 ? `${line.slice(0, 56)}…` : line;
+}
+
+export interface CardHeightInput {
+  runningCount: number;
+  approvalCount: number;
+  doneCount: number;
+  hasFollowUp: boolean;
+}
+
+/**
+ * 估算工作台卡片紧凑高度：高度贴合实际内容，空闲时约 420px（不再留半屏黑洞），任务多时封顶滚动。
+ */
+export function estimateCardHeight(input: CardHeightInput, maxHeight = 680): number {
+  let h = 292; // 头部 56 + 输入框 108 + 起手式与底部 108 + 边距
+  if (input.hasFollowUp) h += 34;
+  if (input.runningCount > 0) h += 32 + Math.min(3, input.runningCount) * 66;
+  else h += 26; // 一行轻提示
+  if (input.approvalCount > 0) h += 32 + Math.min(4, input.approvalCount) * 116;
+  if (input.doneCount > 0) h += 32 + Math.min(2, input.doneCount) * 66;
+  h += input.runningCount > 0 || input.approvalCount > 0 ? 0 : 0;
+  return Math.round(Math.min(maxHeight, Math.max(320, h)));
 }

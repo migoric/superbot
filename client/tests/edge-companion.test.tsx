@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { open } from "nsh/test";
-import { BASE, fakeSuperdesk, waitingRecord, type FakeRecord } from "./harness";
+import { BASE, fakeSuperdesk, waitingRecord, doneRecord, type FakeRecord } from "./harness";
 import {
   CARD_GAP,
   CAPSULE_W,
@@ -8,6 +8,7 @@ import {
   capsuleRectFor,
   workbenchRectFor,
   dockLayoutFor,
+  estimateCardHeight,
   pickEdgeRunningTasks,
   pickEdgeApprovalTasks,
   approvalSummary,
@@ -125,8 +126,9 @@ test("右缘工作台：输入派活带专员与剪贴板附件，主窗口不�
     clipboard: "Error: EADDRINUSE port 8788 already in use",
   });
   await app.waitFor("id:edge-workbench");
-  // 选中指定专员（代码专员 id = coder），若内置列表有 coder 则它会被点亮
-  await app.waitFor("id:edge-target-coder");
+  // 专员收进「自动路由 ▾」下拉：点开能看到包含信雅在内的全部专员
+  await app.press("id:edge-target-picker");
+  await app.waitFor("id:edge-target-translator");
   await app.press("id:edge-target-coder");
   await app.waitFor("id:edge-clipboard-chip");
 
@@ -217,4 +219,41 @@ test("单常驻窗口几何：开合不移动窗口，形变原点精确指向�
   expect(small.window.x).toBeGreaterThanOrEqual(1920);
   expect(small.window.y).toBeGreaterThanOrEqual(30);
   expect(small.window.y + small.window.height).toBeLessThanOrEqual(30 + 680);
+});
+
+test("右缘工作台：最近完成卡片可一键「追问一句」，带 contextId 走 followup 续派且不留草稿", async () => {
+  const { routes } = fakeSuperdesk({ records: [doneRecord()] });
+  const app = await open("./edge-harness-app.tsx", { platform: "macos", width: 1280, height: 800, network: routes as any, clipboard: "" });
+  await app.waitFor("id:edge-workbench");
+  await app.waitFor("id:edge-followup-task_done");
+
+  // 空闲高度贴合内容（不再有 700px 大黑洞）
+  const h = app.layout("id:edge-workbench")?.height ?? 0;
+  expect(h).toBeGreaterThan(260);
+  expect(h).toBeLessThan(560);
+
+  await app.press("id:edge-followup-task_done");
+  await app.waitFor("id:edge-followup-clear");
+  await app.type("id:edge-input", "再精简成三条");
+  await app.submit("id:edge-input");
+
+  await app.waitFor("id:edge-notice");
+  await app.waitUntil(() =>
+    app.requests().some((r) => r.method === "POST" && r.url === `${BASE}/dispatch` && String(r.body).includes("再精简成三条")),
+  );
+  const req = app.requests().find((r) => r.method === "POST" && r.url === `${BASE}/dispatch` && String(r.body).includes("再精简成三条"));
+  const body = JSON.parse(String(req?.body ?? "{}"));
+  expect(body.source).toBe("followup");
+  expect(typeof body.contextId).toBe("string");
+  expect(body.contextId.length).toBeGreaterThan(0);
+  await app.waitUntil(() => !app.shows("id:edge-followup-clear"));
+  expect(app.value("id:edge-input")).toBe("");
+});
+
+test("高度估算：空闲态紧凑、有任务时增长且不超过上限", () => {
+  const idle = estimateCardHeight({ runningCount: 0, approvalCount: 0, doneCount: 0, hasFollowUp: false }, 680);
+  const busy = estimateCardHeight({ runningCount: 3, approvalCount: 2, doneCount: 2, hasFollowUp: true }, 680);
+  expect(idle).toBeLessThan(420);
+  expect(busy).toBeGreaterThan(idle);
+  expect(busy).toBeLessThanOrEqual(680);
 });

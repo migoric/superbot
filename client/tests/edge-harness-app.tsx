@@ -1,7 +1,7 @@
 import { Text, View, effect, mount, signal } from "nsh";
 import { EdgeCapsuleView, EdgeWorkbenchPanel } from "../features/edge/edge-companion";
-import { edgeHovered, edgeWorkbenchOpen } from "../features/edge/edge-state";
-import { refresh } from "../features/state/store";
+import { edgeFollowUp, edgeHovered, edgeWorkbenchOpen, estimateCardHeight, pickEdgeApprovalTasks, pickEdgeDoneTasks, pickEdgeRunningTasks } from "../features/edge/edge-state";
+import { refresh, tasks } from "../features/state/store";
 
 /** 仅供 tests/edge-companion.test.tsx 使用：把胶囊与工作台挂在同一普通窗口里测试纯交互（不碰原生多窗口） */
 function EdgeHarnessApp() {
@@ -40,7 +40,20 @@ function EdgeHarnessApp() {
           </View>
         }
       >
-        <View style={{ width: 492, height: 680 }}>
+        <View
+          style={{
+            width: 492,
+            height: estimateCardHeight(
+              {
+                runningCount: pickEdgeRunningTasks(tasks(), 3).length,
+                approvalCount: pickEdgeApprovalTasks(tasks(), 4).length,
+                doneCount: pickEdgeDoneTasks(tasks(), 2).length,
+                hasFollowUp: edgeFollowUp() !== null,
+              },
+              680,
+            ),
+          }}
+        >
           <EdgeWorkbenchPanel
             onClose={() => edgeWorkbenchOpen.set(false)}
             onOpenMain={() => mainOpenedCount.update((n) => n + 1)}

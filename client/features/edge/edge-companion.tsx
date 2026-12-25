@@ -21,7 +21,6 @@ import copySvg from "../../assets/icons/copy.svg";
 import refreshSvg from "../../assets/icons/refresh.svg";
 import inboxSvg from "../../assets/icons/inbox.svg";
 import alertSvg from "../../assets/icons/breeze-alert.svg";
-import { Kbd } from "../../ui/kbd";
 import { SHADOW_FLOAT } from "../../ui/atmosphere";
 import { SPRING } from "../../ui/motion";
 
@@ -46,6 +45,8 @@ import {
   openTaskInDesktop,
   submitEdgeDispatch,
   tasks,
+  templates,
+  openSettings,
   tick,
 } from "../state/store";
 import type { Task } from "../core/task-model";
@@ -72,11 +73,14 @@ import {
   hydrateEdgePrefs,
   dockLayoutFor,
   edgeCardMounted,
+  edgeFollowUp,
+  estimateCardHeight,
+  doneSummaryText,
+  pickEdgeDoneTasks,
   pickEdgeApprovalTasks,
   pickEdgeRunningTasks,
   approvalSummary,
   runningStepText,
-  taskProgressRatio,
   type Rect,
 } from "./edge-state";
 
@@ -296,22 +300,22 @@ export function EdgeWorkbenchPanel(props: {
   origin?: [number, number];
 }) {
   const inputRef = signal<InputRef | null>(null);
-  const origin = props.origin ?? [WORKBENCH_W + 32, 220];
-  // 连续形变（morph）：缩放原点锚在胶囊中心，卡片直接从胶囊位置弹性长成；
-  // 所有通道共用同一条物理弹簧时间轴，严格同步起停、可被打断且保留速度。
-  const morphSpring = { stiffness: 310, damping: 27, mass: 0.85 };
+  const botMenuOpen = signal(false);
+  const moreOpen = signal(false);
+  const origin = props.origin ?? [WORKBENCH_W + 32, 200];
+  // 连续形变：缩放原点锚在胶囊中心；所有通道同一弹簧时间轴同步起停
   const pullIn = createMotion({
     enter: {
-      spring: morphSpring,
+      spring: { stiffness: 310, damping: 27, mass: 0.85 },
       keyframes: [
         { opacity: 0, scaleX: 0.17, scaleY: 0.26, translateX: 14 },
         { opacity: 1, scaleX: 1, scaleY: 1, translateX: 0 },
       ],
     },
   });
-  // 内容层只做纯透明度淡入（不做位移，杜绝文字和外框不同步漂移）
+  // 内容层只做纯透明度淡入（不做位移，避免文字和外框不同步）
   const contentFade = createMotion({
-    enter: { delay: 75, duration: 170, keyframes: [{ opacity: 0 }, { opacity: 1 }] },
+    enter: { delay: 65, duration: 160, keyframes: [{ opacity: 0 }, { opacity: 1 }] },
   });
 
   effect(() => {
@@ -326,9 +330,17 @@ export function EdgeWorkbenchPanel(props: {
     }
   });
 
-  const running = () => pickEdgeRunningTasks(tasks(), 4);
+  effect(() => {
+    void Clipboard.readText()
+      .then((txt) => edgeClipboardText.set(txt ?? ""))
+      .catch(() => {});
+    const t = setTimeout(() => inputRef()?.focus(), 90);
+    cleanup(() => clearTimeout(t));
+  });
+
+  const running = () => pickEdgeRunningTasks(tasks(), 3);
   const approvals = () => {
-    const list = [...pickEdgeApprovalTasks(tasks(), 8)];
+    const list = [...pickEdgeApprovalTasks(tasks(), 6)];
     const fid = edgeFocusTaskId();
     if (fid) {
       const idx = list.findIndex((t) => t.id === fid);
@@ -339,22 +351,26 @@ export function EdgeWorkbenchPanel(props: {
     }
     return list;
   };
-  const targetBots = () => bots().filter((b) => b.kind !== "router" && b.id !== "router").slice(0, 4);
-
-  effect(() => {
-    void Clipboard.readText()
-      .then((txt) => edgeClipboardText.set(txt ?? ""))
-      .catch(() => {});
-    const t = setTimeout(() => inputRef()?.focus(), 120);
-    cleanup(() => clearTimeout(t));
-  });
+  const doneList = () => pickEdgeDoneTasks(tasks(), 2);
+  const starters = () => templates().slice(0, 3);
+  const allTargets = () => bots().filter((b) => b.kind !== "router" && b.id !== "router");
+  const routerName = () => bots().find((b) => b.kind === "router")?.name ?? "中枢";
+  const targetLabel = () => {
+    const id = edgeTarget();
+    if (!id) return "✦ 自动路由 ▾";
+    const b = botById(id);
+    return b ? `${b.name} ▾` : "✦ 自动路由 ▾";
+  };
 
   const readClipboardNow = async () => {
     try {
       const txt = await Clipboard.readText();
       edgeClipboardText.set(txt ?? "");
-      edgeIncludeClipboard.set(Boolean(txt && txt.trim()));
-      if (!txt || !txt.trim()) flashNotice("剪贴板里暂时没有文本");
+      if (txt && txt.trim()) {
+        edgeIncludeClipboard.set(true);
+      } else {
+        flashNotice("剪贴板里暂时没有文本");
+      }
     } catch {
       flashNotice("暂时读不到剪贴板内容");
     }
@@ -367,6 +383,8 @@ export function EdgeWorkbenchPanel(props: {
       edgeError.set("先写一句要派的话，再回车派出");
       return;
     }
+    botMenuOpen.set(false);
+    moreOpen.set(false);
     edgeSending.set(true);
     edgeError.set(null);
     try {
@@ -374,9 +392,11 @@ export function EdgeWorkbenchPanel(props: {
         q,
         edgeTarget(),
         edgeIncludeClipboard() ? edgeClipboardText() : undefined,
+        edgeFollowUp()?.contextId ?? null,
       );
       edgeDraft.set("");
-      flashNotice("已派出 ✓ 专员已在后台接手，主窗口不会被打扰");
+      edgeFollowUp.set(null);
+      flashNotice("已派出 ✓ 专员已在后台接手");
     } catch (e) {
       edgeError.set(e instanceof Error && e.message ? e.message : "派出失败，请检查本机服务连接");
     } finally {
@@ -395,11 +415,22 @@ export function EdgeWorkbenchPanel(props: {
       return next;
     });
     if (ok) {
-      flashNotice(allow ? "已批准 ✓ 任务继续执行，卡片保持打开" : "已拒绝该操作，结果已回传给专员");
+      flashNotice(allow ? "已批准 ✓ 任务继续执行" : "已拒绝该操作");
       if (edgeFocusTaskId() === taskId) edgeFocusTaskId.set(null);
     } else {
       edgeError.set(actionError() ?? "审批未提交成功，请点开详情处理");
     }
+  };
+
+  const startFollowUp = (t: Task) => {
+    edgeError.set(null);
+    const rawTitle = t.customTitle || t.title || "上次任务";
+    edgeFollowUp.set({
+      contextId: t.contextId ?? t.id,
+      botId: t.botId,
+      title: rawTitle.length > 14 ? `${rawTitle.slice(0, 14)}…` : rawTitle,
+    });
+    setTimeout(() => inputRef()?.focus(), 40);
   };
 
   return (
@@ -408,282 +439,388 @@ export function EdgeWorkbenchPanel(props: {
       class="h-full w-full flex-col overflow-hidden rounded-[24px] border border-[#2f5545] bg-[#13211b]"
       style={{ ...pullIn.style, transformOrigin: origin, boxShadow: SHADOW_FLOAT }}
       onKeyDown={(e) => {
-        if (e.key === "Escape") props.onClose();
+        if (e.key === "Escape") {
+          if (botMenuOpen()) botMenuOpen.set(false);
+          else if (moreOpen()) moreOpen.set(false);
+          else props.onClose();
+        }
       }}
     >
-      {/* 顶部栏 */}
-      <View class="flex-row items-center justify-between px-5 pt-4 pb-2.5">
-        <View class="flex-row items-center gap-2">
-          <View class="size-7 items-center justify-center rounded-lg bg-[#1e3a2f]">
-            <TIcon src={zapSvg} color="#6ee7b7" size={16} />
+      {/* 头部：品牌 + 状态感知副文案 + 更多/关闭 */}
+      <View class="flex-row items-center justify-between px-5 pt-4 pb-3">
+        <View class="min-w-0 flex-1 flex-col gap-0.5">
+          <View class="flex-row items-center gap-2">
+            <Image src={brandIcon} class="size-6 rounded-md" />
+            <Text class="text-subhead font-bold text-[#f0faf5]">{routerName()} · 小助手</Text>
           </View>
-          <Text class="text-subhead font-bold text-[#eff8f3]">小助手工作台</Text>
+          <Text class="text-caption text-[#86a596]">
+            {counts().running === 0 && counts().approval === 0
+              ? "0 个在跑 · 0 个待批，随时开工"
+              : `${counts().running} 个在跑 · ${counts().approval} 个待批`}
+          </Text>
         </View>
-        <View class="flex-row items-center gap-2">
-          <Text class="text-caption text-[#7fa393]">不开主窗口</Text>
-          <Kbd label="Esc" />
+        <View class="flex-row items-center gap-1.5">
+          <BaseButton
+            testID="edge-more-btn"
+            accessibilityLabel="更多选项"
+            onPress={() => {
+              botMenuOpen.set(false);
+              moreOpen.set(!moreOpen());
+            }}
+            class="size-7 items-center justify-center rounded-full hover:bg-[#1e352b]"
+          >
+            <Text class="text-body font-bold text-[#9ec0b1]">⋯</Text>
+          </BaseButton>
           <BaseButton
             testID="edge-close-btn"
             accessibilityLabel="收起工作台"
             onPress={() => props.onClose()}
-            class="ml-1 size-7 items-center justify-center rounded-full bg-[#1c3027] hover:bg-[#264538]"
+            class="size-7 items-center justify-center rounded-full bg-[#1c3027] hover:bg-[#264538]"
           >
             <TIcon src={xSvg} color="#b7d4c6" size={14} />
           </BaseButton>
         </View>
       </View>
 
+      {/* 轻提示与错误（按需出现，不常驻占位） */}
       <If when={edgeNotice() !== null}>
-        <View testID="edge-notice" class="mx-5 mb-2 rounded-xl bg-[#1a352a] px-3 py-2">
+        <View testID="edge-notice" class="mx-5 mb-2 rounded-xl bg-[#1a352a] px-3 py-1.5">
           <Text class="text-caption font-medium text-[#6ee7b7]">{edgeNotice() ?? ""}</Text>
         </View>
       </If>
       <If when={edgeError() !== null}>
-        <View testID="edge-error" class="mx-5 mb-2 rounded-xl bg-[#3a2218] px-3 py-2">
+        <View testID="edge-error" class="mx-5 mb-2 rounded-xl bg-[#3a2218] px-3 py-1.5">
           <Text class="text-caption font-medium text-[#fdba74]">{edgeError() ?? ""}</Text>
         </View>
       </If>
 
-      <View class="min-h-0 flex-1 flex-col" style={contentFade.style}>
-      {/* 派活输入区（固定不滚） */}
-      <View class="px-5 pb-2">
-        <View class="flex-row flex-wrap items-center gap-1.5 pb-2.5">
-          <BaseButton
-            testID="edge-target-auto"
-            onPress={() => edgeTarget.set(null)}
-            class={`rounded-lg px-2.5 py-1.5 ${
-              edgeTarget() === null ? "bg-[#1e4738] border border-[#34d399]" : "bg-[#1a2c24]"
-            }`}
-          >
-            <Text class={`text-caption ${edgeTarget() === null ? "font-semibold text-[#6ee7b7]" : "text-[#a5c1b4]"}`}>
-              ✦ 自动路由
+      <View class="min-h-0 flex-1 flex-col px-5" style={contentFade.style}>
+        {/* 追问上下文条 */}
+        <If when={edgeFollowUp() !== null}>
+          <View class="mb-2 flex-row items-center justify-between rounded-lg bg-[#1a362a] px-2.5 py-1.5">
+            <Text class="min-w-0 flex-1 truncate text-caption text-[#8df0c4]">
+              {`↳ 追问：${edgeFollowUp()?.title ?? ""}`}
             </Text>
-          </BaseButton>
-          <Each of={targetBots()} key={(b) => b.id}>
-            {(b) => (
-              <BaseButton
-                testID={`edge-target-${b().id}`}
-                onPress={() => edgeTarget.set(b().id)}
-                class={`rounded-lg px-2.5 py-1.5 ${
-                  edgeTarget() === b().id ? "bg-[#1e4738] border border-[#34d399]" : "bg-[#1a2c24]"
-                }`}
-              >
-                <Text
-                  class={`text-caption ${
-                    edgeTarget() === b().id ? "font-semibold text-[#6ee7b7]" : "text-[#a5c1b4]"
-                  }`}
-                >
-                  {b().name}
-                </Text>
-              </BaseButton>
-            )}
-          </Each>
-        </View>
+            <BaseButton
+              testID="edge-followup-clear"
+              accessibilityLabel="取消追问上下文"
+              onPress={() => edgeFollowUp.set(null)}
+              class="ml-2 px-1 text-caption text-[#8fb3a2]"
+            >
+              <Text class="text-caption text-[#9ec0b1]">✕</Text>
+            </BaseButton>
+          </View>
+        </If>
 
-        <View class="rounded-2xl border border-[#356351] bg-[#0d1713] px-3.5 pt-2.5 pb-2.5">
+        {/* 输入框（主角） */}
+        <View class="rounded-2xl border border-[#3b7059] bg-[#0c1612] px-3.5 pt-2.5 pb-2.5">
           <Input
             ref={inputRef}
             testID="edge-input"
             value={edgeDraft()}
-            placeholder="说一句话派活，比如：帮我看下这份报错日志的原因…"
+            placeholder={edgeFollowUp() ? "接着上一句问，比如：再精简成三条…" : "说一句话派活，@ 可点名专员…"}
             onChange={({ value }) => {
               edgeDraft.set(value);
               if (edgeError()) edgeError.set(null);
+              if (botMenuOpen()) botMenuOpen.set(false);
             }}
             onSubmit={() => void send()}
             submitBehavior="submit"
             returnKeyType="send"
-            class="min-h-[40px] w-full bg-transparent text-small leading-[1.5] text-[#ecf7f1] placeholder:text-[#6e8c7e]"
+            class="min-h-[36px] w-full bg-transparent text-small leading-[1.5] text-[#ecf7f1] placeholder:text-[#6e8c7e]"
           />
           <View class="mt-2 flex-row items-center justify-between gap-2">
             <View class="min-w-0 flex-1 flex-row items-center gap-2">
+              <BaseButton
+                testID="edge-target-picker"
+                accessibilityLabel="选择执行专员"
+                onPress={() => {
+                  moreOpen.set(false);
+                  botMenuOpen.set(!botMenuOpen());
+                }}
+                class={`flex-row items-center rounded-lg px-2.5 py-1 ${
+                  edgeTarget() === null ? "bg-[#1a3328]" : "bg-[#1e4738]"
+                }`}
+              >
+                <Text class={`text-caption font-medium ${edgeTarget() === null ? "text-[#bfe6d4]" : "text-[#6ee7b7]"}`}>
+                  {targetLabel()}
+                </Text>
+              </BaseButton>
+
               <If when={edgeClipboardText().trim().length > 0}>
                 <BaseButton
                   testID="edge-clipboard-chip"
                   accessibilityLabel="切换是否附带剪贴板文本"
                   onPress={() => edgeIncludeClipboard.set(!edgeIncludeClipboard())}
-                  class={`max-w-[240px] flex-row items-center gap-1.5 rounded-lg px-2 py-1 ${
+                  class={`max-w-[160px] flex-row items-center gap-1 rounded-lg px-2 py-1 ${
                     edgeIncludeClipboard() ? "bg-[#1e3a2f]" : "bg-[#16241e]"
                   }`}
                 >
-                  <TIcon src={copySvg} color="#9ec0b1" size={12} />
+                  <TIcon src={copySvg} color="#9ec0b1" size={11} />
                   <Text class="truncate text-caption text-[#c4e0d2]">
-                    {`剪贴板 ${edgeClipboardText().trim().length} 字${edgeIncludeClipboard() ? " ✓" : "（不带）"}`}
+                    {`${edgeClipboardText().trim().length} 字${edgeIncludeClipboard() ? " ✓" : "（不带）"}`}
                   </Text>
                 </BaseButton>
               </If>
-              <BaseButton
-                testID="edge-clipboard-refresh"
-                accessibilityLabel="重新读取剪贴板"
-                onPress={() => void readClipboardNow()}
-                class="rounded-md px-1.5 py-1 hover:bg-[#1c3329]"
-              >
-                <TIcon src={refreshSvg} color="#8fb3a2" size={14} />
-              </BaseButton>
+              <If when={edgeClipboardText().trim().length === 0}>
+                <BaseButton
+                  testID="edge-clipboard-pick"
+                  accessibilityLabel="读取剪贴板作为上下文"
+                  onPress={() => void readClipboardNow()}
+                  class="rounded-lg px-1.5 py-1"
+                >
+                  <Text class="text-caption text-[#6f8e7f]">＋ 剪贴板</Text>
+                </BaseButton>
+              </If>
             </View>
+
             <BaseButton
               testID="edge-send-btn"
               accessibilityLabel="派出任务"
               onPress={() => void send()}
-              class={`shrink-0 rounded-xl px-3.5 py-2 ${edgeSending() ? "bg-[#28654d]" : "bg-[#34d399]"}`}
+              class={`size-8 shrink-0 items-center justify-center rounded-full ${
+                edgeSending() ? "bg-[#28654d]" : "bg-[#34d399]"
+              }`}
             >
-              <Text class="text-small font-bold text-[#042017]">{edgeSending() ? "派出中…" : "派出 ↵"}</Text>
+              <TIcon src={zapSvg} color="#042017" size={14} />
             </BaseButton>
           </View>
         </View>
-      </View>
 
-      {/* 下方可滚动：正在跑 + 等你拍板 */}
-      <Scroll testID="edge-scroll" class="min-h-0 flex-1 px-5">
-        <View class="flex-row items-center justify-between pt-2 pb-2">
-          <Text class="text-caption font-semibold text-[#9ab8aa]">正在跑</Text>
-          <Text class="text-caption text-[#6ee7b7]">{`${counts().running} 个在飞`}</Text>
-        </View>
+        {/* 下方滚动区：按需出现的分区 + 最近完成 + 起手式 */}
+        <Scroll testID="edge-scroll" class="min-h-0 flex-1">
+          <If
+            when={running().length > 0 || approvals().length > 0}
+            else={
+              <Text class="mt-3 text-caption text-[#6f8e7f]">此刻没有正在跑或待拍板的任务，清净。</Text>
+            }
+          >
+            <View class="mt-3" />
+          </If>
 
-        <If
-          when={running().length > 0}
-          else={
-            <View class="mb-2 rounded-xl bg-[#182922] px-3 py-2.5">
-              <Text class="text-caption text-[#7c998c]">现在没有在跑的任务，在上方说句话就能派活</Text>
-            </View>
-          }
-        >
-          <Each of={running()} key={(t) => t.id}>
-            {(task) => {
-              const ratio = () => taskProgressRatio(task());
-              const elapsed = () => {
-                void tick();
-                return fmtElapsed(task(), Date.now());
-              };
-              return (
-                <BaseButton
-                  testID={`edge-running-${task().id}`}
-                  accessibilityLabel={`查看正在运行的任务 ${task().customTitle || task().title}`}
-                  onPress={() => props.onOpenTaskInMain(task().id)}
-                  class="mb-2 w-full flex-col rounded-xl bg-[#192b23] px-3 py-2.5 text-left hover:bg-[#1f362c]"
-                >
-                  <View class="w-full flex-row items-center justify-between gap-2">
-                    <Text class="min-w-0 flex-1 truncate text-small font-semibold text-[#e5f4ec]">
-                      {task().customTitle || task().title}
-                    </Text>
-                    <Text class="shrink-0 text-caption text-[#6ee7b7]">
-                      {task().state === "queued" ? "排队中" : "进行中"}
-                    </Text>
-                  </View>
-                  <View class="mt-1 w-full flex-row items-center justify-between gap-2">
-                    <Text class="min-w-0 flex-1 truncate text-caption text-[#85a397]">
+          <If when={running().length > 0}>
+            <View class="mt-2">
+              <View class="mb-1.5 flex-row items-center justify-between">
+                <Text class="text-caption font-semibold text-[#9ab8aa]">正在跑</Text>
+                <Text class="text-caption text-[#6ee7b7]">{`${counts().running} 个在飞`}</Text>
+              </View>
+              <Each of={running()} key={(t) => t.id}>
+                {(task) => (
+                  <BaseButton
+                    testID={`edge-running-${task().id}`}
+                    accessibilityLabel={`查看正在运行的任务 ${task().customTitle || task().title}`}
+                    onPress={() => props.onOpenTaskInMain(task().id)}
+                    class="mb-1.5 w-full flex-col rounded-xl border-l-2 border-[#34d399] bg-[#192b23] px-3 py-2 text-left"
+                  >
+                    <View class="w-full flex-row items-center justify-between gap-2">
+                      <Text class="min-w-0 flex-1 truncate text-small font-semibold text-[#e5f4ec]">
+                        {task().customTitle || task().title}
+                      </Text>
+                      <Text class="shrink-0 text-caption text-[#6ee7b7]">
+                        {task().state === "queued" ? "排队中" : "进行中"}
+                      </Text>
+                    </View>
+                    <Text class="mt-0.5 w-full truncate text-caption text-[#85a397]">
                       {`${botById(task().botId)?.name ?? "专员"} · ${runningStepText(task())}`}
                     </Text>
-                    <Text class="shrink-0 text-caption text-[#7c998c]">{elapsed()}</Text>
-                  </View>
-                  <If when={ratio() !== null}>
-                    <View class="mt-2 h-1 w-full overflow-hidden rounded-full bg-[#263e33]">
-                      <View
-                        class="h-1 rounded-full bg-[#34d399]"
-                        style={{ width: `${Math.round((ratio() ?? 0.1) * 100)}%` }}
-                      />
-                    </View>
-                  </If>
-                </BaseButton>
-              );
-            }}
-          </Each>
-        </If>
-
-        <View class="flex-row items-center justify-between pt-2 pb-2">
-          <Text class="text-caption font-semibold text-[#d6c39a]">等你拍板</Text>
-          <Text class={`text-caption ${counts().approval > 0 ? "font-bold text-[#fbbf24]" : "text-[#7c998c]"}`}>
-            {counts().approval > 0 ? `${counts().approval} 条待处理` : "已清零"}
-          </Text>
-        </View>
-
-        <If
-          when={approvals().length > 0}
-          else={
-            <View class="mb-3 rounded-xl bg-[#182922] px-3 py-2.5">
-              <Text class="text-caption text-[#7c998c]">没有等你拍板的审批，省心</Text>
+                  </BaseButton>
+                )}
+              </Each>
             </View>
-          }
-        >
-          <Each of={approvals()} key={(t) => t.id}>
-            {(task) => {
-              const info = () => approvalSummary(task());
-              const busy = () => edgeDeciding()[task().id] !== undefined;
-              const highlighted = () => edgeFocusTaskId() === task().id;
-              return (
-                <View
-                  testID={`edge-approval-${task().id}`}
-                  class={`mb-2.5 flex-col rounded-2xl bg-[#2c2516] p-3 ${
-                    highlighted() ? "border-2 border-[#fbbf24]" : "border border-[#5c4822]"
-                  }`}
-                >
-                  <Text class="text-small font-bold text-[#fde68a]">{info().title}</Text>
-                  <Text class="mt-1 text-caption text-[#cbb78e]">
-                    {`${botById(task().botId)?.name ?? "专员"} · ${info().sub}`}
-                  </Text>
-                  <View class="mt-2.5 flex-row items-center gap-2">
-                    <BaseButton
-                      testID={`edge-reject-${task().id}`}
-                      accessibilityLabel="拒绝此操作"
-                      disabled={busy()}
-                      onPress={() => void decideOne(task().id, false)}
-                      class={`flex-1 items-center justify-center rounded-xl py-2 ${
-                        busy() ? "bg-[#2b2a25]" : "bg-[#3a3324]"
-                      }`}
-                    >
-                      <Text class="text-small font-semibold text-[#e6d7b5]">
-                        {busy() && edgeDeciding()[task().id] === false ? "提交中…" : "拒绝"}
-                      </Text>
-                    </BaseButton>
-                    <BaseButton
-                      testID={`edge-approve-${task().id}`}
-                      accessibilityLabel="批准执行"
-                      disabled={busy()}
-                      onPress={() => void decideOne(task().id, true)}
-                      class={`flex-1 items-center justify-center rounded-xl py-2 ${
-                        busy() ? "bg-[#28654d]" : "bg-[#34d399]"
-                      }`}
-                    >
-                      <Text class="text-small font-bold text-[#042017]">
-                        {busy() && edgeDeciding()[task().id] === true ? "批准中…" : "批准执行 ✓"}
-                      </Text>
-                    </BaseButton>
-                    <BaseButton
-                      testID={`edge-detail-${task().id}`}
-                      accessibilityLabel="在主窗口查看完整任务详情"
-                      onPress={() => props.onOpenTaskInMain(task().id)}
-                      class="items-center justify-center rounded-xl border border-[#5c4f35] px-3 py-2"
-                    >
-                      <Text class="text-small font-medium text-[#d6c7a6]">详情</Text>
-                    </BaseButton>
-                  </View>
-                </View>
-              );
-            }}
-          </Each>
-        </If>
+          </If>
 
-        <View class="mt-1 mb-3 flex-row items-center justify-between border-t border-[#213a2f] pt-2.5">
+          <If when={approvals().length > 0}>
+            <View class="mt-2">
+              <View class="mb-1.5 flex-row items-center justify-between">
+                <Text class="text-caption font-semibold text-[#d6c39a]">等你拍板</Text>
+                <Text class="text-caption font-bold text-[#fbbf24]">{`${counts().approval} 条待处理`}</Text>
+              </View>
+              <Each of={approvals()} key={(t) => t.id}>
+                {(task) => {
+                  const info = () => approvalSummary(task());
+                  const busy = () => edgeDeciding()[task().id] !== undefined;
+                  const highlighted = () => edgeFocusTaskId() === task().id;
+                  return (
+                    <View
+                      testID={`edge-approval-${task().id}`}
+                      class={`mb-2 flex-col rounded-2xl bg-[#2c2516] px-3 py-2.5 ${
+                        highlighted() ? "border-2 border-[#fbbf24]" : "border border-[#5c4822]"
+                      }`}
+                    >
+                      <Text class="truncate text-small font-bold text-[#fde68a]">{info().title}</Text>
+                      <Text class="mt-0.5 truncate text-caption text-[#cbb78e]">
+                        {`${botById(task().botId)?.name ?? "专员"} · ${info().sub}`}
+                      </Text>
+                      <View class="mt-2 flex-row items-center gap-2">
+                        <BaseButton
+                          testID={`edge-reject-${task().id}`}
+                          accessibilityLabel="拒绝此操作"
+                          disabled={busy()}
+                          onPress={() => void decideOne(task().id, false)}
+                          class="rounded-lg bg-[#3a3324] px-3 py-1.5"
+                        >
+                          <Text class="text-caption font-semibold text-[#e6d7b5]">
+                            {busy() && edgeDeciding()[task().id] === false ? "提交中" : "拒绝"}
+                          </Text>
+                        </BaseButton>
+                        <BaseButton
+                          testID={`edge-approve-${task().id}`}
+                          accessibilityLabel="批准执行"
+                          disabled={busy()}
+                          onPress={() => void decideOne(task().id, true)}
+                          class="rounded-lg bg-[#34d399] px-3 py-1.5"
+                        >
+                          <Text class="text-caption font-bold text-[#042017]">
+                            {busy() && edgeDeciding()[task().id] === true ? "批准中…" : "批准执行 ✓"}
+                          </Text>
+                        </BaseButton>
+                        <BaseButton
+                          testID={`edge-detail-${task().id}`}
+                          accessibilityLabel="查看完整详情"
+                          onPress={() => props.onOpenTaskInMain(task().id)}
+                          class="ml-auto px-1.5 py-1"
+                        >
+                          <Text class="text-caption text-[#cbb78e]">详情</Text>
+                        </BaseButton>
+                      </View>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+          </If>
+
+          <If when={doneList().length > 0}>
+            <View class="mt-3">
+              <View class="mb-1.5 flex-row items-center justify-between">
+                <Text class="text-caption font-semibold text-[#9ab8aa]">最近完成</Text>
+                <BaseButton testID="edge-done-more" onPress={() => props.onOpenMain()} class="px-1">
+                  <Text class="text-caption text-[#6ee7b7]">全部 →</Text>
+                </BaseButton>
+              </View>
+              <Each of={doneList()} key={(t) => t.id}>
+                {(task) => (
+                  <View
+                    testID={`edge-done-${task().id}`}
+                    class="mb-1.5 flex-col rounded-xl border border-[#203d31] bg-[#162820] px-3 py-2"
+                  >
+                    <View class="w-full flex-row items-center justify-between gap-2">
+                      <BaseButton
+                        onPress={() => props.onOpenTaskInMain(task().id)}
+                        class="min-w-0 flex-1"
+                      >
+                        <Text class="truncate text-small font-semibold text-[#d8efe4]">
+                          {task().customTitle || task().title}
+                        </Text>
+                      </BaseButton>
+                      <BaseButton
+                        testID={`edge-followup-${task().id}`}
+                        accessibilityLabel="针对这个结果追问一句"
+                        onPress={() => startFollowUp(task())}
+                        class="shrink-0 rounded-md px-1.5 py-0.5"
+                      >
+                        <Text class="text-caption font-semibold text-[#6ee7b7]">追问一句 ↗</Text>
+                      </BaseButton>
+                    </View>
+                    <Text class="mt-0.5 truncate text-caption text-[#8ba99b]">{doneSummaryText(task())}</Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </If>
+
+          <If when={starters().length > 0}>
+            <View class="mt-2.5 mb-2 flex-row flex-wrap gap-1.5">
+              <Each of={starters()} key={(s) => s.id}>
+                {(s) => (
+                  <BaseButton
+                    testID={`edge-starter-${s().id}`}
+                    accessibilityLabel={`起手式：${s().label}`}
+                    onPress={() => {
+                      edgeDraft.set(s().prompt);
+                      edgeFollowUp.set(null);
+                      inputRef()?.focus();
+                    }}
+                    class="rounded-full border border-[#264738] bg-[#1a2f25] px-2.5 py-1"
+                  >
+                    <Text class="text-caption text-[#b4d4c5]">{s().label}</Text>
+                  </BaseButton>
+                )}
+              </Each>
+            </View>
+          </If>
+        </Scroll>
+
+        {/* 极简底部 */}
+        <View class="flex-row items-center justify-between border-t border-[#213a2f] pt-2 pb-2.5">
+          <Text class="text-caption text-[#6f8e7f]">Esc 收起</Text>
+          <BaseButton testID="edge-open-main-btn" onPress={() => props.onOpenMain()} class="px-1 py-0.5">
+            <Text class="text-caption font-medium text-[#6ee7b7]">主窗口 ↗</Text>
+          </BaseButton>
+        </View>
+      </View>
+
+      {/* 全部专员下拉（浮在卡片上层，不占常驻行高） */}
+      <If when={botMenuOpen()}>
+        <View
+          testID="edge-bot-menu"
+          class="rounded-2xl border border-[#3d6e5b] bg-[#162820] p-1.5"
+          style={{ position: "absolute", left: 20, top: 136, width: 264, zIndex: 50, boxShadow: SHADOW_FLOAT }}
+        >
+          <Scroll class="max-h-[280px]">
+            <BaseButton
+              testID="edge-target-auto"
+              onPress={() => {
+                edgeTarget.set(null);
+                botMenuOpen.set(false);
+              }}
+              class="w-full flex-row items-center justify-between rounded-xl px-3 py-2 hover:bg-[#1f3d30]"
+            >
+              <Text class="text-small font-semibold text-[#6ee7b7]">✦ 自动路由</Text>
+              <Text class="text-caption text-[#8fb3a2]">小助手分配</Text>
+            </BaseButton>
+            <Each of={allTargets()} key={(b) => b.id}>
+              {(b) => (
+                <BaseButton
+                  testID={`edge-target-${b().id}`}
+                  onPress={() => {
+                    edgeTarget.set(b().id);
+                    botMenuOpen.set(false);
+                  }}
+                  class="w-full flex-row items-center justify-between rounded-xl px-3 py-2 hover:bg-[#1f3d30]"
+                >
+                  <Text class={`text-small ${edgeTarget() === b().id ? "font-bold text-[#6ee7b7]" : "text-[#e2f2ea]"}`}>
+                    {b().name}
+                  </Text>
+                  <Text class="text-caption text-[#8fb3a2]">{b().role}</Text>
+                </BaseButton>
+              )}
+            </Each>
+          </Scroll>
+        </View>
+      </If>
+
+      {/* ⋯ 菜单：收起调试感入口 */}
+      <If when={moreOpen()}>
+        <View
+          testID="edge-more-menu"
+          class="rounded-2xl border border-[#3d6e5b] bg-[#162820] p-1.5"
+          style={{ position: "absolute", right: 20, top: 54, width: 180, zIndex: 50, boxShadow: SHADOW_FLOAT }}
+        >
           <BaseButton
-            testID="edge-notify-pref-btn"
+            testID="edge-menu-notif-pref"
             onPress={() => {
+              moreOpen.set(false);
               props.onClose();
               props.onOpenMain();
+              openSettings("general");
             }}
-            class="flex-row items-center gap-1.5 rounded-md py-0.5"
+            class="w-full rounded-xl px-3 py-2 text-left hover:bg-[#1f3d30]"
           >
-            <Text class="text-caption text-[#8fb3a2]">通知偏好与系统横幅设置 →</Text>
-          </BaseButton>
-          <BaseButton
-            testID="edge-open-main-btn"
-            onPress={() => props.onOpenMain()}
-            class="rounded-md py-0.5"
-          >
-            <Text class="text-caption text-[#6ee7b7]">打开主窗口 ↗</Text>
+            <Text class="text-small text-[#d7f2e5]">通知偏好设置…</Text>
           </BaseButton>
         </View>
-      </Scroll>
-      </View>
+      </If>
     </View>
   );
 }
@@ -845,6 +982,22 @@ export function EdgeCompanionHost() {
 /** 常驻窗口内的单棵树布局：左列工作台 morph 舞台 + 右列胶囊槽位（所有透明区域 box-none 穿透） */
 function EdgeDockSurface() {
   const layout = () => dockLayoutFor(primaryVisibleRect());
+  const cardH = () =>
+    estimateCardHeight(
+      {
+        runningCount: pickEdgeRunningTasks(tasks(), 3).length,
+        approvalCount: pickEdgeApprovalTasks(tasks(), 4).length,
+        doneCount: pickEdgeDoneTasks(tasks(), 2).length,
+        hasFollowUp: edgeFollowUp() !== null,
+      },
+      layout().cardHeight,
+    );
+  const cardTop = () =>
+    Math.max(10, Math.min(layout().window.height - cardH() - 10, Math.round(layout().capCenterY - cardH() / 2)));
+  const originInCard = (): [number, number] => [
+    layout().cardWidth + CARD_GAP + CAPSULE_W / 2,
+    layout().capCenterY - cardTop(),
+  ];
 
   const onHoverChange = (hovered: boolean) => {
     // 延迟逻辑与宿主一致：80ms 内滑入、220ms 后收回
@@ -887,14 +1040,14 @@ function EdgeDockSurface() {
         class="flex-col"
         style={{
           width: layout().cardWidth,
-          height: layout().cardHeight,
-          marginTop: layout().cardTop,
+          height: cardH(),
+          marginTop: cardTop(),
           pointerEvents: "box-none",
         }}
       >
         <If when={edgeCardMounted()}>
           <EdgeWorkbenchPanel
-            origin={layout().originInCard}
+            origin={originInCard()}
             onClose={() => edgeWorkbenchOpen.set(false)}
             onOpenMain={() => {
               edgeWorkbenchOpen.set(false);
