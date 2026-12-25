@@ -14,7 +14,6 @@ import {
 } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Window, displays, type WindowRef } from "nsh/desktop";
-import brandIcon from "../../assets/brand/app-icon.png";
 import zapSvg from "../../assets/icons/zap.svg";
 import xSvg from "../../assets/icons/breeze-x.svg";
 import copySvg from "../../assets/icons/copy.svg";
@@ -22,6 +21,7 @@ import refreshSvg from "../../assets/icons/refresh.svg";
 import inboxSvg from "../../assets/icons/inbox.svg";
 import alertSvg from "../../assets/icons/breeze-alert.svg";
 import { SHADOW_FLOAT } from "../../ui/atmosphere";
+import { BotAvatar } from "../../ui/avatar";
 import { SPRING } from "../../ui/motion";
 
 type SvgAsset = Parameters<typeof Image>[0]["src"];
@@ -255,9 +255,15 @@ export function EdgeCapsuleView(props: {
             testID="edge-logo-btn"
             accessibilityLabel="打开 SuperBot 主窗口"
             onPress={() => props.onOpenMain()}
-            class="mt-2.5 size-9 items-center justify-center rounded-xl hover:bg-[#1d352b]"
+            class="mt-2 size-10 items-center justify-center rounded-full hover:bg-[#1d352b]"
           >
-            <Image src={brandIcon} class="size-7 rounded-lg" />
+            <BotAvatar
+              botId="assistant"
+              name="中枢"
+              hue={0}
+              pixelSize={34}
+              mood={counts().approval > 0 ? "waiting" : counts().running > 0 ? "working" : "idle"}
+            />
           </BaseButton>
 
           <View class="my-2 h-px w-5 bg-[#2d4a3e]" />
@@ -376,6 +382,9 @@ export function EdgeWorkbenchPanel(props: {
   const starters = () => templates().slice(0, 3);
   const allTargets = () => bots().filter((b) => b.kind !== "router" && b.id !== "router");
   const routerName = () => bots().find((b) => b.kind === "router")?.name ?? "中枢";
+  const routerHue = () => bots().find((b) => b.kind === "router")?.hue ?? 0;
+  const headerMood = () =>
+    counts().approval > 0 ? ("waiting" as const) : counts().running > 0 ? ("working" as const) : ("idle" as const);
   const targetLabel = () => {
     const id = edgeTarget();
     if (!id) return "✦ 自动路由 ▾";
@@ -469,16 +478,16 @@ export function EdgeWorkbenchPanel(props: {
     >
       {/* 头部：品牌 + 状态感知副文案 + 更多/关闭 */}
       <View class="flex-row items-center justify-between px-5 pt-4 pb-3">
-        <View class="min-w-0 flex-1 flex-col gap-0.5">
-          <View class="flex-row items-center gap-2">
-            <Image src={brandIcon} class="size-6 rounded-md" />
-            <Text class="text-subhead font-bold text-[#f0faf5]">{routerName()} · 小助手</Text>
+        <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
+          <BotAvatar botId="assistant" name={routerName()} hue={routerHue()} pixelSize={36} mood={headerMood()} />
+          <View class="min-w-0 flex-col gap-0.5">
+            <Text class="truncate text-subhead font-bold text-[#f0faf5]">{routerName()} · 小助手</Text>
+            <Text class="text-caption text-[#86a596]">
+              {counts().running === 0 && counts().approval === 0
+                ? "0 个在跑 · 0 个待批，随时开工"
+                : `${counts().running} 个在跑 · ${counts().approval} 个待批`}
+            </Text>
           </View>
-          <Text class="text-caption text-[#86a596]">
-            {counts().running === 0 && counts().approval === 0
-              ? "0 个在跑 · 0 个待批，随时开工"
-              : `${counts().running} 个在跑 · ${counts().approval} 个待批`}
-          </Text>
         </View>
         <View class="flex-row items-center gap-1.5">
           <BaseButton
@@ -628,6 +637,7 @@ export function EdgeWorkbenchPanel(props: {
               <Each of={running()} key={(t) => t.id}>
                 {(task) => {
                   const ratio = () => taskProgressRatio(task());
+                  const bot = () => botById(task().botId);
                   return (
                     <BaseButton
                       testID={`edge-running-${task().id}`}
@@ -635,33 +645,44 @@ export function EdgeWorkbenchPanel(props: {
                       onPress={() => props.onOpenTaskInMain(task().id)}
                       class="mb-1.5 w-full flex-col rounded-lg border border-[#22362d] bg-[#16241e] px-3 py-2.5 text-left"
                     >
-                      <View class="w-full flex-row items-center justify-between gap-2">
-                        <Text class="min-w-0 flex-1 truncate text-small font-medium text-[#e3ece7]">
-                          {task().customTitle || task().title}
-                        </Text>
-                        <View class="shrink-0 flex-row items-center gap-1.5">
-                          <If
-                            when={task().state === "running"}
-                            else={<View class="size-2 rounded-full border border-[#5f7d6f]" />}
-                          >
-                            <MiniRing />
-                          </If>
-                          <Text class="text-caption text-[#9ab8aa]">
-                            {task().state === "queued" ? "排队中" : "执行中"}
+                      <View class="w-full flex-row items-center gap-2.5">
+                        <BotAvatar
+                          botId={task().botId}
+                          name={bot()?.name}
+                          hue={bot()?.hue ?? 0}
+                          mood={task().state === "queued" ? "idle" : "working"}
+                          pixelSize={30}
+                        />
+                        <View class="min-w-0 flex-1 flex-col">
+                          <View class="w-full flex-row items-center justify-between gap-2">
+                            <Text class="min-w-0 flex-1 truncate text-small font-medium text-[#e3ece7]">
+                              {task().customTitle || task().title}
+                            </Text>
+                            <View class="shrink-0 flex-row items-center gap-1.5">
+                              <If
+                                when={task().state === "running"}
+                                else={<View class="size-2 rounded-full border border-[#5f7d6f]" />}
+                              >
+                                <MiniRing />
+                              </If>
+                              <Text class="text-caption text-[#9ab8aa]">
+                                {task().state === "queued" ? "排队中" : "执行中"}
+                              </Text>
+                            </View>
+                          </View>
+                          <Text class="mt-1 w-full truncate text-caption text-[#7f998d]">
+                            {`${bot()?.name ?? "专员"} · ${runningStepText(task())}`}
                           </Text>
+                          <If when={ratio() !== null}>
+                            <View class="mt-1.5 h-[2px] w-full origin-left overflow-hidden rounded-full bg-[#21382e]">
+                              <View
+                                class="h-full w-full origin-left rounded-full bg-[#86bfa4] transition-transform duration-500"
+                                style={{ scale: [ratio() ?? 0, 1] }}
+                              />
+                            </View>
+                          </If>
                         </View>
                       </View>
-                      <Text class="mt-1 w-full truncate text-caption text-[#7f998d]">
-                        {`${botById(task().botId)?.name ?? "专员"} · ${runningStepText(task())}`}
-                      </Text>
-                      <If when={ratio() !== null}>
-                        <View class="mt-2 h-[2px] w-full origin-left overflow-hidden rounded-full bg-[#21382e]">
-                          <View
-                            class="h-full w-full origin-left rounded-full bg-[#86bfa4] transition-transform duration-500"
-                            style={{ scale: [ratio() ?? 0, 1] }}
-                          />
-                        </View>
-                      </If>
                     </BaseButton>
                   );
                 }}
@@ -770,7 +791,7 @@ export function EdgeWorkbenchPanel(props: {
           </If>
 
           <If when={starters().length > 0}>
-            <View class="mt-2.5 mb-2 flex-row flex-wrap gap-1.5">
+            <View class="mt-3 mb-2.5 flex-row flex-wrap gap-1.5">
               <Each of={starters()} key={(s) => s.id}>
                 {(s) => (
                   <BaseButton

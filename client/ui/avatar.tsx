@@ -84,6 +84,13 @@ const BUILTIN_ID_ROLE: Record<string, RoleKey> = {
 };
 
 const BUILTIN_NAME_ROLE: Record<string, RoleKey> = {
+  中枢: "router",
+  知微: "research",
+  主笔: "writer",
+  妙手: "ops",
+  鲁班: "coder",
+  信雅: "translator",
+  // 旧名兼容
   小助: "router",
   小研: "research",
   小墨: "writer",
