@@ -21,6 +21,13 @@ import sparkles from "../assets/icons/sparkles.svg";
 import store from "../assets/icons/store.svg";
 import thumbsUp from "../assets/icons/thumbs-up.svg";
 import thumbsDown from "../assets/icons/thumbs-down.svg";
+import check from "../assets/icons/check.svg";
+import pin from "../assets/icons/pin.svg";
+import pencil from "../assets/icons/pencil.svg";
+import archive from "../assets/icons/archive.svg";
+import download from "../assets/icons/download.svg";
+import squarePen from "../assets/icons/square-pen.svg";
+import user from "../assets/icons/user.svg";
 import terminal from "../assets/icons/terminal.svg";
 import wifiOff from "../assets/icons/wifi-off.svg";
 import x from "../assets/icons/x.svg";
@@ -82,6 +89,13 @@ const ICONS = {
   store,
   "thumbs-up": thumbsUp,
   "thumbs-down": thumbsDown,
+  check,
+  pin,
+  pencil,
+  archive,
+  download,
+  "square-pen": squarePen,
+  user,
   terminal,
   "wifi-off": wifiOff,
   x,

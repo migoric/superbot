@@ -1,8 +1,7 @@
 import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
 import type { ScrollRef } from "nsh";
 import { revealPath } from "nsh/desktop";
-import { Input, MenuButton, Button as BaseButton } from "nsh/base";
-import type { MenuButtonItem } from "nsh/base";
+import { Input, Menu, MenuItem, MenuSeparator, Button as BaseButton } from "nsh/base";
 import { BotAvatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import { Icon } from "../../ui/icon";
@@ -420,6 +419,13 @@ function CollabSection(props: { task: () => Task }) {
   );
 }
 
+
+const MORE_MENU_POPUP =
+  "min-w-[200px] origin-top-right rounded-2xl border border-border/60 bg-popover/85 p-1.5 shadow-xl transition-[opacity,transform] duration-150 ease-out";
+const MORE_MENU_START = "opacity-0 -translate-y-1 scale-[0.98]";
+const MORE_MENU_END = "opacity-0 scale-[0.98]";
+const MORE_MENU_ITEM =
+  "h-8 flex-row items-center gap-2 rounded-xl px-2.5 text-small text-foreground transition-colors duration-100 hover:bg-accent focus:bg-accent active:bg-selected";
 
 function ContextBudgetCard(props: { task: () => Task }) {
   const stats = signal<ContextStatsDto | null>(null);
@@ -937,26 +943,7 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
     detailScroll()?.scrollTo({ y: 0, animated: false });
   });
 
-  // 系统原生下拉菜单（macOS Menu.popup / iOS UIMenu），iOS 菜单项带 SF Symbols
-  const moreItems = (): MenuButtonItem[] => [
-    ...(task().state === "needs_approval" && canApproveTask(task())
-      ? [
-          { id: "approve", label: "批准任务", icon: "checkmark.circle" },
-          { id: "reject", label: "拒绝任务", icon: "xmark.circle", destructive: true },
-        ]
-      : []),
-    ...(task().state === "failed" && !isViewer() ? [{ id: "redispatch", label: "再派一次", icon: "arrow.clockwise" }] : []),
-    ...(!isTaskActive(task()) && !isViewer() ? [{ id: "redispatch-edit", label: "编辑后重派…", icon: "square.and.pencil" }] : []),
-    ...(isTaskActive(task()) && !isViewer() ? [{ id: "cancel", label: "取消任务", icon: "xmark.circle", destructive: true }] : []),
-    ...(!isViewer() ? [
-      { id: "pin", label: task().pinned ? "取消置顶" : "置顶", icon: "pin" },
-      { id: "rename", label: "重命名", icon: "pencil" },
-      { id: "archive", label: task().archived ? "取消归档" : "归档", icon: "archivebox" },
-    ] : []),
-    { id: "copy-result", label: "复制结果", icon: "doc.on.doc", disabled: !task().resultText },
-    { id: "export-md", label: "导出 Markdown 成品", icon: "square.and.arrow.up", disabled: exportBusy() },
-    { id: "filter-bot", label: bot()?.name ? `只看 ${bot()!.name}` : "筛选这位专员", icon: "person.crop.circle" },
-  ];
+  // 自绘下拉菜单（NSH Menu + MenuItem + Icon）：原生 MenuButton 在桌面端不渲染任何菜单图标，改用项目 Icon 库保证一致精致。
 
   const onMoreSelect = ({ id }: { id: string }) => {
     if (id === "approve") approve(task().id);
@@ -1004,16 +991,84 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
           />
         </If>
         <ModeSwitch />
-        <MenuButton
-          testID="task-more"
-          accessibilityLabel="更多任务操作"
-          items={moreItems()}
-          title={task().title}
-          onSelect={onMoreSelect}
-          class="size-8 flex-row items-center justify-center rounded-full border border-border/60 bg-secondary/45 transition-transform active:scale-95"
+        <Menu
+          placement="bottom"
+          align="end"
+          offset={6}
+          popupClass={MORE_MENU_POPUP}
+          popupMacos={{ backdrop: { material: "menu", blending: "behindWindow", state: "active" } }}
+          popupStartingClass={MORE_MENU_START}
+          popupEndingClass={MORE_MENU_END}
+          trigger={
+            <BaseButton
+              testID="task-more"
+              accessibilityLabel="更多任务操作"
+              class="size-8 flex-row items-center justify-center rounded-full border border-border/60 bg-secondary/45 transition-transform active:scale-95"
+            >
+              <Icon name="breeze-more" class="size-4 tint-foreground" />
+            </BaseButton>
+          }
         >
-          <Icon name="breeze-more" class="size-4 tint-foreground" />
-        </MenuButton>
+          <If when={task().state === "needs_approval" && canApproveTask(task())}>
+            <MenuItem testID="more-approve" class={MORE_MENU_ITEM} onSelect={() => onMoreSelect({ id: "approve" })}>
+              <Icon name="check" class="size-3.5 tint-foreground" />
+              <Text>批准任务</Text>
+            </MenuItem>
+            <MenuItem testID="more-reject" class={`${MORE_MENU_ITEM} text-destructive`} destructive onSelect={() => onMoreSelect({ id: "reject" })}>
+              <Icon name="x" class="size-3.5 tint-destructive" />
+              <Text class="text-destructive">拒绝任务</Text>
+            </MenuItem>
+            <MenuSeparator class="mx-2 my-1 h-px bg-border/70" />
+          </If>
+          <If when={task().state === "failed" && !isViewer()}>
+            <MenuItem testID="more-redispatch" class={MORE_MENU_ITEM} onSelect={() => onMoreSelect({ id: "redispatch" })}>
+              <Icon name="refresh" class="size-3.5 tint-muted-foreground" />
+              <Text>再派一次</Text>
+            </MenuItem>
+          </If>
+          <If when={!isTaskActive(task()) && !isViewer()}>
+            <MenuItem testID="more-redispatch-edit" class={MORE_MENU_ITEM} onSelect={() => onMoreSelect({ id: "redispatch-edit" })}>
+              <Icon name="square-pen" class="size-3.5 tint-muted-foreground" />
+              <Text>编辑后重派…</Text>
+            </MenuItem>
+          </If>
+          <If when={isTaskActive(task()) && !isViewer()}>
+            <MenuItem testID="more-cancel" class={`${MORE_MENU_ITEM} text-destructive`} destructive onSelect={() => onMoreSelect({ id: "cancel" })}>
+              <Icon name="x" class="size-3.5 tint-destructive" />
+              <Text class="text-destructive">取消任务</Text>
+            </MenuItem>
+          </If>
+          <If when={!isViewer()}>
+            <If when={!isTaskActive(task()) || task().state === "failed" || task().state === "needs_approval"}>
+              <MenuSeparator class="mx-2 my-1 h-px bg-border/70" />
+            </If>
+            <MenuItem testID="more-pin" class={MORE_MENU_ITEM} onSelect={() => onMoreSelect({ id: "pin" })}>
+              <Icon name="pin" class="size-3.5 tint-muted-foreground" />
+              <Text>{task().pinned ? "取消置顶" : "置顶"}</Text>
+            </MenuItem>
+            <MenuItem testID="more-rename" class={MORE_MENU_ITEM} onSelect={() => onMoreSelect({ id: "rename" })}>
+              <Icon name="pencil" class="size-3.5 tint-muted-foreground" />
+              <Text>重命名</Text>
+            </MenuItem>
+            <MenuItem testID="more-archive" class={MORE_MENU_ITEM} onSelect={() => onMoreSelect({ id: "archive" })}>
+              <Icon name="archive" class="size-3.5 tint-muted-foreground" />
+              <Text>{task().archived ? "取消归档" : "归档"}</Text>
+            </MenuItem>
+            <MenuSeparator class="mx-2 my-1 h-px bg-border/70" />
+          </If>
+          <MenuItem testID="more-copy-result" class={`${MORE_MENU_ITEM} disabled:opacity-45`} disabled={!task().resultText} onSelect={() => onMoreSelect({ id: "copy-result" })}>
+            <Icon name="copy" class="size-3.5 tint-muted-foreground" />
+            <Text>复制结果</Text>
+          </MenuItem>
+          <MenuItem testID="more-export-md" class={`${MORE_MENU_ITEM} disabled:opacity-45`} disabled={exportBusy()} onSelect={() => onMoreSelect({ id: "export-md" })}>
+            <Icon name="download" class="size-3.5 tint-muted-foreground" />
+            <Text>{exportBusy() ? "导出中…" : "导出 Markdown 成品"}</Text>
+          </MenuItem>
+          <MenuItem testID="more-filter-bot" class={MORE_MENU_ITEM} onSelect={() => onMoreSelect({ id: "filter-bot" })}>
+            <Icon name="user" class="size-3.5 tint-muted-foreground" />
+            <Text>{bot()?.name ? `只看 ${bot()!.name}` : "筛选这位专员"}</Text>
+          </MenuItem>
+        </Menu>
       </View>
 
       <Scroll testID="detail-scroll" ref={detailScroll} class="min-h-0 flex-1" fadingEdgeLength={12}>

@@ -214,11 +214,11 @@ function TaskRow(props: { task: () => Task; index: number }) {
           class={MENU_ITEM}
           onSelect={() => approve(task().id)}
         >
-          <Icon name="breeze-check" class="size-3.5 tint-foreground" />
+          <Icon name="check" class="size-3.5 tint-foreground" />
           <Text>批准</Text>
         </MenuItem>
         <MenuItem class={MENU_ITEM} destructive onSelect={() => reject(task().id)}>
-          <Icon name="breeze-x" class="size-3.5 tint-destructive" />
+          <Icon name="x" class="size-3.5 tint-destructive" />
           <Text class="text-destructive">拒绝</Text>
         </MenuItem>
         <MenuSeparator class="mx-2 my-1 h-px bg-border/70" />
@@ -232,26 +232,26 @@ function TaskRow(props: { task: () => Task; index: number }) {
       </If>
       <If when={isTaskActive(task()) && !isViewer()}>
         <MenuItem testID={`menu-cancel-${task().id}`} class={MENU_ITEM} onSelect={() => void cancelTask(task().id)}>
-          <Icon name="breeze-x" class="size-3.5 tint-destructive" />
+          <Icon name="x" class="size-3.5 tint-destructive" />
           <Text class="text-destructive">取消任务</Text>
         </MenuItem>
       </If>
       <MenuItem class={MENU_ITEM} onSelect={() => selectedId.set(task().id)}>
-        <Icon name="breeze-grid" class="size-3.5 tint-muted-foreground" />
+        <Icon name="breeze-chevron-right" class="size-3.5 tint-muted-foreground" />
         <Text>查看详情</Text>
       </MenuItem>
       <If when={!isViewer()}>
         <MenuSeparator class="mx-2 my-1 h-px bg-border/70" />
         <MenuItem class={MENU_ITEM} onSelect={() => void togglePinTask(task().id)}>
-          <Icon name="breeze-chevron-down" class="size-3.5 tint-muted-foreground" />
+          <Icon name="pin" class="size-3.5 tint-muted-foreground" />
           <Text>{task().pinned ? "取消置顶" : "置顶"}</Text>
         </MenuItem>
         <MenuItem class={MENU_ITEM} onSelect={() => openRenameTask(task().id)}>
-          <Icon name="breeze-grid" class="size-3.5 tint-muted-foreground" />
+          <Icon name="pencil" class="size-3.5 tint-muted-foreground" />
           <Text>重命名</Text>
         </MenuItem>
         <MenuItem testID={`menu-archive-${task().id}`} class={MENU_ITEM} onSelect={() => void toggleArchiveTask(task().id)}>
-          <Icon name="breeze-check" class="size-3.5 tint-muted-foreground" />
+          <Icon name="archive" class="size-3.5 tint-muted-foreground" />
           <Text>{task().archived ? "取消归档" : "归档"}</Text>
         </MenuItem>
         <MenuSeparator class="mx-2 my-1 h-px bg-border/70" />
@@ -262,7 +262,7 @@ function TaskRow(props: { task: () => Task; index: number }) {
           botFilter.set(botFilter() === task().botId ? null : task().botId);
         }}
       >
-        <Icon name="role-bot" class="size-3.5 tint-muted-foreground" />
+        <Icon name="user" class="size-3.5 tint-muted-foreground" />
         <Text>{`只看 ${bot()?.name ?? "这位专员"}`}</Text>
       </MenuItem>
     </ContextMenu>

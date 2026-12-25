@@ -172,7 +172,8 @@ test("桌面：详情菜单「编辑后重派」把原始 taskText 填回输入�
   const before = app.requests().filter((r) => r.method === "POST" && r.url.endsWith("/dispatch")).length;
 
   await app.press("id:task-more");
-  await app.chooseMenuItem("编辑后重派…");
+  await app.waitFor("id:more-redispatch-edit");
+  await app.press("id:more-redispatch-edit");
   await app.waitUntil(() => app.value("id:dispatch") === original);
   expect(app.value("id:dispatch")).toBe(original);
   expect(app.requests().filter((r) => r.method === "POST" && r.url.endsWith("/dispatch")).length).toBe(before);
