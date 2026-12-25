@@ -195,7 +195,7 @@ export function EdgeCapsuleView(props: {
       onMouseLeave={() => props.onHoverChange(false)}
     >
       {/* 悬停时在左侧探出一枚轻提示气泡（不是按钮横条，可点可不点，移开即隐） */}
-      <If when={props.expanded}>
+      <If when={props.expanded && !edgeWorkbenchOpen()}>
         <View
           style={{
             ...tipIn.style,

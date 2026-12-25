@@ -214,7 +214,7 @@ export function pickEdgeDoneTasks(tasks: readonly Task[], limit = 2): Task[] {
 export function doneSummaryText(t: Task): string {
   const line = (t.resultText ?? "")
     .split("\n")
-    .map((l) => l.replace(/^[#>*\-\s]+/, "").trim())
+    .map((l) => l.replace(/\*\*/g, "").replace(/^[#>*\-\s]+/, "").trim())
     .find((l) => l.length > 0) ?? "已完成";
   return line.length > 56 ? `${line.slice(0, 56)}…` : line;
 }
@@ -230,7 +230,7 @@ export interface CardHeightInput {
  * 估算工作台卡片紧凑高度：高度贴合实际内容，空闲时约 420px（不再留半屏黑洞），任务多时封顶滚动。
  */
 export function estimateCardHeight(input: CardHeightInput, maxHeight = 680): number {
-  let h = 292; // 头部 56 + 输入框 108 + 起手式与底部 108 + 边距
+  let h = 240; // 头部 56 + 输入框 108 + 起手式与底部 108 + 边距
   if (input.hasFollowUp) h += 34;
   if (input.runningCount > 0) h += 32 + Math.min(3, input.runningCount) * 66;
   else h += 26; // 一行轻提示
