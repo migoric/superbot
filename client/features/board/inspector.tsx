@@ -654,7 +654,9 @@ function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy:
         <Text class="min-w-0 flex-1 text-body font-semibold text-foreground">结果</Text>
         <Button
           testID="task-praise-btn"
-          label={taskRatingMap()[task().id] === "up" ? "👍 已赞" : "👍 干得不错"}
+          icon="thumbs-up"
+          iconClass={taskRatingMap()[task().id] === "up" ? "tint-signal-ink" : "tint-muted-foreground"}
+          label={taskRatingMap()[task().id] === "up" ? "已赞" : "干得不错"}
           variant="ghost"
           size="xs"
           disabled={taskRatingBusy() !== null}
@@ -662,7 +664,9 @@ function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy:
         />
         <Button
           testID="task-criticize-btn"
-          label={taskRatingMap()[task().id] === "down" ? "👎 已记" : "👎 要改进"}
+          icon="thumbs-down"
+          iconClass={taskRatingMap()[task().id] === "down" ? "tint-signal-ink" : "tint-muted-foreground"}
+          label={taskRatingMap()[task().id] === "down" ? "已记" : "要改进"}
           variant="ghost"
           size="xs"
           disabled={taskRatingBusy() !== null}

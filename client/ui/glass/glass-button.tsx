@@ -35,6 +35,9 @@ export function GlassButton(props: {
   testID?: string;
   accessibilityLabel?: string;
   class?: string;
+  /** 可选前缀图标（Lucide 线性图标），与文字一起渲染替代 emoji 前缀 */
+  icon?: IconName;
+  iconClass?: string;
 }) {
   const variant = () => props.variant ?? "primary";
   const size = () => props.size ?? "md";
@@ -55,11 +58,17 @@ export function GlassButton(props: {
       }}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
-      class={`flex-row items-center justify-center font-medium tracking-[-0.01em] focus-visible:border-ring ${PRESS} ${
+      class={`flex-row items-center justify-center ${props.icon ? "gap-1.5" : ""} font-medium tracking-[-0.01em] focus-visible:border-ring ${PRESS} ${
         disabled() ? "bg-secondary text-muted-foreground" : SURFACE[variant()]
       } ${GLASS_SIZE[size()]} ${props.class ?? ""}`}
       style={{ transitionTimingFunction: SPRING.press, boxShadow: shadow() }}
     >
+      {props.icon !== undefined ? (
+        <Icon
+          name={props.icon}
+          class={`size-3.5 ${disabled() ? "tint-muted-foreground" : (props.iconClass ?? (variant() === "primary" ? "tint-primary-foreground" : "tint-muted-foreground"))}`}
+        />
+      ) : null}
       <Text
         class={`${disabled() ? "text-muted-foreground" : variant() === "primary" ? "text-primary-foreground" : variant() === "danger" ? "text-destructive" : variant() === "secondary" ? "text-foreground" : "text-muted-foreground"}`}
       >

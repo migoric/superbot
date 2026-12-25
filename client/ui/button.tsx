@@ -26,6 +26,8 @@ export function Button(props: {
   testID?: string;
   accessibilityLabel?: string;
   class?: string;
+  icon?: IconName;
+  iconClass?: string;
 }) {
   return <GlassButton {...props} />;
 }

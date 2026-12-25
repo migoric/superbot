@@ -19,6 +19,8 @@ import refresh from "../assets/icons/refresh.svg";
 import search from "../assets/icons/search.svg";
 import sparkles from "../assets/icons/sparkles.svg";
 import store from "../assets/icons/store.svg";
+import thumbsUp from "../assets/icons/thumbs-up.svg";
+import thumbsDown from "../assets/icons/thumbs-down.svg";
 import terminal from "../assets/icons/terminal.svg";
 import wifiOff from "../assets/icons/wifi-off.svg";
 import x from "../assets/icons/x.svg";
@@ -78,6 +80,8 @@ const ICONS = {
   search,
   sparkles,
   store,
+  "thumbs-up": thumbsUp,
+  "thumbs-down": thumbsDown,
   terminal,
   "wifi-off": wifiOff,
   x,
