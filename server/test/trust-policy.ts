@@ -112,6 +112,40 @@ import { TrustPolicyStore, planAutoApprovals } from '../src/runtime/trust-policy
   console.log('✓ 纯函数：默认空集、非法工具拒写、混合挂起只批已放权项、code_agent 目录精确匹配');
 }
 
+// ---------- 1b. 临时放权（时限到期自动恢复人工审批 + 落盘重启不复活） ----------
+{
+  const dir = mkdtempSync(join(tmpdir(), 'trust-temp-'));
+  const file = join(dir, 'trust.json');
+  let clock = 1_000_000;
+  const s1 = new TrustPolicyStore({ file, now: () => clock });
+  s1.grantTemp('screen_click', undefined, 30 * 60_000);
+  s1.grantTemp('code_agent', '/Users/test/projTemp/', 30 * 60_000);
+  assert.equal(s1.isAutoApproved('screen_click'), true);
+  assert.equal(s1.isAutoApproved('code_agent', { cwd: '/Users/test/projTemp' }), true);
+  assert.equal(s1.isAutoApproved('code_agent', { cwd: '/Users/test/projTemp/sub' }), false, '临时放权同样不连带子目录');
+  assert.deepEqual(s1.list().sort(), ['code_agent', 'screen_click']);
+
+  clock += 20 * 60_000;
+  const s2 = new TrustPolicyStore({ file, now: () => clock });
+  assert.equal(s2.isAutoApproved('screen_click'), true, '20 分钟后重启未过期临时放权仍在');
+  assert.ok(s2.snapshot().tempGrants?.screen_click);
+
+  clock += 11 * 60_000;
+  const s3 = new TrustPolicyStore({ file, now: () => clock });
+  assert.equal(s3.isAutoApproved('screen_click'), false, '31 分钟后到期自动失效');
+  assert.equal(s3.isAutoApproved('code_agent', { cwd: '/Users/test/projTemp' }), false);
+  assert.equal(s3.list().length, 0);
+
+  const s4 = new TrustPolicyStore({ file: ':memory:', now: () => clock });
+  s4.grantTemp('screen_click', undefined, 60_000);
+  s4.setAutoApprove('screen_click', false);
+  assert.equal(s4.isAutoApproved('screen_click'), false, '手动收回立即清除临时放权');
+  assert.throws(() => s4.grantTemp('screen_click', undefined, 1000), /1 分钟/);
+  assert.throws(() => s4.grantTemp('bash', undefined, 60_000), /不在可放权清单/);
+  rmSync(dir, { recursive: true, force: true });
+  console.log('✓ 临时放权：到期自动恢复、重启不复活已过期授权、手动收回立即生效');
+}
+
 // ---------- 2. HTTP 端到端（含进程重启与挂起中开启） ----------
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

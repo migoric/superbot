@@ -6,6 +6,7 @@ import { riseIn } from "../../ui/motion";
 import { closeSettings, connection, isCollabOwner, settingsOpen, settingsTab } from "../state/store";
 import { NavItem } from "./shared";
 import { CodeTab } from "./code-tab";
+import { ModelTab } from "./model-tab";
 import { GeneralTab } from "./general-tab";
 import { CollabTab } from "./collab-tab";
 
@@ -18,7 +19,13 @@ import { CollabTab } from "./collab-tab";
 
 export function SettingsPanel() {
   const pop = riseIn({ distance: 8, duration: 300 });
-  const title = () => (settingsTab() === "code" ? "编程引擎" : settingsTab() === "collab" ? "协作空间" : "通用");
+  const title = () => (settingsTab() === "model" ? "模型" : settingsTab() === "code" ? "编程引擎" : settingsTab() === "collab" ? "协作空间" : "通用");
+  const subtitle = () =>
+    settingsTab() === "model"
+      ? "派活大脑、备用模型与本机配置发现"
+      : settingsTab() === "code"
+        ? "默认参数、引擎与编程密钥"
+        : "";
   return (
     <Dialog
       open={settingsOpen()}
@@ -38,6 +45,7 @@ export function SettingsPanel() {
         <View class="w-[198px] shrink-0 flex-col border-r border-border/60 bg-secondary/40 px-3 pb-4 pt-5">
           <Text class="px-2.5 pb-3 text-title font-semibold tracking-[-0.02em] text-foreground">设置</Text>
           <View class="gap-1">
+            <NavItem id="model" label="模型" icon="breeze-spark" tileClass="bg-primary/12" iconTint="tint-primary" />
             <If when={isCollabOwner()}>
               <NavItem id="code" label="编程引擎" icon="terminal" tileClass="bg-primary/12" iconTint="tint-primary" />
             </If>
@@ -56,24 +64,31 @@ export function SettingsPanel() {
           <View class="h-[58px] shrink-0 flex-row items-center gap-3 border-b border-border/60 px-6">
             <View class="min-w-0 flex-1 flex-row items-baseline gap-2.5">
               <Text class="text-title font-semibold tracking-[-0.02em] text-popover-foreground">{title()}</Text>
-              <If when={settingsTab() === "code"}>
-                <Text class="text-caption text-muted-foreground">引擎、默认参数与密钥</Text>
+              <If when={subtitle().length > 0}>
+                <Text class="text-caption text-muted-foreground">{subtitle()}</Text>
               </If>
             </View>
             <IconButton testID="settings-close" icon="x" label="关闭设置" size="sm" onPress={closeSettings} />
           </View>
           <Scroll testID="settings-scroll" class="min-h-0 flex-1" fadingEdgeLength={10}>
             <If
-              when={settingsTab() === "code"}
+              when={settingsTab() === "model"}
               else={
-                <If when={settingsTab() === "collab"} else={<GeneralTab />}>
-                  <CollabTab />
+                <If
+                  when={settingsTab() === "code"}
+                  else={
+                    <If when={settingsTab() === "collab"} else={<GeneralTab />}>
+                      <CollabTab />
+                    </If>
+                  }
+                >
+                  <If when={isCollabOwner()} else={<View testID="code-owner-only" class="p-6 text-small text-muted-foreground"><Text class="text-small text-muted-foreground">编程引擎与编程密钥仅负责人可配置。</Text></View>}>
+                    <CodeTab />
+                  </If>
                 </If>
               }
             >
-              <If when={isCollabOwner()} else={<View testID="code-owner-only" class="p-6 text-small text-muted-foreground"><Text class="text-small text-muted-foreground">编程引擎与模型密钥仅负责人可配置。</Text></View>}>
-                <CodeTab />
-              </If>
+              <ModelTab />
             </If>
           </Scroll>
         </View>

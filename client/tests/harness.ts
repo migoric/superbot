@@ -14,7 +14,14 @@ interface FakeRecord {
   createdAt?: number;
   startedAt?: number;
   finishedAt?: number;
-  spec?: { messages?: Array<{ role?: string; content?: unknown }> };
+  spec?: {
+    messages?: Array<{ role?: string; content?: unknown }>;
+    options?: { blackboard?: Record<string, unknown> };
+  };
+  quiet?: boolean;
+  taskSource?: string;
+  taskText?: string;
+  codeOpts?: Record<string, unknown>;
   pendingApprovals?: string[];
   result?: {
     finalText?: string;

@@ -25,6 +25,7 @@ import {
   deriveAcceptanceCriteria,
   formatCriteriaBlock,
   runDeterministicChecks,
+  shouldSkipModelReview,
   verifyDelivery,
 } from '../src/runtime/acceptance.js';
 import { buildTaskMarkdown } from '../src/tasks/export-backup.js';
@@ -271,6 +272,24 @@ await check('自检复核：纯文本不过则一次无工具修订并替换正�
   );
   assert.equal(passOut.verification.status, 'passed');
   assert.equal(passOut.finalText, '把复杂留给自己，把简单留给用户。');
+});
+
+await check('自检复核：简单短回答与规矩确认跳过模型复核，长报告/副作用工具照常复核', async () => {
+  assert.equal(shouldSkipModelReview({ taskText: '2+3等于几', finalText: '2+3=5。', criteria: ['直接回答'] }), true);
+  assert.deepEqual(runDeterministicChecks({ taskText: '2+3等于几？只给数字答案', finalText: '5' }), [], '只给数字答案的短数字结果不误判过短');
+  assert.equal(shouldSkipModelReview({ taskText: '2+3等于几？只给数字答案', finalText: '5', criteria: ['a', 'b'] }), true, '数字短答也可免模型复核');
+  assert.equal(shouldSkipModelReview({ taskText: '以后回复简短', finalText: '好的，以后简短回复。', criteria: ['简短确认'] }), true);
+  assert.equal(shouldSkipModelReview({ taskText: '写一封邮件', finalText: '短邮件正文', criteria: ['文体对'] , toolNames: ['code_agent'] }), false, '有副作用工具绝不跳过复核');
+  assert.equal(shouldSkipModelReview({ taskText: '对比两个方案', finalText: '长'.repeat(500), criteria: ['给结论'] }), false);
+
+  let calls = 0;
+  const shortOut = await verifyDelivery(
+    { taskText: '2+3等于几', finalText: '2+3=5。', criteria: ['直接回答'], skipModelReview: true },
+    { callModel: async () => { calls++; return '{"pass":false}'; } },
+  );
+  assert.equal(calls, 0, 'skipModelReview 时绝不调用模型');
+  assert.equal(shortOut.verification.status, 'passed');
+  assert.equal(shortOut.verification.mode, 'rules');
 });
 
 await check('有副作用工具交付绝不自动改写正文；复核超时/报错降级为规则自检不拖挂任务', async () => {

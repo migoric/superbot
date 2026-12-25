@@ -66,6 +66,23 @@ export function QuickTrustRow(props: { task: () => Task; testID?: string }) {
   const isOpen = () => target() !== null && openKey() === cardKey();
   const isBusy = () => target() !== null && busyKey() === cardKey();
   const baseTestID = props.testID ?? "approval-quick-trust";
+  const grant = (ttlMinutes?: number) => {
+    const t = target();
+    if (!t || busyKey() !== null) return;
+    busyKey.set(cardKey());
+    inlineError.set(null);
+    void (async () => {
+      try {
+        await postGatewayTrust(t.tool, true, t.cwd, ttlMinutes);
+        openKey.set(null);
+        await Promise.all([refreshGovernance(), refresh()]);
+      } catch (e) {
+        inlineError.set(e instanceof Error ? e.message : String(e));
+      } finally {
+        busyKey.set(null);
+      }
+    })();
+  };
 
   return (
     <If when={target() !== null}>
@@ -92,12 +109,12 @@ export function QuickTrustRow(props: { task: () => Task; testID?: string }) {
             <Text class="text-small font-semibold text-foreground">确认顺手放权（免审批）</Text>
             <Text class="text-caption leading-relaxed text-muted-foreground">{target()?.scopeText ?? ""}</Text>
             <Text class="text-caption leading-snug text-approval">
-              开启后，当前正在等的这批同类任务也会立即接着跑；每次自动批准都会记入执行记录，随时可在「准则」页收回。
+              开启后，当前正在等的这批同类任务也会立即接着跑；每次自动批准都会记入执行记录，随时可在「权限记忆」页收回。也可选「仅 30 分钟免批」，到期自动恢复人工审批。
             </Text>
             <If when={inlineError() !== null}>
               <Text testID={`${baseTestID}-error`} class="text-caption text-destructive">{inlineError() ?? ""}</Text>
             </If>
-            <View class="flex-row items-center justify-end gap-2">
+            <View class="flex-row flex-wrap items-center justify-end gap-2">
               <Button
                 testID={`${baseTestID}-cancel`}
                 label="取消"
@@ -110,27 +127,19 @@ export function QuickTrustRow(props: { task: () => Task; testID?: string }) {
                 }}
               />
               <Button
+                testID={`${baseTestID}-confirm-30m`}
+                label="仅 30 分钟免批"
+                variant="secondary"
+                size="sm"
+                disabled={isBusy()}
+                onPress={() => grant(30)}
+              />
+              <Button
                 testID={`${baseTestID}-confirm`}
                 label={isBusy() ? "放权中…" : "确认放权并继续"}
                 size="sm"
                 disabled={isBusy()}
-                onPress={() => {
-                  const t = target();
-                  if (!t || busyKey() !== null) return;
-                  busyKey.set(cardKey());
-                  inlineError.set(null);
-                  void (async () => {
-                    try {
-                      await postGatewayTrust(t.tool, true, t.cwd);
-                      openKey.set(null);
-                      await Promise.all([refreshGovernance(), refresh()]);
-                    } catch (e) {
-                      inlineError.set(e instanceof Error ? e.message : String(e));
-                    } finally {
-                      busyKey.set(null);
-                    }
-                  })();
-                }}
+                onPress={() => grant()}
               />
             </View>
           </View>

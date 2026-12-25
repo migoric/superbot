@@ -137,6 +137,8 @@ export const draft = signal("");
 export const query = signal("");
 /** 手机端：列表 / 详情两个页面 */
 export const detailOpen = signal(false);
+/** 桌面端点了「返回」后不再自动兜底选中列表第一条；用户主动点任务时重置 */
+export const detailDismissed = signal(false);
 /** 详情页的两种读法：文档（规格带 / 步骤 / 结果）/ 会话（多 agent 会话流） */
 export const detailMode = signal<"doc" | "session">("doc");
 export function setDetailMode(mode: "doc" | "session") {
@@ -530,9 +532,9 @@ export async function submitQuick(): Promise<void> {
 
 /** 快捷起手式（模板）+ 最近派过的活：来自 /suggestions，拿不到就用本地这份兜底 */
 export const DEFAULT_TEMPLATES: TemplateDto[] = [
-  { id: "research", label: "调研对比", prompt: "帮我对比一下 MCP 和 A2A 的差异，给出结论和三条建议", botIds: ["research"] },
-  { id: "multi", label: "调研成稿", prompt: "帮我调研 NSH 的动效写法，再整理成一份周报", botIds: ["research", "writer"] },
-  { id: "swarm", label: "并行调研", prompt: "同时帮我查一下 MCP 和 A2A 两个方向，并行对比后给我结论", botIds: ["research"] },
+  { id: "research", label: "调研对比", prompt: "帮我对比整理一下桌面和下载目录里的资料文件，按类型给出清单和归档建议", botIds: ["research"] },
+  { id: "multi", label: "调研成稿", prompt: "帮我查一下本周工作区里的改动记录，再整理成一份给团队看的周报", botIds: ["research", "writer"] },
+  { id: "swarm", label: "并行调研", prompt: "同时帮我查一下本月报销和合同两类文件分别放在哪，并行核对后给我结论", botIds: ["research"] },
   { id: "translate", label: "翻译润色", prompt: "把“今天天气不错，适合出去走走。”翻译成地道的英文", botIds: ["translator"] },
   { id: "bug", label: "代码排雷", prompt: "只读分析 SuperBot 前端项目最近的改动，找出最值得修的一处潜在问题并说明理由（先不改代码）", botIds: ["coder"] },
   { id: "ops", label: "本机操作", prompt: "帮我打开邮件写一封测试邮件", botIds: ["ops"] },
@@ -1072,6 +1074,7 @@ export function visibleTasks(): Task[] {
 
 /** 选中的任务；它被筛掉时退回到列表里的第一条，详情永远说的是屏幕上看得见的任务。 */
 export function selectedTask(): Task | undefined {
+  if (detailDismissed()) return undefined;
   const list = visibleTasks();
   const id = selectedId();
   const base = list.find((t) => t.id === id) ?? list[0];
@@ -1319,6 +1322,24 @@ export async function redispatch(id: string): Promise<void> {
   }
 }
 
+/** 「编辑后重派」：把原任务的原文、点名专员与附件填回输入框，交给用户改完再手动发出（不自动派单） */
+export async function prepareRedispatchEdit(id: string): Promise<void> {
+  const t = tasks().find((x) => x.id === id);
+  if (!t || isViewer()) return;
+  const rec = await fetchTask(id).catch(() => taskDetails()[id]);
+  const bb = rec?.spec?.options?.blackboard;
+  const originalText = (rec?.taskText ?? bb?.taskText ?? t.taskText ?? "").trim() || t.title;
+  draft.set(originalText);
+  const botId = bb?.botId;
+  setTargetBot(botId && bots().some((b) => b.id === botId) ? botId : null);
+  view.set("tasks");
+  filter.set("all");
+  botFilter.set(null);
+  query.set("");
+  selectTask(id);
+  focusComposer();
+}
+
 async function decide(id: string, allow: boolean, reason?: string): Promise<void> {
   const task = tasks().find((t) => t.id === id);
   if (!task || task.pending.length === 0) return;
@@ -1368,34 +1389,37 @@ export function rejectWithReason(id: string, reason: string) {
 }
 
 export function selectTask(id: string) {
+  detailDismissed.set(false);
   selectedId.set(id);
   detailOpen.set(true);
   void loadTaskDetail(id);
 }
 
-/** 从任务详情回到「此刻」主舞台（v23：详情是钻进去的二级视图，不是默认首页） */
+/** 从任务详情返回上级（此刻 / 任务列表）：收起详情并暂停自动兜底选中第一条 */
 export function closeDetail() {
   detailOpen.set(false);
+  detailDismissed.set(true);
 }
 
-export function openTaskInDesktop(id: string) {
+/** 从「此刻」或其它页面打开一条任务：切到任务工作区、清掉可能把它藏掉的筛选并打开详情 */
+export function openTaskInWorkspace(id: string) {
   view.set("tasks");
   filter.set("all");
   botFilter.set(null);
   query.set("");
+  detailDismissed.set(false);
   selectedId.set(id);
   detailOpen.set(true);
   void loadTaskDetail(id);
+}
+
+export function openTaskInDesktop(id: string) {
+  openTaskInWorkspace(id);
 }
 
 /** 从蜂巢跳到某条任务：回到任务工作区、清掉筛选并打开它的详情 */
 export function openTaskFromHive(id: string) {
-  view.set("tasks");
-  filter.set("all");
-  botFilter.set(null);
-  query.set("");
-  selectedId.set(id);
-  detailOpen.set(true);
+  openTaskInWorkspace(id);
 }
 
 
@@ -1640,7 +1664,7 @@ export async function removeAutomation(id: string): Promise<void> {
 // ---------------------------------------------------------------- 设置弹窗与默认编程参数（引擎 / 模式 / 项目目录）
 
 export const settingsOpen = signal(false);
-export const settingsTab = signal<"code" | "general" | "collab">("code");
+export const settingsTab = signal<"model" | "code" | "general" | "collab">("model");
 export const codeEngine = signal("auto");
 export const codeMode = signal("edit");
 export const codeCwd = signal("");
@@ -1656,7 +1680,7 @@ export async function loadProjectsOnce(): Promise<void> {
   projectOptions.set(list);
 }
 
-export function openSettings(tab?: "code" | "general" | "collab"): void {
+export function openSettings(tab?: "model" | "code" | "general" | "collab"): void {
   const target = tab ?? (isCollabOwner() ? "code" : "collab");
   settingsTab.set(target === "code" && !isCollabOwner() ? "collab" : target);
   settingsOpen.set(true);

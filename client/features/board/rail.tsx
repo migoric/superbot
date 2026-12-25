@@ -25,8 +25,8 @@ const ITEMS: { id: ViewId; label: string; icon: IconName; testID: string; go: ()
   { id: "tasks", label: "任务", icon: "breeze-grid", testID: "nav-tasks-top", go: openTaskView },
   { id: "now", label: "此刻", icon: "breeze-spark", testID: "nav-now", go: openNow },
   { id: "hive", label: "专员", icon: "breeze-orbit", testID: "nav-hive", go: openHive },
-  { id: "automations", label: "定时", icon: "breeze-clock", testID: "nav-automations", go: openAutomations },
-  { id: "governance", label: "准则", icon: "breeze-shield", testID: "nav-governance", go: openGovernance },
+  { id: "automations", label: "自动化", icon: "breeze-clock", testID: "nav-automations", go: openAutomations },
+  { id: "governance", label: "权限记忆", icon: "breeze-shield", testID: "nav-governance", go: openGovernance },
 ];
 
 export function Rail() {
@@ -91,7 +91,7 @@ export function Rail() {
           class="h-10 w-[60px] flex-col items-center justify-center gap-0.5 rounded-xl transition-colors duration-150 hover:bg-foreground/[0.05] active:scale-95"
         >
           <Icon name="breeze-command" class="size-[15px] tint-muted-foreground" />
-          <Text class="text-[10px] leading-3 text-muted-foreground">命令</Text>
+          <Text class="text-[11px] leading-3 text-muted-foreground">命令</Text>
         </BaseButton>
         <BaseButton
           testID="open-settings-side"
@@ -100,12 +100,12 @@ export function Rail() {
           class="h-10 w-[60px] flex-col items-center justify-center gap-0.5 rounded-xl transition-colors duration-150 hover:bg-foreground/[0.05] active:scale-95"
         >
           <Icon name="breeze-settings" class="size-4 tint-muted-foreground" />
-          <Text class="text-[10px] leading-3 text-muted-foreground">设置</Text>
+          <Text class="text-[11px] leading-3 text-muted-foreground">设置</Text>
         </BaseButton>
 
-        <View class="mt-1.5 flex-row items-center gap-1" accessibilityLabel="连接状态">
-          <View class={`size-1 rounded-full ${dotClass()}`} />
-          <Text class="text-[10px] leading-3 text-faint">
+        <View class="mt-1.5 flex-row items-center gap-1.5" accessibilityLabel="连接状态">
+          <View class={`size-1.5 rounded-full ${dotClass()}`} />
+          <Text class="text-[11px] leading-3 text-muted-foreground">
             {connection() === "online" ? "在线" : connection() === "offline" ? "离线" : "连接中"}
           </Text>
         </View>

@@ -94,6 +94,10 @@ export interface Task {
   collab?: TaskCollabSummaryDto;
   acceptanceCriteria?: string[];
   deliveryLevel?: "L0" | "L1" | "L2";
+  /** L0 静默任务标记（不弹横幅不远程推送） */
+  quiet?: boolean;
+  /** 细分来源（如 automation 定时触发） */
+  taskSource?: string;
   verification?: DeliveryVerificationDto;
   /** 用户原始任务文本（不含注入块），供重派/展示使用 */
   taskText?: string;
@@ -765,6 +769,8 @@ export function toTask(rec: TaskRecord, botList: Bot[] = []): Task {
     deliberation: rec.deliberation,
     contextId: rec.contextId,
     source: rec.source,
+    quiet: rec.quiet === true,
+    taskSource: rec.taskSource ?? rec.source,
     collab: rec.collab,
   };
 }

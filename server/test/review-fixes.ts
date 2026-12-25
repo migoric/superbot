@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -179,6 +179,39 @@ try {
   const policy = await req('/gateway/policy');
   const tools = policy.body.tools as Array<{ name: string; level: string; why: string }>;
   assert.ok(tools.length >= 8 && tools.every((t) => typeof t.why === 'string' && t.why.length > 0));
+  assert.ok(tools.some((t) => t.name === 'bash' && t.level === 'L2'), 'bash 出现在工具权限分级列表且为 L2');
+
+  // 临时放权 API：ttlMinutes 生效、参数边界 400、收回立即清除
+  const tmpTrust = await req('/gateway/trust', 'POST', { tool: 'screen_click', enabled: true, ttlMinutes: 30 });
+  assert.equal(tmpTrust.status, 200);
+  assert.ok(((tmpTrust.body.trust.tempGrants as Record<string, number> | undefined)?.screen_click ?? 0) > Date.now(), '临时放权返回到期时间');
+  const tmpBad = await req('/gateway/trust', 'POST', { tool: 'screen_click', enabled: true, ttlMinutes: 0 });
+  assert.equal(tmpBad.status, 400);
+  const tmpOff = await req('/gateway/trust', 'POST', { tool: 'screen_click', enabled: false });
+  assert.equal(tmpOff.status, 200);
+  assert.equal((tmpOff.body.trust.tempGrants as Record<string, number> | undefined)?.screen_click, undefined);
+
+  // 显式点名硬路由契约：消息带指定工具映射块
+  const named = await req('/dispatch', 'POST', { task: '把这段介绍润色成正式的商务邮件措辞', botId: 'writer' });
+  assert.equal(named.status, 202);
+  const namedDetail = await req(`/tasks/${named.body.taskId}`);
+  const namedMsg = String((namedDetail.body.spec as { messages?: Array<{ content?: unknown }> } | undefined)?.messages?.[0]?.content ?? '');
+  assert.ok(namedMsg.includes('【指定专员执行】') && namedMsg.includes('writer'), '点名专员消息带指定工具映射块');
+
+  // 小附件全文内联；大附件落盘瘦身且文件权限 0600、全文完整
+  const smallAtt = await req('/dispatch', 'POST', { task: '根据附件写一句摘要', attachments: [{ name: 'small.txt', text: '小附件标记XYZ' }] });
+  const smallMsg = String(((await req(`/tasks/${smallAtt.body.taskId}`)).body.spec as { messages?: Array<{ content?: unknown }> } | undefined)?.messages?.[0]?.content ?? '');
+  assert.ok(smallMsg.includes('小附件标记XYZ'), '小附件全文内联');
+  const bigText = `${'开头段落。'.repeat(2000)}UNIQUE_TAIL_MARKER_98765`;
+  const bigAtt = await req('/dispatch', 'POST', { task: '根据附件写一份摘要', attachments: [{ name: 'big.txt', text: bigText }] });
+  const bigMsg = String(((await req(`/tasks/${bigAtt.body.taskId}`)).body.spec as { messages?: Array<{ content?: unknown }> } | undefined)?.messages?.[0]?.content ?? '');
+  assert.ok(bigMsg.length < 4000 && !bigMsg.includes('UNIQUE_TAIL_MARKER_98765'), '大附件 prompt 只带预览不带全文');
+  const m = bigMsg.match(/完整内容保存在本地文件：(\/[^\s）]+)/);
+  assert.ok(m, '大附件给出落盘绝对路径');
+  const savedPath = m![1]!;
+  assert.equal(readFileSync(savedPath, 'utf8'), bigText, '落盘文件保留附件全文');
+  assert.equal(statSync(savedPath).mode & 0o777, 0o600, '落盘素材权限仅本人可读写');
+  console.log('✓ 权限清单 bash / 临时放权 HTTP / 显式点名约束 / 大小附件分流');
 
   // contextId 承接链落盘到 blackboard 并经 /board 与 /tasks/:id 透出；source 也透出
   const f1 = await req('/dispatch', 'POST', { task: '接着上面继续展开第二点', contextId: t1, source: 'review-test' });

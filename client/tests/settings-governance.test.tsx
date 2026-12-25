@@ -287,8 +287,8 @@ test("桌面：本机模型配置自动发现展示来源与脱敏密钥，一�
   await app.waitFor("id:governance-open-settings");
   await app.press("id:governance-open-settings");
   await app.waitFor("id:settings-panel");
+  await app.press("id:settings-tab-model");
   await app.waitFor("id:router-model-card");
-  await app.press("id:settings-tab-code");
   await app.waitFor("text:Claude Code 本地配置");
   expect(app.texts()).toContain("本机 LM Studio 服务");
   expect(app.texts().some((t) => t.includes("••••9999"))).toBe(true);

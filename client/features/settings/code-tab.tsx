@@ -28,7 +28,7 @@ import {
   submitRouterConfig,
 } from "../state/router-config";
 
-function RouterModelCard() {
+export function RouterModelCard() {
   effect(() => {
     // 放到宏任务里执行，避免 loadDiscoveredModels 读取 discoverLoading 被 effect 追踪成反复重跑
     const timer = setTimeout(() => {
@@ -447,7 +447,6 @@ export function CodeTab() {
   return (
     <View class="gap-4 px-6 py-5">
       <If when={coderKeyDialogEngine() === null} else={<KeyEditor />}>
-        <RouterModelCard />
         <CodeDefaultsCard />
         <EngineList />
       </If>

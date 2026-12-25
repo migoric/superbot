@@ -10,7 +10,7 @@
  *   图 5/6 主动调度  → 去重 / 心跳静默 / 租约 / 打扰决策四通道
  *   图 6/6 安全+恢复 → 注入剥离+origin=web 不可冒充 / 检查点回放不重调 / 非确定性报错
  */
-import { resetRuntime, runtime } from '../src/runtime/index.js';
+import { gatewayPolicyView, resetRuntime, runtime, TOOL_RULES } from '../src/runtime/index.js';
 import { classifyTool } from '../src/runtime/gateway.js';
 import { filterCandidates } from '../src/runtime/memory.js';
 import { decideChannel } from '../src/runtime/proactive.js';
@@ -114,6 +114,20 @@ ok('检查点：非确定性边界回放报错', threw);
 // 审计：append-only 有序号
 const snap = rt.audit.snapshot();
 ok('审计：append-only 序号递增', snap.length > 0 && snap.every((e, i) => e.seq === i + 1));
+
+// ---- 网关中间件诚实审计（宿主承接审批，不伪造 confirm / 不泄漏令牌） ----
+{
+  ok('权限清单包含 bash（L2）且给普通人话说明', TOOL_RULES.bash === 'L2' && gatewayPolicyView().tools.some((t) => t.name === 'bash' && t.why.includes('shell')));
+  const beforeConfirm = rt.audit.query({ decision: 'confirm' }).length;
+  const mw = rt.gateway.asMiddleware(() => 'mw-test');
+  let ran = 0;
+  await mw(
+    { capability: { name: 'screen_click', metadata: { risk: 'external', sideEffect: 'non-idempotent' } }, input: { id: 'e1' } } as never,
+    (async () => { ran++; return 'ok'; }) as never,
+  );
+  ok('中间件：L2 调用真执行且不产生假「等待确认」审计', ran === 1 && rt.audit.query({ decision: 'confirm' }).length === beforeConfirm);
+  ok('中间件：审计如实标注审批由宿主任务流承接', rt.audit.query({}).some((e) => e.traceId === 'mw-test' && (e.detail as Record<string, unknown>)?.approvalVia === 'host'));
+}
 
 // ---- 输出 ----
 let pass = 0;

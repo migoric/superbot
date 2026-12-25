@@ -517,6 +517,8 @@ function DataBackupCard() {
 }
 
 export function GovernancePanel() {
+  const section = signal<"all" | "trust" | "memory" | "audit">("all");
+  const show = (id: "trust" | "memory" | "audit") => section() === "all" || section() === id;
   effect(() => {
     void refreshGovernance();
   });
@@ -524,12 +526,41 @@ export function GovernancePanel() {
     <Scroll class="min-h-0 flex-1 bg-transparent" testID="governance-scroll">
       <View class="mx-auto w-full max-w-[880px] gap-4 px-8 pb-14 pt-5">
         <View class="mb-2 gap-2">
-          <Text class="text-caption text-faint">准则 · 权限与记录</Text>
-          <Text class="text-hero font-semibold tracking-[-0.03em] text-foreground">准则与边界</Text>
+          <Text class="text-caption text-faint">权限记忆 · 放权、长期记忆、执行记录与备份</Text>
+          <Text class="text-hero font-semibold tracking-[-0.03em] text-foreground">权限、记忆与备份</Text>
           <Text class="text-body leading-relaxed text-muted-foreground">
             哪些操作可以直接跑、哪些必须你点头，你定下的长期规矩，以及每一次派活和拍板的真实记录。
           </Text>
         </View>
+        <If when={isCollabOwner()}>
+          <View class="flex-row flex-wrap items-center gap-2 pb-1">
+            <Each
+              of={[
+                { id: "all" as const, label: "全部" },
+                { id: "trust" as const, label: "工具权限与放权" },
+                { id: "memory" as const, label: "长期规矩与记忆" },
+                { id: "audit" as const, label: "执行记录与备份" },
+              ]}
+              key={(x) => x.id}
+            >
+              {(x) => (
+                <BaseButton
+                  testID={`gov-view-${x().id}`}
+                  onPress={() => section.set(x().id)}
+                  class={`h-8 flex-row items-center rounded-full border px-3.5 transition-colors ${
+                    section() === x().id
+                      ? "border-primary bg-primary"
+                      : "border-border/70 bg-card hover:bg-secondary"
+                  }`}
+                >
+                  <Text class={`text-small font-medium ${section() === x().id ? "text-primary-foreground" : "text-foreground"}`}>
+                    {x().label}
+                  </Text>
+                </BaseButton>
+              )}
+            </Each>
+          </View>
+        </If>
         <If when={!isCollabOwner()}>
           <View testID="governance-owner-only-hint" class="rounded-xl border border-border/60 bg-secondary/40 px-4 py-3">
             <Text class="text-small leading-relaxed text-muted-foreground">
@@ -538,11 +569,22 @@ export function GovernancePanel() {
           </View>
         </If>
         <If when={isCollabOwner()}>
-          <CoderEnginesEntry />
-          <DataBackupCard />
-          <GatewaySection policy={gatewayPolicy} />
-          <MemorySection data={memoryData} />
-          <AuditSection data={auditData} />
+          <If when={section() === "all" || section() === "memory"}>
+            <MemorySection data={memoryData} />
+          </If>
+          <If when={show("trust")}>
+            <GatewaySection policy={gatewayPolicy} />
+          </If>
+          <If when={section() === "all"}>
+            <CoderEnginesEntry />
+            <DataBackupCard />
+          </If>
+          <If when={show("audit")}>
+            <If when={section() === "audit"}>
+              <DataBackupCard />
+            </If>
+            <AuditSection data={auditData} />
+          </If>
         </If>
       </View>
     </Scroll>

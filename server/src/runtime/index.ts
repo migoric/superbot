@@ -6,7 +6,9 @@
  *   - 工具网关挂 createApp 的 middleware 缝（L3 真拒绝、L0-L2 仍走框架审批）
  *   - 信任边界挂 /dispatch 入口（外部内容标 origin=web，不可冒充用户）
  *   - 记忆层兼容现有 rules.ts：「以后……」规矩 = profile 层记忆的真值
- *   - 主动调度挂在 automations 到点派活前（去重 + 打扰决策）
+ *   - 主动调度的打扰分级（proactive.ts decideChannel）通过 /proactive/channel 提供查询与推送分级；
+ *     定时自动化实际去重靠 submitTask 的 coalesceKey 合批门禁与连错自动暂停（不虚构未接线的 proactiveGate 拦截链）；
+ *     Agent 任务重启恢复走 AsyncRunner 的 FileTaskStore + resumePending()（整轮续跑）；CheckpointLog 作为确定性步骤工具类保留，不冒充框架级步骤回放。
  *
  * 设计纪律：现有端点返回结构、testID、verify 门禁一行不改；策略层是叠加，不是替换。
  */
@@ -95,6 +97,7 @@ export const TOOL_RULES: Record<string, RiskLevel> = {
   screen_click: 'L2',
   screen_set_text: 'L2',
   code_agent: 'L2',
+  bash: 'L2',
   delegate: 'L1',
   researcher: 'L0',
   writer: 'L1',
@@ -107,6 +110,17 @@ export const TOOL_RULES: Record<string, RiskLevel> = {
   fetch_webpage: 'L0',
 };
 
+const TOOL_WHY: Record<string, string> = {
+  bash: '在本机执行 shell 命令：默认每次需本人批准（危险且不进顺手放权目录）',
+  code_agent: '调用编程引擎修改项目代码与跑测试：默认每次需本人批准，可按精确目录放权',
+  screen_click: '在 Mac 前台界面点击控件：默认每次需本人批准，可按工具放权',
+  screen_set_text: '向 Mac 前台输入框写入文字：默认每次需本人批准，可按工具放权',
+  screen_snapshot: '只读截屏/读取前台控件树：自动放行，不改动外部状态',
+  researcher: '只读调研子代理（内置只读文件/网页检索沙箱）：自动放行',
+  fetch_webpage: '抓取公开网页正文（只读）：自动放行',
+  delegate: '派给自定义纯文本专员（内部可只读检索）：自动放行并留会话记录',
+};
+
 export function gatewayPolicyView(projects?: Array<{ name: string; path: string }>): {
   levels: typeof LEVEL_WHY;
   tools: Array<{ name: string; level: RiskLevel; why: string }>;
@@ -114,7 +128,7 @@ export function gatewayPolicyView(projects?: Array<{ name: string; path: string 
 } {
   return {
     levels: LEVEL_WHY,
-    tools: Object.entries(TOOL_RULES).map(([name, level]) => ({ name, level, why: LEVEL_WHY[level] })),
+    tools: Object.entries(TOOL_RULES).map(([name, level]) => ({ name, level, why: TOOL_WHY[name] ?? LEVEL_WHY[level] })),
     trust: runtime().trustPolicy.policyPayload(projects ? { projects } : {}),
   };
 }
@@ -165,7 +179,7 @@ export class SuperdeskRuntime {
     return RunContext.current()?.runId ?? 'boot';
   }
 
-  /** 挂到 createApp 的 middleware：L3 真拒绝；L0-L2 审计 + 幂等，挂起仍走框架审批 */
+  /** 挂到 createApp 的 middleware：L3 直接抛错拒绝；L0-L2 如实记录风险分级审计，挂起/放权/人工批准全部由宿主 AsyncRunner 承接 */
   capabilityMiddleware() {
     return this.gateway.asMiddleware(() => this.traceId());
   }
@@ -184,8 +198,7 @@ export class SuperdeskRuntime {
   }
 
   /**
-   * automations 到点派活前：触发去重 + 打扰决策。
-   * 静默/摘要不丢事件 —— 返回 decision 让 main.ts 决定是否真的 submitTask。
+   * 触发去重 + 打扰决策的原语组合（供需要该策略的入口直接调用；当前定时自动化链路使用 coalesceKey 去重 + output-gate 分级投递）。
    */
   proactiveGate(
     automationId: string,

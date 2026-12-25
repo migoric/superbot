@@ -400,10 +400,10 @@ export function GeneralTab() {
           </If>
         </View>
         <View class="flex-row items-center border-t border-border/50 pt-2.5">
-          <Text class="min-w-0 flex-1 text-caption text-muted-foreground">审批放权、长期规矩与执行记录仍在「准则」里管理</Text>
+          <Text class="min-w-0 flex-1 text-caption text-muted-foreground">审批放权、长期规矩与执行记录仍在「权限记忆」里管理</Text>
           <Button
             testID="settings-open-governance"
-            label="打开准则"
+            label="打开权限记忆"
             variant="ghost"
             size="sm"
             onPress={() => {
@@ -568,7 +568,7 @@ export function GeneralTab() {
           />
         </View>
         <Text class="text-caption leading-snug text-faint">
-          三级门控：L0 静默任务仅常规完成只归档不打扰（待审批与失败仍会走 L2 提醒，避免漏拍板）；L1 常规完成只更新看板（按上方应用内通知范围提醒）；L2 才发 Bark/企微/Webhook。推送统一为 ≤450 字结论先行的短汇报。
+          三级门控：L0 静默任务仅常规完成只归档不打扰（待审批与失败仍会走 L2 提醒，避免漏拍板）；L1 常规完成只更新看板（按上方应用内通知范围提醒）；L2 才发 Bark/企微/Webhook。推送统一为 ≤450 字结论先行的短汇报。锁屏/后台提醒依赖 Bark（苹果推送通道）或企业微信通知权限，并非手机 App 自建常驻后台服务。
         </Text>
 
         <View class="flex-row items-center gap-2 border-t border-border/50 pt-2.5">

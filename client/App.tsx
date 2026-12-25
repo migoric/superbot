@@ -143,7 +143,7 @@ function RouterSetupBanner() {
         <Text class="text-small font-medium text-foreground">先配置派活大脑，再开始第一项任务</Text>
         <Text class="text-caption text-muted-foreground">填写主模型 API Key，测试通过后即可使用；密钥只保存在本机。</Text>
       </View>
-      <Button testID="router-setup-open" label="配置主模型" size="sm" onPress={() => openSettings("code")} />
+      <Button testID="router-setup-open" label="配置主模型" size="sm" onPress={() => openSettings("model")} />
     </View>
   );
 }
@@ -159,8 +159,8 @@ const SECTION_NAME: Record<string, string> = {
   tasks: "全部任务",
   now: "此刻",
   hive: "专员团队",
-  automations: "定时任务",
-  governance: "准则",
+  automations: "自动化",
+  governance: "权限与记忆",
 };
 
 function ContextAction(props: {
@@ -221,7 +221,9 @@ function ContextBar() {
       </View>
 
       <ContextAction testID="market-open" label="助手市场" onPress={() => openMarket()} />
-      <ContextAction testID="bot-new" label="新专员" kind="outline" onPress={() => openBotForm()} />
+      <If when={view() === "hive" || view() === "tasks" || view() === "now"}>
+        <ContextAction testID="bot-new" label="新专员" kind="outline" onPress={() => openBotForm()} />
+      </If>
       <ContextAction testID="quick-open-top" label="快捷派活" kind="primary" onPress={() => openQuick()} />
     </TitleBar>
   );
@@ -262,7 +264,7 @@ function TasksWorkspace() {
                       hapticSelection();
                       botFilter.set(active() ? null : b().id);
                     }}
-                    class={`h-6 flex-row items-center rounded-md px-2 transition-all ${
+                    class={`h-7 flex-row items-center rounded-md px-2 transition-all ${
                       active() ? "bg-secondary" : "hover:bg-secondary/60"
                     }`}
                     style={{ transitionTimingFunction: CSS_SPRING.press }}

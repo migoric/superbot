@@ -357,6 +357,10 @@ export interface TaskRecord {
   codeOpts?: CodeOptsDto;
   /** 输出分级：L0 静默 / L1 只进看板 / L2 打断提醒 */
   deliveryLevel?: "L0" | "L1" | "L2";
+  /** 是否 L0 静默归档任务 */
+  quiet?: boolean;
+  /** blackboard 里的来源细分（如 automation） */
+  taskSource?: string;
 }
 
 export interface DeliveryVerificationDto {
@@ -385,6 +389,10 @@ export interface DeliberationSpeechDto {
   at?: number;
   finishedAt?: number;
   error?: string;
+  /** 发言前只读查证来源；空数组表示纯观点推演 */
+  sources?: string[];
+  /** 查证工具失败回退纯模型推演时为 true */
+  factUnverified?: boolean;
 }
 
 export interface DeliberationRoundDto {
@@ -1559,11 +1567,17 @@ export async function postGatewayTrust(
   tool: string,
   enabled: boolean,
   cwd?: string,
+  ttlMinutes?: number,
 ): Promise<{ ok: boolean; trust: NonNullable<GatewayPolicyDto["trust"]> }> {
   const res = await apiFetch(`${API_BASE}/gateway/trust`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ tool, enabled, ...(cwd !== undefined ? { cwd } : {}) }),
+    body: JSON.stringify({
+      tool,
+      enabled,
+      ...(cwd !== undefined ? { cwd } : {}),
+      ...(ttlMinutes !== undefined ? { ttlMinutes } : {}),
+    }),
   });
   if (!res.ok) throw await httpError(res);
   return (await res.json()) as { ok: boolean; trust: NonNullable<GatewayPolicyDto["trust"]> };

@@ -6,6 +6,8 @@ test("桌面：外部 Webhook 可创建、一次性展示令牌、复制调用�
   const app = await desktop(routes);
   await app.waitFor("id:nav-automations");
   await app.press("id:nav-automations");
+  await app.waitFor("id:automations-seg-webhook");
+  await app.press("id:automations-seg-webhook");
   await app.waitFor("id:webhook-panel");
 
   await app.press("id:webhook-create");

@@ -21,6 +21,8 @@ export function withTaskMeta(record: Record<string, unknown>): Record<string, un
     out.acceptanceCriteria = bb.acceptanceCriteria.filter((x): x is string => typeof x === 'string').slice(0, 4);
   }
   if (typeof bb?.taskText === 'string' && bb.taskText) out.taskText = bb.taskText;
+  if (bb?.quiet === true) out.quiet = true;
+  if (typeof bb?.taskSource === 'string' && bb.taskSource) out.taskSource = bb.taskSource;
   if (bb?.codeOpts && typeof bb.codeOpts === 'object') out.codeOpts = bb.codeOpts;
   const status = String(record.status ?? '');
   const kind =
@@ -60,15 +62,16 @@ export function stripTraceForView(record: Record<string, unknown>, stripResultTr
       out.result = rest;
     }
     const spec = out.spec as { messages?: Array<{ role?: string; content?: unknown }>; options?: { blackboard?: Record<string, unknown> } } | undefined;
-    if (spec?.options?.blackboard && 'attachmentInputs' in spec.options.blackboard) {
-      const restBb = { ...spec.options.blackboard };
+    let nextSpec = spec ? { ...spec } : undefined;
+    if (nextSpec?.options?.blackboard && 'attachmentInputs' in nextSpec.options.blackboard) {
+      const restBb = { ...nextSpec.options.blackboard };
       delete restBb.attachmentInputs;
-      out.spec = { ...spec, options: { ...spec.options, blackboard: restBb } };
+      nextSpec = { ...nextSpec, options: { ...nextSpec.options, blackboard: restBb } };
     }
-    if (spec && Array.isArray(spec.messages)) {
-      out.spec = {
-        ...spec,
-        messages: spec.messages.map((m) => {
+    if (nextSpec && Array.isArray(nextSpec.messages)) {
+      nextSpec = {
+        ...nextSpec,
+        messages: nextSpec.messages.map((m) => {
           if (typeof m.content === 'string' && m.content.length > 4000) {
             return { ...m, content: `${m.content.slice(0, 4000)}…` };
           }
@@ -93,6 +96,7 @@ export function stripTraceForView(record: Record<string, unknown>, stripResultTr
         }),
       };
     }
+    if (nextSpec) out.spec = nextSpec;
   }
   return out;
 }

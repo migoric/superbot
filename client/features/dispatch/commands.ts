@@ -3,23 +3,40 @@ import { Menu } from "nsh/desktop";
 import {
   approveSelected,
   botFilter,
+  botFormOpen,
   bots,
   filter,
   focusComposer,
   focusSearch,
+  marketOpen,
   openAutomations,
   openHive,
   openMarket,
   openQuick,
   openSettings,
   openTaskView,
+  paletteOpen,
+  quickOpen,
   rejectSelected,
   selectedTask,
+  settingsOpen,
   setFilter,
   setTargetBot,
   togglePalette,
   view,
 } from "../state/store";
+
+/** 全局批准/拒绝快捷键只在任务工作区、且没有任何弹窗抢焦点时生效（输入框打字也绝不触发） */
+export function taskApprovalShortcutAllowed(): boolean {
+  return (
+    view() === "tasks" &&
+    !paletteOpen() &&
+    !quickOpen() &&
+    !settingsOpen() &&
+    !marketOpen() &&
+    !botFormOpen()
+  );
+}
 
 /**
  * 命令只定义一次：键盘快捷键、菜单栏、右键菜单都调用 store 里同一个动作。
@@ -38,15 +55,25 @@ export function installCommands() {
       "mod+2": () => setFilter("approval"),
       "mod+3": () => setFilter("running"),
       "mod+4": () => setFilter("done"),
-      "mod+enter": approveSelected,
-      "mod+backspace": rejectSelected,
     });
+    const unbindApproval = keymap.bind(
+      {
+        "mod+enter": () => {
+          if (taskApprovalShortcutAllowed()) approveSelected();
+        },
+        "mod+backspace": () => {
+          if (taskApprovalShortcutAllowed()) rejectSelected();
+        },
+      },
+      { when: "notEditing" },
+    );
     cleanup(unbind);
+    cleanup(unbindApproval);
   });
 
   effect(() => {
     const current = selectedTask();
-    const canApprove = current?.state === "needs_approval";
+    const canApprove = current?.state === "needs_approval" && taskApprovalShortcutAllowed();
     const noBot = botFilter() === null;
 
     Menu.setApplicationMenu([
@@ -65,9 +92,9 @@ export function installCommands() {
         ],
       },
       {
-        label: "专员名册",
+        label: "助手团队",
         submenu: [
-          { label: "打开专员名册", symbol: "person.3", checked: view() === "hive", onSelect: openHive },
+          { label: "打开助手团队", symbol: "person.3", checked: view() === "hive", onSelect: openHive },
           { label: "打开自动化", symbol: "clock", checked: view() === "automations", onSelect: openAutomations },
           { label: "回到任务工作区", symbol: "square.grid.2x2", checked: view() === "tasks", onSelect: openTaskView },
           { type: "separator" },
@@ -89,7 +116,7 @@ export function installCommands() {
           { label: "已结束", shortcut: "mod+4", checked: filter() === "done" && noBot, onSelect: () => setFilter("done") },
           { type: "separator" },
           {
-            label: "只看 Bot",
+            label: "按专员筛选",
             submenu: bots().map((b) => ({
               label: b.name,
               checked: view() === "tasks" && botFilter() === b.id,

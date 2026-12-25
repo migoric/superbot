@@ -195,6 +195,7 @@ function RouteBar() {
                 >
                   <Text class="ms-1 shrink-0 text-caption font-medium text-approval">{`需 ${approvals()} 次批准`}</Text>
                 </If>
+                <Text class="ms-1 shrink-0 text-caption text-faint">· 预判仅供参考</Text>
               </View>
             </If>
           }

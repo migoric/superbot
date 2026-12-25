@@ -870,6 +870,9 @@ function PhoneConnectionPanel() {
         <Text class="text-caption leading-relaxed text-muted-foreground">
           在 Mac 的「设置 → 通用 → 手机局域网配对」开启配对，复制局域网地址和访问密钥。多人协同时，粘贴负责人发给你的成员令牌（sbt_…）即可按自己的角色接入；手机与 Mac 需在同一 Wi-Fi，外网建议用 Tailscale。
         </Text>
+        <Text class="text-caption leading-relaxed text-faint">
+          远程提醒说明：锁屏或 App 退到后台时的提醒由 Mac 端通过 Bark 或企业微信机器人发送，不是 SuperBot 手机端自建的常驻后台推送。收不到提醒时请检查 Mac 的「设置 → 通用 → 远程推送」与手机上 Bark / 企微的通知权限。
+        </Text>
         <If when={collabState() !== null}>
           <View testID="phone-collab-identity" class="flex-row items-center gap-2 rounded-xl bg-secondary/50 px-3 py-2">
             <Text class="min-w-0 flex-1 text-small font-medium text-foreground">

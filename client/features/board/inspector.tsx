@@ -30,8 +30,9 @@ import {
   rejectWithReason,
   botFilter,
   botMood,
+  closeDetail,
+  prepareRedispatchEdit,
   detailMode,
-  detailOpen,
   elapsed,
   formatClock,
   formatTokens,
@@ -735,6 +736,7 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
         ]
       : []),
     ...(task().state === "failed" && !isViewer() ? [{ id: "redispatch", label: "再派一次", icon: "arrow.clockwise" }] : []),
+    ...(!isTaskActive(task()) && !isViewer() ? [{ id: "redispatch-edit", label: "编辑后重派…", icon: "square.and.pencil" }] : []),
     ...(isTaskActive(task()) && !isViewer() ? [{ id: "cancel", label: "取消任务", icon: "xmark.circle", destructive: true }] : []),
     ...(!isViewer() ? [
       { id: "pin", label: task().pinned ? "取消置顶" : "置顶", icon: "pin" },
@@ -750,6 +752,7 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
     if (id === "approve") approve(task().id);
     else if (id === "reject") reject(task().id);
     else if (id === "redispatch") void redispatch(task().id);
+    else if (id === "redispatch-edit") void prepareRedispatchEdit(task().id);
     else if (id === "cancel") void cancelTask(task().id);
     else if (id === "pin") void togglePinTask(task().id);
     else if (id === "rename") openRenameTask(task().id);
@@ -768,7 +771,7 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
       <View class={`h-[52px] shrink-0 flex-row items-center gap-2.5 border-b border-border/60 ${compact() ? "px-4" : "px-6"}`}>
         <View
           testID="back-to-now"
-          onPress={() => detailOpen.set(false)}
+          onPress={() => closeDetail()}
           class="h-7 flex-row items-center gap-0.5 rounded-md pe-2 transition-colors hover:bg-secondary"
         >
           <Icon name="breeze-chevron-left" class="size-3.5 tint-muted-foreground" />
@@ -828,7 +831,7 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
                     <Spec label="用时" value={elapsed(task())} />
                     <Spec label="进度" value={task().steps.length > 0 ? `${percent()}%` : "—"} />
                     <Spec label="Tokens" value={formatTokens(task().tokens)} />
-                    <Spec label="费用" value={task().cost > 0 ? `$${task().cost.toFixed(5)}` : "—"} />
+                    <Spec label="费用" value={task().cost > 0 ? `$${task().cost.toFixed(4)}` : "—"} />
                   </View>
                   <If when={task().steps.length > 0 && (running() || queued())}>
                     <View class="mt-2.5">

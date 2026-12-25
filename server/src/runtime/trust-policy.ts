@@ -62,6 +62,8 @@ export interface TrustPolicySnapshot {
   codeCwds: string[];
   /** 兼容旧版前端的字段别名（与 codeCwds 同值） */
   claudeCodeCwds: string[];
+  /** 临时放权到期时间戳（ms）：key 为工具名或 `code_agent@<normCwd>`，仅在未过期时出现 */
+  tempGrants?: Record<string, number>;
   updatedAt: number;
 }
 
@@ -76,6 +78,8 @@ export class TrustPolicyStore {
   private readonly enabled = new Set<string>();
   /** code_agent 编程放权的绝对项目目录集合（精确匹配 cwd） */
   private readonly codeCwds = new Set<string>();
+  /** 临时放权：key = 工具名或 `code_agent@${normCwd}`，value = 到期时间戳 */
+  private readonly tempGrants = new Map<string, number>();
   private updatedAt = 0;
 
   constructor(opts: { file?: string; now?: () => number } = {}) {
@@ -98,6 +102,15 @@ export class TrustPolicyStore {
         for (const cwd of rawCwds) {
           if (typeof cwd === 'string' && isAbsolute(cwd.trim())) this.codeCwds.add(normalizeCwd(cwd));
         }
+        if (parsed.tempGrants && typeof parsed.tempGrants === 'object' && !Array.isArray(parsed.tempGrants)) {
+          const now = this.now();
+          for (const [k, exp] of Object.entries(parsed.tempGrants)) {
+            if (typeof exp === 'number' && exp > now) {
+              const tool = k.startsWith('code_agent@') ? 'code_agent' : k;
+              if (CATALOG_NAMES.has(tool)) this.tempGrants.set(k, exp);
+            }
+          }
+        }
         this.updatedAt = typeof parsed.updatedAt === 'number' ? parsed.updatedAt : this.now();
       } catch {
         // 文件损坏按空集启动（宁可多让人批一次，绝不带着来路不明的放权启动）
@@ -105,24 +118,49 @@ export class TrustPolicyStore {
     }
   }
 
-  /** 当前至少有一条生效放权规则的工具名（code_agent 仅在放了 ≥1 个目录时出现） */
+  private tempKey(tool: string, cwd?: string): string {
+    return tool === 'code_agent' && cwd ? `code_agent@${normalizeCwd(cwd)}` : tool;
+  }
+
+  private pruneTemp(): void {
+    const now = this.now();
+    for (const [k, exp] of this.tempGrants) {
+      if (exp <= now) this.tempGrants.delete(k);
+    }
+  }
+
+  /** 当前至少有一条生效放权规则的工具名（含临时放权；code_agent 仅在放了 ≥1 个目录时出现） */
   list(): string[] {
+    this.pruneTemp();
+    const hasTempCode = [...this.tempGrants.keys()].some((k) => k.startsWith('code_agent@'));
     return APPROVAL_TOOL_CATALOG.filter((t) =>
-      t.name === 'code_agent' ? this.codeCwds.size > 0 : this.enabled.has(t.name),
+      t.name === 'code_agent'
+        ? this.codeCwds.size > 0 || hasTempCode
+        : this.enabled.has(t.name) || this.tempGrants.has(t.name),
     ).map((t) => t.name);
   }
 
   codeDirs(): string[] {
-    return Array.from(this.codeCwds).sort((a, b) => a.localeCompare(b));
+    this.pruneTemp();
+    const all = new Set<string>(this.codeCwds);
+    for (const k of this.tempGrants.keys()) {
+      if (k.startsWith('code_agent@')) all.add(k.slice('code_agent@'.length));
+    }
+    return Array.from(all).sort((a, b) => a.localeCompare(b));
   }
 
   isAutoApproved(toolName: string, input?: Record<string, unknown>): boolean {
+    this.pruneTemp();
     if (toolName === 'code_agent') {
       const raw = input?.cwd;
       if (typeof raw !== 'string' || !isAbsolute(raw.trim())) return false;
-      return this.codeCwds.has(normalizeCwd(raw));
+      const norm = normalizeCwd(raw);
+      return this.codeCwds.has(norm) || (this.tempGrants.get(`code_agent@${norm}`) ?? 0) > this.now();
     }
-    return CATALOG_NAMES.has(toolName) && this.enabled.has(toolName);
+    return (
+      CATALOG_NAMES.has(toolName) &&
+      (this.enabled.has(toolName) || (this.tempGrants.get(toolName) ?? 0) > this.now())
+    );
   }
 
   setAutoApprove(tool: string, enabled: boolean, cwd?: string): TrustPolicySnapshot {
@@ -136,10 +174,34 @@ export class TrustPolicyStore {
       const norm = normalizeCwd(cwd);
       if (enabled) this.codeCwds.add(norm);
       else this.codeCwds.delete(norm);
+      this.tempGrants.delete(this.tempKey(tool, norm));
     } else if (enabled) {
       this.enabled.add(tool);
+      this.tempGrants.delete(tool);
     } else {
       this.enabled.delete(tool);
+      this.tempGrants.delete(tool);
+    }
+    this.updatedAt = this.now();
+    this.save();
+    return this.snapshot();
+  }
+
+  /** 临时放权（如「仅 30 分钟免批」）：到期后 isAutoApproved 自动回落为 false，无需人工收回 */
+  grantTemp(tool: string, cwd: string | undefined, ttlMs: number): TrustPolicySnapshot {
+    if (typeof tool !== 'string' || !CATALOG_NAMES.has(tool)) {
+      throw new Error(`工具「${String(tool)}」不在可放权清单里（只支持三类需审批的 L2 工具）`);
+    }
+    if (!Number.isFinite(ttlMs) || ttlMs < 60_000 || ttlMs > 24 * 60 * 60 * 1000) {
+      throw new Error('临时放权时长须在 1 分钟到 24 小时之间');
+    }
+    if (tool === 'code_agent') {
+      if (typeof cwd !== 'string' || !isAbsolute(cwd.trim())) {
+        throw new Error('编程任务放权必须指定项目目录的绝对路径 cwd');
+      }
+      this.tempGrants.set(this.tempKey(tool, cwd), this.now() + ttlMs);
+    } else {
+      this.tempGrants.set(tool, this.now() + ttlMs);
     }
     this.updatedAt = this.now();
     this.save();
@@ -147,21 +209,38 @@ export class TrustPolicyStore {
   }
 
   snapshot(): TrustPolicySnapshot {
-    const dirs = this.codeDirs();
-    return { autoApprove: this.list(), codeCwds: dirs, claudeCodeCwds: dirs, updatedAt: this.updatedAt };
+    this.pruneTemp();
+    // 落盘的 autoApprove / codeCwds 只存永久放权！临时放权单独存 tempGrants，
+    // 否则重启回放时 temp 项会被当作永久放权写进 enabled/codeCwds 集合，到期也不失效。
+    const permDirs = Array.from(this.codeCwds).sort((a, b) => a.localeCompare(b));
+    const permAuto = APPROVAL_TOOL_CATALOG.filter((t) =>
+      t.name === 'code_agent' ? permDirs.length > 0 : this.enabled.has(t.name),
+    ).map((t) => t.name);
+    const temp: Record<string, number> = {};
+    for (const [k, exp] of this.tempGrants) temp[k] = exp;
+    return {
+      autoApprove: permAuto,
+      codeCwds: permDirs,
+      claudeCodeCwds: permDirs,
+      ...(Object.keys(temp).length > 0 ? { tempGrants: temp } : {}),
+      updatedAt: this.updatedAt,
+    };
   }
 
   policyPayload(extra: TrustProjectsInput = {}) {
+    this.pruneTemp();
     const dirs = this.codeDirs();
+    const tempRecord = this.snapshot().tempGrants ?? {};
     return {
       autoApprove: this.list(),
       codeCwds: dirs,
       claudeCodeCwds: dirs,
+      tempGrants: tempRecord,
       projects: extra.projects ?? [],
       candidates: APPROVAL_TOOL_CATALOG.map((c) => ({
         ...c,
-        autoApprove: c.name === 'code_agent' ? dirs.length > 0 : this.enabled.has(c.name),
-        ...(c.name === 'code_agent' ? { cwds: dirs } : {}),
+        autoApprove: this.isAutoApproved(c.name) || (c.name === 'code_agent' && this.codeDirs().some((d) => this.isAutoApproved('code_agent', { cwd: d }))),
+        ...(c.name === 'code_agent' ? { cwds: this.codeDirs() } : {}),
       })),
     };
   }

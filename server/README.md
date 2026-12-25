@@ -254,8 +254,8 @@ v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 
 | 2/6 四层架构 | `index.ts` | `SuperdeskRuntime` 装配四层；审计落盘 `.superdesk/audit.jsonl`（跟随 tasks 目录），进程级单例 |
 | 3/6 记忆系统 | `memory.ts` | 写入（提炼→敏感过滤→旧值撤销）/ 召回（改写→时效衰减→预算裁剪）/ 分层晋升 working→episodic→semantic→profile；「以后……」规矩走 `writeFact` 直接写 profile 层（规矩是已提炼好的事实），与 `rules.json` 双写不改其契约 |
 | 4/6 工具网关 | `gateway.ts` | L0 只读放行 / L1 可撤销 / L2 一次性令牌+24h 超时 / L3 拒绝；幂等键；挂 `createApp({ middleware })` 缝——L3 真拒绝，L0-L2 审计+幂等，**挂起仍走框架 `approval:'required'`**，不重复实现状态机 |
-| 5/6 主动调度 | `proactive.ts` | 触发去重+租约+心跳静默；打扰决策 重要性×紧急度×免打扰 → push/wechat/email-digest/silent；automations 到点派活前过 `proactiveGate`（审计+日志，仍照常派活） |
-| 6/6 安全+恢复 | `trust.ts` / `checkpoint.ts` | 外部内容（邮件/web/转发）注入指令剥离 + 标 `origin=web`，**来源比自称可信**（传 `origin=user` 也不能冒充）；步骤级检查点回放不重调、非确定性边界回放报错；崩溃恢复已有 `resumePending()` + FileTaskStore |
+| 5/6 主动调度 | `proactive.ts` / `output-gate.ts` | 打扰决策 重要性×紧急度×免打扰 → push/wechat/email-digest/silent（`/proactive/channel` 可查询）；定时自动化实际去重靠 `submitTask` 的 `coalesceKey` 合批门禁、连续失败自动暂停与 `output-gate` 三级投递门控 |
+| 6/6 安全+恢复 | `trust.ts` / `checkpoint.ts` | 外部内容（邮件/web/转发）注入指令剥离 + 标 `origin=web`，**来源比自称可信**（传 `origin=user` 也不能冒充）；`CheckpointLog` 提供步骤固化/回放工具方法（类级单测覆盖），Agent 任务崩溃恢复实际走 `resumePending()` + FileTaskStore 整轮续跑（非步骤级快照回放） |
 | 横切 | `audit.ts` | append-only 行为记录（trace_id / token / 成本 / 风险等级），用户可见「Agent 做过什么、为什么」 |
 
 **新增只读端点**（现有端点契约一行未动）：
@@ -268,7 +268,14 @@ v17 把 Mira bot 文档里的几块能力做进 superdesk，全部是**数据 + 
 | `GET /audit` | 行为记录 + 落盘条数 + 人可读 record |
 | `POST /proactive/channel` `{ importance, urgency, quietHours }` | 打扰决策（channel / score / why） |
 
-**接入点**（叠加，不替换）：`/dispatch` 入口挂信任边界（仅外部 source 生效，用户直接派活原样）；「以后……」分支写 profile 记忆 + 审计；`buildRouter` 挂 gateway middleware；automations 到点挂 `proactiveGate`。
+**接入点**（叠加，不替换）：`/dispatch` 入口挂信任边界（仅外部 source 生效，用户直接派活原样）；「以后……」分支写 profile 记忆 + 审计；`buildRouter` 挂 gateway middleware（L3 直接抛错拒绝；L0-L2 只记风险分级审计，真实挂起/批准/放权由框架 `approval:'required'` 与 `AsyncRunner.approve` 承接，`ToolGateway.decide/approve` 的一次性令牌与 `idempotent` 为独立策略原语，不重复拦截宿主任务流）；打扰分级经 `/proactive/channel` 与 `output-gate` 落地。
+
+### 路由硬约束与上下文成本控制（v40）
+
+- **显式点名不漂移**：用户带 `botId` 点名专员时，首条消息除保留 `@专员名` 前缀外，追加【指定专员执行】块，明确该专员对应的交付工具（writer→writer、research→researcher、translator→translator、ops→screen_*、code→code_agent、自建文本助手→delegate(botId)），要求工具/引擎未就绪或审批被拒时如实报错，不得擅自改派其它专员。
+- **大附件落盘瘦身**：附件合计 ≤8,000 字保持全文内联；>8,000 字时全文以 `0o600` 权限落盘到 tasks 同目录 `attachments/`（7 天自动清理），Router 上下文只带落盘绝对路径 + 前 1,200 字预览，专员用 `read_text_file` 按需读取全文。
+- **简单交付自适应复核**：无本机/代码副作用工具的短回答（≤120 字、判据 ≤2 条且规则自检零问题）或规矩确认只跑确定性规则自检，省去一次模型复核往返（`verification.mode === 'rules'`）；设 `SUPERDESK_VERIFY_MODEL=0` 可全局关闭模型复核。复杂交付仍走模型复核与一次纯文本修订。
+- **记忆直达执行专员**：researcher / writer / translator / delegate 的 `system(task)` 按各自入参召回非 `rule:` 长期偏好，避免 Router 转述丢失细节。
 
 **验证**：`npm run verify` **74/74**（原门禁零回归）、`npm run verify:runtime` **37/37**（逐图断言）、`typecheck` 0 错、`build` ✓。两个真实适配缺口在移植时修掉：规矩文本不该再过领域提炼器（加 `writeFact`）；信任边界的「不可冒充」按 source 判定而非调用方自称。
 

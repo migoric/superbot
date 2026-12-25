@@ -57,6 +57,8 @@ export interface DeliberationSpeech {
   error?: string;
   /** 发言前用只读工具查证过的来源（文件路径 / 目录 / URL / git 目录），空数组表示纯凭模型知识发言 */
   sources?: string[];
+  /** 本打算只读查证但工具循环失败、回退为纯模型推演时为 true（前端据此提示「未经联网/文件核实」） */
+  factUnverified?: boolean;
 }
 
 export interface DeliberationRound {
@@ -927,6 +929,7 @@ export async function runRoundtable(input: RunRoundtableInput): Promise<AgentRun
           } catch (factErr) {
             console.warn(`[deliberate] ${speech.name} 只读查证回退为纯文本：`, factErr instanceof Error ? factErr.message : factErr);
             out = await callModel({ system, prompt, maxTokens, ...(input.signal ? { signal: input.signal } : {}) });
+            speech.factUnverified = true;
           }
         } else {
           out = await callModel({

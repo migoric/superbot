@@ -85,6 +85,6 @@ export function withCost(
 export const LEVEL_WHY: Record<RiskLevel, string> = {
   L0: '只读：自动放行，结果写入日志',
   L1: '草稿/可撤销：自动放行，留撤销点',
-  L2: '花钱/对外发送：必须本人确认，带一次性令牌',
+  L2: '有副作用或对外影响：默认需本人确认（已放权除外）',
   L3: '禁止：永不自动执行，拒绝并记入审计',
 };

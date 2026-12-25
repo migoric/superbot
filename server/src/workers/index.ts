@@ -15,6 +15,29 @@
 import { SubAgent } from '@migor/agentia';
 import { findBot, type BotEffort } from '../bots/bots.js';
 import { rulesOf } from '../bots/rules.js';
+import { runtime } from '../runtime/index.js';
+
+/**
+ * 非「规矩」类长期偏好直达执行专员：Router 转述可能丢细节，专员在自己的隔离 system 里按入参关键词召回一次。
+ * 与 rules.ts 的长期规矩分开（规矩已由 rulesLines 注入），只注入真正命中关键词的事实/偏好。
+ */
+function workerMemoryLines(input: Record<string, unknown>): string[] {
+  try {
+    const query = Object.values(input)
+      .filter((v): v is string => typeof v === 'string')
+      .join('\n');
+    if (!query.trim()) return [];
+    const recalled = runtime().memory.recallPath(query, { maxEntries: 3, maxChars: 360 });
+    const usable = recalled.injected.filter((e) => !e.key.startsWith('rule:'));
+    if (usable.length === 0) return [];
+    return [
+      '用户长期偏好与相关事实（与本次任务冲突时以任务里的最新明确要求为准）：',
+      ...usable.map((e) => `- ${e.value}`),
+    ];
+  } catch {
+    return [];
+  }
+}
 
 const EFFORT_GUIDE: Record<BotEffort, string> = {
   low: '本次推理强度为「低」：直接给核心结论，不做扩展推演，正文控制在 200 字以内。',
@@ -49,11 +72,12 @@ function delegateSystem(task: Record<string, unknown>): string {
     effortLine(bot.effort),
   ];
   lines.push(...rulesLines(bot.id));
+  lines.push(...workerMemoryLines(task));
   lines.push('（运行提示：全部中间过程不外传；你的最终回复将作为报告原样交回主 agent。）');
   return lines.join('\n');
 }
 
-function builtinSystem(botId: string, base: string[], withTools: boolean, extra?: string[]): string {
+function builtinSystem(botId: string, base: string[], withTools: boolean, extra?: string[], taskInput?: Record<string, unknown>): string {
   const bot = findBot(botId);
   const lines = [...base];
   if (bot) {
@@ -70,6 +94,7 @@ function builtinSystem(botId: string, base: string[], withTools: boolean, extra?
   }
   lines.push(effortLine(bot?.effort));
   lines.push(...rulesLines(botId));
+  if (taskInput) lines.push(...workerMemoryLines(taskInput));
   return lines.join('\n');
 }
 
@@ -87,7 +112,7 @@ export class Workers {
     },
     tools: ['research-tools'],
     maxIterations: 20,
-    system: () =>
+    system: (input) =>
       builtinSystem(
         'research',
         [
@@ -96,6 +121,8 @@ export class Workers {
           '工具预算：最多调用 12 次只读工具（同一轮能并行发起的搜索/read 尽量并行，省轮次），优先用 find_files / search_text / bash 精准定位；拿到够用的材料立即收口写结论，避免无意义重复搜同一个关键词。',
         ],
         true,
+        undefined,
+        input,
       ),
   })
   researcher(_input: { question: string }): void {}
@@ -113,7 +140,7 @@ export class Workers {
     },
     tools: ['research-tools'],
     maxIterations: 14,
-    system: () =>
+    system: (input) =>
       builtinSystem(
         'writer',
         [
@@ -122,6 +149,7 @@ export class Workers {
         ],
         true,
         ['不要杜撰事实——素材与只读工具都没提供的信息留空或标注「待补」。'],
+        input,
       ),
   })
   writer(_input: { brief: string }): void {}
@@ -159,7 +187,7 @@ export class Workers {
     },
     tools: ['research-tools/read_text_file'],
     maxIterations: 4,
-    system: () =>
+    system: (input) =>
       builtinSystem(
         'translator',
         [
@@ -168,6 +196,8 @@ export class Workers {
           '拿不准的专有名词保留原文并在译文后括号注明。用户给的是本地文件路径时可用 read_text_file 读出原文再翻译。',
         ],
         false,
+        undefined,
+        input,
       ),
   })
   translator(_input: { text: string; target?: string }): void {}

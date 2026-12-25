@@ -16,10 +16,10 @@ import {
   draft,
   elapsed,
   reject,
-  selectTask,
+  openTaskInWorkspace,
   summaryOf,
   taskCode,
-  openTaskView,
+  setFilter,
   tasks,
   type Task,
 } from "../state/store";
@@ -40,7 +40,15 @@ function recentDone(): Task[] {
   return tasks()
     .filter((t) => t.state === "done" || t.state === "failed")
     .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, 4);
+    .slice(0, 8);
+}
+
+function todaySummary(): { done: number; quiet: number } {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  const start = d.getTime();
+  const list = tasks().filter((t) => t.state === "done" && (t.finishedAt ?? t.createdAt) >= start);
+  return { done: list.length, quiet: list.filter((t) => t.quiet === true || t.deliveryLevel === "L0").length };
 }
 
 const STATE_TEXT: Record<Task["state"], string> = {
@@ -109,7 +117,7 @@ function ActiveCard(props: { task: () => Task; index: number }) {
         <View class="min-w-0 flex-1 gap-1">
           <View
             testID={`now-task-${task().id}`}
-            onPress={() => selectTask(task().id)}
+            onPress={() => openTaskInWorkspace(task().id)}
             class="flex-row items-center gap-3"
           >
             <Text class="min-w-0 flex-1 truncate text-subhead font-semibold tracking-[-0.01em] text-foreground" style={{ numberOfLines: 1 }}>
@@ -132,9 +140,9 @@ function ActiveCard(props: { task: () => Task; index: number }) {
 }
 
 const STARTERS: { text: string }[] = [
-  { text: "帮我调研 NSH 的动效写法，整理成周报" },
-  { text: "把昨天的进展汇总成几句话发给我" },
-  { text: "翻译一段英文并润色" },
+  { text: "帮我找一下桌面和下载目录里最近的合同 PDF，列个清单" },
+  { text: "把这周的工作区改动整理成一份简洁周报" },
+  { text: "把这段话翻译成地道英文，保留专业术语" },
 ];
 
 function EmptyNow() {
@@ -171,14 +179,25 @@ function DoneRow(props: { task: Task }) {
   const t = () => props.task;
   const failed = () => t().state === "failed";
   const botName = () => botById(t().botId)?.name ?? "小助";
+  const tag = () => {
+    if (failed()) return "失败";
+    if (t().quiet || t().deliveryLevel === "L0") return "静默";
+    if (t().taskSource === "automation") return "定时";
+    return null;
+  };
   return (
     <View
-      onPress={() => selectTask(t().id)}
+      onPress={() => openTaskInWorkspace(t().id)}
       class="flex-row items-center gap-3 rounded-xl px-3 py-2.5 transition-colors duration-150 hover:bg-secondary/50"
     >
       <View class={`size-1.5 shrink-0 rounded-full ${failed() ? "bg-failed" : "bg-done"}`} />
       <Text class="min-w-0 flex-1 truncate text-small text-foreground" style={{ numberOfLines: 1 }}>{t().title}</Text>
-      <Text class="shrink-0 text-caption text-faint">{failed() ? "失败 · " : ""}{botName()}</Text>
+      <If when={tag() !== null}>
+        <View class="shrink-0 rounded-md bg-secondary px-1.5 py-0.5">
+          <Text class={`text-caption ${failed() ? "text-failed" : "text-muted-foreground"}`}>{tag() ?? ""}</Text>
+        </View>
+      </If>
+      <Text class="shrink-0 text-caption text-faint">{botName()}</Text>
       <Text class="w-8 shrink-0 text-end text-caption tabular-nums text-faint">{elapsed(t())}</Text>
     </View>
   );
@@ -232,12 +251,25 @@ export function NowView() {
           <If when={done().length > 0}>
             <View class="mt-8 border-t border-border/70 pt-4">
               <View class="flex-row items-center gap-2 px-3 pb-1.5">
-                <Text class="text-small font-semibold text-muted-foreground">最近结果</Text>
-                <View class="flex-1" />
+                <View class="min-w-0 flex-1 flex-col gap-0.5">
+                  <Text class="text-small font-semibold text-muted-foreground">最近结果</Text>
+                  <Text class="text-caption text-faint">
+                    {`今日已完成 ${todaySummary().done} 件 · 其中静默产出 ${todaySummary().quiet} 件`}
+                  </Text>
+                </View>
+                <BaseButton
+                  testID="now-view-done-tasks"
+                  onPress={() => {
+                    setFilter("done");
+                  }}
+                  class="h-7 flex-row items-center rounded-md px-2 transition-colors hover:bg-secondary"
+                >
+                  <Text class="text-caption text-signal-ink">只看已完成</Text>
+                </BaseButton>
                 <BaseButton
                   testID="now-open-all-tasks"
-                  onPress={() => openTaskView()}
-                  class="h-6 flex-row items-center rounded-md px-2 transition-colors hover:bg-secondary"
+                  onPress={() => setFilter("all")}
+                  class="h-7 flex-row items-center rounded-md px-2 transition-colors hover:bg-secondary"
                 >
                   <Text class="text-caption text-signal-ink">全部任务与筛选 →</Text>
                 </BaseButton>

@@ -1,4 +1,4 @@
-import { effect, Scroll, Text, View } from "nsh";
+import { effect, Scroll, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { Button } from "../../ui/button";
 import { Icon } from "../../ui/icon";
@@ -346,6 +346,7 @@ function StructuredPanel() {
 }
 
 export function AutomationsView() {
+  const seg = signal<"schedule" | "webhook">("schedule");
   const list = () => {
     const all = automations();
     return [...all].sort((a, b) => Number(b.needsAttention === true || (b.consecutiveFailures ?? 0) >= 3) - Number(a.needsAttention === true || (a.consecutiveFailures ?? 0) >= 3));
@@ -360,9 +361,38 @@ export function AutomationsView() {
           <Text class="text-caption text-faint">AUTOMATIONS · 定时任务</Text>
           <Text class="mt-1.5 text-hero font-semibold tracking-[-0.03em] text-foreground">时刻表</Text>
           <Text class="mt-2 max-w-[620px] text-body leading-relaxed text-muted-foreground">
-            说一句「每天早上 9 点，……」「每 30 分钟，……」就能建；也可以展开自定义排期精确设置频率、执行对象与单次时间。
+            定时任务按排期自动跑；外部触发（Webhook）则由 GitHub、CI 或脚本 POST 事件触发，两者分开管理互不混淆。
           </Text>
 
+          <View class="mt-4 flex-row items-center gap-2">
+            <BaseButton
+              testID="automations-seg-schedule"
+              onPress={() => seg.set("schedule")}
+              class={`h-8 flex-row items-center rounded-full border px-3.5 transition-colors ${
+                seg() === "schedule" ? "border-primary bg-primary" : "border-border/70 bg-card hover:bg-secondary"
+              }`}
+            >
+              <Text class={`text-small font-medium ${seg() === "schedule" ? "text-primary-foreground" : "text-foreground"}`}>定时任务</Text>
+            </BaseButton>
+            <BaseButton
+              testID="automations-seg-webhook"
+              onPress={() => seg.set("webhook")}
+              class={`h-8 flex-row items-center rounded-full border px-3.5 transition-colors ${
+                seg() === "webhook" ? "border-primary bg-primary" : "border-border/70 bg-card hover:bg-secondary"
+              }`}
+            >
+              <Text class={`text-small font-medium ${seg() === "webhook" ? "text-primary-foreground" : "text-foreground"}`}>外部触发 · Webhook</Text>
+            </BaseButton>
+          </View>
+
+          <If
+            when={seg() === "schedule"}
+            else={
+              <View class="mt-6">
+                <WebhookPanel />
+              </View>
+            }
+          >
           <View
             class="mt-6 gap-3 rounded-[22px] border border-border/50 bg-card p-4"
             style={{ boxShadow: SHADOW_CARD }}
@@ -455,7 +485,7 @@ export function AutomationsView() {
               </Each>
             </View>
           </If>
-          <WebhookPanel />
+          </If>
         </View>
       </Scroll>
     </View>

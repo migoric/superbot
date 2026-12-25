@@ -86,8 +86,21 @@ export class ToolGateway {
     this.rules = opts.rules ?? {};
   }
 
+  /** 待确认令牌上限保护：防只进不出的内存膨胀（先清过期，再清已消费旧项） */
+  private prunePending(): void {
+    const now = this.now();
+    for (const [k, p] of this.pending) {
+      if (p.used || now > p.expiresAt) this.pending.delete(k);
+    }
+    if (this.pending.size > 500) {
+      const entries = [...this.pending.entries()].sort((a, b) => a[1].expiresAt - b[1].expiresAt);
+      for (const [k] of entries.slice(0, this.pending.size - 500)) this.pending.delete(k);
+    }
+  }
+
   /** 判定一次调用：不执行，只决定 allow / confirm / deny 与令牌 */
   decide(tool: ClassifyInput, input: Record<string, unknown>, traceId: string): GatewayDecision {
+    this.prunePending();
     const rule = classifyTool({
       ...tool,
       ...(this.rules[tool.name] ? { forceLevel: this.rules[tool.name] } : {}),
@@ -236,15 +249,18 @@ export class ToolGateway {
         );
         throw new Error(`工具网关拒绝：${d.why}`);
       }
-      // L0/L1/L2 的放行与确认由框架 approval:'required' + 宿主审批路由承接；
-      // 这里只记审计，避免与 TaskRecord 的 suspended 状态双份实现。
-      // 注意：绝不在此处缓存已完成工具结果 —— 读文件/跑测试/改代码再次以相同参数调用时必须真执行，
-      // 跨任务结果缓存会让重跑假成功、文件更新后仍读到旧内容。
-      this.decide(
-        { name: call.capability.name, forceLevel: level },
-        (call.input ?? {}) as Record<string, unknown>,
-        traceIdOf(),
-      );
+      // L0/L1/L2 的真实放行与挂起确认由框架 approval:'required' + 宿主审批路由（AsyncRunner.approve）承接；
+      // 这里绝不调 decide()：否则会为每次 L2 调用伪造「等待确认」审计并生成永不被消费的令牌。
+      // 只如实记录风险分级，审计里的批准/拒绝以宿主审批链实际写入的 approval.decided 为准。
+      // 注意：绝不在此处缓存已完成工具结果 —— 读文件/跑测试/改代码再次以相同参数调用时必须真执行。
+      this.audit.append({
+        traceId: traceIdOf(),
+        actor: 'agent',
+        action: `${call.capability.name} 调用（风险分级 ${level}，审批由宿主任务流承接）`,
+        decision: level === 'L2' ? 'record' : 'allow',
+        level,
+        detail: { tool: call.capability.name, level, approvalVia: 'host' },
+      });
       return next();
     };
   }

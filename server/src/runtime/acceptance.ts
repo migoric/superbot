@@ -92,7 +92,7 @@ export function runDeterministicChecks(input: {
     return issues;
   }
   if (!input.confirmOnly) {
-    const shortByDesign = /不超过\s*\d{1,5}\s*字|\d{1,5}\s*字以内|控制在\s*\d{1,5}\s*字|只写答案|只给答案|只输出|直接回答|一句话/.test(input.taskText);
+    const shortByDesign = /不超过\s*\d{1,5}\s*字|\d{1,5}\s*字以内|控制在\s*\d{1,5}\s*字|只写答案|只给.{0,4}(?:答案|数字|结果)|只回答.{0,4}|只输出|直接回答|一句话/.test(input.taskText);
     if (!shortByDesign && text.length < 6) issues.push(`交付正文过短（仅 ${text.length} 字），缺少实质内容`);
     if (/待补充|此处省略|（略）|未完待续|\[待填|\[待补充/.test(text)) {
       issues.push('正文包含「待补充 / 省略 / 未完待续」等未完成标记');
@@ -225,8 +225,31 @@ export interface VerifyDeliveryInput {
   toolNames?: string[];
   deliberate?: boolean;
   mock?: boolean;
+  skipModelReview?: boolean;
   signal?: AbortSignal;
   now?: () => number;
+}
+
+/**
+ * 保守判断「无需再花一次模型调用做复核」的简单交付：
+ * - 只限无本机/代码副作用工具的短回答（≤120 字、判据 ≤2 条且确定性规则自检零问题）或简短规矩确认；
+ * - 显式设 SUPERDESK_VERIFY_MODEL=0 可全局关闭模型复核（仍保留规则自检）。
+ * 长报告、方案对比、代码/点屏/命令结果照常走模型复核。
+ */
+export function shouldSkipModelReview(input: {
+  taskText: string;
+  finalText: string;
+  criteria: string[];
+  source?: string;
+  toolNames?: string[];
+}): boolean {
+  if (process.env.SUPERDESK_VERIFY_MODEL === '0') return true;
+  const text = input.finalText.trim();
+  if (!text || input.criteria.length > 2) return false;
+  const toolNames = input.toolNames ?? [];
+  if (toolNames.some((t) => SIDE_EFFECT_TOOLS.has(t))) return false;
+  if (classifyTaskDomain(input.taskText, input.source) === 'confirm') return true;
+  return text.length <= 120 && runDeterministicChecks({ taskText: input.taskText, finalText: text }).length === 0;
 }
 
 export interface VerifyDeliveryDeps {
@@ -256,14 +279,20 @@ export async function verifyDelivery(
   }
 
   const detIssues = runDeterministicChecks({ taskText, finalText, confirmOnly });
-  if (input.mock || process.env.SUPERDESK_VERIFY_DELIVERY === '0' || !finalText.trim()) {
+  if (input.mock || input.skipModelReview || process.env.SUPERDESK_VERIFY_DELIVERY === '0' || !finalText.trim()) {
     return finish(
       {
         status: detIssues.length > 0 ? 'issues_found' : 'passed',
         mode: 'rules',
         criteria,
         issues: detIssues,
-        ...(input.mock ? { notes: '演示模式：已做规则自检' } : {}),
+        ...(input.mock
+          ? { notes: '演示模式：已做规则自检' }
+          : input.skipModelReview && !finalText.trim()
+            ? { notes: '空正文：仅做规则自检' }
+            : input.skipModelReview
+              ? { notes: '简短交付：规则自检通过，按策略免模型复核' }
+              : {}),
       },
       finalText,
     );

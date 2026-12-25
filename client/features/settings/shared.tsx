@@ -21,7 +21,7 @@ export const ENGINE_FALLBACK: Array<{ id: string; label: string; kind: "cli" | "
   { id: "deepseek", label: "DeepSeek", kind: "api" },
 ];
 
-export function NavItem(props: { id: "code" | "general" | "collab"; label: string; icon: IconName; tileClass: string; iconTint: string }) {
+export function NavItem(props: { id: "model" | "code" | "general" | "collab"; label: string; icon: IconName; tileClass: string; iconTint: string }) {
   const on = () => settingsTab() === props.id;
   return (
     <BaseButton

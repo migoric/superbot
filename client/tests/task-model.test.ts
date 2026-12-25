@@ -492,3 +492,14 @@ test("纯模型：任务视图映射验收判据、自检结果与输出门控�
   expect(t.verification?.status).toBe("passed");
   expect(t.verification?.revised).toBe(true);
 });
+
+test("纯模型：toTask 透出静默标记与细分来源供「此刻」汇总展示", () => {
+  const t = toTask(rec({
+    taskId: "t_quiet",
+    status: "succeeded",
+    quiet: true,
+    taskSource: "automation",
+  } as Parameters<typeof rec>[0]));
+  expect(t.quiet).toBe(true);
+  expect(t.taskSource).toBe("automation");
+});

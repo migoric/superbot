@@ -63,6 +63,12 @@ function SpeechCard(props: { speech: () => DeliberationSpeechDto }) {
         </If>
       </View>
 
+      <If when={s().factUnverified === true}>
+        <View class="rounded-xl border border-approval/25 bg-approval/[0.06] px-3 py-2">
+          <Text class="text-caption text-approval">只读查证未成功，本段已回退为模型观点推演 · 结论未经文件或网页核实</Text>
+        </View>
+      </If>
+
       <If
         when={s().text !== null}
         else={
