@@ -20,8 +20,8 @@ function shQuiet(cmd: string, args: string[]): boolean {
   }
 }
 
-if (!localBridgeAvailable()) {
-  console.log('跳过：当前非 macOS 或 SUPERDESK_AX_BRIDGE=0');
+if (!localBridgeAvailable() || (process.env.CI && process.env.SUPERDESK_GUI_TESTS !== '1')) {
+  console.log('跳过：计算器跨应用真实点击测试需要本机交互式图形会话与辅助功能授权（CI 无头环境自动跳过；本机可设 SUPERDESK_GUI_TESTS=1 显式开启）');
   process.exit(0);
 }
 
