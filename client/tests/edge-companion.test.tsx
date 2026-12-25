@@ -1,0 +1,194 @@
+import { expect, test } from "nsh/test";
+import { open } from "nsh/test";
+import { BASE, fakeSuperdesk, waitingRecord, type FakeRecord } from "./harness";
+import {
+  CARD_GAP,
+  EDGE_MARGIN,
+  capsuleRectFor,
+  workbenchRectFor,
+  pickEdgeRunningTasks,
+  pickEdgeApprovalTasks,
+  approvalSummary,
+  type Rect,
+} from "../features/edge/edge-state";
+import type { Task } from "../features/core/task-model";
+
+function runningRecord(id = "task_run_edge", title = "整理本周工作区改动"): FakeRecord {
+  return {
+    taskId: id,
+    status: "running",
+    createdAt: Date.now() - 20_000,
+    startedAt: Date.now() - 20_000,
+    spec: { messages: [{ role: "user", content: title }] },
+    result: {
+      trace: {
+        spans: [
+          {
+            kind: "run",
+            name: "superdesk-router",
+            events: [{ time: 1, name: "tool.input", body: { tool: "bash", tool_use_id: "tu_run", input: '{"command":"git status"}' } }],
+          },
+        ],
+      },
+    },
+  } as unknown as FakeRecord;
+}
+
+function fakeTask(partial: Partial<Task> & { id: string; state: Task["state"] }): Task {
+  return {
+    title: partial.title ?? "示例任务",
+    botId: "research",
+    steps: [],
+    sessions: [],
+    tokens: 0,
+    cost: 0,
+    createdAt: 1000,
+    startedAt: 1000,
+    finishedAt: null,
+    pending: [],
+    error: null,
+    resultText: null,
+    ...partial,
+  } as Task;
+}
+
+test("右缘布局：胶囊向左展开但右缘锚点不动；工作台贴在胶囊左侧且不越出可视区", () => {
+  const vb: Rect = { x: 0, y: 24, width: 1512, height: 930 };
+  const collapsed = capsuleRectFor(vb, false);
+  const expanded = capsuleRectFor(vb, true);
+  const rightAnchor = vb.x + vb.width - EDGE_MARGIN;
+  expect(collapsed.x + collapsed.width).toBe(rightAnchor);
+  expect(expanded.x + expanded.width).toBe(rightAnchor);
+  expect(collapsed.width).toBeLessThan(expanded.width);
+
+  const wb = workbenchRectFor(vb, collapsed);
+  expect(wb.x + wb.width).toBeLessThanOrEqual(collapsed.x - CARD_GAP + 0.5);
+  expect(wb.y).toBeGreaterThanOrEqual(vb.y);
+  expect(wb.y + wb.height).toBeLessThanOrEqual(vb.y + vb.height);
+
+  // 小屏幕 / 副屏偏移（副屏 origin 非 0）也不越界
+  const small: Rect = { x: -1440, y: -300, width: 1280, height: 720 };
+  const capSmall = capsuleRectFor(small, false);
+  const wbSmall = workbenchRectFor(small, capSmall);
+  expect(wbSmall.x).toBeGreaterThanOrEqual(small.x);
+  expect(wbSmall.x + wbSmall.width).toBeLessThanOrEqual(small.x + small.width);
+  expect(wbSmall.y + wbSmall.height).toBeLessThanOrEqual(small.y + small.height);
+});
+
+test("右缘任务筛选与审批摘要：忽略已归档/已完成，提取命令原文", () => {
+  const list = [
+    fakeTask({ id: "a", state: "running" }),
+    fakeTask({ id: "b", state: "queued" }),
+    fakeTask({ id: "c", state: "needs_approval", pending: [{ id: "t1", tool: "bash", action: "bash", detail: "", command: "npm run build   && npm test" } as any] }),
+    fakeTask({ id: "d", state: "done" }),
+    fakeTask({ id: "e", state: "running", archived: true }),
+  ];
+  expect(pickEdgeRunningTasks(list).map((t) => t.id).sort()).toEqual(["a", "b"]);
+  expect(pickEdgeApprovalTasks(list).map((t) => t.id)).toEqual(["c"]);
+  const info = approvalSummary(list[2]);
+  expect(info.title).toBe("npm run build && npm test");
+  expect(info.sub).toContain("bash");
+});
+
+test("右缘工作台：胶囊在跑/待批读数正确，悬停滑出快捷派活，点 Logo 计数", async () => {
+  const { routes } = fakeSuperdesk({ records: [waitingRecord("task_wait_a"), runningRecord()] });
+  const app = await open("./edge-harness-app.tsx", { platform: "macos", width: 1280, height: 800, network: routes as any, clipboard: "" });
+  try {
+    await app.waitFor("id:edge-workbench");
+    await app.waitFor("id:edge-approval-badge");
+    expect(app.texts()).toContain("1");
+    // 未悬停时收起态不显示「快捷派活」横按钮，Logo 可点
+    expect(app.shows("id:edge-expand-dispatch-btn")).toBe(false);
+    const mainBefore = app.texts().filter((t) => t === "1").length;
+    await app.press("id:edge-logo-btn");
+    expect(app.texts().filter((t) => t === "1").length).toBeGreaterThan(mainBefore);
+    await app.hover("id:edge-capsule-root");
+    await app.wait(150);
+    await app.waitFor("id:edge-expand-dispatch-btn");
+  } finally {
+    // App 由测试框架自动回收
+  }
+});
+
+test("右缘工作台：输入派活带专员与剪贴板附件，主窗口不跳任务，派出后草稿清空并出提示", async () => {
+  const { routes } = fakeSuperdesk({ records: [runningRecord()] });
+  const app = await open("./edge-harness-app.tsx", {
+    platform: "macos",
+    width: 1280,
+    height: 800,
+    network: routes as any,
+    clipboard: "Error: EADDRINUSE port 8788 already in use",
+  });
+  await app.waitFor("id:edge-workbench");
+  // 选中指定专员（代码专员 id = coder），若内置列表有 coder 则它会被点亮
+  await app.waitFor("id:edge-target-coder");
+  await app.press("id:edge-target-coder");
+  await app.waitFor("id:edge-clipboard-chip");
+
+  await app.type("id:edge-input", "定位一下端口被占用是谁干的");
+  await app.submit("id:edge-input");
+
+  await app.waitFor("id:edge-notice");
+  await app.waitUntil(() => {
+    return app.requests().some((r) => r.method === "POST" && r.url === `${BASE}/dispatch`);
+  });
+  const dispatchReq = app.requests().find((r) => r.method === "POST" && r.url === `${BASE}/dispatch`);
+  const body = JSON.parse(String(dispatchReq?.body ?? "{}"));
+  expect(body.task).toBe("定位一下端口被占用是谁干的");
+  expect(body.botId).toBe("coder");
+  expect(body.source).toBe("edge-companion");
+  expect(Array.isArray(body.attachments)).toBe(true);
+  expect(body.attachments[0].text).toContain("EADDRINUSE");
+  // 草稿清空，且没有触发 onOpenTaskInMain（主窗口未被拉过去）
+  await app.waitUntil(() => app.value("id:edge-input") === "");
+  expect(app.texts()).toContain("none");
+});
+
+test("右缘工作台：卡片内直接批准与拒绝，不打开主窗口详情，批准后卡片从待批消失", async () => {
+  const { routes } = fakeSuperdesk({
+    records: [
+      waitingRecord("task_wait_1", "任务一：发邮件"),
+      waitingRecord("task_wait_2", "任务二：点按钮"),
+    ],
+  });
+  const app = await open("./edge-harness-app.tsx", { platform: "macos", width: 1280, height: 800, network: routes as any, clipboard: "" });
+  await app.waitFor("id:edge-approve-task_wait_1");
+  await app.waitFor("id:edge-reject-task_wait_2");
+
+  await app.press("id:edge-approve-task_wait_1");
+  await app.waitFor("id:edge-approve-task_wait_1", { state: "gone" });
+  await app.press("id:edge-reject-task_wait_2");
+  await app.waitFor("id:edge-reject-task_wait_2", { state: "gone" });
+
+  const approvals = app.requests().filter((r) => r.method === "POST" && r.url.includes("/tasks/") && r.url.endsWith("/approve"));
+  expect(approvals.length).toBeGreaterThanOrEqual(2);
+  const bodies = approvals.map((r) => JSON.parse(String(r.body ?? "{}")));
+  const approvedBody = bodies.find((b) => b.decisions?.tu_click === true);
+  const rejectedBody = bodies.find((b) => b.decisions?.tu_click === false);
+  expect(approvedBody).toBeTruthy();
+  expect(rejectedBody).toBeTruthy();
+
+  // 批准与拒绝全程不跳转主窗口任务（onOpenTaskInMain 未被调用）
+  expect(app.texts()).toContain("none");
+  await app.press("id:edge-close-btn");
+  await app.waitFor("id:harness-closed-placeholder");
+});
+
+test("设置 → 通用：右缘常驻助手开关可关闭并持久化到 Storage", async () => {
+  const { routes } = fakeSuperdesk();
+  const app = await open("../App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 760,
+    network: routes as any,
+    storage: { "superbot.edge.enabled": "1" },
+  });
+  await app.waitFor("id:open-settings-side");
+  await app.press("id:open-settings-side");
+  await app.waitFor("id:settings-tab-general");
+  await app.press("id:settings-tab-general");
+  await app.waitFor("id:settings-edge-companion-switch");
+  await app.press("id:settings-edge-companion-switch");
+  await app.waitUntil(() => app.storage()["superbot.edge.enabled"] === "0");
+  expect(app.storage()["superbot.edge.enabled"]).toBe("0");
+});

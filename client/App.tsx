@@ -11,6 +11,7 @@ import {
 } from "./features/core/local-backend";
 import { refreshRouterConfig, routerConfig } from "./features/state/router-config";
 import { UpdateDialog } from "./features/update/update-dialog";
+import { EdgeCompanionHost } from "./features/edge/edge-companion";
 import { startAutoUpdateLoop } from "./features/update/update-controller";
 import { startCollabEventLoop } from "./features/state/collab";
 import { AutomationsView } from "./features/automations/index";
@@ -453,6 +454,8 @@ function DesktopApp() {
       <If when={settingsOpen()}>
         <SettingsPanel />
       </If>
+
+      <EdgeCompanionHost />
     </View>
   );
 }

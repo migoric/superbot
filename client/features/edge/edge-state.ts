@@ -1,0 +1,143 @@
+import { Storage, signal } from "nsh";
+import type { Task } from "../core/task-model";
+
+/**
+ * 右缘常驻助手（Edge Companion）的独立状态与布局计算。
+ *
+ * 刻意不 import store.ts：store.ts 的通知深链（点待批横幅直接弹出右缘审批卡）会反向引用这里，
+ * 保持单向依赖可避免循环引用。跨窗口共享全部走这里的模块级 signal（GPUI 多窗口同进程同 JS 作用域）。
+ */
+
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export const CAPSULE_W = 46;
+export const CAPSULE_EXPANDED_W = 232;
+export const CAPSULE_H = 158;
+export const EDGE_MARGIN = 14;
+export const CARD_GAP = 12;
+export const WORKBENCH_W = 492;
+export const WORKBENCH_MAX_H = 716;
+
+const KEY_EDGE_ENABLED = "superbot.edge.enabled";
+
+/** 右缘助手总开关（默认开启，持久化到 NSH Storage） */
+export const edgeEnabled = signal(true);
+/** 胶囊悬停展开态 */
+export const edgeHovered = signal(false);
+/** 悬浮工作台是否打开 */
+export const edgeWorkbenchOpen = signal(false);
+/** 从通知横幅点入时要高亮定位的任务 id */
+export const edgeFocusTaskId = signal<string | null>(null);
+/** 自增计数：请求把已打开的工作台带到悬浮层级最前（供系统通知点击触发） */
+export const edgePresentNonce = signal(0);
+
+export const edgeDraft = signal("");
+/** 指定专员 id；null = 自动路由 */
+export const edgeTarget = signal<string | null>(null);
+export const edgeSending = signal(false);
+export const edgeError = signal<string | null>(null);
+/** 卡片内轻提示（如「已派出」「已批准」），几秒后自动消失 */
+export const edgeNotice = signal<string | null>(null);
+
+/** 当前读到的剪贴板文本与是否作为附件带上 */
+export const edgeClipboardText = signal("");
+export const edgeIncludeClipboard = signal(true);
+/** 正在提交审批决定的 taskId -> 决定内容，用于按钮 loading 态 */
+export const edgeDeciding = signal<Record<string, boolean>>({});
+
+let prefsHydrated = false;
+export async function hydrateEdgePrefs(): Promise<void> {
+  if (prefsHydrated) return;
+  prefsHydrated = true;
+  try {
+    const v = await Storage.getItem(KEY_EDGE_ENABLED);
+    if (v !== null && v !== undefined) edgeEnabled.set(v !== "0");
+  } catch {
+    /* 默认开启 */
+  }
+}
+
+export async function setEdgeEnabled(enabled: boolean): Promise<void> {
+  edgeEnabled.set(enabled);
+  if (!enabled) {
+    edgeHovered.set(false);
+    edgeWorkbenchOpen.set(false);
+  }
+  await Storage.setItem(KEY_EDGE_ENABLED, enabled ? "1" : "0").catch(() => undefined);
+}
+
+export function capsuleRectFor(visible: Rect, expanded: boolean): Rect {
+  const width = expanded ? CAPSULE_EXPANDED_W : CAPSULE_W;
+  const x = visible.x + visible.width - EDGE_MARGIN - width;
+  const y = Math.round(visible.y + visible.height * 0.32);
+  return { x, y, width, height: CAPSULE_H };
+}
+
+/** 工作台贴在胶囊左侧，水平留出 CARD_GAP；屏幕窄时收进可视工作区内，绝不超出菜单栏与 Dock */
+export function workbenchRectFor(visible: Rect, capsule: Rect | null): Rect {
+  const width = Math.min(WORKBENCH_W, Math.max(340, visible.width - 32));
+  const height = Math.min(WORKBENCH_MAX_H, Math.max(420, visible.height - 40));
+  const anchorLeft = capsule ? capsule.x : visible.x + visible.width - EDGE_MARGIN;
+  let x = anchorLeft - CARD_GAP - width;
+  const minX = visible.x + 12;
+  const maxX = Math.max(minX, visible.x + visible.width - width - 12);
+  x = Math.min(maxX, Math.max(minX, x));
+
+  const anchorY = capsule ? capsule.y + capsule.height / 2 : visible.y + visible.height * 0.4;
+  let y = Math.round(anchorY - height * 0.42);
+  const minY = visible.y + 12;
+  const maxY = Math.max(minY, visible.y + visible.height - height - 12);
+  y = Math.min(maxY, Math.max(minY, y));
+  return { x, y, width, height };
+}
+
+/** 正在跑 / 排队的未归档任务（按开始时间新的在前） */
+export function pickEdgeRunningTasks(tasks: readonly Task[], limit = 4): Task[] {
+  return tasks
+    .filter((t) => !t.archived && (t.state === "running" || t.state === "queued"))
+    .slice(0, limit);
+}
+
+/** 待拍板任务（needs_approval），按创建时间早的优先处理 */
+export function pickEdgeApprovalTasks(tasks: readonly Task[], limit = 8): Task[] {
+  return tasks
+    .filter((t) => !t.archived && t.state === "needs_approval")
+    .slice(0, limit);
+}
+
+/** 正在跑卡片上的当前动作小注（优先步骤机器注，其次步骤名） */
+export function runningStepText(t: Task): string {
+  const steps = t.steps ?? [];
+  const active = steps.find((s) => s.state === "running") ?? steps[steps.length - 1];
+  if (!active) return t.state === "queued" ? "排队等待空闲席位…" : "专员正在接手…";
+  const note = active.note?.trim();
+  return note ? note : active.label;
+}
+
+export function taskProgressRatio(t: Task): number | null {
+  const steps = t.steps ?? [];
+  if (steps.length === 0) return null;
+  const done = steps.filter((s) => s.state === "done" || s.state === "skipped").length;
+  return Math.max(0.06, Math.min(1, done / steps.length));
+}
+
+export function approvalSummary(t: Task): { title: string; sub: string } {
+  const p = t.pending?.[0];
+  if (!p) return { title: t.customTitle || t.title, sub: "请求批准操作" };
+  const raw = (p.command ?? p.action ?? p.tool ?? "").replace(/\s+/g, " ").trim();
+  const title = raw.length > 64 ? `${raw.slice(0, 64)}…` : raw || p.tool;
+  const subParts = [p.tool, p.cwd ? `目录 ${p.cwd}` : ""].filter(Boolean);
+  return { title, sub: subParts.join(" · ") || (t.customTitle || t.title) };
+}
+
+/** 审批完成后或点详情之外，清理临时高亮 */
+export function resetEdgeTransient(): void {
+  edgeHovered.set(false);
+  edgeFocusTaskId.set(null);
+  edgeError.set(null);
+}

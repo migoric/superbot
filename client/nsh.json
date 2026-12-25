@@ -85,7 +85,21 @@
         }
       ]
     },
-    "windows": true,
+    "windows": {
+      "kinds": [
+        "normal",
+        "dialog",
+        "panel",
+        "popup",
+        "overlay"
+      ],
+      "levels": [
+        "normal",
+        "floating"
+      ],
+      "max": 8,
+      "overlay": true
+    },
     "application": true,
     "openUrl": true,
     "notifications": true,

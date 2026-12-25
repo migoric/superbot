@@ -2,6 +2,7 @@ import { Clipboard, Notifications, Text, View, effect, openUrl, signal } from "n
 import { Input, Switch } from "nsh/base";
 import { shellInfo } from "nsh/updater";
 import { autoCheckUpdates, checkManualUpdate, setAutoCheckUpdates, updateState } from "../update/update-controller";
+import { edgeEnabled, setEdgeEnabled } from "../edge/edge-state";
 import { API_BASE, API_KEY, DEFAULT_API_BASE, fetchRemoteAccess, isValidApiBase, probeBackend, setApiBase, setApiKey, updateRemoteAccess, type RemoteAccessDto } from "../core/api";
 import { remoteNotify, remoteNotifyDirty, remoteNotifyError, remoteNotifySaving, remotePushTestOk, remotePushTestResult, remotePushTesting, saveRemoteNotify, setRemoteDraft, testRemotePush, toggleRemoteNotifyEnabled } from "../state/remote-push";
 import { SHADOW_CARD } from "../../ui/atmosphere";
@@ -419,6 +420,22 @@ export function GeneralTab() {
           <If when={updateMessage() !== null}>
             <Text testID="settings-update-message" class="text-caption text-muted-foreground">{updateMessage() ?? ""}</Text>
           </If>
+          <View class="flex-row items-center gap-3 rounded-xl bg-background/50 px-3 py-2">
+            <View class="min-w-0 flex-1 gap-0.5">
+              <Text class="text-caption font-medium text-foreground">右缘常驻助手</Text>
+              <Text class="text-caption text-muted-foreground">在屏幕右缘挂一颗窄胶囊显示在飞与待批数，点开即可派活、在悬浮卡里直接拍板，不开主窗口</Text>
+            </View>
+            <Switch
+              testID="settings-edge-companion-switch"
+              accessibilityLabel="右缘常驻助手开关"
+              checked={edgeEnabled()}
+              onChange={() => void setEdgeEnabled(!edgeEnabled())}
+              class="shrink-0"
+              trackClass="h-[26px] w-[46px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
+              thumbClass="size-[20px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[20px]"
+              thumbStyle={{ boxShadow: "0 1px 3px rgba(0,0,0,0.2)" }}
+            />
+          </View>
           <If when={updateState().phase === "ready" && updateState().notice !== null}>
             <Text testID="settings-update-armed-note" class="text-caption text-signal">{updateState().notice ?? ""}</Text>
           </If>

@@ -1,6 +1,7 @@
 import { computed, effect, signal, Notifications, type InputRef } from "nsh";
 import { platform } from "nsh";
 import { hapticNotify } from "../../ui/native";
+import { edgeEnabled, edgeFocusTaskId, edgePresentNonce, edgeWorkbenchOpen } from "../edge/edge-state";
 import { attachmentsPayload, clearAttachments } from "../core/attachments";
 import { applyRemoteNotify } from "./remote-push";
 import {
@@ -451,6 +452,30 @@ export function closeQuick() {
   if (quickSending()) return;
   quickOpen.set(false);
   quickError.set(null);
+}
+
+/**
+ * 右缘悬浮工作台派活：复用 /dispatch 与编程默认参数，但绝不改主窗口的 view / selectedId / 详情开合，
+ * 也不弹主窗口——派出去的任务直接出现在右缘「正在跑」列表里。
+ */
+export async function submitEdgeDispatch(
+  text: string,
+  botId: string | null,
+  clipboardText?: string,
+): Promise<{ taskId: string }> {
+  const q = text.trim();
+  if (!q) throw new Error("先说一句话再派出");
+  const codeOpts = activeCodeOpts();
+  const clip = clipboardText?.trim() ?? "";
+  const attachments = clip ? [{ name: "剪贴板文本.txt", text: clip.slice(0, 200_000) }] : undefined;
+  const res = await postDispatch(q, {
+    botId: botId ?? undefined,
+    source: "edge-companion",
+    ...(codeOpts ? { codeOpts } : {}),
+    ...(attachments ? { attachments } : {}),
+  });
+  await refresh();
+  return res;
 }
 
 /** 快捷派活里的实时分工预览（防抖 160ms）；点名了专员就按点名的算 */
@@ -1416,21 +1441,22 @@ export async function prepareRedispatchEdit(id: string): Promise<void> {
   focusComposer();
 }
 
-async function decide(id: string, allow: boolean, reason?: string): Promise<void> {
+async function decide(id: string, allow: boolean, reason?: string): Promise<boolean> {
   const task = tasks().find((t) => t.id === id);
-  if (!task || task.pending.length === 0) return;
+  if (!task || task.pending.length === 0) return false;
   if (isViewer()) {
     const msg = "只读成员不能审批任务，可在任务详情里添加协作备注";
     syncError.set(msg);
     actionError.set(msg);
-    return;
+    return false;
   }
   if (!canApproveTask(task)) {
     const msg = approvalBlockReason(task);
     syncError.set(msg);
     actionError.set(msg);
-    return;
+    return false;
   }
+  actionError.set(null);
   const decisions: Record<string, boolean> = {};
   for (const p of task.pending) decisions[p.id] = allow;
   try {
@@ -1443,11 +1469,19 @@ async function decide(id: string, allow: boolean, reason?: string): Promise<void
     });
     await refresh();
     await loadTaskDetail(id);
+    return true;
   } catch (e) {
     hapticNotify("error");
     if (!isHttpClientError(e)) connection.set("offline");
     syncError.set(messageOf(e));
+    actionError.set(messageOf(e));
+    return false;
   }
+}
+
+/** 右缘悬浮工作台里的批准 / 拒绝：不跳主窗口，直接返回成败供卡片原地反馈 */
+export async function decideEdgeApproval(id: string, allow: boolean): Promise<boolean> {
+  return decide(id, allow);
 }
 
 export function approve(id: string) {
@@ -2315,8 +2349,17 @@ export function bindNotificationPress(onFocusWindow?: () => void): () => void {
   try {
     const unsub = Notifications.on("press", ({ id }) => {
       if (id.startsWith("task-")) {
+        const taskId = id.slice(5);
+        const target = tasks().find((t) => t.id === taskId);
+        // 待批任务点横幅：不弹主窗口打断手头工作，直接弹出右缘工作台并定位这条审批
+        if (edgeEnabled() && target?.state === "needs_approval") {
+          edgeFocusTaskId.set(taskId);
+          edgeWorkbenchOpen.set(true);
+          edgePresentNonce.update((n) => n + 1);
+          return;
+        }
         onFocusWindow?.();
-        openTaskInDesktop(id.slice(5));
+        openTaskInDesktop(taskId);
         return;
       }
       // 测试横幅等非任务通知：点击只把主窗口带到前台，不乱跳详情
