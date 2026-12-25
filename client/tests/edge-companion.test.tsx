@@ -304,6 +304,15 @@ test("右缘 @ 点名：输入 @ 弹出专员列表，点选填入草稿，回�
   }
 });
 
+test("胶囊水滴交互层挂载且不遮挡按钮：点选胶囊按钮仍正常触发动作", async () => {
+  const routes = fakeSuperdesk({ records: [] }).routes;
+  const app = await open("./edge-harness-app.tsx", { platform: "macos", width: 1280, height: 800, network: routes as any, clipboard: "" });
+  await app.waitFor("id:edge-ripple-ring");
+  // 点 Logo 触发水滴回弹同时原有打开主窗口回调照常执行（mainOpenedCount 由 0 变 1）
+  await app.press("id:edge-logo-btn");
+  await app.waitUntil(() => app.texts().includes("1") || app.value("id:harness-main-count") === "1");
+});
+
 test("门面头像状态：空闲切回 App 图标睡觉态，有活在跑则切回专员玩偶", async () => {
   const idleRoutes = fakeSuperdesk({ records: [] }).routes;
   const app = await open("./edge-harness-app.tsx", { platform: "macos", width: 1280, height: 800, network: idleRoutes as any, clipboard: "" });
