@@ -10,6 +10,8 @@ import {
   wakeLocalBackend,
 } from "./features/core/local-backend";
 import { refreshRouterConfig, routerConfig } from "./features/state/router-config";
+import { UpdateDialog } from "./features/update/update-dialog";
+import { startAutoUpdateLoop } from "./features/update/update-controller";
 import { startCollabEventLoop } from "./features/state/collab";
 import { AutomationsView } from "./features/automations/index";
 import { BotForm } from "./features/bots/bot-form";
@@ -512,13 +514,24 @@ export function Root() {
     });
   });
 
+  // 远程应用更新：后台静默检查（24h 周期、自动检查开关与跳过版本均持久化）
+  effect(() => {
+    const stopAutoUpdate = startAutoUpdateLoop();
+    cleanup(stopAutoUpdate);
+  });
+
   // 协作事件长轮询：其他成员改动任务/审批/备注后秒级唤醒刷新（自适应轮询继续兜底）
   effect(() => {
     const stop = startCollabEventLoop();
     cleanup(stop);
   });
 
-  return IS_PHONE ? <PhoneApp /> : <DesktopApp />;
+  return (
+    <>
+      {IS_PHONE ? <PhoneApp /> : <DesktopApp />}
+      <UpdateDialog />
+    </>
+  );
 }
 
 mount(() => (

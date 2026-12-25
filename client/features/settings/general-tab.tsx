@@ -1,6 +1,7 @@
 import { Clipboard, Notifications, Text, View, effect, openUrl, signal } from "nsh";
 import { Input, Switch } from "nsh/base";
-import { promptForUpdate, shellInfo } from "nsh/updater";
+import { shellInfo } from "nsh/updater";
+import { autoCheckUpdates, checkManualUpdate, setAutoCheckUpdates, updateState } from "../update/update-controller";
 import { API_BASE, API_KEY, DEFAULT_API_BASE, fetchRemoteAccess, isValidApiBase, probeBackend, setApiBase, setApiKey, updateRemoteAccess, type RemoteAccessDto } from "../core/api";
 import { remoteNotify, remoteNotifyDirty, remoteNotifyError, remoteNotifySaving, remotePushTestOk, remotePushTestResult, remotePushTesting, saveRemoteNotify, setRemoteDraft, testRemotePush, toggleRemoteNotifyEnabled } from "../state/remote-push";
 import { SHADOW_CARD } from "../../ui/atmosphere";
@@ -44,10 +45,14 @@ export function GeneralTab() {
   const checkAppUpdate = async () => {
     if (updateChecking()) return;
     updateChecking.set(true);
-    updateMessage.set(null);
+    updateMessage.set("正在连接公开更新源检查新版本…");
     try {
-      await promptForUpdate({ locale: "zh-CN" });
-      updateMessage.set("已请求更新检查；正式安装包若发现新版本会弹出更新向导，开发运行模式不会弹出窗口。");
+      const result = await checkManualUpdate();
+      const p = result.phase;
+      if (p === "found") updateMessage.set(`发现新版本 ${result.newVersion}，已在更新面板中展示更新日志与安装选项。`);
+      else if (p === "notFound") updateMessage.set(`当前已是最新版本（${result.currentVersion || shellInfo().version || "当前版本"}）。`);
+      else if (p === "failed") updateMessage.set(`更新检查未成功：${result.errorMessage ?? "请稍后重试"}`);
+      else updateMessage.set("更新面板已打开，可在面板中查看进度或稍后提醒。");
     } catch {
       updateMessage.set("更新检查暂时不可用，请确认网络可访问公开更新源 migoric.github.io。");
     } finally {
@@ -380,11 +385,11 @@ export function GeneralTab() {
             <Text testID="settings-auth-error-hint" class="text-caption leading-snug text-destructive">{`当前凭据未通过验证：${authError() ?? ""}。可重新填写成员令牌或访问密钥。`}</Text>
           </If>
         </View>
-        <View class="gap-2 border-t border-border/50 pt-2.5" testID="settings-update-card">
+        <View class="gap-2.5 border-t border-border/50 pt-2.5" testID="settings-update-card">
           <View class="flex-row items-center gap-2">
             <View class="min-w-0 flex-1 gap-0.5">
               <Text class="text-small font-medium text-foreground">应用更新</Text>
-              <Text class="text-caption text-muted-foreground">当前版本 {shellInfo().version ?? "开发运行"} · 公开更新源 migoric.github.io，Ed25519 签名与哈希校验</Text>
+              <Text class="text-caption text-muted-foreground">当前版本 {shellInfo().version ?? "开发运行"} · 公开更新源 migoric.github.io，Ed25519 签名与哈希校验、断点续传</Text>
             </View>
             <Button
               testID="settings-update-check"
@@ -395,8 +400,27 @@ export function GeneralTab() {
               onPress={() => void checkAppUpdate()}
             />
           </View>
+          <View class="flex-row items-center gap-3 rounded-xl bg-background/50 px-3 py-2">
+            <View class="min-w-0 flex-1 gap-0.5">
+              <Text class="text-caption font-medium text-foreground">自动检查更新</Text>
+              <Text class="text-caption text-muted-foreground">启动后及每 24 小时后台静默检查，发现新版本用中文面板提醒，可跳过指定版本</Text>
+            </View>
+            <Switch
+              testID="settings-auto-update-switch"
+              accessibilityLabel="自动检查更新开关"
+              checked={autoCheckUpdates()}
+              onChange={() => void setAutoCheckUpdates(!autoCheckUpdates())}
+              class="shrink-0"
+              trackClass="h-[26px] w-[46px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
+              thumbClass="size-[20px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[20px]"
+              thumbStyle={{ boxShadow: "0 1px 3px rgba(0,0,0,0.2)" }}
+            />
+          </View>
           <If when={updateMessage() !== null}>
             <Text testID="settings-update-message" class="text-caption text-muted-foreground">{updateMessage() ?? ""}</Text>
+          </If>
+          <If when={updateState().phase === "ready" && updateState().notice !== null}>
+            <Text testID="settings-update-armed-note" class="text-caption text-signal">{updateState().notice ?? ""}</Text>
           </If>
         </View>
         <View class="flex-row items-center border-t border-border/50 pt-2.5">

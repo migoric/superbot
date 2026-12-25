@@ -127,6 +127,17 @@ function buildCommands(): Cmd[] {
     },
   });
   list.push({
+    id: "check-update",
+    group: "动作",
+    label: "检查应用更新…",
+    icon: "breeze-spark",
+    hint: "OTA",
+    run: () => {
+      closePalette();
+      void import("../update/update-controller").then((m) => m.checkManualUpdate());
+    },
+  });
+  list.push({
     id: "market",
     group: "动作",
     label: "助手市场…",
