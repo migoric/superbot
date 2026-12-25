@@ -267,7 +267,7 @@ export function hiveBotList(): HiveBotDto[] {
   };
   build(
     "assistant",
-    router?.name ?? "小助",
+    router?.name ?? "中枢",
     router?.role ?? "统一入口",
     "听一句话派活，拆给最合适的专员，再把结果汇总成一段回复。",
     router?.hue ?? 5,
@@ -311,12 +311,12 @@ export function hiveSummary(): HiveResponse["summary"] {
 // ---------------------------------------------------------------- 派活预判（/route）
 
 export const routePlan = signal<RoutePlanDto | null>(null);
-/** 点名交给某位专员（null = 让小助自己判断） */
+/** 点名交给某位专员（null = 让中枢自己判断） */
 export const targetBotId = signal<string | null>(null);
 let routeSeq = 0;
 let routeTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** 圆桌模式开关：打开后下一句话交给多位专员互相交锋，再由小助定稿（派完自动复位） */
+/** 圆桌模式开关：打开后下一句话交给多位专员互相交锋，再由中枢定稿（派完自动复位） */
 export const deliberateMode = signal(false);
 /** 自选上桌席位（null = 默认三席或点名的专员优先；数组 = 用户显式勾选的 2–5 位，会话内保留） */
 export const deliberateBotIds = signal<string[] | null>(null);
@@ -1225,7 +1225,7 @@ function pickBot(text: string): Bot {
     return tokens.some((t) => text.includes(t));
   });
   if (custom) return custom;
-  // 写代码：交给小码 —— superdesk 那边调的是你本机的 Claude Code，动手前要批准
+  // 写代码：交给鲁班 —— superdesk 那边调的是你本机的 Claude Code，动手前要批准
   if (/代码|coding|bug|报错|重构|函数|脚本|接口|组件|编译|类型错误|测试|仓库|repo|commit|项目|实现|修复/i.test(text)) {
     return want("coder");
   }
@@ -1384,7 +1384,7 @@ export async function redispatch(id: string): Promise<void> {
   }
 }
 
-/** 「按此计划执行」：plan 结果一键切 edit 模式，带同 contextId（自动带 HANDOFF 交接）与锁定 codeOpts 重新派给小码 */
+/** 「按此计划执行」：plan 结果一键切 edit 模式，带同 contextId（自动带 HANDOFF 交接）与锁定 codeOpts 重新派给鲁班 */
 export async function executePlan(id: string): Promise<void> {
   const t = tasks().find((x) => x.id === id);
   if (!t || sending() || !canExecutePlan(t)) return;

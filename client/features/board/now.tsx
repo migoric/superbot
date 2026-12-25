@@ -144,7 +144,7 @@ function ActiveCard(props: { task: () => Task; index: number }) {
           <View class="flex-row items-center gap-2">
             <Text class={`text-caption font-medium ${STATE_COLOR[task().state]}`}>{STATE_TEXT[task().state]}</Text>
             <Text class="text-caption text-faint">·</Text>
-            <Text class="shrink-0 text-caption text-muted-foreground">{bot()?.name ?? "小助"}</Text>
+            <Text class="shrink-0 text-caption text-muted-foreground">{bot()?.name ?? "中枢"}</Text>
             <Text class="min-w-0 flex-1 truncate text-caption text-faint">{summaryOf(task())}</Text>
             <Text class="shrink-0 text-caption tabular-nums text-faint">{elapsed(task())}</Text>
           </View>
@@ -195,7 +195,7 @@ function EmptyNow() {
 function DoneRow(props: { task: Task }) {
   const t = () => props.task;
   const failed = () => t().state === "failed";
-  const botName = () => botById(t().botId)?.name ?? "小助";
+  const botName = () => botById(t().botId)?.name ?? "中枢";
   const tag = () => {
     if (failed()) return "失败";
     if (t().quiet || t().deliveryLevel === "L0") return "静默";

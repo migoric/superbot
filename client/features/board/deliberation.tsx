@@ -8,10 +8,10 @@ import { copyText, copied } from "./session";
 import { continueTask, followUpError, followUpSending, type BotMood, type Task } from "../state/store";
 
 /**
- * 圆桌探讨视图：把一场多 Bot 交锋摊成「分轮发言流 + 小助定稿」。
+ * 圆桌探讨视图：把一场多 Bot 交锋摊成「分轮发言流 + 中枢定稿」。
  * - 第 1 轮独立提案：各位专员互不偷看，先亮底牌；
  * - 中间轮交叉质询：拿到别人原文后点名挑错、回应质疑、修正立场；
- * - 最后一轮小助定稿：收敛共识、摆清分歧与取舍、给出下一步行动（产出后单独高亮成定稿卡，不重复渲染）。
+ * - 最后一轮中枢定稿：收敛共识、摆清分歧与取舍、给出下一步行动（产出后单独高亮成定稿卡，不重复渲染）。
  * 运行中轮询只更新数据，已挂载的发言卡不闪动；running / queued 的发言显示轻骨架与呼吸圆点。
  */
 
@@ -132,9 +132,9 @@ function FinalCard(props: { text: () => string; task: () => Task }) {
       style={enter.style}
     >
       <View class="flex-row items-center gap-2.5">
-        <BotAvatar hue={5} mood="idle" name="小助" size="sm" pixelSize={36} />
+        <BotAvatar hue={5} mood="idle" name="中枢" size="sm" pixelSize={36} />
         <View class="gap-0.5">
-          <Text class="text-body font-semibold text-foreground">小助定稿</Text>
+          <Text class="text-body font-semibold text-foreground">中枢定稿</Text>
           <Text class="text-caption text-muted-foreground">收敛共识 · 摆清分歧 · 下一步行动</Text>
         </View>
         <View class="flex-1" />
@@ -216,7 +216,7 @@ function RoundBlock(props: { round: () => DeliberationRoundDto }) {
 export function RoundtablePanel(props: { task: () => Task }) {
   const delib = () => props.task().deliberation;
   const finalText = () => delib()?.finalText ?? null;
-  // finalText 还没产出时把第 3 轮小助的实时发言也摆出来；产出后由 FinalCard 接管，避免同一段长文出现两遍
+  // finalText 还没产出时把第 3 轮中枢的实时发言也摆出来；产出后由 FinalCard 接管，避免同一段长文出现两遍
   const visibleRounds = () => {
     const list = delib()?.rounds ?? [];
     return finalText() ? list.filter((r) => r.phase !== "synthesize").map((r, i) => ({ r, i })) : list.map((r, i) => ({ r, i }));
@@ -248,7 +248,7 @@ export function RoundtablePanel(props: { task: () => Task }) {
           <Each of={seats()} key={(p) => p.botId}>
             {(p) => <BotAvatar hue={p().hue} mood="idle" name={p().name} botId={p().botId} size="sm" pixelSize={28} />}
           </Each>
-          <BotAvatar hue={5} mood="idle" name="小助" size="sm" pixelSize={28} />
+          <BotAvatar hue={5} mood="idle" name="中枢" size="sm" pixelSize={28} />
         </View>
       </View>
 

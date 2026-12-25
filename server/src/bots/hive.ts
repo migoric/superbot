@@ -2,9 +2,9 @@
  * 蜂巢（Hive）视图的数据：把落盘的任务记录投影到每位专员身上。
  *
  * - 谁碰过这个任务（workersOf）：trace 的 capability span（attributes.subagent）、
- *   spec.messages / trace 的 tool_use（screen_* → 小操、code_agent → 小码、
+ *   spec.messages / trace 的 tool_use（screen_* → 妙手、code_agent → 鲁班、
  *   researcher / writer / translator → 对应专员、delegate → input.botId）；
- * - 归属（executorOf）：只有一位 worker → 归他；多位或没有 → 归小助（统一入口）；
+ * - 归属（executorOf）：只有一位 worker → 归他；多位或没有 → 归中枢（统一入口）；
  * - 状态：suspended → waiting；queued/running → working；其余 idle——仅看「此刻」；
  * - 统计：归到该专员名下的历史任务数 / 完成 / 失败 / tokens / 成本。
  */
@@ -63,7 +63,7 @@ export interface HiveResponse {
 
 const ROUTER: Omit<HiveBot, 'status' | 'currentTaskId' | 'currentTitle' | 'activeCount' | 'stats' | 'canCall' | 'rules'> = {
   id: 'assistant',
-  name: '小助',
+  name: '中枢',
   role: '统一入口',
   brief: '听一句话派活，拆给最合适的专员，再把结果汇总成一段回复。',
   hue: 5,
@@ -151,7 +151,7 @@ export function workersOf(rec: Rec): Set<string> {
   return workers;
 }
 
-/** 任务归属：只有一位 worker → 归他；多位或没有 → 归小助（统一入口）。 */
+/** 任务归属：只有一位 worker → 归他；多位或没有 → 归中枢（统一入口）。 */
 export function executorOf(rec: Rec): string {
   const ids = [...workersOf(rec)];
   return ids.length === 1 ? ids[0] : 'assistant';
@@ -266,7 +266,7 @@ export function buildHive(
         stats.cost += u.cost;
       }
       const active = activeStatus(String(r.status ?? ''));
-      // 小助：所有在飞/挂起都算它调度；专员：只要碰过这个任务就算它此刻在忙/在等
+      // 中枢：所有在飞/挂起都算它调度；专员：只要碰过这个任务就算它此刻在忙/在等
       const busy = def.id === 'assistant' ? active !== null : involved && active !== null;
       if (busy && active) {
         activeCount++;
@@ -288,7 +288,7 @@ export function buildHive(
     };
   });
 
-  // 专员格子的三态计数（小助不算格子里的「在飞」）
+  // 专员格子的三态计数（中枢不算格子里的「在飞」）
   const cells = botsOut.slice(1);
   return {
     summary: {

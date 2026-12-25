@@ -664,7 +664,7 @@ function PhoneComposer() {
         </Text>
       </If>
       <View class="flex-row items-center justify-between px-1">
-        <Text class="text-caption text-faint">{deliberateMode() ? "圆桌已开：多人交锋后小助定稿" : "普通派活 · 小助分派"}</Text>
+        <Text class="text-caption text-faint">{deliberateMode() ? "圆桌已开：多人交锋后中枢定稿" : "普通派活 · 中枢分派"}</Text>
         <BaseButton
           testID="phone-deliberate"
           onPress={() => {

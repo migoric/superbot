@@ -181,7 +181,7 @@ function TaskLine(props: { task: () => Task; showBot?: boolean }) {
             {waiting() ? "等你批准" : t().state === "failed" ? "失败" : t().state === "done" ? "已完成" : "进行中"}
           </Text>
           <Text class="text-caption text-faint">·</Text>
-          <Text class="truncate text-caption tabular-nums text-faint">{`${bot()?.name ?? "小助"} · ${elapsed(t())}`}</Text>
+          <Text class="truncate text-caption tabular-nums text-faint">{`${bot()?.name ?? "中枢"} · ${elapsed(t())}`}</Text>
         </View>
       </View>
     </BaseButton>
@@ -305,7 +305,7 @@ function BotProfile(props: { bot: () => HiveBotDto }) {
                   </Each>
                 </View>
               </View>
-              <Text class="text-caption leading-snug text-faint">日常任务由小助统一调度分派，点名字可查看搭档档案。</Text>
+              <Text class="text-caption leading-snug text-faint">日常任务由中枢统一调度分派，点名字可查看搭档档案。</Text>
             </View>
           </If>
         </View>
@@ -364,7 +364,7 @@ function BotProfile(props: { bot: () => HiveBotDto }) {
 
       <Button
         testID="hive-dispatch"
-        label={bot().kind === "router" ? "快捷派活，让小助分" : `派活给 ${bot().name}`}
+        label={bot().kind === "router" ? "快捷派活，让中枢分" : `派活给 ${bot().name}`}
         size="md"
         class="rounded-xl"
         onPress={() => openQuick(bot().kind === "router" ? null : bot().id)}

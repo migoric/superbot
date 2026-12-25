@@ -102,7 +102,7 @@ export function installCommands() {
           { type: "separator" },
           ...bots().map((b) =>
             b.id === "assistant"
-              ? { label: "派活给小助（自动分工）…", onSelect: () => { openTaskView(); setTargetBot(null); focusComposer(); } }
+              ? { label: "派活给中枢（自动分工）…", onSelect: () => { openTaskView(); setTargetBot(null); focusComposer(); } }
               : { label: `派活给 ${b.name}…`, onSelect: () => { openTaskView(); setTargetBot(b.id); focusComposer(); } },
           ),
         ],

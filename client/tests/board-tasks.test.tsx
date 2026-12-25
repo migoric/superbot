@@ -14,7 +14,7 @@ test("桌面：看板来自 GET /board，挂起任务带着真实的审批动作
   await app.waitFor("text:点击元素 e02");
   expect(app.texts()).toContain("打开写邮件按钮（需用户批准）");
   expect(app.texts()).toContain("帮我打开邮件写一封测试邮件");
-  expect(app.texts()).toContain("小操");
+  expect(app.texts()).toContain("妙手");
   const req = app.requests().find((r) => r.method === "GET" && r.url.endsWith("/board"));
   expect(req !== undefined).toBe(true);
 });
@@ -59,9 +59,9 @@ test("桌面：输入时按 Router 的规则预判交给谁", async () => {
   const { routes } = fakeSuperdesk();
   const app = await desktop(routes);
   await app.type("id:dispatch", "帮我整理这周的周报");
-  await app.waitFor("text:大概交给 小墨");
+  await app.waitFor("text:大概交给 主笔");
   await app.type("id:dispatch", "帮我打开邮件写一封测试邮件");
-  await app.waitFor("text:大概交给 小操");
+  await app.waitFor("text:大概交给 妙手");
 });
 
 test("桌面：⌘2 只看待批准，已完成的任务被滤掉", async () => {
@@ -164,12 +164,12 @@ test("桌面：⌘K 打开命令面板，输入过滤，回车/点选切换视�
   expect(app.shows("text:给李伟回复报价邮件")).toBe(true);
 });
 
-test("桌面：会话模式把一次派活展开成多段 agent 会话（小研、小墨各自独立上下文）", async () => {
+test("桌面：会话模式把一次派活展开成多段 agent 会话（知微、主笔各自独立上下文）", async () => {
   const { routes } = fakeSuperdesk({ records: [multiRecord()] });
   const app = await desktop(routes);
   await app.waitFor("text:调研 NSH 动效再整理成周报");
-  // 默认是文档（步骤里只有两条 delegating 步骤），多位专员一起干的任务归小助统筹
-  await app.waitFor("text:派给小研调研");
+  // 默认是文档（步骤里只有两条 delegating 步骤），多位专员一起干的任务归中枢统筹
+  await app.waitFor("text:派给知微调研");
   expect(app.texts()).toContain("统一入口");
   await app.press("id:detail-mode-session");
   await app.waitFor("text:周报成稿：本周三条进展。");
@@ -177,7 +177,7 @@ test("桌面：会话模式把一次派活展开成多段 agent 会话（小研�
   expect(app.texts()).toContain("独立会话");
   expect(app.texts()).toContain("交给它的活");
   expect(app.texts()).toContain("关键事实：NSH 动效靠 createMotion；建议：进入用 ease-out。");
-  expect(app.texts()).toContain("先让小研查了一遍，又交给小墨整理成稿。");
+  expect(app.texts()).toContain("先让知微查了一遍，又交给主笔整理成稿。");
   // 会话里的独立会话卡不混进文档模式
   await app.press("id:detail-mode-doc");
   await app.waitFor("text:结果");
@@ -202,25 +202,25 @@ test("桌面：会话模式里挂起的本机操作可以就地批准，POST /ap
   await app.waitFor("text:已在 Mac 上完成操作。");
 });
 
-test("桌面：派活卡摊开多步预计分工，点名小翻后收成一行，派活带上 botId", async () => {
+test("桌面：派活卡摊开多步预计分工，点名信雅后收成一行，派活带上 botId", async () => {
   const { routes } = fakeSuperdesk();
   const app = await desktop(routes);
   await app.waitFor("text:给李伟回复报价邮件");
   await app.type("id:dispatch", "帮我调研 NSH 的动效写法，再整理成一份周报");
   await app.waitFor("id:composer-plan");
   expect(app.texts()).toContain("预计分工");
-  expect(app.texts()).toContain("小研");
-  expect(app.texts()).toContain("小墨");
+  expect(app.texts()).toContain("知微");
+  expect(app.texts()).toContain("主笔");
   expect(app.texts()).toContain("顺次");
   expect(app.texts()).toContain("无需批准");
-  // 点名：打开名单选小翻
+  // 点名：打开名单选信雅
   await app.press("id:composer-target");
   await app.waitFor("id:composer-picker");
   await app.press("id:composer-pick-translator");
   await app.waitFor("id:composer-target-chip");
-  expect(app.shows("text:点名交给 小翻")).toBe(true);
+  expect(app.shows("text:点名交给 信雅")).toBe(true);
   await app.waitFor("id:composer-plan", { state: "gone" });
-  expect(app.shows("text:按点名的来：小翻")).toBe(true);
+  expect(app.shows("text:按点名的来：信雅")).toBe(true);
   await app.press("role:button[派活]");
   await app.waitFor("text:帮我调研 NSH 的动效写法，再整理成一份周报");
   const req = app.requests().find((r) => r.method === "POST" && r.url.endsWith("/dispatch"));

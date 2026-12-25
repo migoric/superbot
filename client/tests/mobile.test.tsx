@@ -74,7 +74,7 @@ test("手机：头部「快捷派活」打开浮层，一句话实时分工并 P
   await app.waitFor("id:quick-input");
   await app.type("id:quick-input", "把这句话翻译成英文：今天心情很好");
   await app.waitFor("text:预计分工");
-  expect(app.shows("text:小翻")).toBe(true);
+  expect(app.shows("text:信雅")).toBe(true);
   await app.press("id:quick-send");
   await app.waitFor("id:quick-input", { state: "gone" });
   await app.waitFor("text:把这句话翻译成英文：今天心情很好");
@@ -88,7 +88,7 @@ test("手机：输入「以后……」显示长期规矩提示，输入「每�
   await app.waitFor("text:给李伟回复报价邮件");
   await app.type("id:dispatch", "以后翻译都保留术语");
   await app.waitFor("id:phone-special");
-  expect(app.texts()).toContain("记成 小翻 的长期规矩 · 以后每次开工都带上");
+  expect(app.texts()).toContain("记成 信雅 的长期规矩 · 以后每次开工都带上");
   await app.press("role:button[派活]");
   await app.type("id:dispatch", "每天早上 9 点，把昨天的工作区改动汇总成几句话发给我");
   await app.waitFor("text:定时自动化 · 每天 09:00 到点自己开工");

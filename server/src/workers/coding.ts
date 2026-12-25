@@ -6,7 +6,7 @@
  * Kimi Code（内置模型编程 Agent）/ DeepSeek（内置模型编程 Agent）。
  * 除模型传入的参数外，还支持：
  * - 用户在派活框显式指定的 codeOpts（引擎 / 模式 / 目录，强制优先于模型猜测）；
- * - 小码的 effort（推理预算与迭代上限）与长期规矩 rulesOf('coder')；
+ * - 鲁班的 effort（推理预算与迭代上限）与长期规矩 rulesOf('coder')；
  * - 同一 contextId 下的会话续接（Claude --resume sessionId / 其余引擎历史对话回放）；
  * - 结束后用 git 实测工作区改动，保存快照供详情页查看与下载 diff。
  */

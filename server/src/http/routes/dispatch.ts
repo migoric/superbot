@@ -45,12 +45,12 @@ export function createDispatchRoutes(s: HttpServices): RouteDef[] {
       const rawBot = typeof body.botId === 'string' ? body.botId.trim() : '';
       const explicit = rawBot && rawBot !== 'assistant' ? findBot(rawBot) : undefined;
       if (rawBot && rawBot !== 'assistant' && !explicit) return json(res, 400, { error: `没有叫「${rawBot}」的专员` });
-      // 文本里 @ 了某位专员（「@小翻 把这句话……」）也算点名
+      // 文本里 @ 了某位专员（「@信雅 把这句话……」）也算点名
       const mention = resolveMention(task, bots);
       const target = explicit ?? mention ?? undefined;
       if (target?.id === 'ops' && !MOCK && !localBridgeAvailable()) {
       return json(res, 409, {
-        error: '小操的本机界面执行桥当前不可用（非 macOS 或 SUPERDESK_AX_BRIDGE=0）。可先交给小码改代码，或小研/小墨处理文本。',
+        error: '妙手的本机界面执行桥当前不可用（非 macOS 或 SUPERDESK_AX_BRIDGE=0）。可先交给鲁班改代码，或知微/主笔处理文本。',
         code: 'OPS_BRIDGE_UNAVAILABLE',
       });
       }
@@ -86,7 +86,7 @@ export function createDispatchRoutes(s: HttpServices): RouteDef[] {
         status: record.status,
         accepted: true,
         ...(quiet ? { quiet: true } : {}),
-        rule: { botId: ownerId, name: owner?.name ?? '小助', ...rule },
+        rule: { botId: ownerId, name: owner?.name ?? '中枢', ...rule },
       });
       return;
       }

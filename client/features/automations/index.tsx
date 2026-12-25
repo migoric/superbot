@@ -50,7 +50,7 @@ function formatWhen(ms: number): string {
 }
 
 function targetLabel(a: AutomationDto): string {
-  if (!a.botId) return "小助自动分工";
+  if (!a.botId) return "中枢自动分工";
   return `交给 ${botById(a.botId)?.name ?? a.botId}`;
 }
 
@@ -286,7 +286,7 @@ function StructuredPanel() {
             onPress={() => autoStructBotId.set(null)}
             class={`h-7 rounded-full px-3 ${autoStructBotId() === null ? "bg-primary" : "border border-border/60 bg-secondary/40"}`}
           >
-            <Text class={`text-small ${autoStructBotId() === null ? "text-primary-foreground" : "text-muted-foreground"}`}>小助分工</Text>
+            <Text class={`text-small ${autoStructBotId() === null ? "text-primary-foreground" : "text-muted-foreground"}`}>中枢分工</Text>
           </BaseButton>
           <Each of={botTargets()} key={(b) => b.id}>
             {(b) => (
@@ -521,7 +521,7 @@ export function AutomationsView() {
                 </View>
                 <View class="flex-row items-center gap-2">
                   <Text class="text-caption text-muted-foreground">交给谁</Text>
-                  <Text class="text-small text-muted-foreground">小助自动分工</Text>
+                  <Text class="text-small text-muted-foreground">中枢自动分工</Text>
                 </View>
               </View>
             </If>

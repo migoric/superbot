@@ -21,7 +21,7 @@ export interface RouteStep {
   role: string;
   /** 这位专员在这句话里负责什么（一句短语） */
   action: string;
-  /** 会不会停下来等人批准（小操 / 小码） */
+  /** 会不会停下来等人批准（妙手 / 鲁班） */
   needsApproval: boolean;
 }
 
@@ -48,7 +48,7 @@ export interface RoutePlan {
   /** 预判的意图：本机操作 / coding / 调研 / 写稿 / 翻译 / 多步 / 并行 / 自建专员 / 点名 / 长期规矩 / 自动化 / 圆桌探讨 */
   intent: 'ops' | 'coding' | 'research' | 'writer' | 'translate' | 'multi' | 'swarm' | 'custom' | 'direct' | 'rule' | 'automate' | 'deliberate';
   steps: RouteStep[];
-  /** 预计会停下来等你拍板的次数（小操 / 小码 各算 1） */
+  /** 预计会停下来等你拍板的次数（妙手 / 鲁班 各算 1） */
   approvals: number;
   /** 一句话给界面直接显示 */
   summary: string;
@@ -92,7 +92,7 @@ function plan(task: string, steps: RouteStep[], intent: RoutePlan['intent']): Ro
   return { task, intent, steps, approvals, summary, heuristic: true };
 }
 
-/** 点名某位专员：直接按那位专员出计划（小助 / assistant 视为不点名） */
+/** 点名某位专员：直接按那位专员出计划（中枢 / assistant 视为不点名） */
 export function planForBot(task: string, bots: BotDef[], targetBotId: string): RoutePlan | null {
   if (!targetBotId || targetBotId === 'assistant') return null;
   const bot = bots.find((b) => b.id === targetBotId);
@@ -254,12 +254,12 @@ function planRouteCore(
   const mention = resolveMention(text, bots);
   const explicit = targetBotId && targetBotId !== 'assistant' ? targetBotId : mention?.id;
 
-  // 「以后……」：记成长期规矩（owner：点名 > @ > 按普通预判落到唯一一位专员 > 小助）
+  // 「以后……」：记成长期规矩（owner：点名 > @ > 按普通预判落到唯一一位专员 > 中枢）
   const ruleText = extractRule(text);
   if (ruleText) {
     let owner = explicit ? bots.find((b) => b.id === explicit) : undefined;
     if (!owner) {
-      // 没点名时按普通预判落到唯一一位专员；但兜底到小研的泛泛之谈（没命中任何关键词）算小助自己的规矩
+      // 没点名时按普通预判落到唯一一位专员；但兜底到知微的泛泛之谈（没命中任何关键词）算中枢自己的规矩
       const core = planCore(stripMention(text, mention), bots);
       const kw = /查|调研|分析|对比|研究|了解|搜|翻译|译文|译成|译为|英译中|中译英|translate|写|整理|润色|起草|周报|日报|摘要|稿|文案|总结|汇总|打开|点击|填写|邮件|代码|bug|修复|报错|重构|脚本|函数|接口|组件|测试/i.test(text);
       if (core.steps.length === 1 && core.steps[0].botId !== 'assistant' && (core.steps[0].botId !== 'research' || kw)) {
@@ -268,7 +268,7 @@ function planRouteCore(
     }
     const rule: RouteRule = owner
       ? { botId: owner.id, name: owner.name, text: ruleText }
-      : { botId: 'assistant', name: '小助', text: ruleText };
+      : { botId: 'assistant', name: '中枢', text: ruleText };
     return {
       task: text,
       intent: 'rule',
@@ -297,7 +297,7 @@ function planRouteCore(
       steps: [
         {
           botId: 'assistant',
-          name: '小助',
+          name: '中枢',
           role: '自动化',
           action: `${auto.human} 到点自动开工`,
           needsApproval: false,
@@ -327,7 +327,7 @@ function planRouteCore(
       intent: 'deliberate',
       steps,
       approvals: 0,
-      summary: `圆桌探讨 · ${parts.length} 位专员交锋 · 最后小助定稿`,
+      summary: `圆桌探讨 · ${parts.length} 位专员交锋 · 最后中枢定稿`,
       heuristic: true,
     };
     if (activeTasks) {

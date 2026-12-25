@@ -58,11 +58,11 @@ export type SessionKind = "ops" | "coder" | "delegate" | "tool";
 
 /**
  * 一次「多 agent 会话」里某个专员的独立会话：
- * - delegate：Router 派给小研/小墨/自建专员（@SubAgent，独立上下文）——交办 + 回报；
- * - ops：小操在 Mac 上的一串本机操作（每一步带审批状态与输出）；
- * - coder：小码把你的活交给本机 Claude Code（交办 + 命令 + 输出）；
+ * - delegate：Router 派给知微/主笔/自建专员（@SubAgent，独立上下文）——交办 + 回报；
+ * - ops：妙手在 Mac 上的一串本机操作（每一步带审批状态与输出）；
+ * - coder：鲁班把你的活交给本机 Claude Code（交办 + 命令 + 输出）；
  * - tool：其它工具调用（原样归到主会话名下）。
- * 主会话（小助 / Router）本身不在这里：用户派活 + 小助的最终回复在 Task 上。
+ * 主会话（中枢 / Router）本身不在这里：用户派活 + 中枢的最终回复在 Task 上。
  */
 export interface AgentSession {
   id: string;
@@ -149,7 +149,7 @@ export const STATE_META: Record<TaskState, { label: string; dot: string }> = {
 
 /**
  * bot 名单来自 superdesk 的 GET /bots（内置 research / writer / ops / coder + 用户新建的专员）。
- * 这里只剩一个本地条目：小助 = Router 自己直接回答时任务的归属，不是独立能力。
+ * 这里只剩一个本地条目：中枢 = Router 自己直接回答时任务的归属，不是独立能力。
  */
 export function fromDto(d: BotDto): Bot {
   return {
@@ -167,12 +167,12 @@ export function fromDto(d: BotDto): Bot {
     workspace: d.workspace ?? "",
     canCall: d.canCall ?? [],
     rules: d.rules ?? [],
-    // 小操（ops）动界面，小码（code）动项目代码——都要人批准；小码实际调的是本机 Claude Code
+    // 妙手（ops）动界面，鲁班（code）动项目代码——都要人批准；鲁班实际调的是本机 Claude Code
     acts: d.kind === "ops" || d.kind === "code",
   };
 }
 
-export const ROUTER_BOT: Bot = { id: "assistant", name: "小助", role: "统一入口", hue: 5, kind: "router", builtin: true };
+export const ROUTER_BOT: Bot = { id: "assistant", name: "中枢", role: "统一入口", hue: 5, kind: "router", builtin: true };
 export function isCodingTool(tool: string): boolean {
   return tool === "code_agent" || tool === "claude_code";
 }
@@ -270,9 +270,9 @@ export function toolStepLabel(tool: string, input: Record<string, unknown>, botL
     const p = String(input.path ?? "");
     return `读取 ${p.split("/").filter(Boolean).slice(-2).join("/") || p || "文件"}`;
   }
-  if (tool === "researcher") return "派给小研调研";
-  if (tool === "writer") return "派给小墨写稿";
-  if (tool === "translator") return "派给小翻翻译";
+  if (tool === "researcher") return "派给知微调研";
+  if (tool === "writer") return "派给主笔写稿";
+  if (tool === "translator") return "派给信雅翻译";
   if (tool === "delegate") {
     const b = botList.find((x) => x.id === String(input.botId ?? ""));
     return b ? `交给${b.name}` : "派给助手";
@@ -387,7 +387,7 @@ export interface Derived {
 export function derive(rec: TaskRecord, botList: Bot[] = []): Derived {
   const spans: TraceSpan[] = rec.result?.trace?.spans ?? [];
   const events: TraceEvent[] = [];
-  // 这次派活里实际动手的专员：只有一位 → 任务归他；多位（小研查、小墨写…）→ 归主会话小助统筹
+  // 这次派活里实际动手的专员：只有一位 → 任务归他；多位（知微查、主笔写…）→ 归主会话中枢统筹
   const workers = new Set<string>();
   const noteWorker = (tool: string, input: Record<string, unknown>) => {
     if (tool.startsWith("screen_")) workers.add("ops");
@@ -567,7 +567,7 @@ export function sessionStateOf(entries: { state: StepState }[]): StepState {
  * - Router 的工具调用顺序以 trace 的 tool.input 为准（非挂起记录里 spec.messages 往往只有用户那句）；
  * - 挂起记录的 trace 可能只有 approval.requested，工具名和入参从 spec.messages 的 tool_use 补；
  * - tool_result（spec.messages）与 tool.output（trace）互为补充，审批状态取 pendingApprovals / trace / approvals。
- * 产出按第一次出现的时间排好；小助的主会话（用户那句 + 最终回复）留在 Task 上，不在这里。
+ * 产出按第一次出现的时间排好；中枢的主会话（用户那句 + 最终回复）留在 Task 上，不在这里。
  */
 export function buildSessions(rec: TaskRecord, steps: Step[], botList: Bot[] = []): AgentSession[] {
   const stepById: Record<string, Step> = {};

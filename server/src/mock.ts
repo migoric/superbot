@@ -8,14 +8,14 @@
  * 用 resetMockScript(0, task) 在每个新任务开始时归零并按任务选一条脚本：
  *   ops      —— screen_snapshot → screen_click（挂起审批）→ 完成
  *   coding   —— code_agent（挂起审批，engine=auto）→ 把编程引擎的结果/报错念给用户
- *   research —— researcher（@SubAgent，独立上下文）→ 把小研的回报交给用户
- *   writer   —— writer（@SubAgent）→ 把小墨的成稿交给用户
- *   translate—— translator（@SubAgent）→ 把小翻的译文交给用户
+ *   research —— researcher（@SubAgent，独立上下文）→ 把知微的回报交给用户
+ *   writer   —— writer（@SubAgent）→ 把主笔的成稿交给用户
+ *   translate—— translator（@SubAgent）→ 把信雅的译文交给用户
  *   delegate —— delegate({botId, task})（@SubAgent）→ 自建专员的回报
  *   multi    —— researcher → writer → 完成：一次派活里两位专员各开一段会话
  *   swarm    —— 一次 turn 里并行派两路 researcher → 汇总：蜂群并行分工
- *   rule     —— 「以后……」被系统记成长期规矩 → 小助简短确认
- *   automate —— 「每天 / 每周X + 时间……」被系统建成自动化 → 小助简短确认
+ *   rule     —— 「以后……」被系统记成长期规矩 → 中枢简短确认
+ *   automate —— 「每天 / 每周X + 时间……」被系统建成自动化 → 中枢简短确认
  */
 import type { ModelClient } from '@migor/agentia';
 import { extractRule } from './bots/rules.js';
@@ -107,9 +107,9 @@ function codingScript(): Step[] {
 
 /** mock 下研究员/写手的回报与成稿：真模型接上后由各自 @SubAgent 现写，这里只保证链路可验证 */
 const RESEARCH_REPORT =
-  '关键事实：这是 AGENTIA_MOCK 下的脚本化回报，没有真实联网检索。\n判断：Router → 小研（独立上下文）→ 报告回流主会话这一步已经真跑过一遍。\n建议：接上真模型后，同一条链路会返回真实调研内容。';
+  '关键事实：这是 AGENTIA_MOCK 下的脚本化回报，没有真实联网检索。\n判断：Router → 知微（独立上下文）→ 报告回流主会话这一步已经真跑过一遍。\n建议：接上真模型后，同一条链路会返回真实调研内容。';
 const WRITER_DRAFT =
-  '（mock 成稿）先给结论，再列两三条要点，最后落到下一步行动。\n这份文本由小墨在独立上下文里产出，只把成品交回主会话；接上真模型后会按素材真正写。';
+  '（mock 成稿）先给结论，再列两三条要点，最后落到下一步行动。\n这份文本由主笔在独立上下文里产出，只把成品交回主会话；接上真模型后会按素材真正写。';
 
 function researchScript(task: string): Step[] {
   return [
@@ -121,7 +121,7 @@ function researchScript(task: string): Step[] {
       usage: { input_tokens: 16, output_tokens: 10 },
     },
     endTurn(RESEARCH_REPORT),
-    endTurn(`已交给小研查清楚（mock 脚本回复）：\n\n${RESEARCH_REPORT}`),
+    endTurn(`已交给知微查清楚（mock 脚本回复）：\n\n${RESEARCH_REPORT}`),
   ];
 }
 
@@ -135,13 +135,13 @@ function writerScript(task: string): Step[] {
       usage: { input_tokens: 16, output_tokens: 10 },
     },
     endTurn(WRITER_DRAFT),
-    endTurn(`小墨已经写好（mock 脚本回复）：\n\n${WRITER_DRAFT}`),
+    endTurn(`主笔已经写好（mock 脚本回复）：\n\n${WRITER_DRAFT}`),
   ];
 }
 
 /** 一次派活里两位专员：先 researcher 再 writer（各自独立上下文），最后 Router 汇总 */
 const TRANSLATED_DRAFT =
-  '（mock 译文）Good day — a quick update to keep you in the loop. This line was produced by 小翻 in an isolated context and returned to the main session.';
+  '（mock 译文）Good day — a quick update to keep you in the loop. This line was produced by 信雅 in an isolated context and returned to the main session.';
 const DELEGATE_DRAFT = '（mock 专员回报）已按交办要求完成，这里是成品内容；接上真模型后会由这位专员在独立上下文里真正产出。';
 
 function translateScript(task: string): Step[] {
@@ -154,7 +154,7 @@ function translateScript(task: string): Step[] {
       usage: { input_tokens: 16, output_tokens: 10 },
     },
     endTurn(TRANSLATED_DRAFT),
-    endTurn(`已交给小翻翻译（mock 脚本回复）：\n\n${TRANSLATED_DRAFT}`),
+    endTurn(`已交给信雅翻译（mock 脚本回复）：\n\n${TRANSLATED_DRAFT}`),
   ];
 }
 
@@ -216,7 +216,7 @@ function multiScript(task: string): Step[] {
       usage: { input_tokens: 22, output_tokens: 10 },
     },
     endTurn(WRITER_DRAFT),
-    endTurn(`先让小研查了一遍，又交给小墨整理成稿（mock 脚本回复）：\n\n${WRITER_DRAFT}`),
+    endTurn(`先让知微查了一遍，又交给主笔整理成稿（mock 脚本回复）：\n\n${WRITER_DRAFT}`),
   ];
 }
 

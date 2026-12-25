@@ -117,7 +117,7 @@ function SeatPicker() {
         <Text class="text-caption font-medium text-approval">{warn()}</Text>
       </If>
       <Text class="text-caption leading-snug text-faint">
-        小操、小码要动本机或改代码、过审批闸，不上纯文本圆桌。自选席位在后续圆桌保持，可点「默认三席」复位。
+        妙手、鲁班要动本机或改代码、过审批闸，不上纯文本圆桌。自选席位在后续圆桌保持，可点「默认三席」复位。
       </Text>
     </View>
   );
@@ -187,7 +187,7 @@ function RouteBar() {
                   )}
                 </Each>
                 <Text class="ms-1 shrink-0 text-caption text-muted-foreground">
-                  {isDelib() ? "交锋后小助定稿" : parallel() ? "并行" : "顺次"}
+                  {isDelib() ? "交锋后中枢定稿" : parallel() ? "并行" : "顺次"}
                 </Text>
                 <If
                   when={approvals() > 0}
@@ -269,7 +269,7 @@ function RouteBar() {
             }}
             class="h-7 flex-row items-center rounded-full px-2 transition-colors duration-150 hover:bg-card/80"
           >
-            <Text class="text-small text-muted-foreground">让小助自己分</Text>
+            <Text class="text-small text-muted-foreground">让中枢自己分</Text>
           </BaseButton>
         </View>
       </If>

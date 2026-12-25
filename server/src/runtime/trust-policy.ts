@@ -31,7 +31,7 @@ export const APPROVAL_TOOL_CATALOG: readonly ApprovalToolCandidate[] = [
     name: 'screen_click',
     label: '点击屏幕元素',
     description: '在 Mac 前台窗口点击按钮、链接等控件',
-    warning: '开启后，小助判断要点的位置会直接点下去，不再逐次问你。若前台窗口不对，可能误触。',
+    warning: '开启后，中枢判断要点的位置会直接点下去，不再逐次问你。若前台窗口不对，可能误触。',
     level: 'L2',
   },
   {

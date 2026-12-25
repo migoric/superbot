@@ -11,7 +11,7 @@ import {
 test("桌面：新建 bot 会 POST /bots，写盘后的名单里立刻出现它", async () => {
   const { routes } = fakeSuperdesk();
   const app = await desktop(routes);
-  await app.waitFor("text:小研");
+  await app.waitFor("text:知微");
   await app.press("id:bot-new");
   await app.waitFor("text:新建 bot");
   await app.type("id:bot-name", "小译");
@@ -30,7 +30,7 @@ test("桌面：新建 bot 会 POST /bots，写盘后的名单里立刻出现它"
 test("桌面：名字为空时新建表单拦下并提示，不发请求", async () => {
   const { routes } = fakeSuperdesk();
   const app = await desktop(routes);
-  await app.waitFor("text:小研");
+  await app.waitFor("text:知微");
   await app.press("id:bot-new");
   await app.waitFor("text:新建 bot");
   await app.type("id:bot-brief", "什么都不填先试一下");
@@ -56,7 +56,7 @@ test("桌面：自定义专员的任务归属从 delegate 的 botId 推出来", 
 test("桌面：命令面板里的「新建 bot…」会打开新建对话框", async () => {
   const { routes } = fakeSuperdesk();
   const app = await desktop(routes);
-  await app.waitFor("text:小研");
+  await app.waitFor("text:知微");
   await app.press("id:open-palette-side");
   await app.waitFor("id:palette-input");
   await app.type("id:palette-input", "新建");
@@ -65,7 +65,7 @@ test("桌面：命令面板里的「新建 bot…」会打开新建对话框", a
   expect(app.shows("id:palette-input")).toBe(false);
 });
 
-test("桌面：侧栏「蜂巢」进入专员蜂窝，点小翻出档案，再从档案直接点名派活", async () => {
+test("桌面：侧栏「蜂巢」进入专员蜂窝，点信雅出档案，再从档案直接点名派活", async () => {
   const { routes } = fakeSuperdesk();
   const app = await desktop(routes);
   await app.waitFor("text:给李伟回复报价邮件");
@@ -75,22 +75,22 @@ test("桌面：侧栏「蜂巢」进入专员蜂窝，点小翻出档案，再�
   expect(app.shows("id:hive-cell-research")).toBe(true);
   expect(app.shows("id:hive-cell-translator")).toBe(true);
   expect(app.shows("id:hive-new-bot")).toBe(true);
-  // 点小翻：右侧从「此刻的蜂巢」换成专员档案
+  // 点信雅：右侧从「此刻的蜂巢」换成专员档案
   await app.press("id:hive-cell-translator");
   await app.waitFor("id:hive-detail");
   expect(app.texts()).toContain("中英互译");
   expect(app.texts()).toContain("translator");
   expect(app.texts()).toContain("在独立上下文直接产出成品，不改本机");
-  // 从档案直接派活：打开快捷派活，带着「点名小翻」
+  // 从档案直接派活：打开快捷派活，带着「点名信雅」
   await app.press("id:hive-dispatch");
   await app.waitFor("id:quick-input");
-  expect(app.shows("text:指定交给 小翻")).toBe(true);
+  expect(app.shows("text:指定交给 信雅")).toBe(true);
 });
 
 test("桌面：新建专员可以填「会的本事」，随 /bots 提交并在蜂巢档案里显示", async () => {
   const { routes } = fakeSuperdesk();
   const app = await desktop(routes);
-  await app.waitFor("text:小研");
+  await app.waitFor("text:知微");
   await app.press("id:bot-new");
   await app.waitFor("text:会的本事");
   await app.type("id:bot-name", "小译");
@@ -139,7 +139,7 @@ test("桌面：蜂巢档案显示助手设置与长期规矩，删规矩走 DELE
   };
   const { routes } = fakeSuperdesk({ bots: [...builtinBots(), custom] });
   const app = await desktop(routes);
-  await app.waitFor("text:小研");
+  await app.waitFor("text:知微");
   await app.press("id:nav-hive");
   await app.waitFor("text:TEAM · 团队协作");
   await app.press("id:hive-cell-bot_new_5");
@@ -174,13 +174,13 @@ test("桌面：蜂巢档案显示助手设置与长期规矩，删规矩走 DELE
 test("桌面：助手市场浮层添加内容团 → POST /market/install，蜂巢多出三位专员，组长可以调用成员", async () => {
   const { routes } = fakeSuperdesk();
   const app = await desktop(routes);
-  await app.waitFor("text:小研");
+  await app.waitFor("text:知微");
   await app.press("id:market-open");
   await app.waitFor("text:MARKET · 助手市场");
   await app.waitFor("id:market-team-content");
   expect(app.texts()).toContain("内容团");
   expect(app.texts()).toContain("组长");
-  expect(app.texts()).toContain("小助带队分活");
+  expect(app.texts()).toContain("中枢带队分活");
   // 分段标签：默认在「助手团」，单个助手要切到「单个助手」才显示
   expect(app.shows("id:market-single-meeting")).toBe(false);
   await app.press("id:market-tab-single");
@@ -213,7 +213,7 @@ test("桌面：助手市场浮层添加内容团 → POST /market/install，蜂�
 test("桌面：助手市场有助手团/单个助手分段、搜索，以及「自己建一个」入口", async () => {
   const { routes } = fakeSuperdesk();
   const app = await desktop(routes);
-  await app.waitFor("text:小研");
+  await app.waitFor("text:知微");
   await app.press("id:market-open");
   await app.waitFor("id:market-team-content");
   expect(app.texts()).toContain("3 个助手");
@@ -237,16 +237,16 @@ test("桌面：助手市场有助手团/单个助手分段、搜索，以及「�
   expect(app.shows("id:market-single-meeting")).toBe(false);
 });
 
-test("桌面：文本里 @小翻 直接按点名预判，派活时把原句交给 superdesk 识别 @", async () => {
+test("桌面：文本里 @信雅 直接按点名预判，派活时把原句交给 superdesk 识别 @", async () => {
   const { routes } = fakeSuperdesk();
   const app = await desktop(routes);
   await app.waitFor("text:给李伟回复报价邮件");
-  await app.type("id:dispatch", "@小翻 把这句话翻译成英文：今天心情很好");
-  await app.waitFor("text:大概交给 小翻");
+  await app.type("id:dispatch", "@信雅 把这句话翻译成英文：今天心情很好");
+  await app.waitFor("text:大概交给 信雅");
   await app.press("role:button[派活]");
   const req = app.requests().find((r) => r.method === "POST" && r.url.endsWith("/dispatch"));
-  expect(req?.body).toBe(JSON.stringify({ task: "@小翻 把这句话翻译成英文：今天心情很好", source: "botfloor" }));
-  await app.waitFor("text:已交给小翻处理（mock 脚本回复）。");
+  expect(req?.body).toBe(JSON.stringify({ task: "@信雅 把这句话翻译成英文：今天心情很好", source: "botfloor" }));
+  await app.waitFor("text:已交给信雅处理（mock 脚本回复）。");
 });
 
 test("桌面：命令面板能切到自动化视图、打开助手市场", async () => {

@@ -4,7 +4,7 @@
  * 背景缺口：
  * - 以前 codeOpts 只是 prompt 里的一句软提示（「若本任务调用 code_agent 请严格使用……纯文本任务忽略」），
  *   模型可以把明确指定了编程参数的派活当成「纯文本任务」直接文字作答、不调 code_agent；
- * - botId='coder'（点名小码）只靠文字契约要求调 code_agent，且 code_agent schema 里 cwd 必填，
+ * - botId='coder'（点名鲁班）只靠文字契约要求调 code_agent，且 code_agent schema 里 cwd 必填，
  *   模型容易猜错目录（比如填错同名目录或家目录）。
  *
  * 本模块提供两层确定性保障（不改 agentia 内核）：
@@ -123,5 +123,5 @@ export function buildHardCodeBlock(route: HardCodeRouteResult): string {
     route.lockCwd || route.codeOpts?.cwd
       ? ''
       : 'cwd 尚未锁定到具体项目：请从下方「可编码的项目」列表中挑选与任务最匹配的项目绝对路径填入 code_agent.cwd，严禁瞎填 / 或家目录。';
-  return `\n\n【编程硬路由（强制编程执行契约）】用户已明确指定走编程通道（${route.reason === 'bot_id_coder' ? '点名小码 / coder' : '显式传入编程参数'}）。${locked}${cwdGuide}\n本轮必须实际调用 code_agent 工具完成编程目标：不得只给文字建议或示例代码冒充完成，不得改派 writer / researcher / translator 代替编程，也不要为了「先看看」去点屏幕工具。若 code_agent 所在引擎未就绪、执行报错或审批被拒绝，如实说明原因与下一步建议后结束，绝不偷换路径伪装已交付。`;
+  return `\n\n【编程硬路由（强制编程执行契约）】用户已明确指定走编程通道（${route.reason === 'bot_id_coder' ? '点名鲁班 / coder' : '显式传入编程参数'}）。${locked}${cwdGuide}\n本轮必须实际调用 code_agent 工具完成编程目标：不得只给文字建议或示例代码冒充完成，不得改派 writer / researcher / translator 代替编程，也不要为了「先看看」去点屏幕工具。若 code_agent 所在引擎未就绪、执行报错或审批被拒绝，如实说明原因与下一步建议后结束，绝不偷换路径伪装已交付。`;
 }

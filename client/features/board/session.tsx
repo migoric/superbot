@@ -27,10 +27,10 @@ import {
 /**
  * 会话模式：一次派活 = 一段多 agent 会话。
  *
- * 上面是主会话（你派活 + 小助汇总回复），中间按发生顺序插入各专员的会话卡：
- * - 小研 / 小墨 / 自建专员（@SubAgent）：独立会话——交办 + 回报；
- * - 小码：终端会话——交给 Claude Code 的任务 + 将执行的命令 + 输出；
- * - 小操：本机操作——读取界面 / 点击 / 填写的每一步，审批就地进行。
+ * 上面是主会话（你派活 + 中枢汇总回复），中间按发生顺序插入各专员的会话卡：
+ * - 知微 / 主笔 / 自建专员（@SubAgent）：独立会话——交办 + 回报；
+ * - 鲁班：终端会话——交给 Claude Code 的任务 + 将执行的命令 + 输出；
+ * - 妙手：本机操作——读取界面 / 点击 / 填写的每一步，审批就地进行。
  * 数据全部来自 superdesk 落盘的记录：trace 的 tool.input / approval.* / tool.output，
  * 挂起时用 spec.messages 的 tool_use 补齐。没有的会话不乱画。
  */
@@ -404,7 +404,7 @@ function PendingBlock(props: { task: () => Task }) {
   );
 }
 
-/** 主会话的回复：小助把专员的结果汇总成最终答复（和文档模式的结果卡同一张纸） */
+/** 主会话的回复：中枢把专员的结果汇总成最终答复（和文档模式的结果卡同一张纸） */
 function ReplyCard(props: { task: () => Task }) {
   const task = () => props.task();
   const router = () => botById("assistant");
@@ -421,7 +421,7 @@ function ReplyCard(props: { task: () => Task }) {
       <View class="flex-row items-center gap-2.5 border-b border-border/60 px-4 py-2.5">
         <BotAvatar hue={router()?.hue ?? 5} mood="idle" name={router()?.name} size="sm" />
         <View class="min-w-0 flex-1 flex-row items-baseline gap-1.5">
-          <Text class="shrink-0 text-small font-semibold text-foreground">{router()?.name ?? "小助"}</Text>
+          <Text class="shrink-0 text-small font-semibold text-foreground">{router()?.name ?? "中枢"}</Text>
           <Text class="min-w-0 truncate text-small text-muted-foreground">{router()?.role ?? "统一入口"}</Text>
         </View>
         <Text class="shrink-0 text-caption tabular-nums text-faint" style={{ fontFamily: MONO }}>
@@ -442,7 +442,7 @@ function ReplyCard(props: { task: () => Task }) {
       </View>
       <View class="flex-row items-center gap-2 border-t border-border/60 bg-secondary/45 px-4 py-2.5">
         <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
-          {`由 ${router()?.name ?? "小助"} 汇总 · ${task().tokens.toLocaleString("en-US")} tokens`}
+          {`由 ${router()?.name ?? "中枢"} 汇总 · ${task().tokens.toLocaleString("en-US")} tokens`}
         </Text>
         <If when={task().cost > 0}>
           <Text class="shrink-0 text-small tabular-nums text-faint">{`$${task().cost.toFixed(5)}`}</Text>
@@ -516,7 +516,7 @@ export function TaskSession(props: { task: () => Task }) {
   const failed = () => task().state === "failed";
   const pendingOnly = () => sessions().length === 0 && task().pending.length > 0;
   const thinking = () => sessions().length === 0 && !hasResult() && !failed() && task().pending.length === 0;
-  // 参与者：小助 + 出现过的专员（同一个专员多次会话只占一个位置）
+  // 参与者：中枢 + 出现过的专员（同一个专员多次会话只占一个位置）
   const workers = (): AgentSession[] => {
     const seen: Record<string, boolean> = {};
     const out: AgentSession[] = [];
@@ -530,13 +530,13 @@ export function TaskSession(props: { task: () => Task }) {
   const summary = () => {
     const n = sessions().length;
     const m = workers().length;
-    if (n === 0) return "只有小助";
+    if (n === 0) return "只有中枢";
     return `${m} 位专员 · ${n} 段专员会话`;
   };
 
   return (
     <View class="gap-4">
-      {/* 谁在这段会话里：小助 + 各位专员，右侧是任务当前状态 */}
+      {/* 谁在这段会话里：中枢 + 各位专员，右侧是任务当前状态 */}
       <View class="gap-2.5">
         <View class="flex-row items-center gap-2">
           <Text class="shrink-0 text-small font-semibold text-faint">会话</Text>
@@ -581,13 +581,13 @@ export function TaskSession(props: { task: () => Task }) {
         <PendingBlock task={task} />
       </If>
 
-      {/* 还没有专员接手：小助在想 */
+      {/* 还没有专员接手：中枢在想 */
       }
       <If when={thinking()}>
         <View class="flex-row items-center gap-2.5 rounded-2xl border border-border/60 bg-card px-4 py-3">
           <BotAvatar hue={router()?.hue ?? 5} mood="working" name={router()?.name} size="sm" />
           <Text class="min-w-0 flex-1 text-small text-muted-foreground">
-            {task().state === "queued" ? "排队中，小助马上接手…" : "小助正在看这个活…"}
+            {task().state === "queued" ? "排队中，中枢马上接手…" : "中枢正在看这个活…"}
           </Text>
           <View class="flex-row items-center gap-1">
             <View class="size-1 animate-pulse rounded-full bg-faint" />

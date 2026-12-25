@@ -37,7 +37,7 @@ import { AttachmentBar, DeliberateSuggestBar } from "./composer-extras";
 /**
  * 快捷派活（⇧⌘Space）：不管在干嘛，按一下就把一句话丢进蜂巢。
  *
- * 一块落下来的面板：大输入框 + 实时分工（/route 预判：小研 → 小墨 · 2 段专员会话）+
+ * 一块落下来的面板：大输入框 + 实时分工（/route 预判：知微 → 主笔 · 2 段专员会话）+
  * 起手式模板 + 最近派过的活。⏎ 直接派活（POST /dispatch，source=botfloor-quick），
  * 成功就关窗、选中新任务，回到任务工作区看它展开。
  */
@@ -80,7 +80,7 @@ function PlanLine() {
                     <If
                       when={local() !== null}
                       else={
-                        <Text class="text-small text-faint">说一句话，小助会分给最合适的专员；或者点下面的起手式</Text>
+                        <Text class="text-small text-faint">说一句话，中枢会分给最合适的专员；或者点下面的起手式</Text>
                       }
                     >
                       <View class="size-1.5 shrink-0 rounded-full bg-signal" />
@@ -156,7 +156,7 @@ function TargetPill() {
         <Text class="text-small font-medium text-foreground">{`指定交给 ${bot()?.name ?? ""}`}</Text>
         <BaseButton
           testID="quick-target-clear"
-          accessibilityLabel="不指定，交回小助判断"
+          accessibilityLabel="不指定，交回中枢判断"
           onPress={() => quickTarget.set(null)}
           class="size-5 items-center justify-center rounded-full transition-colors duration-150 hover:bg-signal/15"
         >
@@ -423,7 +423,7 @@ export function QuickPanel() {
                 }}
                 class="h-7 flex-row items-center rounded-full px-2 hover:bg-secondary/70"
               >
-                <Text class="text-small text-muted-foreground">让小助自己分</Text>
+                <Text class="text-small text-muted-foreground">让中枢自己分</Text>
               </BaseButton>
             </View>
           </If>

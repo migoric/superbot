@@ -221,7 +221,7 @@ function buildCommands(): Cmd[] {
     list.push({
       id: `ask-${b.id}`,
       group: "助手",
-      label: b.id === "assistant" ? "派活给小助（自动分工）…" : `点名派活给 ${b.name}…`,
+      label: b.id === "assistant" ? "派活给中枢（自动分工）…" : `点名派活给 ${b.name}…`,
       dot: HUE_DOT[b.hue] ?? HUE_DOT[1],
       run: () => {
         closePalette();

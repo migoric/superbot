@@ -1,5 +1,5 @@
 /**
- * 长期规矩 —— 用户说一句「以后……」，就记成某位专员（或小助）的长期规矩。
+ * 长期规矩 —— 用户说一句「以后……」，就记成某位专员（或中枢）的长期规矩。
  *
  * 对照 Mira 的 bot：在对话里说「以后……」，它会自动把这句记成规矩，下次开工带上，
  * 不需要回头改配置。这里把它落成数据：
@@ -100,7 +100,7 @@ export function resetRuleCache(): void {
 
 /**
  * 识别「以后……」「记住……」这类长期规矩的句子，返回要记的规矩正文；不是规矩返回 null。
- * 开头可以带 @某位专员（如「@小翻 以后翻译都保留术语」）。
+ * 开头可以带 @某位专员（如「@信雅 以后翻译都保留术语」）。
  */
 export function extractRule(text: string): string | null {
   let t = text.trim();
@@ -112,17 +112,36 @@ export function extractRule(text: string): string | null {
   return rule;
 }
 
-/** 文本里 @ 了哪位专员（按名字或 id 匹配，长名字优先）；没有返回 null */
+/** 内置专员旧昵称别名：老用户的输入习惯、历史模板与规则里的 @旧名 依然能点到对应专员 */
+export const LEGACY_BOT_ALIASES: Record<string, string> = {
+  小助: 'assistant',
+  小研: 'research',
+  小墨: 'writer',
+  小操: 'ops',
+  小码: 'coder',
+  小翻: 'translator',
+};
+
+function mentionTokensFor(bot: BotDef): string[] {
+  const legacy = Object.entries(LEGACY_BOT_ALIASES)
+    .filter(([, id]) => id === bot.id)
+    .map(([name]) => name);
+  return [bot.name, bot.id, ...legacy];
+}
+
+/** 文本里 @ 了哪位专员（按新名、id 或旧昵称匹配，长名字优先）；没有返回 null */
 export function resolveMention(text: string, bots: BotDef[]): BotDef | null {
   const sorted = [...bots].sort((a, b) => b.name.length - a.name.length);
   for (const b of sorted) {
-    if (text.includes(`@${b.name}`) || text.includes(`@${b.id}`)) return b;
+    if (mentionTokensFor(b).some((tok) => text.includes(`@${tok}`))) return b;
   }
   return null;
 }
 
-/** 去掉文本里的 @某位专员（派活标题保持干净） */
+/** 去掉文本里的 @某位专员（派活标题保持干净；新旧昵称与 id 一并剥离） */
 export function stripMention(text: string, bot: BotDef | null): string {
   if (!bot) return text.trim();
-  return text.replace(`@${bot.name}`, '').replace(`@${bot.id}`, '').trim();
+  let out = text;
+  for (const tok of mentionTokensFor(bot)) out = out.replace(`@${tok}`, '');
+  return out.trim();
 }

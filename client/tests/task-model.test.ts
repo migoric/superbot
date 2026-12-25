@@ -50,7 +50,7 @@ const customBot: Bot = {
 // ---------------------------------------------------------------- 基础解析与文案
 
 test("纯模型：fromDto 补齐默认值并按 kind 判断 acts（ops/code 需批准）", () => {
-  const ops = fromDto({ id: "ops", name: "小操", role: "操作", hue: 3, kind: "ops" } as never);
+  const ops = fromDto({ id: "ops", name: "妙手", role: "操作", hue: 3, kind: "ops" } as never);
   expect(ops.acts).toBe(true);
   expect(ops.agent).toBe("agentia");
   expect(ops.effort).toBe("medium");
@@ -61,11 +61,11 @@ test("纯模型：fromDto 补齐默认值并按 kind 判断 acts（ops/code 需�
   expect(ops.rules).toEqual([]);
   expect(ops.builtin).toBe(false);
 
-  const code = fromDto({ id: "coder", name: "小码", role: "编程", hue: 4, kind: "code", builtin: true } as never);
+  const code = fromDto({ id: "coder", name: "鲁班", role: "编程", hue: 4, kind: "code", builtin: true } as never);
   expect(code.acts).toBe(true);
   expect(code.builtin).toBe(true);
 
-  const text = fromDto({ id: "w", name: "小墨", role: "写作", hue: 1, kind: "text" } as never);
+  const text = fromDto({ id: "w", name: "主笔", role: "写作", hue: 1, kind: "text" } as never);
   expect(text.acts).toBe(false);
 });
 
@@ -253,7 +253,7 @@ test("纯模型：derive 按时间排序 trace 事件，拒绝审批记 skipped 
   expect(d.steps[0].at).toBe(50);
 });
 
-test("纯模型：derive 专员归属——单人干活归该专员，多人协作归小助 assistant", () => {
+test("纯模型：derive 专员归属——单人干活归该专员，多人协作归中枢 assistant", () => {
   const single = derive(rec({ taskId: "t", ...spanEvents([{ name: "tool.input", body: { tool_use_id: "a", tool: "researcher", input: {} } }]) }));
   expect(single.botId).toBe("research");
 

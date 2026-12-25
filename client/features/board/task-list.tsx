@@ -147,7 +147,7 @@ function TaskRow(props: { task: () => Task; index: number }) {
             {task().title}
           </Text>
           <View class="flex-row items-center gap-1.5">
-            <Text class="shrink-0 text-caption leading-4 text-muted-foreground">{bot()?.name ?? "小助"}</Text>
+            <Text class="shrink-0 text-caption leading-4 text-muted-foreground">{bot()?.name ?? "中枢"}</Text>
             <Text class="shrink-0 text-caption leading-4 text-faint">·</Text>
             <If when={task().pinned === true}>
               <Text class="shrink-0 text-[10px] font-medium leading-4 text-signal-ink">置顶</Text>

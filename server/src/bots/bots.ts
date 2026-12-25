@@ -2,12 +2,12 @@
  * Bot 定义（数据驱动）—— 「新建 bot」不靠改代码。
  *
  * 一条 BotDef 就是一位专员：名字、角色标签、一句话职责、身份色。
- * 内置三条（小研 / 小墨 / 小操）写死在 SEED 里；用户新建的存在
+ * 内置三条（知微 / 主笔 / 妙手）写死在 SEED 里；用户新建的存在
  * .superdesk/bots.json（可用 SUPERDESK_BOTS 覆盖路径），升级代码不会冲掉。
  *
  * kind='text' 的 bot 由 Workers.delegate 执行（纯文本专员，无副作用）。
- * kind='ops'（小操）是带审批闸的本机操作工具组，写死在 LocalTools 里：
- * kind='code'（小码）是 coding 专员，实际由 Router 顶层的 code_agent 工具
+ * kind='ops'（妙手）是带审批闸的本机操作工具组，写死在 LocalTools 里：
+ * kind='code'（鲁班）是 coding 专员，实际由 Router 顶层的 code_agent 工具
  * 调用多引擎编程层（Claude Code / Codex CLI / Kimi / DeepSeek）干活（见 workers/coding.ts / coders.ts）。
  * agentia 不会把 @SubAgent 内部的挂起冒泡到 run 层（见 workers/index.ts 注释），
  * 所以带 approval 的工具只能挂在 Router 顶层，暂不支持自建这类 bot。
@@ -69,7 +69,7 @@ const OVERRIDES_FILE =
 const SEED: BotDef[] = [
   {
     id: 'research',
-    name: '小研',
+    name: '知微',
     role: '调研分析',
     brief: '查清楚、做分析、对比、多步推理的问题，给出结构化结论。',
     hue: 2,
@@ -82,7 +82,7 @@ const SEED: BotDef[] = [
   },
   {
     id: 'writer',
-    name: '小墨',
+    name: '主笔',
     role: '写稿整理',
     brief: '把素材写成成品文本：邮件、摘要、周报、润色、起草。',
     hue: 1,
@@ -95,7 +95,7 @@ const SEED: BotDef[] = [
   },
   {
     id: 'ops',
-    name: '小操',
+    name: '妙手',
     role: '本机操作',
     brief: '在用户 Mac 上读界面、点按钮、写文本；写操作要用户批准。',
     hue: 3,
@@ -108,7 +108,7 @@ const SEED: BotDef[] = [
   },
   {
     id: 'coder',
-    name: '小码',
+    name: '鲁班',
     role: '写代码',
     brief: '在项目里写代码、修 bug、重构、跑测试——交给多引擎编程层（Claude Code / Codex / Kimi / DeepSeek）干，动手前要用户批准。',
     hue: 4,
@@ -121,7 +121,7 @@ const SEED: BotDef[] = [
   },
   {
     id: 'translator',
-    name: '小翻',
+    name: '信雅',
     role: '翻译',
     brief: '中英互译、润色措辞、保留术语——把一段话变成另一种语言的地道表达。',
     hue: 5,
@@ -134,7 +134,7 @@ const SEED: BotDef[] = [
   },
 ];
 
-/** 每位 bot 带的工具（蜂巢档案里摊给人看）：纯文本专员是独立上下文的 delegate，小操是 screen_*，小码是 code_agent */
+/** 每位 bot 带的工具（蜂巢档案里摊给人看）：纯文本专员是独立上下文的 delegate，妙手是 screen_*，鲁班是 code_agent */
 export function toolsOf(bot: BotDef): string[] {
   if (bot.kind === 'ops') return ['screen_snapshot', 'screen_click', 'screen_set_text'];
   if (bot.kind === 'code') return ['code_agent'];
@@ -293,8 +293,8 @@ export function createBot(input: CreateBotInput): BotDef {
   if (!name) fail('缺少名字');
   if (!brief) fail('写一句话说明它帮你做什么（brief）');
   const kind = input.kind === 'ops' || input.kind === 'code' ? input.kind : 'text';
-  if (kind === 'ops') fail('自己新建的 bot 只能是纯文本专员：碰本机的操作要审批闸，目前只有内置的小操');
-  if (kind === 'code') fail('coding 专员固定是内置的小码（多引擎编程层，带审批闸）：要审批闸的能力不能进自建名单，自建 bot 目前只做纯文本');
+  if (kind === 'ops') fail('自己新建的 bot 只能是纯文本专员：碰本机的操作要审批闸，目前只有内置的妙手');
+  if (kind === 'code') fail('coding 专员固定是内置的鲁班（多引擎编程层，带审批闸）：要审批闸的能力不能进自建名单，自建 bot 目前只做纯文本');
 
   const all = listBots();
   if (all.some((b) => b.name === name)) fail(`已经有一个叫「${name}」的 bot`);

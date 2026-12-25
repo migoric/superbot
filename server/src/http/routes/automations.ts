@@ -112,7 +112,7 @@ export function createAutomationRoutes(s: HttpServices): RouteDef[] {
       if (!a || (a.spaceId ?? DEFAULT_SPACE_ID) !== spaceId) return json(res, 404, { error: '自动化不存在' });
       const quota = checkMemberQuota(identity);
       if (!quota.ok) return json(res, quota.status, { error: quota.error });
-      if (a.botId === 'ops' && !MOCK && !localBridgeAvailable()) return json(res, 409, { error: '小操的本机界面执行桥当前不可用，无法运行该自动化' });
+      if (a.botId === 'ops' && !MOCK && !localBridgeAvailable()) return json(res, 409, { error: '妙手的本机界面执行桥当前不可用，无法运行该自动化' });
       const record = await submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined, contextId: `auto-${a.id}`, spaceId });
       recordTaskRequester(record.taskId, identity, spaceId);
       runtime().audit.append({

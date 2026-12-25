@@ -53,7 +53,7 @@ export interface Automation {
   id: string;
   /** 到点要派的活 */
   title: string;
-  /** 点名交给哪位专员；null = 小助自己分 */
+  /** 点名交给哪位专员；null = 中枢自己分 */
   botId: string | null;
   schedule: AutomationSchedule;
   /** 给人看的排期 */

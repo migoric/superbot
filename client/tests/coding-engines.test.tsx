@@ -7,19 +7,19 @@ import {
   fakeSuperdesk,
   desktop
 } from "./harness";
-test("桌面：输入 coding 任务时预判交给小码，并提示需批准", async () => {
+test("桌面：输入 coding 任务时预判交给鲁班，并提示需批准", async () => {
   const { routes } = fakeSuperdesk();
   const app = await desktop(routes);
   await app.type("id:dispatch", "在 botfloor 里修个 bug");
-  await app.waitFor("text:大概交给 小码");
+  await app.waitFor("text:大概交给 鲁班");
   await app.waitFor("text:需批准");
 });
 
-test("桌面：coding 任务归属小码，步骤和审批卡说清用 Claude Code 改哪个项目", async () => {
+test("桌面：coding 任务归属鲁班，步骤和审批卡说清用 Claude Code 改哪个项目", async () => {
   const { routes } = fakeSuperdesk({ records: [doneRecord(), codingWaitingRecord()] });
   const app = await desktop(routes);
   await app.waitFor("text:在 botfloor 里修复状态栏计数不更新的 bug");
-  expect(app.texts()).toContain("小码");
+  expect(app.texts()).toContain("鲁班");
   await app.press("id:task-task_code");
   await app.waitFor("text:用你的 Claude Code 改 SuperBot");
   expect(app.texts()).toContain("用 Claude Code 改 SuperBot");
@@ -41,28 +41,28 @@ test("桌面：批准 coding 任务的审批卡会 POST /tasks/:id/approve（tu_
   expect(req?.body).toContain('"tu_code":true');
 });
 
-test("桌面：Claude Code 没登录时侧栏小码下方安静地提示，不拦别的功能", async () => {
+test("桌面：Claude Code 没登录时侧栏鲁班下方安静地提示，不拦别的功能", async () => {
   const coders = [{ ...readyClaude(), ready: false, note: "本机 Claude Code 还没登录：终端运行 claude 后 /login" }];
   const { routes } = fakeSuperdesk({ coders });
   const app = await desktop(routes);
   await app.waitFor("text:Claude Code 未登录");
-  expect(app.texts()).toContain("小码");
+  expect(app.texts()).toContain("鲁班");
   // 还能正常派别的活
   await app.type("id:dispatch", "帮我整理这周的周报");
-  await app.waitFor("text:大概交给 小墨");
+  await app.waitFor("text:大概交给 主笔");
 });
 
 test("桌面：Claude Code 就绪时侧栏不显示提示", async () => {
   const { routes } = fakeSuperdesk();
   const app = await desktop(routes);
-  await app.waitFor("text:小码");
+  await app.waitFor("text:鲁班");
   expect(app.shows("id:coder-hint")).toBe(false);
 });
 
 test("桌面：详情是产品化的文档——短编号、落款，Claude Code 审批卡摊开要跑的命令", async () => {
   const { routes } = fakeSuperdesk({ records: [doneRecord(), codingWaitingRecord()] });
   const app = await desktop(routes);
-  await app.waitFor("text:小码");
+  await app.waitFor("text:鲁班");
   await app.press("id:task-task_code");
   await app.waitFor("text:用你的 Claude Code 改 SuperBot");
   expect(app.texts()).toContain("SB-CODE");
@@ -71,14 +71,14 @@ test("桌面：详情是产品化的文档——短编号、落款，Claude Code
   // 选已完成的那条：结果是一张带落款与复制按钮的纸卡
   await app.press("id:task-task_done");
   await app.waitFor("text:结果");
-  expect(app.texts().some((t) => t.startsWith("由 小操 生成"))).toBe(true);
+  expect(app.texts().some((t) => t.startsWith("由 妙手 生成"))).toBe(true);
   expect(app.shows("id:copy-result")).toBe(true);
 });
 
 test("桌面：新建专员只提交真生效的本事与推理强度（无 Claude Code / 额度 / 工作区假控件）", async () => {
   const { routes } = fakeSuperdesk();
   const app = await desktop(routes);
-  await app.waitFor("text:小研");
+  await app.waitFor("text:知微");
   await app.press("id:bot-new");
   await app.waitFor("text:新建 bot");
   await app.type("id:bot-name", "小译");
@@ -117,7 +117,7 @@ test("桌面：多引擎 code_agent——Kimi 内置编程 Agent 就绪时不提
     records: [doneRecord(), codingWaitingRecord("code_agent", { engine: "kimi", mode: "edit" })],
   });
   const app = await desktop(routes);
-  await app.waitFor("text:小码");
+  await app.waitFor("text:鲁班");
   expect(app.shows("id:coder-hint")).toBe(false);
   await app.press("id:task-task_code");
   await app.waitFor("text:用 Kimi Code 在 SuperBot 改代码跑命令");
@@ -131,7 +131,7 @@ test("桌面：多引擎 code_agent——Codex CLI 审批卡展示真实 codex e
     records: [doneRecord(), codingWaitingRecord("code_agent", { engine: "codex", mode: "edit" })],
   });
   const app = await desktop(routes);
-  await app.waitFor("text:小码");
+  await app.waitFor("text:鲁班");
   await app.press("id:task-task_code");
   await app.waitFor("text:用 Codex 在 SuperBot 改代码跑命令");
   expect(app.texts().some((t) => t.includes('codex exec --sandbox workspace-write --full-auto'))).toBe(true);
@@ -141,7 +141,7 @@ test("桌面：多引擎 code_agent——Codex CLI 审批卡展示真实 codex e
     records: [doneRecord(), codingWaitingRecord("code_agent", { engine: "auto", mode: "plan" })],
   });
   const app2 = await desktop(autoRoutes);
-  await app2.waitFor("text:小码");
+  await app2.waitFor("text:鲁班");
   await app2.press("id:task-task_code");
   await app2.waitFor("text:让编程 Agent 只读分析 SuperBot");
   expect(app2.texts().some((t) => t.includes("自动选引擎"))).toBe(true);

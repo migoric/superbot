@@ -21,7 +21,7 @@ import type { MarketSingleDto, MarketTeamDto } from "../core/api";
 /**
  * 助手市场（对照 Mira 的「助手市场」界面）——
  * 顶部「助手团 / 单个助手」分段标签 + 搜索框，下面是双列卡片：
- * 助手团卡写着几位助手（成员逐行：头像 + 名字 + 一句话职责，第一位是组长），底部「小助带队分活」+ 添加；
+ * 助手团卡写着几位助手（成员逐行：头像 + 名字 + 一句话职责，第一位是组长），底部「中枢带队分活」+ 添加；
  * 单个助手卡是头像 + 名字 + 一句话。点添加走 POST /market/install，直接长进蜂巢。
  * 右下角「没找到想要的？自己建一个」关掉市场、打开新建专员表单。
  * 添加后和手动新建的专员一样：可以改设置、记长期规矩、点名派活。
@@ -100,7 +100,7 @@ function TeamCard(props: { team: () => MarketTeamDto; index?: number }) {
       </View>
 
       <View class="flex-row items-center gap-2 border-t border-border/50 pt-2.5">
-        <Text class="min-w-0 flex-1 text-small text-faint">小助带队分活</Text>
+        <Text class="min-w-0 flex-1 text-small text-faint">中枢带队分活</Text>
         <If when={t().installed}>
           <Text class="shrink-0 text-small font-medium text-done">已在蜂巢</Text>
         </If>
@@ -192,7 +192,7 @@ export function MarketPanel() {
               助手市场
             </Text>
             <Text class="text-small leading-relaxed text-muted-foreground">
-              一类工作配好的几个助手（助手团，小助带队分活），或者单个助手。点一下添加，直接加入专员团队——之后可以改设置、定规矩、点名派活。
+              一类工作配好的几个助手（助手团，中枢带队分活），或者单个助手。点一下添加，直接加入专员团队——之后可以改设置、定规矩、点名派活。
             </Text>
           </View>
           <IconButton testID="market-close" icon="x" label="关闭" size="sm" onPress={closeMarket} />

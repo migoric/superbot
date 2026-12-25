@@ -12,7 +12,7 @@
  * 流程（轮次与人数都有硬上限，防无限互聊烧钱）：
  *   第 1 轮 propose    独立提案：N 位专员并行各出一案，互不影响（保多样性）
  *   第 2..K 轮 critique 交叉质询：每位看到前面轮次全文，互相挑错/补充/回应，可公开改主意
- *   最后一轮 synthesize 小助定稿：汇总「共识 / 分歧与取舍 / 建议行动」，分歧如实摆给用户
+ *   最后一轮 synthesize 中枢定稿：汇总「共识 / 分歧与取舍 / 建议行动」，分歧如实摆给用户
  *
  * 可观测与前端契约：
  * - 每次发言在 trace 里记一对 `tool.input` / `tool.output`（tool = `delegate`，
@@ -131,7 +131,7 @@ export function participantAngle(bot: BotDef): string {
 
 /**
  * 挑出 2–5 位纯文本专员上桌。只挑 kind === 'text' 的专员：
- * 圆桌发言全部是无工具纯文本调用，不让小操 / 小码在讨论阶段动本机或调外部 CLI。
+ * 圆桌发言全部是无工具纯文本调用，不让妙手 / 鲁班在讨论阶段动本机或调外部 CLI。
  */
 export function pickDeliberateFromBots(bots: BotDef[], requested?: string[]): BotDef[] {
   const textBots = bots.filter((b) => b.kind === 'text');
@@ -142,7 +142,7 @@ export function pickDeliberateFromBots(bots: BotDef[], requested?: string[]): Bo
   for (const id of requested ?? []) add(textBots.find((b) => b.id === id));
 
   if ((requested ?? []).length === 0 || picked.length < 2) {
-    // 默认席位固定为三位职责视角互补的内置专员（小研事实 / 小墨落地表达 / 小翻概念歧义），
+    // 默认席位固定为三位职责视角互补的内置专员（知微事实 / 主笔落地表达 / 信雅概念歧义），
     // 不随机器上碰巧先装的垂直助手团漂移；用户显式传 botIds 时可请任意自建专员上桌。
     for (const id of ['research', 'writer', 'translator']) add(textBots.find((b) => b.id === id));
     for (const b of textBots) {
@@ -331,7 +331,7 @@ function buildSpeechPrompt(
   return {
     ask: '汇总大家的交锋，给出共识、分歧与建议行动',
     prompt: [
-      `你是小助，这场圆桌的主持人与定稿人。议题是：\n${topic}`,
+      `你是中枢，这场圆桌的主持人与定稿人。议题是：\n${topic}`,
       ctxBlock,
       `各位专员的全部发言记录如下：\n\n${history}`,
       [
@@ -759,7 +759,7 @@ async function runFactToolLoop(
 
 /** MOCK 模式（AGENTIA_MOCK=1）下不花 token 的确定性圆桌发言，供 verify 门禁与本地演示 */
 export function mockRoundtableModel(input: CallModelInput): Promise<CallModelOutput> {
-  const isSynthesize = input.prompt.includes('你是小助');
+  const isSynthesize = input.prompt.includes('你是中枢');
   const isCritique = input.prompt.includes('交叉质询轮');
   const topicLine = input.prompt.split('\n')[0]?.replace(/^圆桌议题：/, '').slice(0, 40) || '当前议题';
   const text = isSynthesize
@@ -823,10 +823,10 @@ export async function runRoundtable(input: RunRoundtableInput): Promise<AgentRun
         ? { title: '独立提案', subtitle: '各自独立判断，先不互相带偏' }
         : phase === 'critique'
           ? { title: '交叉质询', subtitle: '看到彼此发言后点名挑错、回应质疑、修正立场' }
-          : { title: '小助定稿', subtitle: '收敛共识，摆清未决分歧，给出下一步' };
+          : { title: '中枢定稿', subtitle: '收敛共识，摆清未决分歧，给出下一步' };
     const speakers: Array<{ bot: BotDef; botId: string; name: string; role: string; hue: number }> =
       phase === 'synthesize'
-        ? [{ bot: botOrder[0]!, botId: 'assistant', name: '小助', role: '统筹定稿', hue: 5 }]
+        ? [{ bot: botOrder[0]!, botId: 'assistant', name: '中枢', role: '统筹定稿', hue: 5 }]
         : botOrder.map((b) => ({ bot: b, botId: b.id, name: b.name, role: b.role, hue: b.hue }));
     return {
       index,
@@ -896,7 +896,7 @@ export async function runRoundtable(input: RunRoundtableInput): Promise<AgentRun
     const useFactLoop = enableFactTools && round.phase !== 'synthesize';
     const system =
       round.phase === 'synthesize'
-        ? '你是小助，用户超级工作台里的统一入口与圆桌主持人。请客观、简洁、负责任地定稿，不和稀泥。'
+        ? '你是中枢，用户超级工作台里的统一入口与圆桌主持人。请客观、简洁、负责任地定稿，不和稀泥。'
         : personaSystem(effectiveBot, useFactLoop);
     const maxTokens = round.phase === 'synthesize' ? 2400 : 1800;
 
@@ -983,7 +983,7 @@ export async function runRoundtable(input: RunRoundtableInput): Promise<AgentRun
       view.currentRound = round.index;
       view.updatedAt = now();
       if (round.phase === 'synthesize') {
-        // 小助定稿：单独一轮，串行在所有人之后
+        // 中枢定稿：单独一轮，串行在所有人之后
         const sp = round.speeches[0]!;
         await runOneSpeech(round, sp, undefined);
       } else {

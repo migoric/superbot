@@ -25,7 +25,7 @@ import {
 /**
  * 新建 / 编辑专员对话框。
  * 只保留真实生效的设置：名字与角色（内置专员固定）、职责 brief、会的本事 skills、推理强度 effort、身份色。
- * 运行方式固定为内置模型专员（独立上下文，带只读材料工具）；写代码由内置小码走多引擎编程。
+ * 运行方式固定为内置模型专员（独立上下文，带只读材料工具）；写代码由内置鲁班走多引擎编程。
  * 内置专员允许改职责 / 本事 / 推理强度 / 身份色（服务端写入覆盖文件，不改名字）。
  */
 
@@ -159,7 +159,7 @@ export function BotForm() {
             {isBuiltin()
               ? "内置专员的名字与角色固定；职责、本事、推理强度和身份色可改，保存后立即生效。"
               : editing()
-                ? "改它的职责、本事和推理强度——保存后小助与专员名册立刻按新设置来。"
+                ? "改它的职责、本事和推理强度——保存后中枢与专员名册立刻按新设置来。"
                 : "一句话就够，建好直接用。以后跟它说「以后……」，它会自己记成规矩。"}
           </Text>
         </View>
@@ -222,7 +222,7 @@ export function BotForm() {
           </View>
           <Text class="text-caption leading-relaxed text-muted-foreground">
             {isCoder()
-              ? "小码按任务自动或按指定引擎调度 Claude Code / Codex / Kimi / DeepSeek；推理强度真实控制它的迭代轮数与输出预算。"
+              ? "鲁班按任务自动或按指定引擎调度 Claude Code / Codex / Kimi / DeepSeek；推理强度真实控制它的迭代轮数与输出预算。"
               : "独立上下文运行，带只读材料工具（读文件、列目录、看 git 改动、抓网页），不改你的本机文件。"}
           </Text>
           <View class="h-px bg-border/50" />
@@ -261,7 +261,7 @@ export function BotForm() {
                 <Text class="text-small font-medium text-signal-ink">去助手市场挑现成的</Text>
               </BaseButton>
             </View>
-            <Text class="text-caption text-faint">自建专员专注纯文本产出；改代码请交给内置的小码</Text>
+            <Text class="text-caption text-faint">自建专员专注纯文本产出；改代码请交给内置的鲁班</Text>
           </View>
           <Button label="取消" variant="ghost" size="md" onPress={closeBotForm} disabled={busy()} />
           <Button
@@ -281,7 +281,7 @@ function TextFieldSkills() {
     <View class="gap-1.5">
       <View class="flex-row items-baseline gap-1.5">
         <Text class="text-small font-medium text-foreground">会的本事</Text>
-        <Text class="text-caption text-faint">可选，用逗号隔开，最多 6 个；写进分工名单，小助按它派活</Text>
+        <Text class="text-caption text-faint">可选，用逗号隔开，最多 6 个；写进分工名单，中枢按它派活</Text>
       </View>
       <Input
         testID="bot-skills"

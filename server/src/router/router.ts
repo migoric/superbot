@@ -33,7 +33,7 @@ import { localBridgeAvailable } from '../bridge/mac.js';
 
 function baseRules(hasLocalBridge: boolean): string {
   const opsLine = hasLocalBridge
-    ? '- 本地工具 screen_snapshot / screen_click / screen_set_text（即小操的本机操作能力，直接作为顶层工具由你自己调用）：操作 Mac 应用界面（打开应用、看屏幕、点按钮、填表）。screen_snapshot 可带 app 参数激活目标应用；点击和写入会先请求用户批准。'
+    ? '- 本地工具 screen_snapshot / screen_click / screen_set_text（即妙手的本机操作能力，直接作为顶层工具由你自己调用）：操作 Mac 应用界面（打开应用、看屏幕、点按钮、填表）。screen_snapshot 可带 app 参数激活目标应用；点击和写入会先请求用户批准。'
     : '- 本地界面操作桥当前未接入（真实模式缺少 Mac 宿主 bridge）：若用户要求点按/填写 Mac 界面，直接用一句话如实说明本机界面操作暂未开放，可改用编程或文本专员；不要调用 screen_*（它们没有执行桥，只会失败）。';
   return [
     '你是用户的统一工作入口。用户用一句话派活，你判断怎么做，然后执行或派给专员。',
@@ -46,8 +46,8 @@ function baseRules(hasLocalBridge: boolean): string {
     '- translator 专员：要翻译（中英互译、译成某种语言、润色成地道英文）。',
     '- delegate 专员：把纯文本活交给某个「用户新建的助手」（见下方名单），botId 必须来自名单。',
     hasLocalBridge
-      ? '用户开头用 @ 点名了某位专员（如「@小墨」）时，优先把活交给那位专员；如果点名 @小操 或小操（本机操作），它没有子代理工具，直接用 screen_snapshot / screen_click / screen_set_text 自己完成界面操作。若消息附带【指定专员执行】约束块，必须严格遵守该约束调用指定工具交付，不得擅自改派其它专员；指定工具未就绪或审批被拒时如实说明原因。'
-      : '用户开头用 @ 点名了某位专员（如「@小墨」）时，优先把活交给那位专员。若消息附带【指定专员执行】约束块，必须严格遵守该约束调用指定工具交付，不得擅自改派其它专员；指定工具未就绪时如实说明原因。',
+      ? '用户开头用 @ 点名了某位专员（如「@主笔」）时，优先把活交给那位专员；如果点名 @妙手 或妙手（本机操作），它没有子代理工具，直接用 screen_snapshot / screen_click / screen_set_text 自己完成界面操作。若消息附带【指定专员执行】约束块，必须严格遵守该约束调用指定工具交付，不得擅自改派其它专员；指定工具未就绪或审批被拒时如实说明原因。'
+      : '用户开头用 @ 点名了某位专员（如「@主笔」）时，优先把活交给那位专员。若消息附带【指定专员执行】约束块，必须严格遵守该约束调用指定工具交付，不得擅自改派其它专员；指定工具未就绪时如实说明原因。',
     '用户的消息以「以后 / 记住 / 今后」开头时，这是一条长期规矩：系统已经把它记进下方「长期规矩」，你只需用一句话确认记下了，不要派活、不要调工具。',
     '用户的消息在说「每天 / 每周X + 时间……」时，系统已经建好自动化（见下方「自动化」），你只需简短确认，不要派活。',
     '判断规则：',
@@ -101,16 +101,16 @@ export function ROUTER_SYSTEM(hasLocalBridge: boolean = localBridgeAvailable() |
       .join('\n');
     parts.push(`用户新建的助手（纯文本、不碰本机）：\n${roster}`);
   }
-  // 长期规矩：每位专员（和小助自己）的「以后……」
+  // 长期规矩：每位专员（和中枢自己）的「以后……」
   const rules = allRules();
   const lines: string[] = [];
   for (const [botId, list] of Object.entries(rules)) {
-    const name = botId === 'assistant' ? '小助' : all.find((b) => b.id === botId)?.name ?? botId;
+    const name = botId === 'assistant' ? '中枢' : all.find((b) => b.id === botId)?.name ?? botId;
     for (const r of list) lines.push(`- ${name}（归属 ${botId}）：${r.text}`);
   }
   if (lines.length > 0) {
     parts.push(
-      `长期规矩（用户说「以后……」沉淀下来的。每条归属哪位专员就只适用于哪位专员，汇总给对应专员时可提醒它遵守，别把小翻的规矩套到小墨头上；你自己汇总回复时也要遵守属于你的规矩）：\n${lines.join('\n')}`,
+      `长期规矩（用户说「以后……」沉淀下来的。每条归属哪位专员就只适用于哪位专员，汇总给对应专员时可提醒它遵守，别把信雅的规矩套到主笔头上；你自己汇总回复时也要遵守属于你的规矩）：\n${lines.join('\n')}`,
     );
   }
   // 自动化：到点由服务自己派活

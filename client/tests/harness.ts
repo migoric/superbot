@@ -166,11 +166,11 @@ interface FakeBot {
 
 function builtinBots(): FakeBot[] {
   return [
-    { id: "research", name: "小研", role: "调研分析", brief: "查清楚、做分析、对比。", hue: 2, kind: "text", builtin: true, skills: ["检索", "对比", "分析", "多步推理"] },
-    { id: "writer", name: "小墨", role: "写稿整理", brief: "把素材写成成品文本。", hue: 1, kind: "text", builtin: true, skills: ["起草", "润色", "摘要", "邮件"] },
-    { id: "ops", name: "小操", role: "本机操作", brief: "在 Mac 上读界面、点按钮。", hue: 3, kind: "ops", builtin: true, skills: ["读界面", "点击", "填表", "发消息"] },
-    { id: "coder", name: "小码", role: "写代码", brief: "在项目里写代码、修 bug、重构、跑测试。", hue: 4, kind: "code", builtin: true, skills: ["改代码", "修 bug", "重构", "跑测试"] },
-    { id: "translator", name: "小翻", role: "翻译", brief: "中英互译，保留术语和语气。", hue: 5, kind: "text", builtin: true, skills: ["中英互译", "保留术语", "地道表达"] },
+    { id: "research", name: "知微", role: "调研分析", brief: "查清楚、做分析、对比。", hue: 2, kind: "text", builtin: true, skills: ["检索", "对比", "分析", "多步推理"] },
+    { id: "writer", name: "主笔", role: "写稿整理", brief: "把素材写成成品文本。", hue: 1, kind: "text", builtin: true, skills: ["起草", "润色", "摘要", "邮件"] },
+    { id: "ops", name: "妙手", role: "本机操作", brief: "在 Mac 上读界面、点按钮。", hue: 3, kind: "ops", builtin: true, skills: ["读界面", "点击", "填表", "发消息"] },
+    { id: "coder", name: "鲁班", role: "写代码", brief: "在项目里写代码、修 bug、重构、跑测试。", hue: 4, kind: "code", builtin: true, skills: ["改代码", "修 bug", "重构", "跑测试"] },
+    { id: "translator", name: "信雅", role: "翻译", brief: "中英互译，保留术语和语气。", hue: 5, kind: "text", builtin: true, skills: ["中英互译", "保留术语", "地道表达"] },
   ];
 }
 
@@ -235,7 +235,7 @@ function fakePlan(task: string, bots: FakeBot[], botId?: string): FakePlan {
     return {
       task,
       intent: "automate",
-      steps: [{ botId: "assistant", name: "小助", role: "自动化", action: `${human} 到点自动开工`, needsApproval: false }],
+      steps: [{ botId: "assistant", name: "中枢", role: "自动化", action: `${human} 到点自动开工`, needsApproval: false }],
       approvals: 0,
       summary: `${human} 自动开工 · ${taskText}`,
       heuristic: true,
@@ -268,7 +268,7 @@ function fakePlan(task: string, bots: FakeBot[], botId?: string): FakePlan {
   return plan("research", [step(find("research"))]);
 }
 
-/** 一条挂起等批准的 coding 任务：小码 → code_agent（或旧 claude_code）工具。真实挂起记录 trace 里只有 approval.requested */
+/** 一条挂起等批准的 coding 任务：鲁班 → code_agent（或旧 claude_code）工具。真实挂起记录 trace 里只有 approval.requested */
 function codingWaitingRecord(tool = "claude_code", inputExtra: Record<string, unknown> = {}): FakeRecord {
   return {
     taskId: "task_code",
@@ -357,7 +357,7 @@ function multiRecord(): FakeRecord {
     finishedAt: 9000,
     spec: { messages: [{ role: "user", content: "调研 NSH 动效再整理成周报" }] },
     result: {
-      finalText: "先让小研查了一遍，又交给小墨整理成稿。",
+      finalText: "先让知微查了一遍，又交给主笔整理成稿。",
       trace: {
         spans: [
           { kind: "run", name: "superdesk-router", events: [] },
@@ -407,7 +407,7 @@ const SAMPLE_FINAL = [
   "## 共识",
   "- 轻量派单台先行，审批默认通过，人只处理异常。",
   "## 分歧与取舍",
-  "- 小翻坚持派单（路由）与审批（介入点）拆开迭代，小研认可并修正。",
+  "- 信雅坚持派单（路由）与审批（介入点）拆开迭代，知微认可并修正。",
   "## 建议行动",
   "- 先做一键通过 / 驳回 / 追问的最小闭环。",
 ].join("\n");
@@ -443,8 +443,8 @@ function sampleDeliberation(topic: string, seatIds?: string[], allBots?: FakeBot
         ),
       },
       {
-        index: 3, phase: "synthesize", title: "小助定稿", subtitle: "收敛共识，摆清未决分歧，给出下一步",
-        speeches: [mk("s7", 3, "synthesize", "assistant", "小助", "统筹定稿", 5, SAMPLE_FINAL)],
+        index: 3, phase: "synthesize", title: "中枢定稿", subtitle: "收敛共识，摆清未决分歧，给出下一步",
+        speeches: [mk("s7", 3, "synthesize", "assistant", "中枢", "统筹定稿", 5, SAMPLE_FINAL)],
       },
     ],
     finalText: SAMPLE_FINAL,
@@ -559,7 +559,7 @@ function fakeSuperdesk(seed?: {
     { name: "other-app", path: "/tmp/other-app" },
   ];
   const TRUST_CATALOG = [
-    { name: "screen_click", label: "点击屏幕元素", description: "在 Mac 前台窗口点击按钮、链接等控件", warning: "开启后，小助判断要点的位置会直接点下去，不再逐次问你。", level: "L2" },
+    { name: "screen_click", label: "点击屏幕元素", description: "在 Mac 前台窗口点击按钮、链接等控件", warning: "开启后，中枢判断要点的位置会直接点下去，不再逐次问你。", level: "L2" },
     { name: "screen_set_text", label: "向输入框写入文本", description: "在 Mac 前台窗口的输入框里填入文字", warning: "开启后，会直接向前台输入框填入模型生成的文字。", level: "L2" },
     { name: "code_agent", label: "编程 Agent 改代码跑命令", description: "按项目目录放权：对勾选目录里的编程任务（Claude Code / Codex / Kimi / DeepSeek 等引擎）自动批准", warning: "开启后，该目录下的 edit 编程任务会直接修改文件并运行 shell 命令（不区分具体编程引擎），不再逐次等你点头。", level: "L2" },
   ];
@@ -1353,7 +1353,7 @@ function fakeSuperdesk(seed?: {
       const rec = waitingRecord(`task_auto_${records.length}`, String(auto.title));
       rec.status = "succeeded";
       delete rec.pendingApprovals;
-      rec.result = { finalText: `小墨已经写好（mock）：${String(auto.title)}` };
+      rec.result = { finalText: `主笔已经写好（mock）：${String(auto.title)}` };
       rec.createdAt = 40000 + records.length;
       records.push(rec);
       const ce = ensureCollab(rec.taskId);
@@ -1401,7 +1401,7 @@ function fakeSuperdesk(seed?: {
                   : ["delegate"];
       const router = {
         id: "assistant",
-        name: "小助",
+        name: "中枢",
         role: "统一入口",
         brief: "听一句话派活，拆给最合适的专员，再把结果汇总成一段回复。",
         hue: 5,
@@ -1474,7 +1474,7 @@ function fakeSuperdesk(seed?: {
         p.intent = "deliberate";
         p.steps = seats.map((b) => ({ botId: b.id, name: b.name, role: b.role, action: "上桌探讨", needsApproval: false }));
         p.approvals = 0;
-        p.summary = "圆桌探讨 · 3 位专员交锋 · 最后小助定稿";
+        p.summary = "圆桌探讨 · 3 位专员交锋 · 最后中枢定稿";
         return { body: p };
       }
       const dup = records.find(
@@ -1573,7 +1573,7 @@ function fakeSuperdesk(seed?: {
       const rec = waitingRecord(id, task);
       rec.createdAt = 30000 + records.length;
       rec.startedAt = rec.createdAt;
-      // 规矩：记到小翻 / 被 @ 的专员名下，回一句确认
+      // 规矩：记到信雅 / 被 @ 的专员名下，回一句确认
       const ruleText = task
         .replace(/^@[^\s，,：:]+[\s，,：:]*/, "")
         .match(/^(?:以后|今后|往后|记住|请记住)[，,：:\s]*(.+)$/)?.[1];
