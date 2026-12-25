@@ -21,18 +21,20 @@ const isLive = process.argv.includes('--live') || process.env.SUPERDESK_LIVE_SCE
 interface Scenario {
   id: string;
   name: string;
+  tag: string;
   timeoutMs: number;
 }
 const SCENARIOS: Scenario[] = [
-  { id: 'pure-text-translate', name: '纯文本翻译直答', timeoutMs: 90_000 },
-  { id: 'news-brief', name: '网页新闻快讯简报', timeoutMs: 90_000 },
-  { id: 'followup-context', name: '同链接着交代压简报', timeoutMs: 90_000 },
-  { id: 'local-file-search', name: '本地文件定位与版本读取', timeoutMs: 120_000 },
-  { id: 'git-workspace-summary', name: 'Git 工作区改动只读汇总', timeoutMs: 120_000 },
-  { id: 'approval-bash-flow', name: '写命令审批挂起→批准→落盘闭环', timeoutMs: 150_000 },
-  { id: 'steer-immediate', name: '在跑任务立即插话接管', timeoutMs: 150_000 },
-  { id: 'steer-queue', name: '排队交代后自动续派', timeoutMs: 180_000 },
-  { id: 'coding-plan-claude', name: '真实 code_agent Claude plan 分析', timeoutMs: 260_000 },
+  { id: 'pure-text-translate', name: '纯文本翻译直答', tag: 'text', timeoutMs: 90_000 },
+  { id: 'news-brief', name: '网页新闻快讯简报', tag: 'news', timeoutMs: 90_000 },
+  { id: 'followup-context', name: '同链接着交代压简报', tag: 'context', timeoutMs: 90_000 },
+  { id: 'local-file-search', name: '本地文件定位与版本读取', tag: 'files', timeoutMs: 120_000 },
+  { id: 'git-workspace-summary', name: 'Git 工作区改动只读汇总', tag: 'git', timeoutMs: 120_000 },
+  { id: 'approval-bash-flow', name: '写命令审批挂起→批准→落盘闭环', tag: 'approval', timeoutMs: 150_000 },
+  { id: 'steer-immediate', name: '在跑任务立即插话接管', tag: 'steer', timeoutMs: 150_000 },
+  { id: 'steer-queue', name: '排队交代后自动续派', tag: 'steer', timeoutMs: 180_000 },
+  { id: 'coding-plan-claude', name: '真实 code_agent Claude plan 分析', tag: 'coding', timeoutMs: 260_000 },
+  { id: 'rsi-canary-loop', name: 'RSI 闭环：手艺提案→人审隔离→灰度→真实使用→点踩反馈→自动治理下线', tag: 'rsi', timeoutMs: 300_000 },
 ];
 
 function validateStructure(): string[] {
@@ -52,8 +54,14 @@ if (errs.length > 0) {
   for (const e of errs) console.error(`✗ ${e}`);
   process.exit(1);
 }
+if (process.argv.includes('--list')) {
+  console.log('可用场景（--only=id1,id2 单跑指定场景；--tag=分组 按组跑；--live 实跑）：');
+  for (const s of SCENARIOS) console.log(`  ${s.id.padEnd(22)} [${s.tag.padEnd(8)}] ${s.name}（超时 ${Math.round(s.timeoutMs / 1000)}s）`);
+  console.log(`分组标签：${[...new Set(SCENARIOS.map((s) => s.tag))].join(', ')}`);
+  process.exit(0);
+}
 if (!isLive) {
-  console.log(`✓ 真实场景验收结构有效：共 ${SCENARIOS.length} 条产品场景（离线 dry-run 未发任何请求；加 --live 实跑）`);
+  console.log(`✓ 真实场景验收结构有效：共 ${SCENARIOS.length} 条产品场景（离线 dry-run 未发任何请求；加 --live 或 npm run acceptance:scenarios 实跑，--list 查看列表）`);
   process.exit(0);
 }
 
@@ -234,6 +242,93 @@ async function runScenario(id: string): Promise<{ pass: boolean; detail: string;
       const pass = r.task.status === 'succeeded' && /scripts|build|verify/i.test(text);
       return { pass, detail: `${r.task.status} ${(r.durationMs / 1000).toFixed(1)}s 批准轮数=${r.approvedRounds} 预览=${text.slice(0, 160)}` };
     }
+    case 'rsi-canary-loop': {
+      // 实机证明 RSI 自进化闭环（测试手艺 finally 归档清理，不留在用户启用列表里）：
+      // 草稿隔离 → 静态回放验证 → 开启 90% 灰度 → 真实模型 load_skill 计入 usageLog（真实 taskId）→ 真实点踩反馈 API → 后台定时器自动下线
+      let skId = '';
+      try {
+        const proposal = await api('POST', '/skills/propose', { nameHint: 'RSI闭环验收专用手艺（自动归档）' });
+        if (proposal.status !== 200 || !proposal.data.skill?.id) {
+          return { pass: false, detail: `创建候选手艺失败 HTTP ${proposal.status}: ${JSON.stringify(proposal.data).slice(0, 160)}` };
+        }
+        skId = String(proposal.data.skill.id);
+        const content = [
+          '---',
+          'name: RSI闭环验收手艺',
+          'description: "用于 RSI 闭环实机验证的临时手艺"',
+          '---',
+          '',
+          '## 触发场景',
+          '当用户要求读取 RSI 验收标记时按以下流程执行。',
+          '## 执行步骤',
+          '1. 先核对当前任务的核心目标与输出约束',
+          '2. 简明整理要点并输出不超过两句话的回复',
+          '## 自检纪律',
+          '- 输出前确认无多余前缀与客套话',
+        ].join('\n');
+        const ed = await api('POST', `/skills/${skId}/edit`, { content, name: 'RSI闭环验收手艺' });
+        if (ed.status !== 200) return { pass: false, detail: `edit 手艺失败 HTTP ${ed.status}` };
+
+        const listBefore = await api('GET', '/skills');
+        const inCatalogDraft = (listBefore.data.catalog ?? []).some((x: Record<string, any>) => x.id === `superbot:${skId}`);
+        if (inCatalogDraft) return { pass: false, detail: '草稿手艺未审前竟出现在线上技能目录 catalog 中（人审隔离失效）' };
+
+        const val = await api('POST', `/skills/${skId}/validate`, { mode: 'static' });
+        const valOk = val.status === 200 && val.data.validation?.securityPass === true;
+
+        const can = await api('POST', `/skills/${skId}/canary`, { ratio: 0.9 });
+        if (can.status !== 200 || can.data.skill?.status !== 'canary') {
+          return { pass: false, detail: `开启灰度失败 HTTP ${can.status}: ${JSON.stringify(can.data).slice(0, 140)}` };
+        }
+
+        const dispatchedIds: string[] = [];
+        let usedRealIds: string[] = [];
+        const tStart = Date.now();
+        for (let attempt = 0; attempt < 8 && usedRealIds.length < 3 && Date.now() - tStart < 120_000; attempt++) {
+          const tid = await dispatch(`请调用 load_skill 工具（id 参数严格填 "superbot:${skId}"），然后只回复「已读取」两个字。`);
+          dispatchedIds.push(tid);
+          await pollUntilTerminal(tid, 60_000, { autoApprove: true });
+          const ls = await api('GET', '/skills');
+          const me = (ls.data.skills ?? []).find((s: Record<string, any>) => s.id === skId);
+          const logIds: string[] = (me?.usageLog ?? []).map((x: Record<string, any>) => String(x.taskId));
+          usedRealIds = dispatchedIds.filter((id) => logIds.includes(id));
+        }
+        const lsAfterUse = await api('GET', '/skills');
+        const meAfterUse = (lsAfterUse.data.skills ?? []).find((s: Record<string, any>) => s.id === skId);
+        const rawLogIds: string[] = (meAfterUse?.usageLog ?? []).map((x: Record<string, any>) => String(x.taskId));
+        const noRtPrefix = !rawLogIds.some((id) => id.startsWith('rt_'));
+        if (usedRealIds.length < 3) {
+          return { pass: false, detail: `120s 内仅 ${usedRealIds.length}/3 个任务真实加载并计入 usageLog（usageLog=${rawLogIds.join(',')}）` };
+        }
+
+        for (const tid of usedRealIds) {
+          const fb = await api('POST', `/tasks/${tid}/feedback`, { rating: 'down', note: 'RSI 闭环实机验收：负向反馈驱动自动治理' });
+          if (fb.status !== 200) return { pass: false, detail: `反馈接口失败 HTTP ${fb.status}（task=${tid}）` };
+        }
+
+        // 不手动调 pause/rollback！只轮询等后台 30s 定时器 evaluateCanary 自动治理
+        const deadline = Date.now() + 75_000;
+        let finalStatus = 'canary';
+        while (Date.now() < deadline) {
+          await sleep(4000);
+          const ls = await api('GET', '/skills');
+          const me = (ls.data.skills ?? []).find((s: Record<string, any>) => s.id === skId);
+          finalStatus = String(me?.status ?? 'missing');
+          if (finalStatus !== 'canary') {
+            const catAfter = ls.data.catalog ?? [];
+            const stillInCatalog = catAfter.some((x: Record<string, any>) => x.id === `superbot:${skId}`);
+            const pass = valOk && noRtPrefix && (finalStatus === 'paused' || finalStatus === 'active') && !stillInCatalog;
+            return {
+              pass,
+              detail: `草稿线上隔离=true、静态验证安全=${valOk}、usageLog 记录真实 taskId（无 rt_）=${noRtPrefix}（${usedRealIds.map((x) => x.slice(-6)).join(',')}）、3 条点踩入账后后台自动治理→${finalStatus}、线上目录移除=${!stillInCatalog}`,
+            };
+          }
+        }
+        return { pass: false, detail: '3 条真实点踩反馈后 75s 内后台 evaluateCanary 未自动改变 canary 状态' };
+      } finally {
+        if (skId) await api('POST', `/skills/${skId}/archive`, {}).catch(() => undefined);
+      }
+    }
     default:
       return { pass: false, detail: `未知场景 ${id}` };
   }
@@ -247,8 +342,10 @@ async function main(): Promise<void> {
   const results: Array<Record<string, unknown>> = [];
   let failed = 0;
   const onlyArg = process.argv.find((a) => a.startsWith('--only='))?.slice('--only='.length);
+  const tagArg = process.argv.find((a) => a.startsWith('--tag='))?.slice('--tag='.length);
   const onlySet = onlyArg ? new Set(onlyArg.split(',').map((s) => s.trim())) : null;
-  const targets = onlySet ? SCENARIOS.filter((s) => onlySet.has(s.id)) : SCENARIOS;
+  const tagSet = tagArg ? new Set(tagArg.split(',').map((s) => s.trim())) : null;
+  const targets = SCENARIOS.filter((s) => (!onlySet || onlySet.has(s.id)) && (!tagSet || tagSet.has(s.tag)));
   for (const s of targets) {
     const t0 = Date.now();
     console.log(`\n▶ [${s.id}] ${s.name} 开始…`);

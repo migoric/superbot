@@ -6,6 +6,18 @@
 import { Tool } from '@migor/agentia';
 import { RunContext } from '@migor/agentia';
 import { skillCatalog } from './skill-catalog.js';
+import { taskIdForToken } from '../tasks/live.js';
+
+/** 取真实任务 taskId（runToken 只作运行令牌，若直接记进 usageLog 会导致与反馈账本的 taskId 永远匹配不上） */
+function resolveRealTaskId(ctx: RunContext | undefined): string | undefined {
+  if (!ctx) return undefined;
+  const rt = ctx.get('runToken') as string | undefined;
+  if (rt) {
+    const bound = taskIdForToken(rt);
+    if (bound) return bound;
+  }
+  return (ctx.get('taskId') as string | undefined) || ctx.runId;
+}
 
 export class SkillTools {
   @Tool({
@@ -25,7 +37,7 @@ export class SkillTools {
   })
   async list_skills(input: { query?: string }): Promise<string> {
     const ctx = RunContext.current();
-    const ctxTaskId = (ctx?.get('runToken') as string | undefined) || ctx?.runId;
+    const ctxTaskId = resolveRealTaskId(ctx);
     const items = skillCatalog().listFiltered(input?.query, ctxTaskId);
     if (items.length === 0) {
       return input?.query
@@ -57,7 +69,7 @@ export class SkillTools {
     const id = String(input?.id ?? '').trim();
     if (!id) throw new Error('id 不能为空，请先调用 list_skills 获取技能 id');
     const ctx = RunContext.current();
-    const ctxTaskId = (ctx?.get('runToken') as string | undefined) || ctx?.runId;
+    const ctxTaskId = resolveRealTaskId(ctx);
     const found = skillCatalog().readSkill(id, { taskId: ctxTaskId });
     if (!found) throw new Error(`找不到技能 ${id}（可能已被暂停、归档或删除），请重新调用 list_skills 查看最新清单`);
     if (found.canaryMiss) return `技能「${found.item.name}」正在小范围灰度试用，本任务未分进灰度桶。请按常规方式完成本次任务即可（无需重试加载）。`;
