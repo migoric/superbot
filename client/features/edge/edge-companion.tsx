@@ -24,6 +24,7 @@ import alertSvg from "../../assets/icons/breeze-alert.svg";
 import { SHADOW_FLOAT } from "../../ui/atmosphere";
 import { BotAvatar } from "../../ui/avatar";
 import { SPRING } from "../../ui/motion";
+import { steerActiveTask } from "../state/rsi";
 
 type SvgAsset = Parameters<typeof Image>[0]["src"];
 
@@ -529,6 +530,8 @@ export function EdgeWorkbenchPanel(props: {
   origin?: [number, number];
 }) {
   const inputRef = signal<InputRef | null>(null);
+  const steerTarget = signal<{ id: string; title: string } | null>(null);
+  const steerMode = signal<'steer' | 'queue'>('steer');
   const botMenuOpen = signal(false);
   const moreOpen = signal(false);
   const mentionCaret = signal(0);
@@ -660,6 +663,25 @@ export function EdgeWorkbenchPanel(props: {
       edgeError.set("先写一句要派的话，再回车派出");
       return;
     }
+    const st = steerTarget();
+    if (st) {
+      edgeSending.set(true);
+      edgeError.set(null);
+      const mode = steerMode();
+      try {
+        const res = await steerActiveTask(st.id, q, mode);
+        edgeDraft.set("");
+        steerTarget.set(null);
+        flashNotice(mode === "queue"
+          ? (res.dispatched ? "当前已空闲，已直接派出 ✓" : "已排队 ✓ 当前这单跑完自动接着交代")
+          : "已插话接管 ✓ 已带着已抓材料继续执行");
+      } catch (e) {
+        edgeError.set(e instanceof Error && e.message ? e.message : "插话失败，请检查连接");
+      } finally {
+        edgeSending.set(false);
+      }
+      return;
+    }
     const effectiveBotId = edgeTarget() ?? mentionBotInText(q, allTargets())?.id ?? null;
     botMenuOpen.set(false);
     moreOpen.set(false);
@@ -702,12 +724,22 @@ export function EdgeWorkbenchPanel(props: {
 
   const startFollowUp = (t: Task) => {
     edgeError.set(null);
+    steerTarget.set(null);
     const rawTitle = t.customTitle || t.title || "上次任务";
     edgeFollowUp.set({
       contextId: t.contextId ?? t.id,
       botId: t.botId,
       title: rawTitle.length > 14 ? `${rawTitle.slice(0, 14)}…` : rawTitle,
     });
+    setTimeout(() => inputRef()?.focus(), 40);
+  };
+
+  const startSteer = (t: Task, mode: "steer" | "queue") => {
+    edgeError.set(null);
+    edgeFollowUp.set(null);
+    const rawTitle = t.customTitle || t.title || "在跑任务";
+    steerTarget.set({ id: t.id, title: rawTitle.length > 14 ? `${rawTitle.slice(0, 14)}…` : rawTitle });
+    steerMode.set(mode);
     setTimeout(() => inputRef()?.focus(), 40);
   };
 
@@ -804,13 +836,48 @@ export function EdgeWorkbenchPanel(props: {
           </View>
         </If>
 
+        {/* 在跑任务插话/排队条 */}
+        <If when={steerTarget() !== null}>
+          <View testID="edge-steer-banner" class="mb-2 flex-col gap-1.5 rounded-lg bg-[#1a362a] px-2.5 py-1.5">
+            <View class="flex-row items-center justify-between">
+              <Text class="min-w-0 flex-1 truncate text-caption text-[#8df0c4]">
+                {`⚡ ${steerTarget()?.title ?? ""}`}
+              </Text>
+              <BaseButton
+                testID="edge-steer-clear"
+                accessibilityLabel="取消插话目标"
+                onPress={() => steerTarget.set(null)}
+                class="ml-2 px-1"
+              >
+                <Text class="text-caption text-[#9ec0b1]">✕</Text>
+              </BaseButton>
+            </View>
+            <View class="flex-row items-center gap-1.5">
+              <BaseButton
+                testID="edge-steer-mode-now"
+                onPress={() => steerMode.set("steer")}
+                class={`rounded-md px-2 py-0.5 ${steerMode() === "steer" ? "bg-[#2b5947]" : "bg-transparent"}`}
+              >
+                <Text class={`text-caption ${steerMode() === "steer" ? "text-[#8df0c4]" : "text-[#8fb3a2]"}`}>立即插话接管</Text>
+              </BaseButton>
+              <BaseButton
+                testID="edge-steer-mode-queue"
+                onPress={() => steerMode.set("queue")}
+                class={`rounded-md px-2 py-0.5 ${steerMode() === "queue" ? "bg-[#2b5947]" : "bg-transparent"}`}
+              >
+                <Text class={`text-caption ${steerMode() === "queue" ? "text-[#8df0c4]" : "text-[#8fb3a2]"}`}>排队等它跑完</Text>
+              </BaseButton>
+            </View>
+          </View>
+        </If>
+
         {/* 输入框（主角） */}
         <View class="rounded-2xl border border-[#3b7059] bg-[#0c1612] px-3.5 pt-2.5 pb-2.5">
           <Input
             ref={inputRef}
             testID="edge-input"
             value={edgeDraft()}
-            placeholder={edgeFollowUp() ? "接着上一句问，比如：再精简成三条…" : "说一句话派活，@ 可点名专员…"}
+            placeholder={steerTarget() ? (steerMode() === "steer" ? "输入调整方向，立即带已抓材料接管…" : "输入补充要求，当前这单跑完自动接着干…") : edgeFollowUp() ? "接着上一句问，比如：再精简成三条…" : "说一句话派活，@ 可点名专员…"}
             onChange={({ value }) => {
               const prevLen = edgeDraft().length;
               const prevCaret = mentionCaret();
@@ -944,11 +1011,12 @@ export function EdgeWorkbenchPanel(props: {
                   const ratio = () => taskProgressRatio(task());
                   const bot = () => botById(task().botId);
                   return (
+                    <View class="mb-1.5 flex-col gap-1">
                     <BaseButton
                       testID={`edge-running-${task().id}`}
                       accessibilityLabel={`查看正在运行的任务 ${task().customTitle || task().title}`}
                       onPress={() => props.onOpenTaskInMain(task().id)}
-                      class="mb-1.5 w-full flex-col rounded-lg border border-[#22362d] bg-[#16241e] px-3 py-2.5 text-left"
+                      class="w-full flex-col rounded-lg border border-[#22362d] bg-[#16241e] px-3 py-2.5 text-left"
                     >
                       <View class="w-full flex-row items-center gap-2.5">
                         <BotAvatar
@@ -989,6 +1057,25 @@ export function EdgeWorkbenchPanel(props: {
                         </View>
                       </View>
                     </BaseButton>
+                    <View class="flex-row items-center justify-end gap-2 px-1">
+                      <BaseButton
+                        testID={`edge-queue-btn-${task().id}`}
+                        accessibilityLabel="给这个任务排队补充要求"
+                        onPress={() => startSteer(task(), "queue")}
+                        class="rounded-md px-2 py-0.5 hover:bg-[#1e362c]"
+                      >
+                        <Text class="text-caption text-[#8fb3a2]">排队交代</Text>
+                      </BaseButton>
+                      <BaseButton
+                        testID={`edge-steer-btn-${task().id}`}
+                        accessibilityLabel="立即插话接管这个任务"
+                        onPress={() => startSteer(task(), "steer")}
+                        class="rounded-md bg-[#1d3b30] px-2 py-0.5"
+                      >
+                        <Text class="text-caption font-medium text-[#8df0c4]">⚡ 插话接管</Text>
+                      </BaseButton>
+                    </View>
+                    </View>
                   );
                 }}
               </Each>

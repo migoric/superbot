@@ -55,6 +55,7 @@ import {
   type CodersPayload,
   type GatewayPolicyDto,
   type MemoryDto,
+  type MemoryKind,
   type ContentBlock,
   type DeliberationViewDto,
   type HiveBotDto,
@@ -1599,13 +1600,13 @@ export async function removeBotRule(botId: string, ruleId: string): Promise<void
 export const memoryAdding = signal(false);
 
 /** 准则页显式记一条偏好/事实：POST /memory → 刷新记忆列表（后端自动过滤敏感凭据，相关任务自动召回） */
-export async function addMemoryFact(text: string): Promise<boolean> {
+export async function addMemoryFact(text: string, kind?: MemoryKind): Promise<boolean> {
   const q = text.trim();
   if (!q || memoryAdding()) return false;
   memoryAdding.set(true);
   governanceError.set(null);
   try {
-    await postMemoryFact(q);
+    await postMemoryFact(q, undefined, kind);
     await refreshGovernance();
     return true;
   } catch (e) {

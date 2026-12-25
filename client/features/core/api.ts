@@ -408,6 +408,8 @@ export async function fetchAppSettings(): Promise<AppSettingsDto> {
     codeDefaults: body.codeDefaults ?? { engine: "auto", mode: "edit", cwd: "" },
     notifications: body.notifications ?? DEFAULT_NOTIFICATIONS,
     remoteNotify: normalizeRemote(body.remoteNotify),
+    ...(typeof body.utilityModel === 'string' ? { utilityModel: body.utilityModel } : {}),
+    ...(typeof body.maxRunTokens === 'number' ? { maxRunTokens: body.maxRunTokens } : {}),
   };
 }
 
@@ -415,6 +417,8 @@ export async function patchAppSettings(input: {
   codeDefaults?: Partial<CodeDefaultsDto>;
   notifications?: Partial<NotificationPrefsDto>;
   remoteNotify?: Partial<RemoteNotifyDto>;
+  utilityModel?: string;
+  maxRunTokens?: number;
 }): Promise<AppSettingsDto> {
   const res = await apiFetch(`${API_BASE}/settings`, {
     method: "PATCH",
@@ -427,6 +431,8 @@ export async function patchAppSettings(input: {
     codeDefaults: body.codeDefaults ?? { engine: "auto", mode: "edit", cwd: "" },
     notifications: body.notifications ?? DEFAULT_NOTIFICATIONS,
     remoteNotify: normalizeRemote(body.remoteNotify),
+    ...(typeof body.utilityModel === 'string' ? { utilityModel: body.utilityModel } : {}),
+    ...(typeof body.maxRunTokens === 'number' ? { maxRunTokens: body.maxRunTokens } : {}),
   };
 }
 
@@ -660,11 +666,11 @@ export async function postDispatch(
 }
 
 /** 显式写入一条长期偏好/事实（POST /memory，敏感凭据会被后端过滤器拦下并返回 400） */
-export async function postMemoryFact(text: string, topic?: string): Promise<MemoryDto> {
+export async function postMemoryFact(text: string, topic?: string, kind?: string): Promise<MemoryDto> {
   const res = await apiFetch(`${API_BASE}/memory`, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({ text, ...(topic ? { topic } : {}) }),
+    body: JSON.stringify({ text, ...(topic ? { topic } : {}), ...(kind ? { kind } : {}) }),
   });
   if (!res.ok) throw await httpError(res);
   const body = (await res.json()) as { entries?: MemoryDto["entries"] };
@@ -1060,4 +1066,237 @@ export async function fetchMemory(): Promise<MemoryDto> {
   const res = await apiFetch(`${API_BASE}/memory`, { headers: { accept: "application/json" } });
   if (!res.ok) throw await httpError(res);
   return (await res.json()) as MemoryDto;
+}
+
+
+// ---------------------------------------------------------------- RSI / 记忆治理 / 插话队列 / 专员手艺库 API
+
+export type MemoryItemDto = MemoryDto["entries"][number];
+export type MemoryKind = "fact" | "preference" | "guardrail";
+export type MemoryScopeDto = { kind: "global" | "workspace" | "project" | "bot"; id?: string };
+
+async function postJson<T>(path: string, body: unknown): Promise<T> {
+  const res = await apiFetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as T;
+}
+
+async function getJson<T>(path: string): Promise<T> {
+  const res = await apiFetch(`${API_BASE}${path}`, { headers: { accept: "application/json" } });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as T;
+}
+
+export async function postMemoryConfirm(keyOrId: string): Promise<MemoryDto> {
+  return postJson<MemoryDto>("/memory/confirm", { key: keyOrId });
+}
+
+export async function postMemoryReject(keyOrId: string): Promise<MemoryDto> {
+  return postJson<MemoryDto>("/memory/reject", { key: keyOrId });
+}
+
+export async function postMemoryUpdate(input: {
+  key: string;
+  text?: string;
+  kind?: MemoryKind;
+  scope?: MemoryScopeDto;
+}): Promise<MemoryDto> {
+  return postJson<MemoryDto>("/memory/update", input);
+}
+
+export async function postMemoryLearn(input: {
+  text: string;
+  botId?: string;
+  scope?: MemoryScopeDto;
+  apply?: boolean;
+}): Promise<{ ok: boolean; written: number; pending: number } & MemoryDto> {
+  return postJson("/memory/learn", input);
+}
+
+export interface SourceReachabilityDto {
+  host: string;
+  ok7d: number;
+  fail7d: number;
+  samples7d: number;
+  successRate7d: number;
+  avoid: boolean;
+  lastError?: string;
+}
+
+export interface SourceStatsDto {
+  domains: SourceReachabilityDto[];
+  avoid: SourceReachabilityDto[];
+  hint: string;
+}
+
+export async function fetchSourceStats(): Promise<SourceStatsDto> {
+  return getJson<SourceStatsDto>("/web/source-stats");
+}
+
+export async function postSourceStatsReset(input: { domain?: string; all?: boolean }): Promise<SourceStatsDto> {
+  return postJson<SourceStatsDto>("/web/source-stats/reset", input);
+}
+
+export interface FeedbackEventDto {
+  id: string;
+  at: number;
+  signal: string;
+  taskId: string;
+  chainId?: string;
+  botId?: string;
+  text?: string;
+  meta?: Record<string, unknown>;
+  tokens?: number;
+  durationMs?: number;
+}
+
+export interface BotFeedbackStatsDto {
+  botId: string;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+  toolApproved: number;
+  toolRejected: number;
+  praised: number;
+  criticized: number;
+  steered: number;
+  reroutedFrom: number;
+  followups: number;
+  loopTrips: number;
+  tokens: number;
+  successRate: number;
+}
+
+export interface FeedbackSummaryDto {
+  totals: Record<string, number>;
+  byBot: BotFeedbackStatsDto[];
+}
+
+export interface FeedbackDto {
+  events: FeedbackEventDto[];
+  summary7d: FeedbackSummaryDto;
+  summaryAll: FeedbackSummaryDto;
+}
+
+export async function fetchFeedback(limit = 80): Promise<FeedbackDto> {
+  return getJson<FeedbackDto>(`/feedback?limit=${limit}`);
+}
+
+export async function postTaskFeedback(taskId: string, rating: "up" | "down", note?: string): Promise<{ ok: boolean }> {
+  return postJson(`/tasks/${encodeURIComponent(taskId)}/feedback`, { rating, ...(note ? { note } : {}) });
+}
+
+export interface SteerQueueItemDto {
+  id: string;
+  chainId: string;
+  originTaskId: string;
+  spaceId: string;
+  text: string;
+  source: string;
+  botId?: string;
+  status: "pending" | "dispatched" | "cancelled" | "failed";
+  createdAt: number;
+  dispatchedTaskId?: string;
+  lastError?: string;
+}
+
+export interface SteerResponseDto {
+  ok: boolean;
+  mode: "steer" | "queue";
+  queued?: boolean;
+  dispatched?: boolean;
+  taskId?: string;
+  queueItem?: SteerQueueItemDto;
+  items?: SteerQueueItemDto[];
+  task?: TaskRecord;
+}
+
+export async function postTaskSteer(
+  taskId: string,
+  text: string,
+  mode: "steer" | "queue",
+  botId?: string,
+): Promise<SteerResponseDto> {
+  return postJson(`/tasks/${encodeURIComponent(taskId)}/steer`, { text, mode, ...(botId ? { botId } : {}) });
+}
+
+export async function fetchTaskQueue(taskId: string): Promise<{ chainId: string; items: SteerQueueItemDto[]; pendingCount: number }> {
+  return getJson(`/tasks/${encodeURIComponent(taskId)}/queue`);
+}
+
+export async function cancelTaskQueueItem(taskId: string, queueId: string): Promise<{ ok: boolean }> {
+  return postJson(`/tasks/${encodeURIComponent(taskId)}/queue/cancel`, { queueId });
+}
+
+export interface EvolvingSkillDto {
+  id: string;
+  name: string;
+  description: string;
+  status: "draft" | "active" | "paused" | "archived";
+  ownerBots: string[];
+  triggers: string[];
+  createdAt: number;
+  updatedAt: number;
+  latestVersion: number;
+  liveVersion: number | null;
+  versions: Array<{ version: number; at: number; note: string; sourceTaskIds: string[]; distilledBy: "llm" | "template" | "manual"; chars: number }>;
+  stats: { uses: number; lastUsedAt?: number };
+}
+
+export interface SkillCatalogItemDto {
+  id: string;
+  name: string;
+  description: string;
+  source: "claude" | "superbot";
+  ownerBots?: string[];
+  triggers?: string[];
+}
+
+export interface SkillsDto {
+  skills: EvolvingSkillDto[];
+  catalog: SkillCatalogItemDto[];
+}
+
+export interface SkillDetailDto {
+  skill: EvolvingSkillDto;
+  draftContent: string | null;
+  liveContent: string | null;
+}
+
+export async function fetchSkills(includeArchived = false): Promise<SkillsDto> {
+  return getJson<SkillsDto>(`/skills${includeArchived ? "?archived=1" : ""}`);
+}
+
+export async function fetchSkillDetail(id: string): Promise<SkillDetailDto> {
+  return getJson<SkillDetailDto>(`/skills/${encodeURIComponent(id)}`);
+}
+
+export async function postSkillPropose(input: {
+  taskIds?: string[];
+  chainId?: string;
+  botId?: string;
+  skillId?: string;
+  nameHint?: string;
+  instruction?: string;
+}): Promise<{ ok: boolean; skill: EvolvingSkillDto; content: string; distilledBy: "llm" | "template" }> {
+  return postJson("/skills/propose", input);
+}
+
+export async function postSkillAction(
+  id: string,
+  action: "approve" | "pause" | "archive" | "rollback" | "delete",
+  extra?: Record<string, unknown>,
+): Promise<{ ok: boolean; skill?: EvolvingSkillDto }> {
+  return postJson(`/skills/${encodeURIComponent(id)}/${action}`, extra ?? {});
+}
+
+export async function postSkillEdit(
+  id: string,
+  input: { content: string; approve?: boolean; name?: string; description?: string },
+): Promise<{ ok: boolean; skill: EvolvingSkillDto }> {
+  return postJson(`/skills/${encodeURIComponent(id)}/edit`, input);
 }

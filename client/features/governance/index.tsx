@@ -27,19 +27,13 @@ import {
   trustSaving,
 } from "../state/store";
 import { postDataBackup, type AuditDto, type GatewayPolicyDto, type MemoryDto, type TrustCandidateDto } from "../core/api";
+import { MemoryManagerCard, SkillWorkshopCard, SourceReachabilityCard, FeedbackLedgerCard, refreshGovernanceAll } from "./rsi-sections";
 
 const LEVEL_TEXT: Record<string, string> = {
   L0: "text-done",
   L1: "text-foreground",
   L2: "text-approval",
   L3: "text-destructive",
-};
-
-const TIER_LABEL: Record<string, string> = {
-  working: "工作",
-  episodic: "情景",
-  semantic: "语义",
-  profile: "画像",
 };
 
 const DECISION_LABEL: Record<string, string> = {
@@ -354,74 +348,6 @@ function safeTestIdKey(key: string): string {
   return key.replace(/[^a-zA-Z0-9_-]/g, "_");
 }
 
-function MemorySection(props: { data: () => MemoryDto | null }) {
-  const entries = () => (props.data()?.entries ?? []).filter((e) => !e.revoked);
-  const newFact = signal("");
-  return (
-    <SectionCard testID="gov-memory" index="02" label="长期规矩与记忆" note="落盘保存 · 撤销立即生效">
-      <View class="mb-3 gap-2 rounded-xl border border-border/60 bg-background/60 p-3">
-        <View class="flex-row items-center gap-2">
-          <Input
-            testID="memory-add-input"
-            value={newFact()}
-            onChange={({ value }) => newFact.set(value)}
-            placeholder="记一条偏好或事实，比如：汇报默认用简体中文、控制在三段内"
-            class="h-8 min-w-0 flex-1 bg-transparent text-small text-foreground placeholder:text-faint"
-          />
-          <Button
-            testID="memory-add-submit"
-            label={memoryAdding() ? "记下中…" : "记下"}
-            size="sm"
-            disabled={memoryAdding() || newFact().trim().length === 0}
-            onPress={() => {
-              void addMemoryFact(newFact()).then((ok) => {
-                if (ok) newFact.set("");
-              });
-            }}
-          />
-        </View>
-        <Text class="text-caption leading-snug text-faint">
-          非「以后……」的长期背景/偏好写在这里，后续相关任务会自动回忆并注入上下文；卡号、密钥等敏感内容会被自动拦截。
-        </Text>
-      </View>
-      <If when={entries().length > 0}>
-        <View class="gap-1.5">
-          <Each of={entries().slice()} key={(e) => e.key}>
-            {(e) => (
-              <View class="flex-row items-center gap-3 rounded-xl bg-secondary/35 px-3 py-2.5">
-                <Text class="w-10 shrink-0 text-caption font-medium text-signal-ink">{TIER_LABEL[e().tier] ?? e().tier}</Text>
-                <View class="min-w-0 flex-1 gap-0.5">
-                  <Text class="text-small font-medium leading-snug text-foreground">{e().value}</Text>
-                  <Text class="truncate text-caption text-faint">
-                    {e().key.startsWith("rule:") ? "长期规矩 · 每次开工都会带给对应专员" : `${ORIGIN_LABEL[e().origin] ?? e().origin} · ${e().source}`}
-                  </Text>
-                </View>
-                <BaseButton
-                  testID={`memory-revoke-${safeTestIdKey(e().key)}`}
-                  accessibilityLabel={`撤销 ${e().value}`}
-                  onPress={() => void revokeMemoryEntry(e().key)}
-                  class="h-7 shrink-0 flex-row items-center rounded-lg border border-border/70 bg-card px-2.5 transition-colors hover:border-destructive/40"
-                >
-                  <Text class="text-caption font-medium text-muted-foreground">{memoryRevoking() === e().key ? "撤销中" : "撤销"}</Text>
-                </BaseButton>
-              </View>
-            )}
-          </Each>
-        </View>
-        <Text class="mt-3 text-caption leading-relaxed text-faint">
-          长期规矩和专员档案里的是同一份真值：点「撤销」会同步从专员身上移除、停止注入，并记进下方执行记录。
-        </Text>
-      </If>
-      <If when={entries().length === 0}>
-        <Text class="text-small text-faint">还没有长期记忆或规矩。在上面直接记一条，或派活时说一句「以后……」。</Text>
-      </If>
-      <If when={governanceError() !== null}>
-        <Text testID="gov-error" class="mt-2 text-small text-destructive">{governanceError() ?? ""}</Text>
-      </If>
-    </SectionCard>
-  );
-}
-
 function AuditSection(props: { data: () => AuditDto | null }) {
   const events = () => (props.data()?.events ?? []).slice().reverse();
   return (
@@ -517,10 +443,10 @@ function DataBackupCard() {
 }
 
 export function GovernancePanel() {
-  const section = signal<"all" | "trust" | "memory" | "audit">("all");
-  const show = (id: "trust" | "memory" | "audit") => section() === "all" || section() === id;
+  const section = signal<"all" | "trust" | "memory" | "skills" | "evolution" | "audit">("all");
+  const show = (id: "trust" | "memory" | "skills" | "evolution" | "audit") => section() === "all" || section() === id;
   effect(() => {
-    void refreshGovernance();
+    void refreshGovernanceAll();
   });
   return (
     <Scroll class="min-h-0 flex-1 bg-transparent" testID="governance-scroll">
@@ -539,6 +465,8 @@ export function GovernancePanel() {
                 { id: "all" as const, label: "全部" },
                 { id: "trust" as const, label: "工具权限与放权" },
                 { id: "memory" as const, label: "长期规矩与记忆" },
+                { id: "skills" as const, label: "专员手艺库" },
+                { id: "evolution" as const, label: "来源与反馈" },
                 { id: "audit" as const, label: "执行记录与备份" },
               ]}
               key={(x) => x.id}
@@ -570,7 +498,14 @@ export function GovernancePanel() {
         </If>
         <If when={isCollabOwner()}>
           <If when={section() === "all" || section() === "memory"}>
-            <MemorySection data={memoryData} />
+            <MemoryManagerCard />
+          </If>
+          <If when={section() === "all" || section() === "skills"}>
+            <SkillWorkshopCard />
+          </If>
+          <If when={section() === "all" || section() === "evolution"}>
+            <SourceReachabilityCard />
+            <FeedbackLedgerCard />
           </If>
           <If when={show("trust")}>
             <GatewaySection policy={gatewayPolicy} />
