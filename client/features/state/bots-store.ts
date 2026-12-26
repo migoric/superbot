@@ -2,101 +2,33 @@
  * 专员与团队：专员名单、蜂巢统计、专员表单与助手市场
  * 拆分自原 store.ts（按领域内聚，跨模块依赖显式 import；对外统一门面见 ./store.ts）。
  */
-import { computed, effect, signal, Notifications, type InputRef } from "nsh";
-import { platform } from "nsh";
-import { hapticNotify } from "../../ui/foundation/native";
-import { dismissToast, showToast } from "../../ui/toast";
-import { attachmentsPayload, clearAttachments } from "../core/attachments";
-import { applyRemoteNotify } from "./remote-push";
 import {
-  postMemoryFact,
-  deleteAutomation,
+  signal,
+} from "nsh";
+
+
+import {
   deleteBotRule,
-  deleteCoderCredential,
-  fetchAutomations,
-  fetchBoard,
-  fetchBots,
-  fetchAppSettings,
-  fetchCodeDefaults,
-  fetchCoders,
-  fetchHive,
-  fetchProjects,
-  fetchAudit,
-  fetchGatewayPolicy,
-  fetchMemory,
   fetchMarket,
-  fetchSuggestions,
-  fetchTask,
-  revokeMemory,
-  patchAutomation,
   patchBot,
-  patchAppSettings,
-  patchCodeDefaults,
-  postAutomation,
-  postAutomationRun,
-  postAutomationStructured,
-  postAutomationToggle,
   postBot,
   postBotRule,
   deleteBot as deleteBotApi,
-  postCancelTask,
-  postCoderCredential,
-  postDecision,
-  postDispatch,
-  postGatewayTrust,
   postMarketInstall,
-  postRoute,
-  postTaskMeta,
-  type AuditDto,
-  type AutomationDto, type AutomationPrecheckDto,
-  type AutomationScheduleDto,
-  type CodeDefaultsDto,
-  type NotificationPrefsDto,
-  type NotificationScope,
-  type CodeOptsDto,
-  type ProjectDto,
-  type BotDto,
-  type CoderDto,
-  type CoderCredentialsDto,
-  type CodersPayload,
-  type GatewayPolicyDto,
-  type MemoryDto,
-  type MemoryKind,
-  type ContentBlock,
-  type DeliberationViewDto,
-  type HiveBotDto,
-  type HiveResponse,
-  type MarketDto,
-  type RecentDto,
-  type RoutePlanDto,
-  type RuleDto,
-  type TaskRecord,
-  type TemplateDto,
-  type TraceEvent,
-  type TraceSpan,
 } from "../core/api";
 import {
-  fromDto,
-  canExecutePlan,
   ROUTER_BOT,
-  projectName,
-  toTask as toTaskModel,
-  type TaskState,
-  type Connection,
-  type Task,
-  type Bot,
-  type FilterId,
-  type BotMood
 } from "../core/task-model";
-import {
-  applyCodersPayload,
-  coders,
-  closeCoderKeyDialog,
-  refreshCodersNow,
-} from "./coder-keys";
-import { approvalBlockReason, authError, canApproveTask, collabState, isCollabOwner, isViewer, refreshCollabState } from "./collab";
-import { messageOf, refresh, refreshBotsNow, syncError, tasks } from "./board-store";
 
+
+import { lazyBoard } from "./store-bus";
+import type { Bot, BotMood } from "../core/task-model";
+import type { HiveBotDto, HiveResponse, MarketDto } from "../core/api";
+const messageOf = lazyBoard("messageOf");
+const refresh = lazyBoard("refresh");
+const refreshBotsNow = lazyBoard("refreshBotsNow");
+const syncError = lazyBoard("syncError");
+const tasks = lazyBoard("tasks");
 export const bots = signal<Bot[]>([ROUTER_BOT]);
 
 

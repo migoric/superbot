@@ -277,7 +277,7 @@ export function PhoneFollowUp(props: { task: () => Task }) {
       .then((res) => {
         text.set("");
         if (mode() === "steer") {
-          notice.set("已立即插话接管，专员带着已抓材料继续干活");
+          notice.set("已中止原执行并重开新任务，已把已抓材料带过去继续干");
         } else {
           notice.set(res.dispatched ? "当前已空闲，已直接派出" : "已排队，这单跑完后自动接着交代");
           void fetchTaskQueue(t.id).then((r) => queueCount.set(r.pendingCount)).catch(() => undefined);
@@ -303,7 +303,7 @@ export function PhoneFollowUp(props: { task: () => Task }) {
             onPress={() => mode.set("steer")}
             class={`h-8 flex-row items-center justify-center rounded-full px-3 ${mode() === "steer" ? "bg-primary/12 border border-primary/30" : "bg-secondary/60"}`}
           >
-            <Text class={`text-caption font-medium ${mode() === "steer" ? "text-primary" : "text-muted-foreground"}`}>立即插话</Text>
+            <Text class={`text-caption font-medium ${mode() === "steer" ? "text-primary" : "text-muted-foreground"}`}>中止重开</Text>
           </BaseButton>
           <If when={queueCount() > 0}>
             <Text testID="phone-followup-queue-count" class="text-caption text-muted-foreground">{`${queueCount()} 条排队中`}</Text>
@@ -327,7 +327,7 @@ export function PhoneFollowUp(props: { task: () => Task }) {
           onSubmit={send}
           submitBehavior="submit"
           returnKeyType="send"
-          placeholder={active() ? (mode() === "steer" ? "立即插话补充指示…" : "排队交代，跑完自动接…") : "接着交代，或补充下一步…"}
+          placeholder={active() ? (mode() === "steer" ? "中止当前执行，带材料重开新任务…" : "排队交代，跑完自动接…") : "接着交代，或补充下一步…"}
           class="h-10 min-w-0 flex-1 bg-transparent px-1.5 text-small text-foreground placeholder:text-faint"
         />
         <BaseButton

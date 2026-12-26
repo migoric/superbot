@@ -1,6 +1,11 @@
 import { signal } from "nsh";
-import { deleteCoderCredential, fetchCoders, postCoderCredential, type CoderDto, type CoderCredentialsDto, type CodersPayload } from "../core/api";
+import {
+  deleteCoderCredential,
+  fetchCoders,
+  postCoderCredential,
+} from "../core/api";
 
+import type { CoderCredentialsDto, CoderDto, CodersPayload } from "../core/api";
 /** 多引擎编程状态与 DeepSeek / Kimi API Key 管理（自包含切片，store.ts 兼容转出） */
 export const coders = signal<CoderDto[]>([]);
 /** DeepSeek / Kimi 密钥脱敏状态（服务端只回尾号，不回完整明文） */

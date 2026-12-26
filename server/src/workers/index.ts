@@ -12,11 +12,31 @@
  *   让调研、汇总工作区改动、读素材写稿不再凭空编。
  * - 本地操作（带审批）与 code_agent 作为 Router 顶层工具挂载，挂起能到 run 层。
  */
-import { SubAgent } from '@migor/agentia';
+import { SubAgent, RunContext } from '@migor/agentia';
 import { findBot, type BotEffort } from '../bots/bots.js';
 import { rulesOf } from '../bots/rules.js';
 import { runtime, formatMemoryInjectionLine } from '../runtime/index.js';
 import { sourceStats } from '../tools/source-stats.js';
+
+
+/** 把主代理已 load_skill 加载的技能正文摘要注入子代理 system，避免「Router 学过技能、干活的子代理没学过」 */
+function workerLoadedSkillLines(): string[] {
+  try {
+    const loaded = RunContext.current()?.get('loadedSkills') as Array<{ id: string; name: string; content: string }> | undefined;
+    if (!Array.isArray(loaded) || loaded.length === 0) return [];
+    const lines: string[] = ['主代理已为本任务加载以下技能指南，请在与你分工相关的部分严格遵循其步骤与避坑纪律：'];
+    let budget = 7_000;
+    for (const s of loaded.slice(-3)) {
+      const body = s.content.slice(0, Math.min(3_000, Math.max(0, budget)));
+      if (!body) break;
+      lines.push(`【技能：${s.name}】\n${body}`);
+      budget -= body.length;
+    }
+    return lines.length > 1 ? lines : [];
+  } catch {
+    return [];
+  }
+}
 
 /**
  * 非「规矩」类长期偏好直达执行专员：Router 转述可能丢细节，专员在自己的隔离 system 里按入参关键词召回一次。
@@ -27,17 +47,27 @@ function workerMemoryLines(input: Record<string, unknown>, botId?: string): stri
     const query = Object.values(input)
       .filter((v): v is string => typeof v === 'string')
       .join('\n');
-    if (!query.trim()) return [];
+    if (!query.trim()) return workerLoadedSkillLines();
+    // 子代理与父 run 共用 RunContext 黑板，取出 spaceId 与项目目录让 workspace / project scope 记忆正常召回
+    const rc = RunContext.current();
+    const spaceId = (rc?.get('spaceId') as string | undefined) ?? undefined;
+    const codeOpts = rc?.get('codeOpts') as { cwd?: string } | undefined;
+    const projectId = codeOpts?.cwd || undefined;
     const recalled = runtime().memory.recallPath(query, {
       maxEntries: 3,
       maxChars: 360,
-      scope: { ...(botId ? { botId, allowBotIds: [botId] } : {}) },
+      scope: {
+        ...(botId ? { botId, allowBotIds: [botId] } : {}),
+        ...(spaceId ? { spaceId } : {}),
+        ...(projectId ? { projectId } : {}),
+      },
     });
     const usable = recalled.injected.filter((e) => !e.key.startsWith('rule:'));
-    if (usable.length === 0) return [];
+    if (usable.length === 0) return workerLoadedSkillLines();
     return [
       '用户长期偏好与相关事实（个人偏好与本次任务冲突时以本次明确要求为准；标注为「用户此前观点/主张」的仅供参考）：',
       ...usable.map((e) => formatMemoryInjectionLine(e)),
+      ...workerLoadedSkillLines(),
     ];
   } catch {
     return [];

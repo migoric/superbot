@@ -6,7 +6,7 @@ import type { RouteDef } from '../router.js';
 import { json, readBody } from '../router.js';
 import { readFileSync } from 'node:fs';
 import { runtime } from '../../runtime/index.js';
-import {
+import { checkMemberQuota,
   DEFAULT_SPACE_ID, HOST_OWNER_ID, memberMetaFor, updateMemberMeta, taskCollabDetail, taskCollabSummary, canApproveByPolicy,
 } from '../../collab/collab-store.js';
 import { publishCollabEvent } from '../../collab/collab-events.js';
@@ -170,7 +170,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
         level: 'L1',
         detail: { previousStatus: cur.status, memberId: identity.id, memberName: identity.name },
       });
-      publishCollabEvent('board', id);
+      publishCollabEvent('board', id, spaceId);
       return json(res, 200, stripTrace(rec as unknown as Record<string, unknown>, false, identity.id));
       } catch (e) {
       const st = (e as { status?: number }).status;
@@ -250,7 +250,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
         return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
       }
       }
-      publishCollabEvent('meta', id);
+      publishCollabEvent('meta', id, spaceId);
       runtime().audit.append({
       traceId: id,
       actor: 'human',
@@ -402,6 +402,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
   {
     method: 'POST',
     pattern: '/tasks/:id/steer',
+    validate: (body) => (body.text !== undefined && typeof body.text !== 'string' ? 'text 必须是字符串' : body.mode !== undefined && body.mode !== 'queue' && body.mode !== 'steer' ? 'mode 必须是 queue 或 steer' : undefined),
     handler: async (req, res, ctx) => {
       const { params, spaceId, identity } = ctx;
       const id = decodeURIComponent(params.id);
@@ -411,6 +412,8 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const text = typeof body.text === 'string' ? body.text.trim() : '';
       if (!text) return json(res, 400, { error: '请输入要交代的指令内容' });
       if (text.length > 4000) return json(res, 400, { error: '单次插话内容请控制在 4000 字以内' });
+      const quota = checkMemberQuota(identity);
+      if (!quota.ok) return json(res, quota.status, { error: quota.error });
       const mode = body.mode === 'queue' ? 'queue' : 'steer';
       const recObj = cur as unknown as Record<string, unknown>;
       const bb = (cur.spec as { options?: { blackboard?: Record<string, unknown> } } | undefined)?.options?.blackboard ?? {};
@@ -438,6 +441,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
           source: 'followup',
           ...(botId ? { botId } : {}),
           ...(prevCodeOpts ? { codeOpts: prevCodeOpts } : {}),
+          requester: identity,
         });
         // 若当前链已不在跑则立即触发一次 drain（当场续派，不必等下一个轮询周期）
         await drainSteerQueueWithRunner({ runner, submit: s.submitTask, chainId, spaceId, onAudit });
@@ -454,7 +458,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
         });
       }
 
-      // mode === 'steer'：优雅中止当前执行 + 携带已抓 URL/正文摘录交接原地续派，绝不从零重搜
+      // mode === 'steer'（中止重开）：中止当前 run + 携带已抓 URL/正文摘录作为交接材料派一条新任务（非原进程热改指令），避免从零重搜
       const isActive = cur.status === 'queued' || cur.status === 'running' || cur.status === 'suspended';
       if (isActive) {
         try {
@@ -496,9 +500,10 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
         ...(prevCodeOpts ? { codeOpts: prevCodeOpts } : {}),
         extraContext,
         steeredFromTaskId: id,
+        requester: identity,
       });
       markTaskSteeredTo(id, next.taskId);
-      publishCollabEvent('board', id);
+      publishCollabEvent('board', id, spaceId);
       return json(res, 200, {
         ok: true,
         mode: 'steer',

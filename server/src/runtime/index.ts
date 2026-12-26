@@ -5,10 +5,10 @@
  * 运行时挂载位置：能力网关经 capabilityMiddleware() 挂到 agentia 中间件缝；
  * 触发去重与预算/验收护栏由 DispatchService 与 Router callable 负责，不重复伪造框架步骤回放。
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { RunContext } from '@migor/agentia';
-import { AuditLog, LEVEL_WHY } from './audit.js';
+import { AuditLog, LEVEL_WHY, DEFAULT_AUDIT_MEMORY_CAP } from './audit.js';
 import { CheckpointLog } from './checkpoint.js';
 import { ToolGateway } from './gateway.js';
 import { MemorySystem } from './memory.js';
@@ -31,19 +31,21 @@ function defaultMemoryFile(): string {
 /** 审计落盘：每次 append 立即写一行 JSONL；重启后可回放。框架 TraceSink 是引擎账，这是业务账。 */
 class PersistentAuditLog extends AuditLog {
   private readonly file: string;
+  private diskLineCount = 0;
+  /** 磁盘超过 12,000 行时原子压实为最近 6,000 行，防 audit.jsonl 无限膨胀 */
+  private static readonly DISK_MAX_LINES = 12_000;
+  private static readonly DISK_COMPACT_TO = 6_000;
 
   constructor(file: string) {
-    super();
+    super({ memoryCap: DEFAULT_AUDIT_MEMORY_CAP });
     this.file = file;
     if (file !== ':memory:') {
       mkdirSync(dirname(file), { recursive: true });
-      // 启动回放磁盘 JSONL：重启后内存里的行为记录不丢。
-      // 注意超类 append 是 `{ seq: len+1, at: now, ...e }`——若把 saved.seq 展开进去会保留历史上多次进程各从 1 写的重复 seq。
-      // 这里只恢复原始 at（保留事件发生时间），seq 交给超类按顺序编为 1..N，并原子重写一次磁盘文件保证内存/磁盘 seq 完全一致。
+      // 启动回放只取最近 DEFAULT_AUDIT_MEMORY_CAP 行进内存（不全量把多年历史读进内存），并按内存顺序重编 seq
       if (existsSync(file)) {
         try {
           const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
-          for (const line of lines) {
+          for (const line of lines.slice(-DEFAULT_AUDIT_MEMORY_CAP)) {
             try {
               const saved = JSON.parse(line) as AuditEvent;
               if (saved && typeof saved.action === 'string') {
@@ -54,12 +56,9 @@ class PersistentAuditLog extends AuditLog {
               // 跳过崩溃写一半的单行
             }
           }
-          if (this.size > 0) {
-            const normalized = this.snapshot().map((e) => JSON.stringify(e)).join('\n') + '\n';
-            const tmp = `${file}.normalize.tmp`;
-            writeFileSync(tmp, normalized, 'utf8');
-            renameSync(tmp, file);
-          }
+          this.diskLineCount = lines.length;
+          try { chmodSync(file, 0o600); } catch { /* 平台不支持忽略 */ }
+          if (this.diskLineCount > PersistentAuditLog.DISK_MAX_LINES) this.compactDisk();
         } catch {
           // 读失败按空历史启动，不阻塞服务
         }
@@ -67,22 +66,30 @@ class PersistentAuditLog extends AuditLog {
     }
   }
 
+  private compactDisk(): void {
+    if (this.file === ':memory:') return;
+    try {
+      const lines = readFileSync(this.file, 'utf8').split('\n').filter(Boolean).slice(-PersistentAuditLog.DISK_COMPACT_TO);
+      const tmp = `${this.file}.compact.${process.pid}.tmp`;
+      writeFileSync(tmp, lines.length > 0 ? `${lines.join('\n')}\n` : '', { encoding: 'utf8', mode: 0o600 });
+      renameSync(tmp, this.file);
+      this.diskLineCount = lines.length;
+    } catch { /* 压实失败不阻塞审计写入 */ }
+  }
+
   override append(e: Omit<AuditEvent, 'seq' | 'at'>): AuditEvent {
     const event = super.append(e);
     if (this.file !== ':memory:') {
-      appendFileSync(this.file, `${JSON.stringify(event)}\n`, 'utf8');
+      appendFileSync(this.file, `${JSON.stringify(event)}\n`, { encoding: 'utf8', mode: 0o600 });
+      this.diskLineCount += 1;
+      if (this.diskLineCount > PersistentAuditLog.DISK_MAX_LINES) this.compactDisk();
     }
     return event;
   }
 
-  /** 磁盘上的审计条数（进程重启后行为记录仍在） */
+  /** 磁盘当前行数（O(1) 计数缓存，不再每次 readFileSync 数行） */
   diskSize(): number {
-    if (this.file === ':memory:' || !existsSync(this.file)) return 0;
-    try {
-      return readFileSync(this.file, 'utf8').split('\n').filter(Boolean).length;
-    } catch {
-      return 0;
-    }
+    return this.file === ':memory:' ? 0 : this.diskLineCount;
   }
 }
 
@@ -182,8 +189,8 @@ export class SuperdeskRuntime {
   }
 
   /** 图 6/6：用户可见的行为记录 */
-  behaviorRecord(): string {
-    return this.audit.render();
+  behaviorRecord(events?: AuditEvent[]): string {
+    return this.audit.render(events);
   }
 
   /** 当前 run 的 traceId（装配期回调，运行时解析） */

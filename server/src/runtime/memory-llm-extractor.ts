@@ -23,14 +23,18 @@ function hash36(s: string): string {
 
 const KIND_PREFIX: Record<MemoryKind, string> = { fact: 'fact', preference: 'pref', guardrail: 'guard' };
 
-function parseItems(raw: string): Array<Record<string, unknown>> {
+function parseItems(raw: string): Array<Record<string, unknown>> | null {
   const cleaned = raw.replace(/```(?:json)?/gi, '').trim();
   const start = cleaned.indexOf('[');
   const end = cleaned.lastIndexOf(']');
-  if (start < 0 || end <= start) return [];
-  const parsed = JSON.parse(cleaned.slice(start, end + 1)) as unknown;
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object' && !Array.isArray(x))).slice(0, 5);
+  if (start < 0 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(cleaned.slice(start, end + 1)) as unknown;
+    if (!Array.isArray(parsed)) return null;
+    return parsed.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object' && !Array.isArray(x))).slice(0, 5);
+  } catch {
+    return null;
+  }
 }
 
 export class LlmExtractStrategy implements ExtractStrategy {
@@ -67,6 +71,8 @@ export class LlmExtractStrategy implements ExtractStrategy {
     if (!raw) return this.fallback.extract(text, origin, source, at);
     try {
       const rows = parseItems(raw);
+      // 模型输出格式损坏才回退零模型规则；模型明确返回 []（无可泛化经验）时尊重判断，绝不强塞正则猜测
+      if (rows === null) return this.fallback.extract(text, origin, source, at);
       const out: MemoryEntry[] = [];
       for (const r of rows) {
         const value = typeof r.value === 'string' ? r.value.trim().slice(0, 200) : '';
@@ -88,7 +94,7 @@ export class LlmExtractStrategy implements ExtractStrategy {
           isClaim: r.isClaim === true,
         });
       }
-      return out.length > 0 ? out : this.fallback.extract(text, origin, source, at);
+      return out;
     } catch {
       return this.fallback.extract(text, origin, source, at);
     }

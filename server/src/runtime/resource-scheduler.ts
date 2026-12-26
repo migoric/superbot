@@ -355,14 +355,19 @@ export class ModelCircuitBreaker {
   }
 }
 
-/** 零模型合批门禁：同一 coalesceKey 已有 queued/running（未挂起）任务时，不再重复起模型轮次 */
+/** 零模型合批门禁：同一 coalesceKey 已有 queued/running/suspended（挂起待批也算在途，防审批风暴重派）任务时不重复起模型轮次 */
 export function findCoalescibleRecord(
   records: Array<Record<string, unknown>>,
   opts: { coalesceKey: string; spaceId: string; defaultSpaceId: string },
 ): Record<string, unknown> | undefined {
   const candidates = records
-    .filter((r) => r.status === 'queued' || r.status === 'running')
-    .sort((a, b) => Number(a.createdAt ?? 0) - Number(b.createdAt ?? 0));
+    .filter((r) => r.status === 'queued' || r.status === 'running' || r.status === 'suspended')
+    // 优先复用正在推进的 running/queued，其次才是等审批的 suspended
+    .sort((a, b) => {
+      const rank = (s: unknown): number => (s === 'running' ? 0 : s === 'queued' ? 1 : 2);
+      const dr = rank(a.status) - rank(b.status);
+      return dr !== 0 ? dr : Number(a.createdAt ?? 0) - Number(b.createdAt ?? 0);
+    });
   for (const r of candidates) {
     const bb = (r.spec as { options?: { blackboard?: Record<string, unknown> } } | undefined)?.options?.blackboard;
     if (!bb) continue;

@@ -6,10 +6,9 @@ import {
   fetchRouterConfig,
   fetchRouterModels,
   patchRouterConfig,
-  type DiscoveredModelCandidateDto,
-  type RouterConfigDto,
 } from "../core/api";
 
+import type { DiscoveredModelCandidateDto, RouterConfigDto } from "../core/api";
 export const routerConfig = signal<RouterConfigDto | null>(null);
 export const routerKeyInput = signal("");
 export const routerModelInput = signal("kimi-k2.5");

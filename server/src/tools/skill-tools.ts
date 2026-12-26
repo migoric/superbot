@@ -38,7 +38,9 @@ export class SkillTools {
   async list_skills(input: { query?: string }): Promise<string> {
     const ctx = RunContext.current();
     const ctxTaskId = resolveRealTaskId(ctx);
-    const items = skillCatalog().listFiltered(input?.query, ctxTaskId);
+    // 灰度桶按承接链 contextId 稳定粘滞（同一话题多轮不会一会儿进灰度一会儿出灰度）；无 contextId 兜底用 taskId
+    const bucketKey = (ctx?.get('contextId') as string | undefined) || ctxTaskId;
+    const items = skillCatalog().listFiltered(input?.query, bucketKey);
     if (items.length === 0) {
       return input?.query
         ? `没有找到匹配「${input.query}」的技能。可以不传 query 再列一次全部技能，或直接按常规方式完成任务。`
@@ -70,9 +72,18 @@ export class SkillTools {
     if (!id) throw new Error('id 不能为空，请先调用 list_skills 获取技能 id');
     const ctx = RunContext.current();
     const ctxTaskId = resolveRealTaskId(ctx);
-    const found = skillCatalog().readSkill(id, { taskId: ctxTaskId });
+    const bucketKey = (ctx?.get('contextId') as string | undefined) || ctxTaskId;
+    const found = skillCatalog().readSkill(id, { taskId: ctxTaskId, bucketKey });
     if (!found) throw new Error(`找不到技能 ${id}（可能已被暂停、归档或删除），请重新调用 list_skills 查看最新清单`);
     if (found.canaryMiss) return `技能「${found.item.name}」正在小范围灰度试用，本任务未分进灰度桶。请按常规方式完成本次任务即可（无需重试加载）。`;
+    // 共享到父 run 黑板：后续 @SubAgent 派出的子代理看不到主 Router 上下文，通过黑板把已加载技能要点带给子代理
+    try {
+      if (ctx) {
+        const prev = (ctx.get('loadedSkills') as Array<{ id: string; name: string; content: string }> | undefined) ?? [];
+        const nextList = [...prev.filter((x) => x.id !== id), { id, name: found.item.name, content: found.content.slice(0, 6_000) }].slice(-3);
+        ctx.set('loadedSkills', nextList);
+      }
+    } catch { /* 黑板共享失败不影响主代理读取 */ }
     return `技能：${found.item.name}（${found.item.source === 'claude' ? '本机技能' : 'SuperBot 专员手艺'}）\n\n${found.content}`;
   }
 }

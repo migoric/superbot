@@ -51,10 +51,14 @@ for (const f of files) {
     console.error(`\n[tests] ✗ ${f} 失败（exit=${r.status ?? r.signal}，耗时 ${secs}s）。已执行 ${results.length + 1}/${files.length} 个文件。`);
     process.exit(r.status || 1);
   }
-  results.push({ file: f, secs });
-  process.stdout.write(`✓ ${f} 通过（${secs}s）\n\n`);
+  const isDryRunOnly = f === 'live-acceptance.ts' || f === 'live-scenarios.ts';
+  results.push({ file: f, secs, isDryRunOnly });
+  process.stdout.write(isDryRunOnly
+    ? `△ ${f} 仅完成离线场景结构自检（dry-run，不代表真实模型场景通过，${secs}s）\n\n`
+    : `✓ ${f} 通过（${secs}s）\n\n`);
 }
 
 const totalSecs = ((Date.now() - t0) / 1000).toFixed(1);
-console.log(`[tests] 全部 ${results.length} 个测试文件通过，总耗时 ${totalSecs}s：`);
+const dryRunCount = results.filter((r) => r.isDryRunOnly).length;
+console.log(`[tests] 全部 ${results.length} 个离线测试脚本执行成功（其中 ${results.length - dryRunCount} 个为离线断言/HTTP 回归测试，${dryRunCount} 个仅做 dry-run 结构自检、不计入真实模型验收结论），总耗时 ${totalSecs}s：`);
 for (const r of results) console.log(`  ✓ ${r.file} (${r.secs}s)`);

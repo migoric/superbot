@@ -171,7 +171,7 @@ export function EdgeWorkbenchPanel(props: {
         steerTarget.set(null);
         flashNotice(mode === "queue"
           ? (res.dispatched ? "当前已空闲，已直接派出 ✓" : "已排队 ✓ 当前这单跑完自动接着交代")
-          : "已插话接管 ✓ 已带着已抓材料继续执行");
+          : "已中止原执行并重开 ✓ 已把已抓材料带到新任务");
       } catch (e) {
         edgeError.set(e instanceof Error && e.message ? e.message : "插话失败，请检查连接");
       } finally {
@@ -364,7 +364,7 @@ export function EdgeWorkbenchPanel(props: {
                 onPress={() => steerMode.set("steer")}
                 class={`flex-row items-center justify-center rounded-md px-2 py-0.5 ${steerMode() === "steer" ? "bg-[#2b5947]" : "bg-transparent"}`}
               >
-                <Text class={`text-caption ${steerMode() === "steer" ? "text-[#8df0c4]" : "text-[#8fb3a2]"}`}>立即插话接管</Text>
+                <Text class={`text-caption ${steerMode() === "steer" ? "text-[#8df0c4]" : "text-[#8fb3a2]"}`}>中止重开</Text>
               </BaseButton>
               <BaseButton
                 testID="edge-steer-mode-queue"

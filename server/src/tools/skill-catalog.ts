@@ -184,7 +184,7 @@ export class SkillCatalog {
     }).slice(0, 40);
   }
 
-  readSkill(id: string, ctx?: { taskId?: string }): { item: SkillCatalogItem; content: string; skillDir: string; canaryMiss?: boolean } | null {
+  readSkill(id: string, ctx?: { taskId?: string; bucketKey?: string }): { item: SkillCatalogItem; content: string; skillDir: string; canaryMiss?: boolean } | null {
     const items = this.list();
     const item = items.find((x) => x.id === id);
     if (!item) return null;
@@ -192,7 +192,7 @@ export class SkillCatalog {
       const storeId = id.slice('superbot:'.length);
       const st = this.opts.store ?? skillStore();
       const metaNow = st.get(storeId);
-      if (metaNow && metaNow.status === 'canary' && !this.inTaskBucket(id, ctx?.taskId)) {
+      if (metaNow && metaNow.status === 'canary' && !this.inTaskBucket(id, ctx?.bucketKey ?? ctx?.taskId)) {
         return { item, content: '', skillDir: st.skillFolderPath(storeId), canaryMiss: true };
       }
       const content = st.readContent(storeId);
@@ -227,8 +227,9 @@ export class SkillCatalog {
   /** Router 动态 volatile 系统段：只放「已启用自进化手艺」与「本机可用技能」的紧凑清单 */
   promptSummary(): string {
     const all = this.list();
-    if (all.length === 0) return '';
-    const sb = all.filter((x) => x.source === 'superbot');
+    // 只把正式启用（active）的手艺写进静态系统提示；canary 手艺不进静态 prompt，只由 list_skills 按当前链分桶过滤展示，
+    // 否则未命中灰度桶的对照组也会在系统提示里看到灰度技能简介，造成对照污染。
+    const sb = all.filter((x) => x.source === 'superbot' && !x.canary);
     const lines: string[] = [
       '本环境提供「按需加载技能」能力（list_skills / load_skill 工具，均为只读免审批）：',
       '- 遇到特定领域流程任务，先调 list_skills（可传 query 关键词过滤）查看技能名与简介，命中后再调 load_skill 读完整步骤；未加载前不要臆测技能内容。',

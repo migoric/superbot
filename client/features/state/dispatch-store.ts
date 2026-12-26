@@ -2,103 +2,42 @@
  * 派活与预判：草稿、路由预判、圆桌席位、快捷派活、模板与选段引用
  * 拆分自原 store.ts（按领域内聚，跨模块依赖显式 import；对外统一门面见 ./store.ts）。
  */
-import { computed, effect, signal, Notifications, type InputRef } from "nsh";
-import { platform } from "nsh";
-import { hapticNotify } from "../../ui/foundation/native";
-import { dismissToast, showToast } from "../../ui/toast";
+import { 
+  signal, type InputRef } from "nsh";
+
+
+import {
+  showToast,
+} from "../../ui/toast";
 import { attachmentsPayload, clearAttachments } from "../core/attachments";
-import { pruneMentionBotIds, type MentionPick } from "../dispatch/mention-model";
-import { applyRemoteNotify } from "./remote-push";
+import { 
+  pruneMentionBotIds, type MentionPick } from "../dispatch/mention-model";
+
 import {
-  postMemoryFact,
-  deleteAutomation,
-  deleteBotRule,
-  deleteCoderCredential,
-  fetchAutomations,
-  fetchBoard,
-  fetchBots,
-  fetchAppSettings,
-  fetchCodeDefaults,
-  fetchCoders,
-  fetchHive,
-  fetchProjects,
-  fetchAudit,
-  fetchGatewayPolicy,
-  fetchMemory,
-  fetchMarket,
-  fetchSuggestions,
-  fetchTask,
-  revokeMemory,
-  patchAutomation,
-  patchBot,
-  patchAppSettings,
-  patchCodeDefaults,
-  postAutomation,
-  postAutomationRun,
-  postAutomationStructured,
-  postAutomationToggle,
-  postBot,
-  postCancelTask,
-  postCoderCredential,
-  postDecision,
   postDispatch,
-  postGatewayTrust,
-  postMarketInstall,
   postRoute,
-  postTaskMeta,
-  type AuditDto,
-  type AutomationDto, type AutomationPrecheckDto,
-  type AutomationScheduleDto,
-  type CodeDefaultsDto,
-  type NotificationPrefsDto,
-  type NotificationScope,
-  type CodeOptsDto,
-  type ProjectDto,
-  type BotDto,
-  type CoderDto,
-  type CoderCredentialsDto,
-  type CodersPayload,
-  type GatewayPolicyDto,
-  type MemoryDto,
-  type MemoryKind,
-  type ContentBlock,
-  type DeliberationViewDto,
-  type HiveBotDto,
-  type HiveResponse,
-  type MarketDto,
-  type RecentDto,
-  type RoutePlanDto,
-  type RuleDto,
-  type TaskRecord,
-  type TemplateDto,
-  type TraceEvent,
-  type TraceSpan,
 } from "../core/api";
+
+
 import {
-  fromDto,
-  canExecutePlan,
-  ROUTER_BOT,
-  projectName,
-  toTask as toTaskModel,
-  type TaskState,
-  type Connection,
-  type Task,
-  type Bot,
-  type FilterId,
-  type BotMood
-} from "../core/task-model";
-import {
-  applyCodersPayload,
-  coders,
-  closeCoderKeyDialog,
-  refreshCodersNow,
-} from "./coder-keys";
-import { approvalBlockReason, authError, canApproveTask, collabState, isCollabOwner, isViewer, refreshCollabState } from "./collab";
-import { botFilter, connection, filter, isHttpClientError, messageOf, query, refresh, selectedId, syncError } from "./board-store";
+  isViewer,
+} from "./collab";
 import { view } from "./navigation-store";
 import { bots } from "./bots-store";
 import { activeCodeOpts } from "./settings-store";
 
+import { lazyBoard } from "./store-bus";
+import type { Bot } from "../core/task-model";
+import type { RecentDto, RoutePlanDto, TemplateDto } from "../core/api";
+const botFilter = lazyBoard("botFilter");
+const connection = lazyBoard("connection");
+const filter = lazyBoard("filter");
+const isHttpClientError = lazyBoard("isHttpClientError");
+const messageOf = lazyBoard("messageOf");
+const query = lazyBoard("query");
+const refresh = lazyBoard("refresh");
+const selectedId = lazyBoard("selectedId");
+const syncError = lazyBoard("syncError");
 export const sending = signal(false);
 /** 派活被服务端 4xx 拒绝时的业务原因（显示在输入框下方，不把连接误标成 offline） */
 

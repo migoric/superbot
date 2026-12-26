@@ -37,7 +37,7 @@ export function createCollabRoutes(s: HttpServices): RouteDef[] {
     pattern: '/collab/events',
     handler: async (req, res, ctx) => {
       const { params, url, identity, spaceId } = ctx;
-      const batchPromise = waitCollabEvents(url.searchParams.get('since'), url.searchParams.get('timeout'));
+      const batchPromise = waitCollabEvents(url.searchParams.get('since'), url.searchParams.get('timeout'), { spaceId });
       let onClose: (() => void) | null = null;
       const closed = new Promise<'closed'>((resolve) => {
       if (req.closed || res.writableEnded) {

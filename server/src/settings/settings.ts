@@ -6,8 +6,9 @@
  * 安全敏感的放权策略不放这里：由 trust-policy.ts 独立落盘 trust-policy.json，损坏时 fail-closed。
  * 写回时与磁盘已有 JSON 对象合并，保证多个偏好字段之间以及未知扩展字段互不被覆盖。
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { readJsonFileSafe, writeJsonAtomic } from '../runtime/safe-json.js';
 
 export type CodeDefaultEngine = 'auto' | 'claude' | 'codex' | 'kimi' | 'deepseek';
 
@@ -102,13 +103,11 @@ function clone(value: AppSettings): AppSettings {
 }
 
 function readRawFile(): Record<string, unknown> {
-  if (!SETTINGS_FILE || !existsSync(SETTINGS_FILE)) return {};
-  try {
-    const parsed = JSON.parse(readFileSync(SETTINGS_FILE, 'utf8')) as unknown;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
+  if (!SETTINGS_FILE) return {};
+  const res = readJsonFileSafe(SETTINGS_FILE);
+  if (!res.ok) return {};
+  const parsed = res.raw;
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
 }
 
 function load(): AppSettings {
@@ -151,7 +150,6 @@ function load(): AppSettings {
 
 function persist(value: AppSettings): void {
   if (!SETTINGS_FILE) return;
-  mkdirSync(dirname(SETTINGS_FILE), { recursive: true });
   const existing = readRawFile();
   const merged = {
     ...existing,
@@ -159,9 +157,7 @@ function persist(value: AppSettings): void {
     notifications: value.notifications,
     remoteNotify: value.remoteNotify,
   };
-  const tmp = `${SETTINGS_FILE}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`, 'utf8');
-  renameSync(tmp, SETTINGS_FILE);
+  writeJsonAtomic(SETTINGS_FILE, merged);
 }
 
 function applyCodePatch(target: CodeDefaults, body: Record<string, unknown>): void {

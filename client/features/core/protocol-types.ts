@@ -220,7 +220,7 @@ export interface TaskRecord {
 }
 
 export interface DeliveryVerificationDto {
-  status: "passed" | "issues_found" | "skipped" | string;
+  status: "passed" | "issues_found" | "skipped" | "unverified" | string;
   mode?: string;
   criteria?: string[];
   issues?: string[];
@@ -673,6 +673,9 @@ export interface AuditDto {
   onDisk: number;
   count: number;
   record: string;
+  total?: number;
+  hasMore?: boolean;
+  nextBeforeSeq?: number;
 }
 
 /** GET /memory：记忆条目（分层 + 来源 + 可撤销） */
@@ -699,3 +702,6 @@ export interface MemoryDto {
   count: number;
   pendingCount?: number;
 }
+
+/** HTTP 协议主版本：破坏性协议变更时递增，客户端 /healthz 握手可据此识别 */
+export const API_PROTOCOL_VERSION = 1;

@@ -34,7 +34,7 @@ const SCENARIOS: Scenario[] = [
   { id: 'steer-immediate', name: '在跑任务立即插话接管', tag: 'steer', timeoutMs: 150_000 },
   { id: 'steer-queue', name: '排队交代后自动续派', tag: 'steer', timeoutMs: 180_000 },
   { id: 'coding-plan-claude', name: '真实 code_agent Claude plan 分析', tag: 'coding', timeoutMs: 260_000 },
-  { id: 'rsi-canary-loop', name: 'RSI 闭环：手艺提案→人审隔离→灰度→真实使用→点踩反馈→自动治理下线', tag: 'rsi', timeoutMs: 300_000 },
+  { id: 'rsi-canary-loop', name: 'RSI 闭环：手艺提案→人审隔离→灰度→真实使用→点踩反馈→治理建议与人工处置闭环', tag: 'rsi', timeoutMs: 300_000 },
 ];
 
 function validateStructure(): string[] {
@@ -61,7 +61,7 @@ if (process.argv.includes('--list')) {
   process.exit(0);
 }
 if (!isLive) {
-  console.log(`✓ 真实场景验收结构有效：共 ${SCENARIOS.length} 条产品场景（离线 dry-run 未发任何请求；加 --live 或 npm run acceptance:scenarios 实跑，--list 查看列表）`);
+  console.log(`[离线 dry-run · 仅场景结构自检，非真实场景验收通过] 共 ${SCENARIOS.length} 条场景定义字段合法（未发任何请求、未调用模型；真实验收请加 --live 或 npm run acceptance:scenarios）`);
   process.exit(0);
 }
 
@@ -306,25 +306,19 @@ async function runScenario(id: string): Promise<{ pass: boolean; detail: string;
           if (fb.status !== 200) return { pass: false, detail: `反馈接口失败 HTTP ${fb.status}（task=${tid}）` };
         }
 
-        // 不手动调 pause/rollback！只轮询等后台 30s 定时器 evaluateCanary 自动治理
-        const deadline = Date.now() + 75_000;
-        let finalStatus = 'canary';
-        while (Date.now() < deadline) {
-          await sleep(4000);
-          const ls = await api('GET', '/skills');
-          const me = (ls.data.skills ?? []).find((s: Record<string, any>) => s.id === skId);
-          finalStatus = String(me?.status ?? 'missing');
-          if (finalStatus !== 'canary') {
-            const catAfter = ls.data.catalog ?? [];
-            const stillInCatalog = catAfter.some((x: Record<string, any>) => x.id === `superbot:${skId}`);
-            const pass = valOk && noRtPrefix && (finalStatus === 'paused' || finalStatus === 'active') && !stillInCatalog;
-            return {
-              pass,
-              detail: `草稿线上隔离=true、静态验证安全=${valOk}、usageLog 记录真实 taskId（无 rt_）=${noRtPrefix}（${usedRealIds.map((x) => x.slice(-6)).join(',')}）、3 条点踩入账后后台自动治理→${finalStatus}、线上目录移除=${!stillInCatalog}`,
-            };
-          }
-        }
-        return { pass: false, detail: '3 条真实点踩反馈后 75s 内后台 evaluateCanary 未自动改变 canary 状态' };
+        // 诚实语义：3 条点踩只进入反馈账本与对照观察，绝不被后台自动误杀下线；随后由人手动暂停验证治理权在人手里
+        await sleep(35_000);
+        const lsAfterWait = await api('GET', '/skills');
+        const meAfterWait = (lsAfterWait.data.skills ?? []).find((s: Record<string, any>) => s.id === skId);
+        const survivedAutoKill = meAfterWait?.status === 'canary';
+        const pauseRes = await api('POST', `/skills/${skId}/pause`, {});
+        const afterPause = (pauseRes.data.skill ?? {}).status;
+        const stillInCatalogAfterPause = (pauseRes.data.catalog ?? []).some((x: Record<string, any>) => x.id === `superbot:${skId}`) || (await api('GET', '/skills')).data.catalog.some((x: Record<string, any>) => x.id === `superbot:${skId}`);
+        const pass = valOk && noRtPrefix && survivedAutoKill && afterPause === 'paused' && !stillInCatalogAfterPause;
+        return {
+          pass,
+          detail: `草稿隔离=true、静态安全=${valOk}、usageLog 真实 taskId（无 rt_）=${noRtPrefix}、3 条点踩后未被小样本自动误杀（canary 保持=${survivedAutoKill}）、人工暂停后下线=${afterPause === 'paused'}且目录移除=${!stillInCatalogAfterPause}`,
+        };
       } finally {
         if (skId) await api('POST', `/skills/${skId}/archive`, {}).catch(() => undefined);
       }

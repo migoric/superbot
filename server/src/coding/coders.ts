@@ -15,7 +15,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs
 import { readdir as readdirAsync, stat as statAsync } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
-import type { ModelClient } from '@migor/agentia';
+import type { ModelClient, TraceRecorder } from '@migor/agentia';
 import { apiCoderSpec, effortBudgetOf, runApiCodingAgent, type ApiCoderId, type EffortLevel } from './code-agent.js';
 import { enrichedPath, resolveExecutable } from './cli-path.js';
 import type { CodingSessionTurn } from './coding-sessions.js';
@@ -724,7 +724,7 @@ export interface CodingTaskExtra {
 /** 统一执行入口：只有 code_agent @Tool（approval:'required'）被批准后才会调用到这里 */
 export async function runCodingTask(
   input: CodingTaskInput,
-  deps: { client?: ModelClient } = {},
+  deps: { client?: ModelClient; recorder?: TraceRecorder } = {},
   extra: CodingTaskExtra = {},
 ): Promise<CodingRunResult> {
   const info = await resolveCoderEngine(input.engine);

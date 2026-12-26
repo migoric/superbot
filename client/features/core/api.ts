@@ -375,6 +375,23 @@ export async function postDataBackup(): Promise<{ path: string; filename: string
   return (await res.json()) as { path: string; filename: string; files: string[]; skippedSecrets: string[] };
 }
 
+export async function fetchDataBackups(): Promise<Array<{ filename: string; size: number; updatedAt: number }>> {
+  const res = await apiFetch(`${API_BASE}/backup/list`, { headers: { accept: "application/json" } });
+  if (!res.ok) throw await httpError(res);
+  const body = (await res.json()) as { backups?: Array<{ filename: string; size: number; updatedAt: number }> };
+  return Array.isArray(body.backups) ? body.backups : [];
+}
+
+export async function postRestoreDataBackup(filename: string): Promise<{ ok: boolean; restored: string[]; skipped: string[]; snapshotPath: string; requiresRestart: boolean; note: string }> {
+  const res = await apiFetch(`${API_BASE}/backup/restore`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ filename, confirm: true }),
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { ok: boolean; restored: string[]; skipped: string[]; snapshotPath: string; requiresRestart: boolean; note: string };
+}
+
 export async function fetchTaskChanges(taskId: string): Promise<TaskChangesDto> {
   const res = await apiFetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/changes`, {
     headers: { accept: "application/json" },

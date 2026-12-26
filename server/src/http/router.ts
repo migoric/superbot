@@ -14,7 +14,11 @@ export function json(res: ServerResponse, status: number, body: unknown): void {
   res.end(payload);
 }
 
+const parsedBodyCache = new WeakMap<IncomingMessage, Record<string, unknown>>();
+
 export async function readBody(req: IncomingMessage, maxBytes = 2_000_000): Promise<Record<string, unknown>> {
+  const cached = parsedBodyCache.get(req);
+  if (cached) return cached;
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const c of req) {
@@ -34,7 +38,9 @@ export async function readBody(req: IncomingMessage, maxBytes = 2_000_000): Prom
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw Object.assign(new Error('请求体必须是 JSON 对象'), { status: 400 });
   }
-  return parsed as Record<string, unknown>;
+  const obj = parsed as Record<string, unknown>;
+  parsedBodyCache.set(req, obj);
+  return obj;
 }
 
 export interface PublicRouteContext {
@@ -109,6 +115,15 @@ export function createRouter<Ctx extends PublicRouteContext>(defs: Array<RouteDe
           });
         } else if (base.pathname !== r.pattern) {
           continue;
+        }
+        if (r.validate) {
+          const body = await readBody(req);
+          parsedBodyCache.set(req, body);
+          const errMsg = r.validate(body);
+          if (errMsg) {
+            json(res, 400, { error: errMsg });
+            return true;
+          }
         }
         await r.handler(req, res, { ...base, params });
         return true;

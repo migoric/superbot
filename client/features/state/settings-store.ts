@@ -2,103 +2,47 @@
  * 设置与通知：设置弹窗、编程默认参数、通知偏好与系统/Toast 提醒
  * 拆分自原 store.ts（按领域内聚，跨模块依赖显式 import；对外统一门面见 ./store.ts）。
  */
-import { computed, effect, signal, Notifications, type InputRef } from "nsh";
-import { platform } from "nsh";
-import { hapticNotify } from "../../ui/foundation/native";
-import { dismissToast, showToast } from "../../ui/toast";
+import {
+  effect,
+  signal,
+  Notifications,
+} from "nsh";
+
+
+import {
+  showToast,
+} from "../../ui/toast";
 import { edgeEnabled, edgeFocusTaskId, edgePresentNonce, edgeWorkbenchOpen } from "../edge/edge-state";
-import { attachmentsPayload, clearAttachments } from "../core/attachments";
+
 import { applyRemoteNotify } from "./remote-push";
 import {
-  postMemoryFact,
-  deleteAutomation,
-  deleteBotRule,
-  deleteCoderCredential,
-  fetchAutomations,
-  fetchBoard,
-  fetchBots,
   fetchAppSettings,
   fetchCodeDefaults,
-  fetchCoders,
-  fetchHive,
   fetchProjects,
-  fetchAudit,
-  fetchGatewayPolicy,
-  fetchMemory,
-  fetchMarket,
-  fetchSuggestions,
-  fetchTask,
-  revokeMemory,
-  patchAutomation,
-  patchBot,
   patchAppSettings,
   patchCodeDefaults,
-  postAutomation,
-  postAutomationRun,
-  postAutomationStructured,
-  postAutomationToggle,
-  postBot,
-  postCancelTask,
-  postCoderCredential,
-  postDecision,
-  postDispatch,
-  postGatewayTrust,
-  postMarketInstall,
-  postRoute,
-  postTaskMeta,
-  type AuditDto,
-  type AutomationDto, type AutomationPrecheckDto,
-  type AutomationScheduleDto,
-  type CodeDefaultsDto,
-  type NotificationPrefsDto,
-  type NotificationScope,
-  type CodeOptsDto,
-  type ProjectDto,
-  type BotDto,
-  type CoderDto,
-  type CoderCredentialsDto,
-  type CodersPayload,
-  type GatewayPolicyDto,
-  type MemoryDto,
-  type MemoryKind,
-  type ContentBlock,
-  type DeliberationViewDto,
-  type HiveBotDto,
-  type HiveResponse,
-  type MarketDto,
-  type RecentDto,
-  type RoutePlanDto,
-  type RuleDto,
-  type TaskRecord,
-  type TemplateDto,
-  type TraceEvent,
-  type TraceSpan,
 } from "../core/api";
 import {
-  fromDto,
-  canExecutePlan,
-  ROUTER_BOT,
   projectName,
-  toTask as toTaskModel,
-  type TaskState,
-  type Connection,
-  type Task,
-  type Bot,
-  type FilterId,
-  type BotMood
 } from "../core/task-model";
 import {
-  applyCodersPayload,
-  coders,
   closeCoderKeyDialog,
   refreshCodersNow,
 } from "./coder-keys";
-import { approvalBlockReason, authError, canApproveTask, collabState, isCollabOwner, isViewer, refreshCollabState } from "./collab";
-import { tasks } from "./board-store";
+import {
+  canApproveTask,
+  collabState,
+  isCollabOwner,
+  refreshCollabState,
+} from "./collab";
 import { openTaskInDesktop, openTaskInWorkspace } from "./navigation-store";
-import { redispatch } from "./task-actions";
+import { lazyRedispatch as redispatch } from "./store-bus";
 
 
+import { lazyBoard } from "./store-bus";
+import type { CodeDefaultsDto, CodeOptsDto, NotificationPrefsDto, NotificationScope, ProjectDto } from "../core/api";
+import type { Task, TaskState } from "../core/task-model";
+const tasks = lazyBoard("tasks");
 export const settingsOpen = signal(false);
 
 export const settingsTab = signal<"model" | "code" | "general" | "collab">("model");

@@ -18,6 +18,7 @@ export const localBackendMessage = signal<string | null>(null);
 export interface HealthInfo {
   ok?: boolean;
   runtimeBuild?: string | null;
+  protocolVersion?: number;
 }
 
 export interface CommandResult {
@@ -211,18 +212,23 @@ async function runLocalBackendFlow(
       return { action: "failed", message: msg };
     }
 
+    let sawOldBuild = false;
     for (let attempt = 0; attempt < 40; attempt++) {
       const after = await d.probeHealth(base, 2000);
-      if (after?.ok === true) {
+      // 必须核对 runtimeBuild 与内嵌包一致：防止旧后端进程仍占用 8788 返回 ok:true 造成「假热更新」
+      if (after?.ok === true && (buildId === null || after.runtimeBuild === buildId)) {
         await d.onReady();
         localBackendPhase.set("ready");
         localBackendMessage.set(null);
         return { action: wasOffline ? "installed" : "upgraded" };
       }
+      if (after?.ok === true) sawOldBuild = true;
       await d.sleep(600);
     }
 
-    const timeoutMsg = "本地引擎已写入 ~/.superdesk/runtime，但 25 秒内未通过健康检查，请查看 ~/.superdesk/logs/service-error.log 或点击重试。";
+    const timeoutMsg = sawOldBuild
+      ? `本地引擎已写入 ~/.superdesk/runtime，但 25 秒内 8788 端口仍是旧版本引擎（期望构建 ${buildId}）。旧进程可能未正常退出，请点「拉起本地服务」或查看 ~/.superdesk/logs/service-error.log。`
+      : "本地引擎已写入 ~/.superdesk/runtime，但 25 秒内未通过健康检查，请查看 ~/.superdesk/logs/service-error.log 或点击重试。";
     localBackendPhase.set("error");
     localBackendMessage.set(timeoutMsg);
     return { action: "failed", message: timeoutMsg };

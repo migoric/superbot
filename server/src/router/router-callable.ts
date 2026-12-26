@@ -112,6 +112,7 @@ export function createRouterCallable(opts: {
           (typeof opts?.blackboard?.taskText === 'string' && opts.blackboard.taskText.trim()) ||
           [...messages].reverse().map((m) => (typeof m.content === 'string' ? m.content : '')).find((s) => s.trim()) || '';
         const quickNews = isQuickNewsTask(rawTaskText);
+        const explicitTextTarget = (opts?.blackboard?.routeDecision as { kind?: unknown } | undefined)?.kind === 'target' && !opts?.blackboard?.codeOpts;
         const nowLocalStr = new Date().toLocaleString('zh-CN', { hour12: false });
         const runMessages = quickNews
           ? messages.map((m, idx) =>
@@ -146,7 +147,7 @@ export function createRouterCallable(opts: {
             maxTotalTokens: opts?.maxTotalTokens ?? (quickNews ? Math.min(runBudgets.maxTotalTokens, 120_000) : runBudgets.maxTotalTokens),
             ...(opts?.maxCostUsd !== undefined ? { maxCostUsd: opts.maxCostUsd } : runBudgets.maxCostUsd !== undefined ? { maxCostUsd: runBudgets.maxCostUsd } : {}),
             model: m,
-            maxIterations: opts?.maxIterations ?? (quickNews ? 5 : routerMaxIters),
+            maxIterations: opts?.maxIterations ?? (quickNews ? 5 : explicitTextTarget ? 4 : routerMaxIters),
             client: MOCK ? mockClient : (opts?.client ?? getSharedTimeoutClient()),
             ...(!MOCK ? { fallbacks: nativeFallbackLinks(m, modelBreaker.coolingModelSet()) } : {}),
             onText: (delta: string) => {

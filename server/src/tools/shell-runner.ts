@@ -15,6 +15,7 @@
  * 子进程 stdout/stderr 统一做头部 + 尾部保留，避免大日志把中间或末尾的报错挤掉。
  */
 import { spawn, execFile } from 'node:child_process';
+import { detachedGroupFlag, killProcessGroupTree, type GroupKillHandle } from '../runtime/process-group.js';
 import { promisify } from 'node:util';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -156,7 +157,7 @@ function spawnCapture(
       cwd: opts.cwd,
       env: enrichedShellEnv(),
       stdio: ['ignore', 'pipe', 'pipe'],
-      detached: false,
+      ...detachedGroupFlag(),
     });
 
     const onData = (chunk: Buffer): void => {
@@ -174,24 +175,27 @@ function spawnCapture(
     child.stdout?.on('data', onData);
     child.stderr?.on('data', onData);
 
+    let killHandle: GroupKillHandle | undefined;
     const killTree = (): void => {
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        /* 已退出 */
-      }
-      const t = setTimeout(() => {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          /* 已退出 */
-        }
-      }, 1500);
-      t.unref();
+      if (killHandle) return;
+      killHandle = killProcessGroupTree(child, {
+        graceMs: 1500,
+        onHardSettle: () => {
+          // 孙进程脱离进程组仍持管道：销毁本地管道并强制 resolve，杜绝 close 不触发导致工具假死
+          try { child.stdout?.destroy(); } catch { /* ignore */ }
+          try { child.stderr?.destroy(); } catch { /* ignore */ }
+          finish(null, 'SIGKILL');
+        },
+      });
     };
 
     const onAbort = (): void => killTree();
-    opts.signal?.addEventListener('abort', onAbort, { once: true });
+    if (opts.signal?.aborted) {
+      timedOut = false;
+      setTimeout(() => killTree(), 0);
+    } else {
+      opts.signal?.addEventListener('abort', onAbort, { once: true });
+    }
 
     const timer = setTimeout(() => {
       timedOut = true;
@@ -203,6 +207,7 @@ function spawnCapture(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      killHandle?.cancel();
       opts.signal?.removeEventListener('abort', onAbort);
       const body =
         totalChars > maxOut && tail.length > 0
@@ -350,6 +355,7 @@ export function runProcessLines(
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
       env: enrichedShellEnv(),
       stdio: ['ignore', 'pipe', 'pipe'],
+      ...detachedGroupFlag(),
     });
     let buf = '';
     let errBuf = '';
@@ -360,20 +366,16 @@ export function runProcessLines(
     let byteCapReached = false;
     let timedOut = false;
 
+    let searchKill: GroupKillHandle | undefined;
     const killChild = (): void => {
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        /* ignore */
-      }
-      const t = setTimeout(() => {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          /* ignore */
-        }
-      }, 1000);
-      t.unref();
+      if (searchKill) return;
+      searchKill = killProcessGroupTree(child, {
+        graceMs: 1000,
+        onHardSettle: () => {
+          try { child.stdout?.destroy(); } catch { /* ignore */ }
+          try { child.stderr?.destroy(); } catch { /* ignore */ }
+        },
+      });
     };
 
     const pushLine = (rawLine: string): boolean => {
@@ -424,6 +426,7 @@ export function runProcessLines(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      searchKill?.cancel();
       resolvePromise({
         lines: [],
         limitReached: false,
@@ -438,6 +441,7 @@ export function runProcessLines(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      searchKill?.cancel();
       if (!limitReached && buf.trim()) pushLine(buf);
       resolvePromise({
         lines: limitReached ? lines.slice(0, opts.limit) : lines.slice(0, opts.limit),

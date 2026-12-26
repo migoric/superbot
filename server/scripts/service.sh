@@ -118,10 +118,59 @@ sync_runtime() {
     ) || { rm -rf "$STAGE"; echo "生产依赖安装失败，保留原有运行时" >&2; exit 1; }
   fi
   chmod -R go-rwx "$STAGE" 2>/dev/null || true
+  # 保留上一份完整运行时为 runtime.prev（不在切换后立刻删除）：供新运行时启动失败时秒级回滚
   rm -rf "$SVC_DIR/runtime.prev"
   [ -d "$RUNTIME_DIR" ] && mv "$RUNTIME_DIR" "$SVC_DIR/runtime.prev"
   mv "$STAGE" "$RUNTIME_DIR"
-  rm -rf "$SVC_DIR/runtime.prev"
+}
+
+# 健康检查必须核对 runtimeBuild：仅 /healthz ok:true 可能是 8788 上还活着的旧进程冒充热更新成功
+runtime_healthy_once() {
+  NODE_BIN="$(pick_node)"
+  [ -n "$NODE_BIN" ] && [ -x "$NODE_BIN" ] || NODE_BIN="node"
+  EXPECTED_BUILD=""
+  if [ -f "$RUNTIME_DIR/runtime-build.json" ]; then
+    EXPECTED_BUILD="$("$NODE_BIN" -e 'try{const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(r.buildId||"")}catch{}' "$RUNTIME_DIR/runtime-build.json" 2>/dev/null || true)"
+  fi
+  curl -fsS -m 2 "http://127.0.0.1:${PORT:-8788}/healthz" 2>/dev/null | "$NODE_BIN" -e '
+    let raw = "";
+    process.stdin.on("data", (c) => { raw += c; });
+    process.stdin.on("end", () => {
+      try {
+        const j = JSON.parse(raw);
+        const expected = process.argv[1] || "";
+        process.exit(j && j.ok === true && (!expected || j.runtimeBuild === expected) ? 0 : 1);
+      } catch { process.exit(1); }
+    });
+  ' "$EXPECTED_BUILD"
+}
+
+wait_runtime_healthy() {
+  i=0
+  while [ "$i" -lt 25 ]; do
+    if runtime_healthy_once; then return 0; fi
+    i=$((i + 1))
+    sleep 0.5
+  done
+  return 1
+}
+
+rollback_runtime() {
+  if [ ! -d "$SVC_DIR/runtime.prev" ]; then
+    echo "无 runtime.prev 可回滚，请查看 $LOG_DIR/service-error.log" >&2
+    return 1
+  fi
+  echo "新运行时未通过健康检查（含 runtimeBuild 核对），正在自动回滚到上一份运行时…" >&2
+  FAILED_DIR="$SVC_DIR/runtime.failed.$(date +%Y%m%d%H%M%S)"
+  mv "$RUNTIME_DIR" "$FAILED_DIR" || return 1
+  mv "$SVC_DIR/runtime.prev" "$RUNTIME_DIR"
+  reload_launchd
+  if wait_runtime_healthy; then
+    echo "已自动回滚并恢复健康（失败现场保留在 $FAILED_DIR）" >&2
+  else
+    echo "回滚后健康检查仍未通过，请查看 $LOG_DIR/service-error.log" >&2
+  fi
+  return 1
 }
 
 # 统一生成 run-service.sh 与 plist：install / restart / start 都会刷新，杜绝「脚本改了但线上还跑旧 tsx」脱节
@@ -217,19 +266,33 @@ do_install() {
     return 0
   fi
 
-  # 若 8788 上有手动起的旧进程，先温和停掉，避免端口冲突导致新服务反复重启
+  # 若 8788 上有旧的后端进程，只停命令行确属本项目/运行时的进程；外来进程绝不盲杀，明确报错交给人处理
   if lsof -nP -iTCP:8788 -sTCP:LISTEN >/dev/null 2>&1; then
     OLD_PIDS="$(lsof -tnP -iTCP:8788 -sTCP:LISTEN 2>/dev/null || true)"
-    if [ -n "$OLD_PIDS" ]; then
-      echo "发现占用 8788 的旧进程 ${OLD_PIDS}，先停止以便交给 launchd 托管…"
-      for p in $OLD_PIDS; do kill "$p" 2>/dev/null || true; done
-      sleep 1.5
-    fi
+    for p in $OLD_PIDS; do
+      CMD_LINE="$(ps -p "$p" -o command= 2>/dev/null || true)"
+      case "$CMD_LINE" in
+        *dist/main.js*|*src/main.ts*|*"$SVC_DIR"*main.js*)
+          echo "停止占用 8788 的旧后端进程 pid=$p（$CMD_LINE）…"
+          kill "$p" 2>/dev/null || true
+          ;;
+        *)
+          echo "8788 端口被非 SuperBot 后端进程 pid=$p 占用（$CMD_LINE），拒绝强杀。请先自行释放 8788 端口。" >&2
+          exit 1
+          ;;
+      esac
+    done
+    sleep 1.5
   fi
 
   reload_launchd
-  echo "已加载并启动 launchd 服务 ${LABEL}（开机自启 + 崩溃自动拉起）"
-  do_status
+  if [ ! -d "$SVC_DIR/runtime.prev" ] || wait_runtime_healthy; then
+    echo "已加载并启动 launchd 服务 ${LABEL}（开机自启 + 崩溃自动拉起，健康检查通过）"
+    do_status
+  else
+    rollback_runtime || true
+    exit 1
+  fi
 }
 
 do_start() {
@@ -263,9 +326,17 @@ do_restart() {
   sync_runtime
   write_service_files
   reload_launchd
-  echo "已重启 ${LABEL}（运行独立运行时 $RUNTIME_DIR/dist/main.js）"
-  sleep 1.5
-  do_status
+  if [ "${SUPERDESK_SKIP_LAUNCHD:-0}" = "1" ]; then
+    echo "已跳过 launchd 重启（SUPERDESK_SKIP_LAUNCHD=1）"
+    return 0
+  fi
+  if wait_runtime_healthy; then
+    echo "已重启 ${LABEL} 并通过健康检查（运行独立运行时 $RUNTIME_DIR/dist/main.js）"
+    do_status
+  else
+    rollback_runtime || true
+    exit 1
+  fi
 }
 
 do_status() {

@@ -47,7 +47,10 @@ export function buildContextText(records: Array<Record<string, unknown>>, contex
   let budget = 24_000;
   // 取消的任务不带入；失败的任务带一行简要原因（用户追问「刚才为什么挂了 / 换个方式」时模型有上下文）
   const usable = related.filter((r) => r.status !== 'cancelled');
-  for (const r of usable.slice(-8)) {
+  // 最新轮次优先装入预算：旧的单条放不下时 continue 继续找更早的短条目，绝不 break 丢掉最新几轮
+  let omittedOlder = 0;
+  const recent = usable.slice(-8).reverse();
+  for (const r of recent) {
     let body = '';
     if (r.status === 'failed') {
       body = `那次执行失败（未完成，仅供避坑）：${failureBrief(r)}`;
@@ -58,10 +61,14 @@ export function buildContextText(records: Array<Record<string, unknown>>, contex
       body = `已交付：${finalText.slice(0, 4500)}`;
     }
     const piece = `用户此前：${userAskOf(r)}\n${body}`;
-    if (budget - piece.length < 0) break;
-    pieces.push(piece);
+    if (budget - piece.length < 0) {
+      omittedOlder += 1;
+      continue;
+    }
+    pieces.unshift(piece);
     budget -= piece.length;
   }
   if (pieces.length === 0) return undefined;
-  return `【承接上下文：同一话题此前的交代与已交付结果，供理解指代与在此基础上继续；本轮只执行上面的新要求】\n${pieces.join('\n\n')}`;
+  const omittedNote = omittedOlder > 0 ? `（另有 ${omittedOlder} 轮更早的较大记录未展开，需要细节可 read_text_file 读取 HANDOFF）\n` : '';
+  return `【承接上下文：同一话题此前的交代与已交付结果，供理解指代与在此基础上继续；本轮只执行上面的新要求】\n${omittedNote}${pieces.join('\n\n')}`;
 }

@@ -9,7 +9,7 @@ import { basename, join, resolve } from 'node:path';
 import { runtime } from '../../runtime/index.js';
 import { removeRule } from '../../bots/rules.js';
 import { readTextFileSafe } from '../../tools/research-tools.js';
-import { createDataBackup } from '../../tasks/export-backup.js';
+import { createDataBackupAsync, listDataBackups, restoreDataBackup } from '../../tasks/export-backup.js';
 import type { MemoryKind, MemoryScope } from '../../runtime/types.js';
 import { LlmExtractStrategy } from '../../runtime/memory-llm-extractor.js';
 import { sourceStats } from '../../tools/source-stats.js';
@@ -17,7 +17,6 @@ import { scanExternalClaudeSessions } from '../../tasks/external-sessions.js';
 import type { FeedbackSignal } from '../../runtime/feedback-ledger.js';
 
 export function createGovernanceRoutes(s: HttpServices): RouteDef[] {
-  void s;
   return [
   {
     method: 'GET',
@@ -25,8 +24,13 @@ export function createGovernanceRoutes(s: HttpServices): RouteDef[] {
     handler: async (req, res, ctx) => {
       const { params, url, identity, spaceId } = ctx;
       const rt = runtime();
-      const events = rt.audit.snapshot();
-      json(res, 200, { events, onDisk: rt.auditOnDisk(), count: events.length, record: rt.behaviorRecord() });
+      const limitRaw = Number(url.searchParams.get('limit') ?? 200);
+      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(500, Math.floor(limitRaw)) : 200;
+      const beforeRaw = Number(url.searchParams.get('beforeSeq') ?? '');
+      const beforeSeq = Number.isInteger(beforeRaw) && beforeRaw > 0 ? beforeRaw : undefined;
+      const page = rt.audit.page({ limit, ...(beforeSeq ? { beforeSeq } : {}) });
+      const events = page.events;
+      json(res, 200, { events, onDisk: rt.auditOnDisk(), count: events.length, total: page.totalInMemory, hasMore: page.hasMore, ...(page.nextBeforeSeq ? { nextBeforeSeq: page.nextBeforeSeq } : {}), record: rt.behaviorRecord(events) });
       return;
     },
   },
@@ -62,24 +66,27 @@ export function createGovernanceRoutes(s: HttpServices): RouteDef[] {
       const rt = runtime();
       const entry = rt.memory.list({ includeRevoked: true, limit: 2000 }).find((e) => !e.revoked && (e.id === key || e.key === key));
       if (!entry) return json(res, 404, { error: '这条记忆不存在或已经撤销' });
-      rt.memory.revoke(key);
-      // 画像记忆与长期规矩真值（rules.json）联动：规矩记忆撤销时同步删掉对应规矩，不再注入 prompt
+      rt.memory.revoke(entry.id ?? key);
+      // 按真实存储的 entry.key 判断是否专员规矩（前端传的是实例 id m_xxx，不能拿入参判 rule: 前缀）
       let removedRule = false;
-      if (key.startsWith('rule:')) {
-      const rest = key.slice(5);
-      const sep = rest.lastIndexOf(':');
-      if (sep > 0) {
-        const botId = rest.slice(0, sep);
-        const ruleId = rest.slice(sep + 1);
-        removedRule = removeRule(botId, ruleId);
+      const ruleKey = entry.key.startsWith('rule:') ? entry.key : (typeof entry.id === 'string' && entry.id.startsWith('rule:') ? entry.id : '');
+      if (ruleKey) {
+        const rest = ruleKey.slice(5);
+        const sep = rest.lastIndexOf(':');
+        if (sep > 0) {
+          const botId = rest.slice(0, sep);
+          const ruleId = rest.slice(sep + 1);
+          removedRule = removeRule(botId, ruleId);
+        }
       }
-      }
+      // 规矩清单嵌在 Router system 里，删规矩后必须立刻重建 Router，否则顶层 Router 继续按旧规矩行事
+      await s.rebuildRouter();
       rt.audit.append({
       traceId: `memory:${key}`,
       actor: 'human',
-      action: `${removedRule || key.startsWith('rule:') ? '撤销规矩记忆' : '撤销记忆'}：${entry.value.slice(0, 48)}`,
+      action: `${ruleKey ? '撤销规矩记忆' : '撤销记忆'}：${entry.value.slice(0, 48)}`,
       decision: 'record',
-      detail: { key, removedRule },
+      detail: { key, entryKey: entry.key, removedRule },
       });
       json(res, 200, { ok: true, removedRule, entries: rt.memory.list(), pendingCount: rt.memory.pendingCount() });
       return;
@@ -121,10 +128,16 @@ export function createGovernanceRoutes(s: HttpServices): RouteDef[] {
     method: 'POST',
     pattern: '/memory/recall',
     handler: async (req, res, ctx) => {
-      const { params, url, identity, spaceId } = ctx;
+      const { spaceId } = ctx;
       const body = await readBody(req);
       const query = typeof body.query === 'string' ? body.query : '';
-      const r = runtime().memory.recallPath(query);
+      const botId = typeof body.botId === 'string' && body.botId.trim() ? body.botId.trim() : undefined;
+      const r = runtime().memory.recallPath(query, {
+        scope: {
+          ...(spaceId ? { spaceId } : {}),
+          ...(botId ? { botId, allowBotIds: [botId] } : {}),
+        },
+      });
       json(res, 200, { injected: r.injected, citations: r.citations, rewritten: r.rewritten });
       return;
     },
@@ -277,11 +290,51 @@ export function createGovernanceRoutes(s: HttpServices): RouteDef[] {
     },
   },
   {
+    method: 'GET',
+    pattern: '/backup/list',
+    handler: async (_req, res) => {
+      json(res, 200, { backups: listDataBackups() });
+      return;
+    },
+  },
+  {
+    method: 'POST',
+    pattern: '/backup/restore',
+    handler: async (req, res) => {
+      const body = await readBody(req);
+      const filename = typeof body.filename === 'string' ? body.filename.trim() : '';
+      if (!/^SuperBot-backup-[0-9T.Z-]+\.tar\.gz$/.test(filename) || basename(filename) !== filename) {
+        return json(res, 400, { error: 'filename 必须是 /backup 导出的 SuperBot-backup-*.tar.gz 文件名（不支持任意路径）' });
+      }
+      const candidates = listDataBackups().map((b) => b.filename);
+      if (!candidates.includes(filename)) return json(res, 404, { error: '备份目录中找不到该备份文件（请先在 /backup/list 查看）' });
+      const { join } = await import('node:path');
+      const { homedir } = await import('node:os');
+      const backupDir = process.env.SUPERDESK_EXPORT_DIR?.trim() ? join(process.env.SUPERDESK_EXPORT_DIR.trim(), 'backups') : join(homedir(), 'Downloads', 'SuperBot', 'backups');
+      const archivePath = join(backupDir, filename);
+      try {
+        const result = await restoreDataBackup({ archivePath, confirm: body.confirm === true });
+        runtime().audit.append({
+          traceId: `restore:${Date.now().toString(36)}`,
+          actor: 'human',
+          action: `从备份恢复 ${result.restored.length} 个数据文件（已自动创建恢复前快照）`,
+          decision: 'record',
+          level: 'L2',
+          detail: { filename, restoredCount: result.restored.length, skipped: result.skipped, snapshotPath: result.snapshotPath },
+        });
+        return json(res, 200, result);
+      } catch (e) {
+        const status = (e as { status?: number })?.status ?? 500;
+        return json(res, status, { error: e instanceof Error ? e.message : String(e) });
+      }
+    },
+  },
+  {
     method: ['GET', 'POST'],
     pattern: '/backup',
     handler: async (req, res, ctx) => {
       const { params, url, identity, spaceId } = ctx;
-      const saved = createDataBackup();
+      const saved = await createDataBackupAsync();
       if (req.method === 'POST') {
       runtime().audit.append({
         traceId: `backup:${Date.now().toString(36)}`,

@@ -2,110 +2,56 @@
  * 看板数据与派生列表：任务信号、详情缓存、轮询刷新、筛选计数与搜索同步
  * 拆分自原 store.ts（按领域内聚，跨模块依赖显式 import；对外统一门面见 ./store.ts）。
  */
-import { computed, effect, signal, Notifications, type InputRef } from "nsh";
+import {
+  computed,
+  effect,
+  signal,
+} from "nsh";
 import { platform } from "nsh";
-import { hapticNotify } from "../../ui/foundation/native";
-import { dismissToast, showToast } from "../../ui/toast";
-import { attachmentsPayload, clearAttachments } from "../core/attachments";
-import { applyRemoteNotify } from "./remote-push";
+
+import {
+  dismissToast,
+} from "../../ui/toast";
+
+
 import { matchesTaskSearch } from "../core/board-filter";
 import {
-  postMemoryFact,
-  deleteAutomation,
-  deleteBotRule,
-  deleteCoderCredential,
   fetchAutomations,
   fetchBoard,
   fetchBots,
-  fetchAppSettings,
-  fetchCodeDefaults,
   fetchCoders,
   fetchHive,
-  fetchProjects,
   fetchAudit,
   fetchGatewayPolicy,
   fetchMemory,
-  fetchMarket,
   fetchSuggestions,
   fetchTask,
-  revokeMemory,
-  patchAutomation,
-  patchBot,
-  patchAppSettings,
-  patchCodeDefaults,
-  postAutomation,
-  postAutomationRun,
-  postAutomationStructured,
-  postAutomationToggle,
-  postBot,
-  postCancelTask,
-  postCoderCredential,
-  postDecision,
-  postDispatch,
-  postGatewayTrust,
-  postMarketInstall,
-  postRoute,
-  postTaskMeta,
-  type AuditDto,
-  type AutomationDto, type AutomationPrecheckDto,
-  type AutomationScheduleDto,
-  type CodeDefaultsDto,
-  type NotificationPrefsDto,
-  type NotificationScope,
-  type CodeOptsDto,
-  type ProjectDto,
-  type BotDto,
-  type CoderDto,
-  type CoderCredentialsDto,
-  type CodersPayload,
-  type GatewayPolicyDto,
-  type MemoryDto,
-  type MemoryKind,
-  type ContentBlock,
-  type DeliberationViewDto,
-  type HiveBotDto,
-  type HiveResponse,
-  type MarketDto,
-  type RecentDto,
-  type RoutePlanDto,
-  type RuleDto,
-  type TaskRecord,
-  type TemplateDto,
-  type TraceEvent,
-  type TraceSpan,
 } from "../core/api";
 import {
   fromDto,
-  canExecutePlan,
   ROUTER_BOT,
-  projectName,
   toTask as toTaskModel,
-  type TaskState,
-  type Connection,
-  type Task,
-  type Bot,
-  type FilterId,
-  type BotMood
 } from "../core/task-model";
 import {
   applyCodersPayload,
-  coders,
-  closeCoderKeyDialog,
-  refreshCodersNow,
 } from "./coder-keys";
-import { approvalBlockReason, authError, canApproveTask, collabState, isCollabOwner, isViewer, refreshCollabState } from "./collab";
+import {
+  authError,
+  refreshCollabState,
+} from "./collab";
 import { detailDismissed, phoneManageOpen, view } from "./navigation-store";
 import { recentAsks, templates } from "./dispatch-store";
 import { botById, bots, hiveData } from "./bots-store";
 import { automations } from "./automations-store";
 import { trackTaskNotifications } from "./settings-store";
 import { auditData, gatewayPolicy, memoryData } from "./governance-store";
+import { registerBoardExports } from "./store-bus";
 
+import type { Connection, FilterId, Task, TaskState } from "../core/task-model";
+import type { TaskRecord } from "../core/api";
 export function taskFromRecord(rec: TaskRecord): Task {
   return toTaskModel(rec, bots());
 }
-
-
 
 
 export const HOST_PHONE = platform.os === "ios" || platform.os === "android";
@@ -144,7 +90,10 @@ export function messageOf(e: unknown): string {
 }
 
 
-let inflight = false;
+// 代次（epoch）隔离：切空间 / 重置缓存时递增，旧代次的慢响应回来后一律丢弃，绝不把 A 空间写进 B 空间
+let refreshEpoch = 0;
+
+const activeRefreshEpochs = new Set<number>();
 
 let again = false;
 
@@ -165,6 +114,7 @@ let lastHiveRaw = "";
 let lastTemplatesRaw = "";
 
 let lastAsksRaw = "";
+const taskDetailsInflight = new Set<string>();
 
 const taskRawCache = new Map<string, string>();
 
@@ -173,6 +123,9 @@ const taskObjCache = new Map<string, Task>();
 /** 切换后端接口地址时调用：清空按内容指纹复用的渲染缓存，确保新服务的数据一定刷进界面 */
 
 export function resetRefreshCaches(): void {
+  refreshEpoch += 1;
+  again = false;
+  taskDetailsInflight.clear();
   lastBotsRaw = "";
   lastAutosRaw = "";
   lastHiveRaw = "";
@@ -249,6 +202,15 @@ export async function refreshAutomationsNow(): Promise<void> {
  * 只拼接影响卡片/看板渲染的字段摘要，finalText 取长度+首尾片段，liveSteps 取步数+末步状态。
  */
 
+function hashTextFnv1a(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
+}
+
 function taskFingerprint(rec: TaskRecord): string {
   const r = rec.result;
   const finalText = typeof r?.finalText === "string" ? r.finalText : "";
@@ -265,8 +227,7 @@ function taskFingerprint(rec: TaskRecord): string {
     rec.finishedAt ?? 0,
     pend,
     finalText.length,
-    finalText.slice(0, 40),
-    finalText.slice(-48),
+    hashTextFnv1a(finalText),
     r?.verification?.status ?? "",
     r?.verification?.revised ? 1 : 0,
     r?.verification?.notes?.length ?? 0,
@@ -274,6 +235,7 @@ function taskFingerprint(rec: TaskRecord): string {
     rec.collab?.version ?? "",
     live.length,
     String(lastLive?.state ?? lastLive?.status ?? ""),
+    hashTextFnv1a(`${String(lastLive?.title ?? lastLive?.label ?? "")}:${String(lastLive?.detail ?? lastLive?.summary ?? lastLive?.output ?? "")}`),
     u.inputTokens ?? 0,
     u.outputTokens ?? 0,
     rec.codeOpts?.engine ?? "",
@@ -283,11 +245,13 @@ function taskFingerprint(rec: TaskRecord): string {
 
 
 export async function refresh(): Promise<void> {
-  if (inflight) {
+  const epoch = refreshEpoch;
+  // 只与「同代次」的在途请求互斥；旧空间慢请求挂起时不阻塞新空间立刻发起刷新
+  if (activeRefreshEpochs.has(epoch)) {
     again = true;
     return;
   }
-  inflight = true;
+  activeRefreshEpochs.add(epoch);
   try {
     const wantHive = view() === "hive" || !didInitialExtras;
     const wantAutos = view() === "automations" || phoneManageOpen() || !didInitialExtras;
@@ -304,6 +268,7 @@ export async function refresh(): Promise<void> {
       wantSlow ? fetchSuggestions().catch(() => null) : Promise.resolve(null),
       wantSlow ? fetchGatewayPolicy().catch(() => null) : Promise.resolve(null),
     ]);
+    if (epoch !== refreshEpoch) return;
     if (wantSlow) lastSlowFetchAt = Date.now();
     if (slowGateway) gatewayPolicy.set(slowGateway);
     didInitialExtras = true;
@@ -385,11 +350,15 @@ export async function refresh(): Promise<void> {
           (cached.status !== rawSel.status ||
             cached.finishedAt !== rawSel.finishedAt ||
             cached.deliberation?.updatedAt !== rawSel.deliberation?.updatedAt ||
-            cached.collab?.version !== rawSel.collab?.version)) ||
-        sel.deliberation?.status === "running";
+            cached.collab?.version !== rawSel.collab?.version ||
+            (rawSel.liveSteps?.length ?? 0) !== (cached.liveSteps?.length ?? 0) ||
+            (rawSel.result?.finalText?.length ?? 0) !== (cached.result?.finalText?.length ?? 0))) ||
+        sel.deliberation?.status === "running" ||
+        isTaskActive(sel);
       if (stale) void loadTaskDetail(sel.id);
     }
   } catch (e) {
+    if (epoch !== refreshEpoch) return;
     const status = (e as { status?: unknown } | null)?.status;
     if (status === 401 || status === 403) {
       authError.set(messageOf(e));
@@ -399,7 +368,7 @@ export async function refresh(): Promise<void> {
       syncError.set(messageOf(e));
     }
   } finally {
-    inflight = false;
+    activeRefreshEpochs.delete(epoch);
     if (again) {
       again = false;
       void refresh();
@@ -410,8 +379,10 @@ export async function refresh(): Promise<void> {
 /** 任务列表底部「加载更早」：按服务端 offset 翻更早一页合并去重 */
 
 export async function loadOlderTasks(): Promise<void> {
+  const epoch = refreshEpoch;
   try {
     const page = await fetchBoard({ limit: 30, offset: loadedRecentCount });
+    if (epoch !== refreshEpoch) return;
     const fresh: TaskRecord[] = [];
     for (const rec of [...page.recent, ...page.needsAction]) {
       if (!loadedExtraRecords.has(rec.taskId)) {
@@ -538,13 +509,14 @@ function withDetail(base: Task): Task {
 }
 
 
-const detailInflight = new Set<string>();
-
 export async function loadTaskDetail(taskId: string): Promise<void> {
-  if (detailInflight.has(taskId)) return;
-  detailInflight.add(taskId);
+  const epoch = refreshEpoch;
+  const key = `${epoch}:${taskId}`;
+  if (taskDetailsInflight.has(key)) return;
+  taskDetailsInflight.add(key);
   try {
     const rec = await fetchTask(taskId);
+    if (epoch !== refreshEpoch) return;
     taskDetails.update((m) => {
       const cur = m[taskId];
       // 防旧包覆盖新协作状态：在途详情响应回来时若已有更新的协作版本，保留新版协作字段
@@ -556,7 +528,7 @@ export async function loadTaskDetail(taskId: string): Promise<void> {
   } catch {
     // 详情接口暂时不可用时用列表数据兜底，不打断页面
   } finally {
-    detailInflight.delete(taskId);
+    taskDetailsInflight.delete(key);
   }
 }
 
@@ -669,3 +641,41 @@ let searchSeq = 0;
 
 
 export const actionError = signal<string | null>(null);
+
+// 注册到 store-bus 惰性端口，供其他领域 store 在事件回调中反向调用而不形成静态循环 import
+registerBoardExports({
+  HOST_PHONE,
+  actionError,
+  applyLocalMeta,
+  archivedCache,
+  botFilter,
+  connection,
+  counts,
+  elapsed,
+  filter,
+  governanceLoadError,
+  hasMoreOlder,
+  isHttpClientError,
+  isTaskActive,
+  loadOlderTasks,
+  loadTaskDetail,
+  messageOf,
+  query,
+  refresh,
+  refreshAutomationsNow,
+  refreshBotsNow,
+  refreshGovernance,
+  remoteSearchRecords,
+  resetRefreshCaches,
+  resetSpaceViewCaches,
+  selectedId,
+  selectedTask,
+  setFilter,
+  startSearchSync,
+  syncError,
+  taskDetails,
+  taskFromRecord,
+  tasks,
+  tick,
+  visibleTasks
+});

@@ -80,7 +80,7 @@ async function main() {
   console.log(`✓ 验收用例结构有效：共 ${ACCEPTANCE_CASES.length} 条（覆盖 ${new Set(ACCEPTANCE_CASES.map((c) => c.category)).size} 类能力）`);
   console.log(`✓ 预算与超时参数有效：计划 ${plan.count} 条，预算上限 $${plan.maxCostUsd}，单条超时 ${Math.round(plan.timeoutMs / 1000)}s`);
   if (forceDry) {
-    console.log('离线 dry-run 完成：未调用任何模型、未产生费用。真实跑批请显式设置 SUPERDESK_LIVE_ACCEPTANCE=1。');
+    console.log('[离线 dry-run · 非真实验收通过] 未调用任何模型、未产生费用。真实跑批请显式设置 SUPERDESK_LIVE_ACCEPTANCE=1 或 --live。');
     return;
   }
 

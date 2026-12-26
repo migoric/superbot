@@ -19,17 +19,14 @@ import {
   testMyPush,
   updateCollabMember,
   updateCollabSpace,
-  type ApprovalPolicy,
-  type CollabStateDto,
-  type MemberRole,
-  type MyPushInput,
-  type MyPushSettingsDto,
-  type MyPushTestResultDto,
-  type PublicMemberDto,
-  type TaskCollabDetailDto,
 } from "../core/api";
-import { loadTaskDetail, refresh, resetSpaceViewCaches, taskDetails } from "./store";
 
+import { lazyBoard } from "./store-bus";
+import type { ApprovalPolicy, CollabStateDto, MemberRole, MyPushInput, MyPushSettingsDto, MyPushTestResultDto, PublicMemberDto, TaskCollabDetailDto } from "../core/api";
+const loadTaskDetail = lazyBoard("loadTaskDetail");
+const refresh = lazyBoard("refresh");
+const resetSpaceViewCaches = lazyBoard("resetSpaceViewCaches");
+const taskDetails = lazyBoard("taskDetails");
 /**
  * 多人协作空间状态：与 store.ts 相互引用只发生在函数体内，模块初始化阶段只创建 signal。
  * 拉不到 /collab/state（旧后端或离线）时 role 守卫回落为单机 owner 语义，保持原有体验不中断。

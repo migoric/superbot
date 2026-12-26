@@ -4,7 +4,8 @@
  *    其中 ui/foundation/ 只放纯 .ts 令牌/动效/原生封装，不 import 任何 .tsx 组件；
  * 2. 状态层按领域拆分：store.ts 只做 re-export 门面（禁止重新长回上帝文件），8 个领域模块存在且单文件不超过 900 行；
  * 3. 业务 Markdown 正文唯一归属 features/board/markdown-body.tsx（不在 ui/ 留同名副本）；
- * 4. TypeScript 工具链锁定 7.1 主版本系列。
+ * 4. 状态层循环依赖清零（含桶文件 export ... from 重导出边，仅忽略纯 type 导入）；store-bus 自身零 state 依赖；
+ * 5. TypeScript 工具链锁定 7.1 主版本系列。
  */
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -114,6 +115,53 @@ function main(): void {
   ok(/^\^?7\.1\./.test(tsRange), `typescript 版本锁定 7.1 系列（当前 ${tsRange}）`);
   const tsconfig = JSON.parse(readFileSync(join(SERVER_ROOT, 'tsconfig.json'), 'utf8')) as { compilerOptions?: { types?: string[] } };
   ok(Array.isArray(tsconfig.compilerOptions?.types) && tsconfig.compilerOptions!.types!.includes('node'), 'tsconfig.json 显式声明 types: ["node"]（适配 TS 7）');
+
+  // 5. 状态层循环 import 静态门禁（强连通分量 SCC 必须全部单点，无自环）
+  const stateFiles = readdirSync(stateDir).filter((n) => n.endsWith('.ts'));
+  const stateStems = new Set(stateFiles.map((n) => n.replace(/\.ts$/, '')));
+  const adj = new Map<string, string[]>();
+  for (const name of stateFiles) {
+    const stem = name.replace(/\.ts$/, '');
+    const raw = readFileSync(join(stateDir, name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const deps: string[] = [];
+    for (const m of raw.matchAll(/import\s*(type\s*)?\{([^}]*)\}\s*from\s*["']\.\/([^"']+)["']/g)) {
+      const specs = m[2]!.split(',').map((x) => x.trim()).filter(Boolean);
+      const typeOnly = Boolean(m[1]) || (specs.length > 0 && specs.every((x) => x.startsWith('type ')));
+      if (!typeOnly && stateStems.has(m[3]!)) deps.push(m[3]!);
+    }
+    for (const m of raw.matchAll(/export\s*\{([^}]*)\}\s*from\s*["']\.\/([^"']+)["']/g)) {
+      const specs = m[1]!.split(',').map((x) => x.trim()).filter(Boolean);
+      if (!specs.every((x) => x.startsWith('type ')) && stateStems.has(m[2]!)) deps.push(m[2]!);
+    }
+    for (const m of raw.matchAll(/export\s*\*\s*from\s*["']\.\/([^"']+)["']/g)) {
+      if (stateStems.has(m[1]!)) deps.push(m[1]!);
+    }
+    adj.set(stem, [...new Set(deps)]);
+  }
+  ok(!adj.get('store-bus')?.length, 'store-bus.ts 不静态依赖任何 state 模块（纯解环端口）');
+  const idxMap = new Map<string, number>();
+  const lowMap = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  let seq = 0;
+  const comps: string[][] = [];
+  const strong = (v: string): void => {
+    idxMap.set(v, seq); lowMap.set(v, seq); seq++;
+    stack.push(v); onStack.add(v);
+    for (const w of adj.get(v) ?? []) {
+      if (!idxMap.has(w)) { strong(w); lowMap.set(v, Math.min(lowMap.get(v)!, lowMap.get(w)!)); }
+      else if (onStack.has(w)) { lowMap.set(v, Math.min(lowMap.get(v)!, idxMap.get(w)!)); }
+    }
+    if (lowMap.get(v) === idxMap.get(v)) {
+      const comp: string[] = [];
+      for (;;) { const w = stack.pop()!; onStack.delete(w); comp.push(w); if (w === v) break; }
+      comps.push(comp);
+    }
+  };
+  for (const v of adj.keys()) if (!idxMap.has(v)) strong(v);
+  const cyclic = comps.filter((c) => c.length > 1);
+  ok(cyclic.length === 0, `features/state 无循环 import 强连通分量（发现：${JSON.stringify(cyclic)}）`);
+  for (const [v, deps] of adj) ok(!deps.includes(v), `${v} 无自 import`);
 
   console.log(`\nclient-architecture 测试全部通过（${passed} 项断言）`);
 }

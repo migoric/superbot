@@ -152,17 +152,20 @@ async function boot(): Promise<void> {
             }
             if (status !== 'cancelled' && ((resObj.struggle as { notable?: boolean } | undefined)?.notable || ver.status === 'issues_found')) {
               const summary = `任务「${String(bb.taskText ?? '').slice(0, 120)}」执行中出现${(resObj.struggle as { notable?: boolean } | undefined)?.notable ? '重复检索/工具打转迹象' : ''}${ver.status === 'issues_found' ? '交付验收存在未满足项' : ''}。请提炼一条下次同类任务如何避免打转或漏项的简短可执行规矩；若纯属个案无可泛化经验请返回空。`;
-              void rtBoot.memory.writePathAsync(summary, 'tool', `task:${rec.taskId}`, {
+              const spaceId = typeof bb.spaceId === 'string' && bb.spaceId ? bb.spaceId : 'default';
+              // 这是模型对失败的复盘推测，不是工具实测事实（origin=inferred），且一律先待人确认，绝不直接注入后续任务
+              void rtBoot.memory.writePathAsync(summary, 'inferred', `task:${rec.taskId}`, {
                 persistPending: true,
                 gateClaims: true,
-                scope: botId ? { kind: 'bot', id: botId } : { kind: 'global' },
+                forceConfirm: true,
+                scope: botId ? { kind: 'bot', id: botId } : { kind: 'workspace', id: spaceId },
               }).catch(() => undefined);
             }
           } catch { /* 反馈账本异常不影响终态通知 */ }
           try {
             syncCollabUsage([rec as unknown as Record<string, unknown>]);
           } catch { /* 计量异常不影响终态通知 */ }
-          publishCollabEvent('board', rec.taskId);
+          publishCollabEvent('board', rec.taskId, typeof ((rec as unknown as { spec?: { options?: { blackboard?: Record<string, unknown> } } }).spec?.options?.blackboard?.spaceId) === 'string' ? String((rec as unknown as { spec?: { options?: { blackboard?: Record<string, unknown> } } }).spec!.options!.blackboard!.spaceId) : undefined);
           void notifier.pushTaskNotification(rec as unknown as Record<string, unknown>);
           // 排队交代自动续派：等 HANDOFF 与终态落盘稳定后异步 drain（按 chain 串行，不并发开分支）
           const timer = setTimeout(() => {
@@ -222,6 +225,7 @@ async function boot(): Promise<void> {
   let lastRouterFeedbackSize = rtBoot.feedback.size();
   let lastRouterRebuildMs = 0;
   let lastCanaryEvalMs = 0;
+  const canaryAdvisorySeen = new Set<string>();
   const jobs = new BackgroundJobs([
     {
       name: 'store-compact',
@@ -291,17 +295,21 @@ async function boot(): Promise<void> {
         }).catch(() => undefined);
         sourceStats().flush();
         const nowMs = Date.now();
-        // 灰度手艺滚动治理（每 30s 检查一次）：根据真实人类反馈自动回滚劣化灰度或转正健康灰度
+        // 灰度手艺滚动观察（每 30s 一次）：对比试用组与对照组人类反馈，只写审计建议，绝不自动回滚/自动转正误杀
         if (nowMs - lastCanaryEvalMs > 30_000) {
           lastCanaryEvalMs = nowMs;
           try {
-            const changes = skillStore().evaluateCanary(rtBoot.feedback.list({ limit: 5_000 }));
-            if (changes.length > 0) {
-              for (const c of changes) rtBoot.audit.append({ traceId: 'skill-canary', actor: 'system', action: c, decision: 'allow' });
-              skillCatalog().refresh();
-              await rebuildRouter();
+            const advisories = skillStore().evaluateCanary(rtBoot.feedback.list({ limit: 5_000 }));
+            for (const a of advisories) {
+              if (canaryAdvisorySeen.has(a)) continue;
+              canaryAdvisorySeen.add(a);
+              if (canaryAdvisorySeen.size > 500) {
+                const first = canaryAdvisorySeen.values().next().value;
+                if (first) canaryAdvisorySeen.delete(first);
+              }
+              rtBoot.audit.append({ traceId: 'skill-canary', actor: 'system', action: a, decision: 'record' });
             }
-          } catch { /* 灰度治理异常不影响后台主循环 */ }
+          } catch { /* 灰度观察异常不影响后台主循环 */ }
         }
         // 自适应路由提示更新（每 60s 且反馈新增 ≥8 条才重建一次 volatile 段，不抖 prompt cache 稳定段）
         if (nowMs - lastRouterRebuildMs > 60_000 && rtBoot.feedback.size() - lastRouterFeedbackSize >= 8) {

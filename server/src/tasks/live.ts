@@ -85,9 +85,10 @@ export function bindRunToken(taskId: string, token: string): RunEntry {
 export function liveStepsFor(taskId: string, limit = 60): LiveStep[] {
   const token = tokenByTask.get(taskId);
   if (!token) return [];
+  sweepLive();
   const e = byToken.get(token);
   if (!e) return [];
-  touch(e);
+  // 只读查询不续期 TTL：否则开着详情页/轮询会让早已结束的任务步骤缓存永不过期
   return e.steps.slice(-limit).map((s) => ({ ...s }));
 }
 
@@ -96,7 +97,14 @@ export function taskIdForToken(token: string): string | undefined {
 }
 
 export function clearLiveSteps(taskId: string): void {
+  const token = tokenByTask.get(taskId);
   tokenByTask.delete(taskId);
+  if (token && !tokenByTaskValueExists(token)) byToken.delete(token);
+}
+
+function tokenByTaskValueExists(token: string): boolean {
+  for (const t of tokenByTask.values()) if (t === token) return true;
+  return false;
 }
 
 /** 主循环文本增量（经 agentia onText 只接主循环，避免子代理中间稿混入正文） */

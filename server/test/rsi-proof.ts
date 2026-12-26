@@ -128,45 +128,32 @@ async function main(): Promise<void> {
     // 8 & 9. canary 负反馈自动回滚准确率 与 健康灰度自动转正/边界不误转正准确率
     {
       const st = new SkillStore({ dir: join(tmp, 's8') });
-      const sk1 = st.saveProposal({ name: '负反馈回滚手艺', description: 'd', content: goodMd('负反馈回滚手艺') });
+      const sk1 = st.saveProposal({ name: '防误杀验证手艺', description: 'd', content: goodMd('防误杀验证手艺') });
       st.approve(sk1.id); // v1 线上稳定版
-      st.saveProposal({ skillId: sk1.id, name: '负反馈回滚手艺', description: 'd', content: goodMd('负反馈回滚手艺', '第二版劣化改动') });
+      st.saveProposal({ skillId: sk1.id, name: '防误杀验证手艺', description: 'd', content: goodMd('防误杀验证手艺', '第二版实验改动') });
       st.approve(sk1.id, { canary: true, ratio: 0.2 }); // liveVersion=2, previousLiveVersion=1
       for (let i = 1; i <= 4; i++) st.recordUse(sk1.id, `neg_task_${i}`);
-      const fb: FeedbackEvent[] = [
+      const smallFb: FeedbackEvent[] = [
         { id: 'f1', at: 1, signal: 'task_criticized', taskId: 'neg_task_1' },
         { id: 'f2', at: 2, signal: 'task_criticized', taskId: 'neg_task_2' },
         { id: 'f3', at: 3, signal: 'task_criticized', taskId: 'neg_task_3' },
         { id: 'f4', at: 4, signal: 'task_praised', taskId: 'neg_task_4' },
       ];
-      st.evaluateCanary(fb);
-      const rolledBack = st.get(sk1.id)!;
-      const rollbackOk = rolledBack.status === 'active' && st.readContent(sk1.id)?.includes('第二版劣化改动') === false;
-      record('canary_auto_rollback', '灰度负向反馈自动回滚准确率', '负向占比 75%（3/4）触发回滚命中', rollbackOk ? 1 : 0, '100% 自动切回旧稳定版', rollbackOk, `负向 3/4 后 status=${rolledBack.status}，liveVersion 内容已不含「第二版劣化改动」（回滚到新快照 v${rolledBack.latestVersion}）`);
+      st.evaluateCanary(smallFb);
+      const notAutoKilled = st.get(sk1.id)!.status === 'canary' && st.get(sk1.id)!.liveVersion === 2;
+      record('canary_small_sample_no_false_rollback', '灰度小样本点踩防误杀率', '3/4 点踩（样本<10）不改变线上状态与版本', notAutoKilled ? 1 : 0, '100% 不被小样本自动回滚/暂停', notAutoKilled, `3/4 点踩后 status=${st.get(sk1.id)!.status}、liveVersion=v${st.get(sk1.id)!.liveVersion}（保持灰度观察，未自动回滚）`);
 
-      const sk2 = st.saveProposal({ name: '健康灰度转正手艺', description: 'd', content: goodMd('健康灰度转正手艺') });
-      st.approve(sk2.id, { canary: true, ratio: 0.2 }); // 首次上线 previousLiveVersion=null
-      for (let i = 1; i <= 12; i++) st.recordUse(sk2.id, `good_task_${i}`);
-      const goodFb: FeedbackEvent[] = [
-        ...Array.from({ length: 11 }, (_, i) => ({ id: `g${i}`, at: i, signal: 'task_praised' as const, taskId: `good_task_${i + 1}` })),
-        { id: 'gc', at: 99, signal: 'task_criticized' as const, taskId: 'good_task_12' },
-      ];
-      st.evaluateCanary(goodFb);
-      const promotedOk = st.get(sk2.id)!.status === 'active';
-      // 边界负例：12 个任务中 4 个点踩（33% 负向）不应误转正也不应误回滚到不存在旧版之外的状态？33% 负向：回滚条件需 ≥40%，转正需 <15%，故保持 canary 观察
-      const sk3 = st.saveProposal({ name: '观察期灰度手艺', description: 'd', content: goodMd('观察期灰度手艺') });
-      st.approve(sk3.id, { canary: true, ratio: 0.2 });
-      for (let i = 1; i <= 12; i++) st.recordUse(sk3.id, `mid_task_${i}`);
-      const midFb: FeedbackEvent[] = [
-        ...Array.from({ length: 8 }, (_, i) => ({ id: `m${i}`, at: i, signal: 'task_praised' as const, taskId: `mid_task_${i + 1}` })),
-        ...Array.from({ length: 4 }, (_, i) => ({ id: `mc${i}`, at: 50 + i, signal: 'task_criticized' as const, taskId: `mid_task_${i + 9}` })),
-      ];
-      st.evaluateCanary(midFb);
-      const stayOk = st.get(sk3.id)!.status === 'canary';
-      record('canary_auto_promote_boundary', '灰度健康自动转正与中间态不误判准确率', '健康转正 + 33% 负向继续观察双判据命中', (promotedOk && stayOk) ? 1 : 0, '两个判据 100% 命中', promotedOk && stayOk, `11赞1踩→${st.get(sk2.id)!.status}（转正）；8赞4踩（负向33%）→${st.get(sk3.id)!.status}（既不误转正也不盲目回滚，继续灰度观察）`);
+      // 大样本且显著劣于对照组：给人工回滚建议但绝不自动改状态
+      for (let i = 5; i <= 14; i++) st.recordUse(sk1.id, `neg_task_${i}`);
+      const bigFb: FeedbackEvent[] = [...smallFb];
+      for (let i = 5; i <= 14; i++) bigFb.push({ id: `f${i}`, at: i, signal: 'task_criticized', taskId: `neg_task_${i}` });
+      for (let i = 1; i <= 20; i++) bigFb.push({ id: `cb${i}`, at: 50 + i, signal: i <= 2 ? 'task_criticized' : 'task_praised', taskId: `base_${i}` });
+      const adv = st.evaluateCanary(bigFb);
+      const advisoryOnly = adv.length === 1 && st.get(sk1.id)!.status === 'canary' && st.get(sk1.id)!.liveVersion === 2;
+      record('canary_advisory_only_boundary', '灰度对照评估建议非自动误改准确率', '显著劣于对照时输出建议且不改状态；样本不足不乱报', (advisoryOnly && notAutoKilled) ? 1 : 0, '建议与状态变更 100% 解耦', advisoryOnly && notAutoKilled, `13 条试用负向 12/14（对照组负向 10%）→ 生成建议 ${adv.length} 条，状态仍为 ${st.get(sk1.id)!.status}（待人确认手动回滚）`);
     }
 
-    // 10. 关键链路闭环：真实 load_skill 工具 → runToken 映射真实 taskId 入 usageLog → 反馈账本匹配触发治理
+    // 10. 关键链路闭环：真实 load_skill 工具 → runToken 映射真实 taskId 入 usageLog → 反馈账本驱动对照评估
     {
       const st = new SkillStore({ dir: join(tmp, 's10') });
       const cat = new SkillCatalog({ claudeDir: join(tmp, 'empty-claude'), projectRoots: () => [], store: st });
@@ -175,7 +162,6 @@ async function main(): Promise<void> {
       st.approve(sk.id, { canary: true, ratio: 0.9 });
       const tool = new SkillTools();
       const usedTaskIds: string[] = [];
-      // 找 3 个落在 90% 桶里的真实风格 taskId，并绑定 runToken
       for (let i = 0; usedTaskIds.length < 3 && i < 50; i++) {
         const realTaskId = `task_loop_real_${i}`;
         const rt = `rt_loop_token_${i}`;
@@ -188,10 +174,9 @@ async function main(): Promise<void> {
       const logIds = (st.get(sk.id)!.usageLog ?? []).map((x) => x.taskId);
       const realIdsLogged = usedTaskIds.every((id) => logIds.includes(id)) && !logIds.some((id) => id.startsWith('rt_'));
       const fb: FeedbackEvent[] = usedTaskIds.map((taskId, i) => ({ id: `cf${i}`, at: i, signal: 'task_criticized' as const, taskId }));
-      const changes = st.evaluateCanary(fb);
-      const governed = changes.length > 0 && st.get(sk.id)!.status === 'paused';
-      const loopClosed = usedTaskIds.length === 3 && realIdsLogged && governed;
-      record('usage_feedback_chain_closed', '工具使用↔反馈↔自动治理 taskId 链路闭环率', 'load_skill 记录真实 taskId 且反馈驱动自动治理命中率', loopClosed ? 1 : 0, '100% 闭环（usageLog 0 条 rt_ 混入）', loopClosed, `load_skill 记录 taskIds=[${logIds.join(',')}]（无 rt_ 前缀），3 条点踩反馈经 evaluateCanary 自动下线=${st.get(sk.id)!.status}`);
+      const adv = st.evaluateCanary(fb);
+      const loopClosed = usedTaskIds.length === 3 && realIdsLogged && adv.length === 0 && st.get(sk.id)!.status === 'canary';
+      record('usage_feedback_chain_closed', '工具使用↔反馈↔灰度归因 taskId 链路闭环率', 'load_skill 记录真实 taskId 且反馈可关联到试用组归因而不误自动处置', loopClosed ? 1 : 0, '100% 闭环（usageLog 0 条 rt_ 混入）', loopClosed, `load_skill 记录 taskIds=[${logIds.join(',')}]（无 rt_ 前缀），3 条点踩准确归入试用组反馈统计，状态=${st.get(sk.id)!.status}（未被 3 条小样本误杀）`);
     }
 
     // 11. 记忆待确认门控与 BM25 排序命中

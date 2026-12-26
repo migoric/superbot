@@ -157,7 +157,9 @@ export function ResultSection(props: { task: () => Task; copied: () => boolean; 
                     : "自检通过"
                   : verification()?.status === "issues_found"
                     ? "有疑点待你确认"
-                    : "待交付自检"}
+                    : verification()?.status === "unverified"
+                      ? "未完整复核（自检模型异常）"
+                      : "待交付自检"}
               </Text>
             </View>
             <If when={task().deliveryLevel}>

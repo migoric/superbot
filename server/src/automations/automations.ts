@@ -8,9 +8,8 @@
  * - 治理纪律：关机错过的任务不静默补跑（超过 10 分钟视为错过，推进 nextRunAt 并记 missedCount）；
  *   连续失败 3 次自动暂停并标 needsAttention，避免无限烧 token。
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { readJsonFileSafe, writeJsonAtomic } from '../runtime/safe-json.js';
 
 export type AutomationFreq = 'daily' | 'weekly' | 'interval' | 'once';
 
@@ -71,6 +70,8 @@ export interface Automation {
   lastMissedAt?: number | null;
   /** 创建人实名（多人空间共享资产，但标明谁建的） */
   createdByName?: string;
+  /** 创建人成员 ID：定时自动跑时按此人核算额度与归属用量，绝不挂到不存在的虚拟成员上 */
+  createdById?: string;
   /** 所属协作空间 ID，缺省归入 default */
   spaceId?: string;
   /** 到点自动跑前的零模型预检（手动「立即跑一次」绕过） */
@@ -108,7 +109,7 @@ export function normalizeSchedule(raw: unknown): AutomationSchedule {
   const freq = o.freq;
   if (freq === 'interval') {
     const mins = Number(o.intervalMinutes);
-    if (!Number.isFinite(mins) || mins < 1 || mins > 10_080) fail400('间隔分钟数需在 1–10080 之间（最短 1 分钟）');
+    if (!Number.isFinite(mins) || mins < 5 || mins > 10_080) fail400('间隔分钟数需在 5–10080 之间（最短 5 分钟，防止高频烧 token）');
     return { freq, hour: 0, minute: 0, intervalMinutes: Math.round(mins) };
   }
   if (freq === 'once') {
@@ -137,37 +138,33 @@ export function normalizeSchedule(raw: unknown): AutomationSchedule {
 
 function load(): Automation[] {
   if (cache) return cache;
-  if (!existsSync(FILE)) {
+  const res = readJsonFileSafe(FILE);
+  if (!res.ok) {
     cache = [];
     return cache;
   }
-  try {
-    const raw = JSON.parse(readFileSync(FILE, 'utf8')) as unknown;
-    const list = Array.isArray(raw) ? raw : (raw as { automations?: unknown })?.automations;
-    cache = Array.isArray(list)
-      ? list
-          .filter((a): a is Automation => Boolean(a && typeof a === 'object'))
-          .map((a) => ({
-            ...a,
-            botId: typeof a.botId === 'string' ? a.botId : null,
-            enabled: a.enabled !== false,
-            lastRunAt: typeof a.lastRunAt === 'number' ? a.lastRunAt : null,
-            lastTaskId: typeof a.lastTaskId === 'string' ? a.lastTaskId : null,
-            runs: Array.isArray(a.runs) ? a.runs.slice(0, 20) : [],
-            consecutiveFailures: typeof a.consecutiveFailures === 'number' ? a.consecutiveFailures : 0,
-            needsAttention: a.needsAttention === true,
-            missedCount: typeof a.missedCount === 'number' ? a.missedCount : 0,
-          }))
-      : [];
-  } catch {
-    cache = [];
-  }
+  const raw = res.raw;
+  const list = Array.isArray(raw) ? raw : (raw as { automations?: unknown })?.automations;
+  cache = Array.isArray(list)
+    ? list
+        .filter((a): a is Automation => Boolean(a && typeof a === 'object'))
+        .map((a) => ({
+          ...a,
+          botId: typeof a.botId === 'string' ? a.botId : null,
+          enabled: a.enabled !== false,
+          lastRunAt: typeof a.lastRunAt === 'number' ? a.lastRunAt : null,
+          lastTaskId: typeof a.lastTaskId === 'string' ? a.lastTaskId : null,
+          runs: Array.isArray(a.runs) ? a.runs.slice(0, 20) : [],
+          consecutiveFailures: typeof a.consecutiveFailures === 'number' ? a.consecutiveFailures : 0,
+          needsAttention: a.needsAttention === true,
+          missedCount: typeof a.missedCount === 'number' ? a.missedCount : 0,
+        }))
+    : [];
   return cache;
 }
 
 function save(list: Automation[]): void {
-  mkdirSync(dirname(FILE), { recursive: true });
-  writeFileSync(FILE, JSON.stringify({ automations: list }, null, 2) + '\n', 'utf8');
+  writeJsonAtomic(FILE, { automations: list });
   cache = list;
 }
 
@@ -210,7 +207,7 @@ export function humanOf(s: AutomationSchedule): string {
 /** 从 from 起算的下一次触发时间（严格晚于 from，once 除外返回指定时刻） */
 export function nextOccurrence(s: AutomationSchedule, from: number): number {
   if (s.freq === 'interval') {
-    return from + Math.max(1, s.intervalMinutes ?? 60) * 60_000;
+    return from + Math.max(5, s.intervalMinutes ?? 60) * 60_000;
   }
   if (s.freq === 'once') {
     return s.runAt ?? from + 60 * 60_000;
@@ -250,7 +247,7 @@ export function parseAutomation(text: string): ParsedAutomation | null {
     const minutes = iv[1] ? Number(iv[1]) : iv[2] ? Number(iv[2]) * 60 : /半小时/.test(iv[0]) ? 30 : 60;
     const cut = raw.slice(iv[0].length).replace(/^[，,。；;：:\s]+/, '').trim();
     if (minutes >= 1 && cut.length >= 2) {
-      const schedule: AutomationSchedule = { freq: 'interval', hour: 0, minute: 0, intervalMinutes: minutes };
+      const schedule: AutomationSchedule = { freq: 'interval', hour: 0, minute: 0, intervalMinutes: Math.max(5, minutes) };
       return { title: cut, schedule, human: humanOf(schedule), hasTime: true };
     }
   }
@@ -317,6 +314,7 @@ export function addAutomation(input: {
   botId?: string | null;
   now?: number;
   createdByName?: string;
+  createdById?: string;
   spaceId?: string;
   precheck?: AutomationPrecheck;
 }): Automation {
@@ -330,6 +328,7 @@ export function addAutomation(input: {
     botId: input.botId ?? null,
     spaceId: input.spaceId && input.spaceId.trim() ? input.spaceId.trim() : 'default',
     ...(input.createdByName ? { createdByName: input.createdByName.slice(0, 24) } : {}),
+    ...(input.createdById ? { createdById: input.createdById } : {}),
     schedule,
     human: humanOf(schedule),
     enabled: true,

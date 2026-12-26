@@ -62,7 +62,7 @@ export function FollowUpBar(props: { task: () => Task }) {
           steerNotice.set(res.dispatched ? "当前链已空闲，已直接为你派出 ✓" : "已排队 ✓ 当前这单跑完后自动接着交代，不用守着");
           refreshQueue(t.id);
         } else {
-          steerNotice.set("已立即插话接管 ✓ 已中止原执行并带着已抓材料继续，新任务已在后台跑起来");
+          steerNotice.set("已中止原执行并重开新任务 ✓ 已把之前抓到的材料带过去，不用从零重搜");
           refreshQueue(t.id);
         }
       })
@@ -75,7 +75,7 @@ export function FollowUpBar(props: { task: () => Task }) {
       <View class="flex-row flex-wrap items-center gap-2">
         <Text class="text-small font-semibold text-foreground">接着交代</Text>
         <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
-          {active() ? "这单还在跑：可排队等它跑完自动接，或立即插话带料接管" : "带着当前任务的前因与结果继续，不用重说背景"}
+          {active() ? "这单还在跑：可排队等跑完自动接，或中止当前执行、带已抓材料重开新任务" : "带着当前任务的前因与结果继续，不用重说背景"}
         </Text>
       </View>
       <If when={active()}>
@@ -92,7 +92,7 @@ export function FollowUpBar(props: { task: () => Task }) {
             onPress={() => { steerMode.set("steer"); steerError.set(null); }}
             class={`justify-center flex-row items-center rounded-full border px-3 py-1 ${steerMode() === "steer" ? "border-primary bg-primary" : "border-border/70 bg-card"}`}
           >
-            <Text class={`text-caption font-medium ${steerMode() === "steer" ? "text-primary-foreground" : "text-muted-foreground"}`}>立即插话接管</Text>
+            <Text class={`text-caption font-medium ${steerMode() === "steer" ? "text-primary-foreground" : "text-muted-foreground"}`}>中止重开（带材料）</Text>
           </BaseButton>
           <If when={queueItems().length > 0}>
             <Text testID="followup-queue-count" class="ml-auto text-caption text-approval">{`${queueItems().length} 条排队中`}</Text>

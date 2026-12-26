@@ -4,8 +4,9 @@
 import type { HttpServices } from '../services.js';
 import type { RouteDef } from '../router.js';
 import { json, readBody } from '../router.js';
+import { validateDispatchBody } from '../../protocol/validate.js';
 import { runtime } from '../../runtime/index.js';
-import { checkMemberQuota, recordTaskRequester, syncCollabUsage } from '../../collab/collab-store.js';
+import { checkMemberQuota, syncCollabUsage } from '../../collab/collab-store.js';
 import { listBots } from '../../bots/bots.js';
 import { findBot } from '../../bots/bots.js';
 import { titleOfRecord } from '../../bots/hive.js';
@@ -23,6 +24,7 @@ export function createDispatchRoutes(s: HttpServices): RouteDef[] {
   {
     method: 'POST',
     pattern: '/dispatch',
+    validate: validateDispatchBody,
     handler: async (req, res, ctx) => {
       const { params, url, identity, spaceId } = ctx;
       const body = await readBody(req);
@@ -87,8 +89,7 @@ export function createDispatchRoutes(s: HttpServices): RouteDef[] {
         detail: { botId: ownerId, source: 'rule' },
       });
       // 不按点名专员强制脚本：规矩 / 自动化的确认在 mock 里各有自己的脚本（pickFlow 先认它们）
-      const record = await submitTask(task, { source, contextId, idempotencyKey, attachments, spaceId, ...(quiet ? { quiet: true } : {}) });
-      recordTaskRequester(record.taskId, identity, spaceId);
+      const record = await submitTask(task, { source, contextId, idempotencyKey, attachments, spaceId, requester: identity, ...(quiet ? { quiet: true } : {}) });
       json(res, 202, {
         taskId: record.taskId,
         status: record.status,
@@ -105,7 +106,7 @@ export function createDispatchRoutes(s: HttpServices): RouteDef[] {
       if (!parsedAuto.hasTime) {
         return json(res, 400, { error: '听出了定时，但没听出几点执行。补个时间（比如「早上 9 点」）我再建，不会默认按 9 点。' });
       }
-      const automation = addAutomation({ title: parsedAuto.title, schedule: parsedAuto.schedule, botId: target?.id ?? null, createdByName: identity.name, spaceId });
+      const automation = addAutomation({ title: parsedAuto.title, schedule: parsedAuto.schedule, botId: target?.id ?? null, createdByName: identity.name, createdById: identity.id, spaceId });
       await s.rebuildRouter();
       runtime().audit.append({
         traceId: automation.id,
@@ -114,8 +115,7 @@ export function createDispatchRoutes(s: HttpServices): RouteDef[] {
         decision: 'record',
         detail: { automationId: automation.id },
       });
-      const record = await submitTask(task, { source: 'automation-setup', contextId, idempotencyKey, attachments, spaceId, ...(quiet ? { quiet: true } : {}) });
-      recordTaskRequester(record.taskId, identity, spaceId);
+      const record = await submitTask(task, { source: 'automation-setup', contextId, idempotencyKey, attachments, spaceId, requester: identity, ...(quiet ? { quiet: true } : {}) });
       json(res, 202, { taskId: record.taskId, status: record.status, accepted: true, automation });
       return;
       }
@@ -129,8 +129,7 @@ export function createDispatchRoutes(s: HttpServices): RouteDef[] {
         participantSeed,
         body.critiqueRounds,
       );
-      const record = await submitTask(task, { source, botId: target?.id, contextId, idempotencyKey, deliberateSeed: seed, attachments, spaceId, ...(quiet ? { quiet: true } : {}) });
-      recordTaskRequester(record.taskId, identity, spaceId);
+      const record = await submitTask(task, { source, botId: target?.id, contextId, idempotencyKey, deliberateSeed: seed, attachments, spaceId, requester: identity, ...(quiet ? { quiet: true } : {}) });
       runtime().audit.append({
         traceId: record.taskId,
         actor: 'human',
@@ -163,9 +162,9 @@ export function createDispatchRoutes(s: HttpServices): RouteDef[] {
       ...(mentionExtraContext ? { extraContext: mentionExtraContext } : {}),
       attachments,
       spaceId,
+      requester: identity,
       ...(quiet ? { quiet: true } : {}),
       });
-      recordTaskRequester(record.taskId, identity, spaceId);
       runtime().audit.append({
       traceId: record.taskId,
       actor: 'human',

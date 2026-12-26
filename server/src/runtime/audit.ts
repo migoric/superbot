@@ -14,19 +14,41 @@ export interface AuditQuery {
   decision?: AuditEvent['decision'];
 }
 
+export const DEFAULT_AUDIT_MEMORY_CAP = 2_000;
+
 export class AuditLog {
   private readonly events: AuditEvent[] = [];
   private readonly now: () => number;
+  private readonly memoryCap: number;
+  private seqCounter = 0;
 
-  constructor(opts: { now?: () => number } = {}) {
+  constructor(opts: { now?: () => number; memoryCap?: number } = {}) {
     this.now = opts.now ?? Date.now;
+    this.memoryCap = Math.max(50, opts.memoryCap ?? DEFAULT_AUDIT_MEMORY_CAP);
   }
 
-  /** 只追加：返回刚写入的那条（带序号），不提供任何修改/删除入口 */
+  /** 只追加：返回刚写入的那条（单调递增 seq，不随内存环淘汰重编），内存只保留最近 memoryCap 条 */
   append(e: Omit<AuditEvent, 'seq' | 'at'>): AuditEvent {
-    const event: AuditEvent = { seq: this.events.length + 1, at: this.now(), ...e };
+    this.seqCounter += 1;
+    const event: AuditEvent = { seq: this.seqCounter, at: this.now(), ...e };
     this.events.push(event);
+    if (this.events.length > this.memoryCap) this.events.splice(0, this.events.length - this.memoryCap);
     return event;
+  }
+
+  /** 游标分页（按时间正序返回一页）：默认返回最新一页，传 beforeSeq 往前翻更早的记录 */
+  page(opts: { limit?: number; beforeSeq?: number } = {}): { events: AuditEvent[]; hasMore: boolean; nextBeforeSeq?: number; totalInMemory: number } {
+    const limit = Math.min(500, Math.max(1, Math.floor(opts.limit ?? 200)));
+    const filtered = this.events.filter((e) => opts.beforeSeq === undefined || e.seq < opts.beforeSeq);
+    const start = Math.max(0, filtered.length - limit);
+    const slice = filtered.slice(start).map((e) => ({ ...e }));
+    const hasMore = start > 0;
+    return {
+      events: slice,
+      hasMore,
+      ...(hasMore && slice.length > 0 ? { nextBeforeSeq: slice[0]!.seq } : {}),
+      totalInMemory: this.events.length,
+    };
   }
 
   query(q: AuditQuery = {}): AuditEvent[] {
@@ -39,8 +61,8 @@ export class AuditLog {
   }
 
   /** 行为记录：人可读的一行一条，用户据此看到「Agent 做过什么、为什么」 */
-  render(): string {
-    return this.events
+  render(source?: AuditEvent[]): string {
+    return (source ?? this.events)
       .map((e) => {
         const who = { agent: 'Agent', human: '人', system: '系统' }[e.actor];
         const why = e.detail?.reason ?? e.detail?.why ?? '';

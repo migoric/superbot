@@ -11,6 +11,7 @@
  * - 结束后用 git 实测工作区改动，保存快照供详情页查看与下载 diff。
  */
 import { RunContext, Tool } from '@migor/agentia';
+import { CODE_AGENT_TOOL_CTX_KEY } from '../runtime/coding-context-middleware.js';
 import { resolveCoderEngine, runCodingTask, type CodingMode, type CoderEngine } from '../coding/coders.js';
 import type { CodingSessionRecord, CodingSessionTurn } from '../coding/coding-sessions.js';
 import { findBot } from '../bots/bots.js';
@@ -100,6 +101,7 @@ export class CodingTools {
     const codingStepId = startLiveStep(outerStepToken, 'coding_engine', `启动编程引擎（${engine === 'auto' ? '自动选择' : engine} · ${mode === 'plan' ? '只读方案' : '直接修改'}）`, cwd);
 
     try {
+      const sharedToolCtx = rc?.get(CODE_AGENT_TOOL_CTX_KEY) as { recorder?: Parameters<typeof runCodingTask>[1] extends infer D ? (D extends { recorder?: infer R } ? R : never) : never } | undefined;
       const r = await runCodingTask(
         {
           engine,
@@ -109,7 +111,7 @@ export class CodingTools {
           effort,
           ...(runToken ? { runToken, signal: childSignalForRun(runToken) } : {}),
         },
-        {},
+        { ...(sharedToolCtx?.recorder ? { recorder: sharedToolCtx.recorder } : {}) },
         {
           ...(continuation.resumeSessionId ? { resumeSessionId: continuation.resumeSessionId } : {}),
           ...(continuation.history ? { history: continuation.history } : {}),

@@ -24,17 +24,11 @@ import {
   cancelTaskQueueItem,
   postSkillValidate,
   fetchExternalSessions,
-  type MemoryDto,
-  type MemoryKind,
-  type MemoryScopeDto,
-  type SourceStatsDto,
-  type FeedbackDto,
-  type SkillsDto,
-  type SkillDetailDto,
-  type SteerResponseDto,
-  type ExternalSessionsDto,
 } from "../core/api";
-import { memoryData, refresh, governanceError } from "./store";
+import { memoryData, governanceError } from "./governance-store";
+import { lazyBoard } from "./store-bus";
+import type { ExternalSessionsDto, FeedbackDto, MemoryDto, MemoryKind, MemoryScopeDto, SkillDetailDto, SkillsDto, SourceStatsDto, SteerResponseDto } from "../core/api";
+const refresh = lazyBoard("refresh");
 
 export const sourceStatsData = signal<SourceStatsDto | null>(null);
 export const feedbackData = signal<FeedbackDto | null>(null);
@@ -55,18 +49,32 @@ function messageOf(e: unknown): string {
 }
 
 export async function refreshRsiGovernance(): Promise<void> {
+  const settle = <T,>(p: Promise<T>) => p.then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
   const [ss, fb, sk, mem, es] = await Promise.all([
-    fetchSourceStats().catch(() => null),
-    fetchFeedback(80).catch(() => null),
-    fetchSkills(false).catch(() => null),
-    fetchMemory().catch(() => null),
-    fetchExternalSessions(10).catch(() => null),
+    settle(fetchSourceStats()),
+    settle(fetchFeedback(80)),
+    settle(fetchSkills(false)),
+    settle(fetchMemory()),
+    settle(fetchExternalSessions(10)),
   ]);
-  if (es) externalSessionsData.set(es);
-  if (ss) sourceStatsData.set(ss);
-  if (fb) feedbackData.set(fb);
-  if (sk) skillsData.set(sk);
-  if (mem) memoryData.set(mem);
+  if (es.ok) externalSessionsData.set(es.value);
+  if (ss.ok) sourceStatsData.set(ss.value);
+  if (fb.ok) feedbackData.set(fb.value);
+  if (sk.ok) skillsData.set(sk.value);
+  if (mem.ok) memoryData.set(mem.value);
+  // 加载失败必须让用户看到，不再静默吞成「空数据」
+  const failed: string[] = [];
+  if (!ss.ok) failed.push("来源可达性");
+  if (!fb.ok) failed.push("反馈账本");
+  if (!sk.ok) failed.push("手艺库");
+  if (!mem.ok) failed.push("长期记忆");
+  if (!es.ok) failed.push("本机会话");
+  if (failed.length > 0) {
+    const firstErr = !ss.ok ? ss.error : !fb.ok ? fb.error : !sk.ok ? sk.error : !mem.ok ? mem.error : !es.ok ? es.error : null;
+    governanceError.set(`治理数据加载失败：${failed.join("、")}拉取未成功${firstErr ? `（${messageOf(firstErr)}）` : ""}，请检查本机连接后点刷新重试`);
+  } else if ((governanceError() ?? "").startsWith("治理数据加载失败")) {
+    governanceError.set(null);
+  }
 }
 
 export function filteredMemoryEntries(data: MemoryDto | null) {
@@ -139,8 +147,11 @@ export async function resetSourceStats(domain?: string, all = false): Promise<vo
 }
 
 async function refreshSkillsList(): Promise<void> {
-  const sk = await fetchSkills(false).catch(() => null);
-  if (sk) skillsData.set(sk);
+  try {
+    skillsData.set(await fetchSkills(false));
+  } catch (e) {
+    governanceError.set(`手艺库列表刷新失败：${messageOf(e)}`);
+  }
 }
 
 export async function proposeSkillFromRecent(input?: { botId?: string; instruction?: string; taskIds?: string[]; skillId?: string; nameHint?: string }): Promise<boolean> {
@@ -187,7 +198,7 @@ export async function skillAction(id: string, action: "approve" | "pause" | "arc
     if (skillDetailData()?.skill.id === id) {
       skillDetailData.set(action === "archive" ? null : await fetchSkillDetail(id));
     }
-    rsiNotice.set(action === "approve" ? "已启用手艺 ✓ 专员后续匹配任务将按需加载" : action === "canary" ? "已进入灰度试用（20% 匹配任务随机分流，负向反馈过高会自动回滚）" : action === "rollback" ? "已回滚到指定版本 ✓" : action === "pause" ? "已暂停该手艺（不再自动加载）" : "已归档并停用该手艺");
+    rsiNotice.set(action === "approve" ? "已启用手艺 ✓ 专员后续匹配任务将按需加载" : action === "canary" ? "已进入灰度试用（按话题链稳定分桶试用，系统只给治理建议、回滚由你手动拍板）" : action === "rollback" ? "已回滚到指定版本 ✓" : action === "pause" ? "已暂停该手艺（不再自动加载）" : "已归档并停用该手艺");
     return true;
   } catch (e) {
     if ((e as { status?: number } | null)?.status === 409 && (action === "approve" || action === "canary")) {
@@ -210,7 +221,13 @@ export async function validateSkillReplay(id: string, mode: "simulation" | "stat
     const r = await postSkillValidate(id, mode);
     await refreshSkillsList();
     if (skillDetailData()?.skill.id === id) skillDetailData.set(await fetchSkillDetail(id));
-    rsiNotice.set(`回放验证${r.validation.verdict === "pass" ? "通过 ✓" : "未通过 ✗"}（基线 ${r.validation.scoreBaseline} → 技能 ${r.validation.scoreCandidate}，Δ ${r.validation.delta >= 0 ? "+" : ""}${r.validation.delta}，模拟推演无外部副作用）`);
+    rsiNotice.set(
+      r.validation.mode === "static"
+        ? `静态结构检查${r.validation.verdict === "pass" ? "通过 ✓" : "未通过 ✗"}（仅校验安全红线与步骤结构，不代表真实效果提升）`
+        : r.validation.simulated
+          ? `模型推演对比${r.validation.verdict === "pass" ? "通过 ✓" : "未通过 ✗"}（方案级模拟基线 ${r.validation.scoreBaseline} → 技能 ${r.validation.scoreCandidate}，Δ ${r.validation.delta >= 0 ? "+" : ""}${r.validation.delta}，未跑真实工具，仅供参考）`
+          : `模型推演验证未通过：${r.validation.report?.split("\n").slice(-1)[0] ?? "缺少有效模型评分样本"}`,
+    );
     return true;
   } catch (e) {
     governanceError.set(messageOf(e));

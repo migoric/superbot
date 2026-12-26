@@ -2,99 +2,23 @@
  * 治理与权限记忆：网关/审计/记忆策略信号、记忆增删与工具/目录信任开关
  * 拆分自原 store.ts（按领域内聚，跨模块依赖显式 import；对外统一门面见 ./store.ts）。
  */
-import { computed, effect, signal, Notifications, type InputRef } from "nsh";
-import { platform } from "nsh";
-import { hapticNotify } from "../../ui/foundation/native";
-import { dismissToast, showToast } from "../../ui/toast";
-import { attachmentsPayload, clearAttachments } from "../core/attachments";
-import { applyRemoteNotify } from "./remote-push";
+import {
+  signal,
+} from "nsh";
+
+
 import {
   postMemoryFact,
-  deleteAutomation,
-  deleteBotRule,
-  deleteCoderCredential,
-  fetchAutomations,
-  fetchBoard,
-  fetchBots,
-  fetchAppSettings,
-  fetchCodeDefaults,
-  fetchCoders,
-  fetchHive,
-  fetchProjects,
-  fetchAudit,
-  fetchGatewayPolicy,
-  fetchMemory,
-  fetchMarket,
-  fetchSuggestions,
-  fetchTask,
   revokeMemory,
-  patchAutomation,
-  patchBot,
-  patchAppSettings,
-  patchCodeDefaults,
-  postAutomation,
-  postAutomationRun,
-  postAutomationStructured,
-  postAutomationToggle,
-  postBot,
-  postCancelTask,
-  postCoderCredential,
-  postDecision,
-  postDispatch,
   postGatewayTrust,
-  postMarketInstall,
-  postRoute,
-  postTaskMeta,
-  type AuditDto,
-  type AutomationDto, type AutomationPrecheckDto,
-  type AutomationScheduleDto,
-  type CodeDefaultsDto,
-  type NotificationPrefsDto,
-  type NotificationScope,
-  type CodeOptsDto,
-  type ProjectDto,
-  type BotDto,
-  type CoderDto,
-  type CoderCredentialsDto,
-  type CodersPayload,
-  type GatewayPolicyDto,
-  type MemoryDto,
-  type MemoryKind,
-  type ContentBlock,
-  type DeliberationViewDto,
-  type HiveBotDto,
-  type HiveResponse,
-  type MarketDto,
-  type RecentDto,
-  type RoutePlanDto,
-  type RuleDto,
-  type TaskRecord,
-  type TemplateDto,
-  type TraceEvent,
-  type TraceSpan,
 } from "../core/api";
-import {
-  fromDto,
-  canExecutePlan,
-  ROUTER_BOT,
-  projectName,
-  toTask as toTaskModel,
-  type TaskState,
-  type Connection,
-  type Task,
-  type Bot,
-  type FilterId,
-  type BotMood
-} from "../core/task-model";
-import {
-  applyCodersPayload,
-  coders,
-  closeCoderKeyDialog,
-  refreshCodersNow,
-} from "./coder-keys";
-import { approvalBlockReason, authError, canApproveTask, collabState, isCollabOwner, isViewer, refreshCollabState } from "./collab";
-import { messageOf, refreshBotsNow, refreshGovernance } from "./board-store";
 
+
+import { lazyBoard } from "./store-bus";
+import type { AuditDto, GatewayPolicyDto, MemoryDto, MemoryKind } from "../core/api";
+const messageOf = lazyBoard("messageOf");
+const refreshBotsNow = lazyBoard("refreshBotsNow");
+const refreshGovernance = lazyBoard("refreshGovernance");
 export const governanceError = signal<string | null>(null);
 /** 手机端底部主 Tab 是否停在「管理」页（管理页打开时轮询也拉 automations） */
 

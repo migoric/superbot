@@ -5,7 +5,7 @@ import type { HttpServices } from '../services.js';
 import type { RouteDef } from '../router.js';
 import { json, readBody } from '../router.js';
 import { runtime } from '../../runtime/index.js';
-import { DEFAULT_SPACE_ID, checkMemberQuota, recordTaskRequester } from '../../collab/collab-store.js';
+import { DEFAULT_SPACE_ID, checkMemberQuota } from '../../collab/collab-store.js';
 import { findBot } from '../../bots/bots.js';
 import {
   addAutomation, findAutomation, listAutomations, parseAutomation, recordAutomationRun,
@@ -51,7 +51,7 @@ export function createAutomationRoutes(s: HttpServices): RouteDef[] {
         const title = typeof body.title === 'string' ? body.title.trim() : '';
         if (title.length < 2) return json(res, 400, { error: '缺少 automation 指令标题（title）' });
         const precheck = normalizePrecheck(body.precheck);
-        const automation = addAutomation({ title, schedule: body.schedule as never, botId: target?.id ?? null, createdByName: identity.name, spaceId, ...(precheck ? { precheck } : {}) });
+        const automation = addAutomation({ title, schedule: body.schedule as never, botId: target?.id ?? null, createdByName: identity.name, createdById: identity.id, spaceId, ...(precheck ? { precheck } : {}) });
         await s.rebuildRouter();
         json(res, 201, { automation });
         return;
@@ -61,7 +61,7 @@ export function createAutomationRoutes(s: HttpServices): RouteDef[] {
       if (!parsed) {
         return json(res, 400, { error: '没听出时间：试着说「每天早上 9 点，把昨天的工作区改动汇总成几句话发给我」' });
       }
-      const automation = addAutomation({ title: parsed.title, schedule: parsed.schedule, botId: target?.id ?? null, createdByName: identity.name, spaceId });
+      const automation = addAutomation({ title: parsed.title, schedule: parsed.schedule, botId: target?.id ?? null, createdByName: identity.name, createdById: identity.id, spaceId });
       await s.rebuildRouter();
       json(res, 201, { automation });
       } catch (e) {
@@ -113,8 +113,7 @@ export function createAutomationRoutes(s: HttpServices): RouteDef[] {
       const quota = checkMemberQuota(identity);
       if (!quota.ok) return json(res, quota.status, { error: quota.error });
       if (a.botId === 'ops' && !MOCK && !localBridgeAvailable()) return json(res, 409, { error: '妙手的本机界面执行桥当前不可用，无法运行该自动化' });
-      const record = await submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined, contextId: `auto-${a.id}`, spaceId });
-      recordTaskRequester(record.taskId, identity, spaceId);
+      const record = await submitTask(a.title, { source: 'automation', botId: a.botId ?? undefined, contextId: `auto-${a.id}`, spaceId, requester: identity });
       runtime().audit.append({
       traceId: record.taskId,
       actor: 'human',

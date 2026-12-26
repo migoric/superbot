@@ -35,6 +35,8 @@ export interface DistillInput {
   existingSkillId?: string;
   nameHint?: string;
   instruction?: string;
+  /** 人类反馈信号（用于排除被点踩的任务、优先选被点赞的任务） */
+  feedback?: Array<{ taskId: string; signal: string }>;
 }
 
 export async function distillSkillProposal(
@@ -43,20 +45,29 @@ export async function distillSkillProposal(
 ): Promise<{ skill: EvolvingSkill; content: string; distilledBy: 'llm' | 'template'; sourceTaskIds: string[] } | { error: string }> {
   const st = store ?? skillStore();
   const explicitIds = input.skillIds?.length ? new Set(input.skillIds) : null;
-  const candidates = input.records
+  // 人类反馈信誉过滤：最后一次人工反馈是点踩的任务绝不当正面教材；未显式挑任务且存在点赞样本时优先用点赞任务
+  const lastHumanByTask = new Map<string, string>();
+  for (const e of input.feedback ?? []) {
+    if (e.signal === 'task_praised' || e.signal === 'task_criticized') lastHumanByTask.set(e.taskId, e.signal);
+  }
+  const praisedIds = new Set([...lastHumanByTask.entries()].filter(([, sig]) => sig === 'task_praised').map(([tid]) => tid));
+  const notDownvoted = input.records
     .filter((r) => r.status === 'succeeded')
+    .filter((r) => lastHumanByTask.get(String(r.taskId ?? '')) !== 'task_criticized')
     .filter((r) => {
       if (explicitIds) return explicitIds.has(String(r.taskId ?? ''));
       if (input.chainId) return bbOf(r).contextId === input.chainId;
       return true;
-    })
+    });
+  const sourcePool = !explicitIds && !input.chainId && praisedIds.size > 0 ? notDownvoted.filter((r) => praisedIds.has(String(r.taskId ?? ''))) : notDownvoted;
+  const candidates = sourcePool
     .map((r) => ({ r, bb: bbOf(r), ft: String((r.result as { finalText?: unknown } | undefined)?.finalText ?? '').trim() }))
     .filter(({ bb, ft }) => ft.length >= 30 && (!input.botId || bb.botId === input.botId || (bb.routeDecision as { botId?: string } | undefined)?.botId === input.botId))
     .sort((a, b) => Number(b.r.createdAt ?? 0) - Number(a.r.createdAt ?? 0))
     .slice(0, 5);
 
   if (candidates.length === 0) {
-    return { error: '找不到可用于提炼的成功交付记录（请选择已交付完成的任务，或先跑几单成功任务）' };
+    return { error: explicitIds ? '所选任务中没有被点踩且成功交付的样本可供提炼' : '找不到可用于提炼的成功交付记录（被点踩的任务已自动排除；请先交付并点赞几单好任务，或在详情页手动点提炼）' };
   }
 
   const sourceTaskIds = candidates.map((c) => String(c.r.taskId ?? '')).filter(Boolean);
@@ -129,8 +140,8 @@ export async function distillSkillProposal(
       '- 同一种检索不超过 2 次；拿到能支撑结论的材料立即收口写交付。',
       '- 若遇到来源失败/冷却提示，换替代来源或如实注明「未核实」，不反复重试。',
       '',
-      '## 历史交付要点（参考）',
-      digests[0]!.finalText.slice(0, 500),
+      '## 追溯线索（仅作案例索引，不要把一次性结论当规则）',
+      ...digests.slice(0, 3).map((d, i) => `- 样本 ${i + 1} 原始要求：${d.taskText.slice(0, 100)}`),
     ].join('\n');
   }
 

@@ -32,7 +32,8 @@ import { createLoopGuardMiddleware } from '../runtime/loop-guard.js';
 import { skillCatalog } from '../tools/skill-catalog.js';
 import { adaptiveRoutingPromptSection } from '../tasks/routing-policy-learner.js';
 import { localBridgeAvailable } from '../bridge/mac.js';
-
+import { createReportEnvelopeMiddleware } from '../runtime/report-envelope.js';
+import { createCodeAgentContextMiddleware } from '../runtime/coding-context-middleware.js';
 function baseRules(hasLocalBridge: boolean): string {
   const opsLine = hasLocalBridge
     ? '- 本地工具 screen_snapshot / screen_click / screen_set_text（即妙手的本机操作能力，直接作为顶层工具由你自己调用）：操作 Mac 应用界面（打开应用、看屏幕、点按钮、填表）。screen_snapshot 可带 app 参数激活目标应用；点击和写入会先请求用户批准。'
@@ -156,7 +157,7 @@ export async function buildRouter() {
     maxToolResultChars: routerMaxToolResultChars(),
     system: new SystemPrompt().add('role', ROUTER_SYSTEM(), true)
       .add('skills', skillCatalog().promptSummary() || '按需技能目录：可调用 list_skills 查看本机可用技能，再用 load_skill 读取全文。', false)
-      .add('adaptiveRouting', adaptiveRoutingPromptSection(runtime().feedback.list({ limit: 3_000 })) || '（历史协作表现自适应：积累一定真实任务与拍板反馈后，将在此注入各专员近期成功率与返工率参考。）', false),
+      .add('adaptiveRouting', process.env.SUPERDESK_ROUTING_POLICY_LEARNER === '1' ? adaptiveRoutingPromptSection(runtime().feedback.list({ limit: 3_000 })) : '', false),
     // 防打转（相同检索重复拦截）+ 图 4/6 工具网关 + 资源级互斥锁 + 实时步骤追踪；挂起仍走框架 approval:'required'
     middleware: [
       createLoopGuardMiddleware({
@@ -179,6 +180,8 @@ export async function buildRouter() {
       runtime().capabilityMiddleware(),
       resourceLockMiddleware(sharedResourceLocks, { audit: runtime().audit }),
       liveStepMiddleware(),
+      createReportEnvelopeMiddleware(),
+      createCodeAgentContextMiddleware(),
     ],
   });
 }

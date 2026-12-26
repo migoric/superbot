@@ -28,7 +28,7 @@ import {
   trustConfirmTool,
   trustSaving,
 } from "../state/store";
-import { postDataBackup, type AuditDto, type GatewayPolicyDto, type MemoryDto, type TrustCandidateDto } from "../core/api";
+import { postDataBackup, fetchDataBackups, postRestoreDataBackup, type AuditDto, type GatewayPolicyDto, type MemoryDto, type TrustCandidateDto } from "../core/api";
 import { MemoryManagerCard, SkillWorkshopCard, SourceReachabilityCard, FeedbackLedgerCard, ExternalSessionsCard, refreshGovernanceAll } from "./rsi-sections";
 
 const LEVEL_TEXT: Record<string, string> = {
@@ -419,14 +419,46 @@ function DataBackupCard() {
       busy.set(false);
     }
   };
+  const restoreConfirm = signal(false);
+  const runRestore = async () => {
+    if (busy()) return;
+    busy.set(true);
+    message.set(null);
+    try {
+      const list = await fetchDataBackups();
+      if (list.length === 0) {
+        message.set("备份目录里还没有备份文件，请先点「立即备份」。");
+        restoreConfirm.set(false);
+        return;
+      }
+      const latest = list[0]!;
+      const r = await postRestoreDataBackup(latest.filename);
+      restoreConfirm.set(false);
+      message.set(`已从 ${latest.filename} 恢复 ${r.restored.length} 个文件（覆盖前已自动快照到 restore-snapshots）。推送地址与 API Key 请在设置里确认；重启后端服务后全部缓存生效。`);
+    } catch (error) {
+      message.set(error instanceof Error ? `恢复失败：${error.message}` : "恢复失败");
+    } finally {
+      busy.set(false);
+    }
+  };
   return (
     <View class="gap-2 rounded-[20px] border border-border/50 bg-card px-5 py-4" style={{ boxShadow: SHADOW_CARD }} testID="data-backup-card">
       <View class="flex-row items-center gap-3.5">
         <View class="min-w-0 flex-1 gap-0.5">
           <Text class="text-small font-semibold text-foreground">任务与偏好数据备份</Text>
-          <Text class="text-caption text-muted-foreground">生成 tar.gz 到下载目录的 SuperBot/backups，包含任务、规矩、记忆、自动化和设置；不含任何密钥。</Text>
+          <Text class="text-caption text-muted-foreground">生成 tar.gz 到下载目录的 SuperBot/backups，包含任务、规矩、记忆、手艺库、插话队列、自动化和设置；推送地址密钥自动脱敏，API Key 不入包。</Text>
         </View>
-        <Button testID="data-backup-create" label={busy() ? "正在备份…" : "立即备份"} variant="secondary" size="sm" disabled={busy()} onPress={() => void run()} />
+        <Button testID="data-backup-create" label={busy() ? "正在处理…" : "立即备份"} variant="secondary" size="sm" disabled={busy()} onPress={() => void run()} />
+      </View>
+      <View class="flex-row items-center gap-2">
+        <If when={!restoreConfirm()}>
+          <Button testID="data-backup-restore-open" label="从最近备份恢复" variant="ghost" size="xs" disabled={busy()} onPress={() => restoreConfirm.set(true)} />
+        </If>
+        <If when={restoreConfirm()}>
+          <Button testID="data-backup-restore-confirm" label="确认覆盖本机并恢复" variant="secondary" size="xs" disabled={busy()} onPress={() => void runRestore()} />
+          <Button testID="data-backup-restore-cancel" label="取消" variant="ghost" size="xs" disabled={busy()} onPress={() => restoreConfirm.set(false)} />
+          <Text class="min-w-0 flex-1 text-caption text-faint">恢复前会自动备份当前数据</Text>
+        </If>
       </View>
       <If when={message() !== null}>
         <View class="flex-row items-center gap-2">

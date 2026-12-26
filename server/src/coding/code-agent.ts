@@ -10,6 +10,7 @@
  * - 外层统一由 superdesk 的 `code_agent` @Tool（approval:'required'）审批闸把关。
  */
 import { spawn } from 'node:child_process';
+import { detachedGroupFlag, killProcessGroupTree, type GroupKillHandle } from '../runtime/process-group.js';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
@@ -24,7 +25,8 @@ import type { CodingSessionTurn } from './coding-sessions.js';
 import { finishLiveStep, startLiveStep } from '../tasks/live.js';
 import { searchTextSafe } from '../tools/research-tools.js';
 import { runBashSafe } from '../tools/shell-runner.js';
-import { apiCoderRunPolicy } from '../runtime/budget.js';
+import { apiCoderRunPolicy, routerRunBudgets } from '../runtime/budget.js';
+import type { TraceRecorder } from '@migor/agentia';
 
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh';
 
@@ -207,7 +209,7 @@ function runShell(cwd: string, command: string, timeoutSeconds: number, signal?:
       PATH: `${process.env.PATH ?? ''}:/opt/homebrew/bin:/usr/local/bin`,
       CI: '1',
     };
-    const child = spawn('/bin/sh', ['-c', command], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('/bin/sh', ['-c', command], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], ...detachedGroupFlag() });
     const append = (chunk: Buffer): void => {
       if (output.length < 80_000) output += chunk.toString('utf8');
     };
@@ -218,25 +220,25 @@ function runShell(cwd: string, command: string, timeoutSeconds: number, signal?:
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      killHandle?.cancel();
       signal?.removeEventListener('abort', onAbort);
       resolvePromise({ code, output: output.slice(-50_000), timedOut });
     };
+    let killHandle: GroupKillHandle | undefined;
     const killChild = (): void => {
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        /* ignore */
-      }
-      setTimeout(() => {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          /* ignore */
-        }
-      }, 2000).unref();
+      if (killHandle) return;
+      killHandle = killProcessGroupTree(child, {
+        graceMs: 1500,
+        onHardSettle: () => {
+          try { child.stdout?.destroy(); } catch { /* ignore */ }
+          try { child.stderr?.destroy(); } catch { /* ignore */ }
+          finish(null);
+        },
+      });
     };
     const onAbort = (): void => killChild();
-    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) setTimeout(() => killChild(), 0);
+    else signal?.addEventListener('abort', onAbort, { once: true });
     const timer = setTimeout(() => {
       timedOut = true;
       killChild();
@@ -540,7 +542,7 @@ export async function runApiCodingAgent(
     history?: CodingSessionTurn[];
     runToken?: string;
   },
-  opts: { client?: ModelClient } = {},
+  opts: { client?: ModelClient; recorder?: TraceRecorder } = {},
 ): Promise<ApiCodingRunResult> {
   if (!spec.apiKey && !opts.client) {
     throw new Error(spec.note || `${spec.label} 未配置 API Key，无法启动`);
@@ -549,6 +551,9 @@ export async function runApiCodingAgent(
   if (!task) throw new Error('task 不能为空：写清要它在项目里做什么、做到什么算完');
 
   const client = opts.client ?? createApiClient(spec);
+  const coderPolicy = apiCoderRunPolicy();
+  const innerMaxTotalTokens = Math.min(coderPolicy.maxTotalTokens, routerRunBudgets().maxTotalTokens);
+  const beforeUsage = opts.recorder?.usage();
   const timeoutMs = input.timeoutMs;
   const budget = effortBudgetOf(input.effort);
   const controller = new AbortController();
@@ -595,7 +600,11 @@ export async function runApiCodingAgent(
       tools: buildCodingTools(input.cwd, input.mode, input.runToken),
       maxTokens: budget.maxTokens,
       maxIterations: Number(process.env.SUPERDESK_CODE_AGENT_MAX_ITERS) || budget.maxIterations,
-      ...apiCoderRunPolicy(),
+      ...coderPolicy,
+      // 内外层预算统一：内层硬顶不超过外层单次任务总预算（默认 40–50 万），不再独立放到 300 万
+      maxTotalTokens: innerMaxTotalTokens,
+      // 传入父 run 共享 recorder：内层 llm.turn 直接进入主任务 trace 与 usageTotal，账单与预算闸同源
+      ...(opts.recorder ? { recorder: opts.recorder, runName: 'code-agent-inner' } : {}),
       signal: controller.signal,
       retry: { maxAttempts: 2 },
       onUnpricedModel: () => undefined,
@@ -628,7 +637,10 @@ export async function runApiCodingAgent(
     if (!finalText) throw new Error(`${spec.label} 没有返回总结文字（stopReason=${result.stopReason}，共 ${result.iterations} 轮）`);
 
     const durationMs = Date.now() - startedAt;
-    const tokens = extractTokens(result.trace);
+    const afterUsage = opts.recorder?.usage();
+    const tokens = opts.recorder && beforeUsage && afterUsage
+      ? Math.max(0, (afterUsage.inputTokens - beforeUsage.inputTokens) + (afterUsage.outputTokens - beforeUsage.outputTokens))
+      : extractTokens(result.trace);
     const tokenLabel = tokens !== null ? ` · ${tokens.toLocaleString()} tokens` : '';
     return {
       text: `${spec.label}（${spec.model} · 内置编程 Agent）完成了（${result.iterations} 轮 · ${(durationMs / 1000).toFixed(1)}s${tokenLabel}）：\n${finalText.slice(0, 8000)}`,

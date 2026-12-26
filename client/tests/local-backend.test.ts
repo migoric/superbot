@@ -165,3 +165,18 @@ test("安装成功但健康检查持续失败时报告超时与日志路径", as
   expect(localBackendPhase()).toBe("error");
   expect(localBackendMessage()).toContain("service-error.log");
 });
+
+test("安装器成功但健康端口一直返回旧版本 runtimeBuild 时不假报热更新成功", async () => {
+  const { deps } = fakeDeps({
+    probeHealth: async () => ({ ok: true, runtimeBuild: "b-0" }),
+    runSh: async (script) => {
+      if (script === BUNDLED_INFO_SCRIPT) return { code: 0, stdout: '{"buildId":"b-1"}', stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+    sleep: async () => undefined,
+  });
+  const res = await autoEnsureLocalBackend(deps);
+  expect(res.action).toBe("failed");
+  expect(localBackendPhase()).toBe("error");
+  expect(localBackendMessage()).toContain("仍是旧版本引擎");
+});

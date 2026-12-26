@@ -1,12 +1,16 @@
 /**
- * 自动记忆沉淀（无需用户手动点「提炼」）：
- * - 正常完成的任务：从用户交代与交付摘要里提炼可复用偏好/事实/规矩（writePathAsync → utility model 提炼，未配置时回退规则抽取）；
- * - 赞踩反馈附带文字说明：提炼用户的纠正或偏好（bot 作用域，避免污染其它专员）；
- * - 安全门控：persistPending + gateClaims，低置信与主观主张一律进 needConfirm 待确认，确认前绝不注入 prompt；
+ * 自动记忆沉淀（无需用户手动点「提炼」，但 fail-closed 先经人确认）：
+ * - 正常完成的任务：从用户交代原文提炼可复用偏好/事实/规矩候选（不混入 AI 交付结果，防止把模型自己的话误记成用户偏好）；
+ * - 赞踩反馈附带文字说明：提炼用户的纠正或偏好（优先绑定专员 scope）；
+ * - 门控铁律：自动提炼一律 forceConfirm=true 写入 needConfirm 待确认区，**确认前绝不注入 prompt**。
+ *   只有用户亲口说的「以后…/记住…」显式规矩走 addRule + writeFact 直通生效，不经过自动推测管线；
+ * - 作用域：优先绑定执行专员 bot scope（跨项目/跨任务安全且子代理能召回），无明确专员时绑当前 workspace spaceId，绝不默认污染全局；
  * - 自动优化：每次写入后跑 memory.optimize()（去重、近义合并、置信度强化与生命周期晋升）。
  */
 import type { SuperdeskRuntime } from './index.js';
 import { titleOfRecord } from '../bots/hive.js';
+import { taskSpaceOfRecord } from '../tasks/task-space.js';
+import type { MemoryScope } from './types.js';
 
 const inflightTasks = new Set<string>();
 
@@ -21,6 +25,14 @@ export function buildTaskAutoLearnMaterial(rec: Record<string, unknown>): { mate
   return { material, taskText };
 }
 
+function autoScopeForTask(rec: Record<string, unknown>, botIdHint?: string): MemoryScope {
+  const bb = (rec.spec as { options?: { blackboard?: Record<string, unknown> } } | undefined)?.options?.blackboard ?? {};
+  const botId = botIdHint ?? (typeof bb.botId === 'string' ? bb.botId : '');
+  if (botId && botId !== 'assistant') return { kind: 'bot', id: botId };
+  const spaceId = taskSpaceOfRecord(rec);
+  return spaceId ? { kind: 'workspace', id: spaceId } : { kind: 'workspace', id: 'default' };
+}
+
 export async function autoLearnFromTask(rt: SuperdeskRuntime, rec: Record<string, unknown>): Promise<void> {
   const taskId = String(rec.taskId ?? '');
   if (!taskId || inflightTasks.has(taskId)) return;
@@ -31,20 +43,21 @@ export async function autoLearnFromTask(rt: SuperdeskRuntime, rec: Record<string
     const r = await rt.memory.writePathAsync(built.material, 'user', `auto-task:${taskId}`, {
       persistPending: true,
       gateClaims: true,
-      scope: { kind: 'global' },
+      forceConfirm: true,
+      scope: autoScopeForTask(rec),
     });
     const opt = rt.memory.optimize();
-    if (r.written.length > 0 || r.superseded.length > 0 || r.needConfirm.length > 0 || opt.merged > 0) {
+    if (r.needConfirm.length > 0 || opt.merged > 0) {
       rt.audit.append({
         traceId: taskId,
         actor: 'system',
-        action: `任务自动记忆沉淀：生效 ${r.written.length} 条、待确认 ${r.needConfirm.length} 条、更新旧值 ${r.superseded.length} 条${opt.merged > 0 ? `、合并重复 ${opt.merged} 条` : ''}`,
+        action: `任务自动记忆候选：待确认 ${r.needConfirm.length} 条（确认前不注入）${opt.merged > 0 ? `、合并重复 ${opt.merged} 条` : ''}`,
         decision: 'record',
         detail: {
           taskId,
-          written: r.written.length,
+          written: 0,
           pending: r.needConfirm.length,
-          superseded: r.superseded.length,
+          superseded: 0,
           merged: opt.merged,
         },
       });
@@ -58,7 +71,7 @@ export async function autoLearnFromTask(rt: SuperdeskRuntime, rec: Record<string
 
 export async function autoLearnFromFeedbackNote(
   rt: SuperdeskRuntime,
-  input: { taskId: string; note: string; rating: 'up' | 'down'; botId?: string; taskText?: string },
+  input: { taskId: string; note: string; rating: 'up' | 'down'; botId?: string; taskText?: string; spaceId?: string },
 ): Promise<void> {
   const note = input.note.trim().slice(0, 400);
   if (note.length < 4) return;
@@ -68,19 +81,23 @@ export async function autoLearnFromFeedbackNote(
       note,
       input.taskText ? `\n【原任务背景】\n${input.taskText.slice(0, 600)}` : '',
     ].filter(Boolean).join('\n');
+    const scope: MemoryScope = input.botId
+      ? { kind: 'bot', id: input.botId }
+      : { kind: 'workspace', id: input.spaceId || 'default' };
     const r = await rt.memory.writePathAsync(material, 'user', `feedback:${input.taskId}`, {
       persistPending: true,
       gateClaims: true,
-      scope: input.botId ? { kind: 'bot', id: input.botId } : { kind: 'global' },
+      forceConfirm: true,
+      scope,
     });
     const opt = rt.memory.optimize();
-    if (r.written.length > 0 || r.superseded.length > 0 || r.needConfirm.length > 0 || opt.merged > 0) {
+    if (r.needConfirm.length > 0 || opt.merged > 0) {
       rt.audit.append({
         traceId: input.taskId,
         actor: 'system',
-        action: `根据用户反馈自动沉淀记忆：生效 ${r.written.length} 条、待确认 ${r.needConfirm.length} 条`,
+        action: `根据用户反馈沉淀记忆候选：待确认 ${r.needConfirm.length} 条（确认前不注入）`,
         decision: 'record',
-        detail: { taskId: input.taskId, rating: input.rating, written: r.written.length, pending: r.needConfirm.length },
+        detail: { taskId: input.taskId, rating: input.rating, written: 0, pending: r.needConfirm.length },
       });
     }
   } catch {

@@ -19,7 +19,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { lookup } from 'node:dns/promises';
 import { promisify } from 'node:util';
 import { currentRunToken, finishLiveStep, startLiveStep } from '../tasks/live.js';
-import { wrapUntrustedWebContent } from '../runtime/untrusted.js';
+import { wrapUntrustedDataEnvelope, wrapUntrustedWebContent } from '../runtime/untrusted.js';
 import { findRipgrep, runBashSafe, runProcessLines, type BashRunInput } from './shell-runner.js';
 
 const runFile = promisify(execFile);
@@ -950,7 +950,11 @@ export class ResearchTools {
   })
   async read_text_file(input: { path: string; offset?: number; limit?: number }): Promise<string> {
     return tracked('读取本地材料文件', input.path, () =>
-      readTextFileSafe(input.path, 30_000, { ...(input.offset !== undefined ? { offset: input.offset } : {}), ...(input.limit !== undefined ? { limit: input.limit } : {}) }),
+      wrapUntrustedDataEnvelope(
+        '本地文件读取结果',
+        input.path,
+        readTextFileSafe(input.path, 30_000, { ...(input.offset !== undefined ? { offset: input.offset } : {}), ...(input.limit !== undefined ? { limit: input.limit } : {}) }),
+      ),
     );
   }
 
@@ -1088,8 +1092,8 @@ export class ResearchTools {
     metadata: { risk: 'read', sideEffect: 'none' },
   })
   async web_search(input: { query: string; max_results?: number }): Promise<string> {
-    return tracked('搜索网页关键词', input.query.slice(0, 120), () =>
-      webSearchSafe(input.query, input.max_results),
+    return tracked('搜索网页关键词', input.query.slice(0, 120), async () =>
+      wrapUntrustedDataEnvelope('网页搜索候选结果', input.query.slice(0, 120), await webSearchSafe(input.query, input.max_results)),
     );
   }
 

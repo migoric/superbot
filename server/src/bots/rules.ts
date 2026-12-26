@@ -8,10 +8,9 @@
  * - Router 的 system 与 delegate 的子上下文都会带上对应专员的规矩（见 router/router.ts / workers）。
  * 内置专员的规矩也存在这里，代码升级不会冲掉。
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { BotDef } from './bots.js';
+import { readJsonFileSafe, writeJsonAtomic } from '../runtime/safe-json.js';
 
 export interface Rule {
   id: string;
@@ -29,36 +28,28 @@ let cache: Record<string, Rule[]> | null = null;
 
 function load(): Record<string, Rule[]> {
   if (cache) return cache;
-  if (!existsSync(RULES_FILE)) {
-    cache = {};
-    return cache;
-  }
-  try {
-    const raw = JSON.parse(readFileSync(RULES_FILE, 'utf8')) as unknown;
-    const map: Record<string, Rule[]> = {};
-    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-      for (const [botId, list] of Object.entries(raw as Record<string, unknown>)) {
-        if (!Array.isArray(list)) continue;
-        map[botId] = list
-          .filter((r): r is Rule => Boolean(r && typeof r === 'object'))
-          .map((r) => ({
-            id: typeof r.id === 'string' ? r.id : `rule_${randomUUID().slice(0, 6)}`,
-            text: typeof r.text === 'string' ? r.text.slice(0, MAX_RULE_LEN) : '',
-            createdAt: typeof r.createdAt === 'number' ? r.createdAt : 0,
-          }))
-          .filter((r) => r.text.length > 0);
-      }
+  const res = readJsonFileSafe(RULES_FILE);
+  const raw = res.ok ? res.raw : undefined;
+  const map: Record<string, Rule[]> = {};
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [botId, list] of Object.entries(raw as Record<string, unknown>)) {
+      if (!Array.isArray(list)) continue;
+      map[botId] = list
+        .filter((r): r is Rule => Boolean(r && typeof r === 'object'))
+        .map((r) => ({
+          id: typeof r.id === 'string' ? r.id : `rule_${randomUUID().slice(0, 6)}`,
+          text: typeof r.text === 'string' ? r.text.slice(0, MAX_RULE_LEN) : '',
+          createdAt: typeof r.createdAt === 'number' ? r.createdAt : 0,
+        }))
+        .filter((r) => r.text.length > 0);
     }
-    cache = map;
-  } catch {
-    cache = {};
   }
+  cache = map;
   return cache;
 }
 
 function save(map: Record<string, Rule[]>): void {
-  mkdirSync(dirname(RULES_FILE), { recursive: true });
-  writeFileSync(RULES_FILE, JSON.stringify(map, null, 2) + '\n', 'utf8');
+  writeJsonAtomic(RULES_FILE, map);
   cache = map;
 }
 

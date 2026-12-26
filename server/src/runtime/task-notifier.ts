@@ -58,7 +58,7 @@ export function createTaskNotifier(getRunner: () => AsyncRunner, mock: boolean) 
 
       const title = full ? titleOfRecord(full) : '一项任务';
       const resultObj = full?.result as
-        | { finalText?: unknown; error?: unknown; verification?: { status?: 'passed' | 'issues_found' | 'skipped'; revised?: boolean } }
+        | { finalText?: unknown; error?: unknown; verification?: { status?: 'passed' | 'issues_found' | 'skipped' | 'unverified'; revised?: boolean } }
         | undefined;
       const errObj = resultObj?.error ?? full?.error;
       const errorText =

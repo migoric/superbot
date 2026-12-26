@@ -744,6 +744,16 @@ function toSummary(state: PersistedCollab, entry: TaskCollabEntry | undefined): 
   };
 }
 
+/** 把存储的成员 ID 还原成可核算配额/用量的真实身份；成员已删除时回落主机负责人，不伪造成员 */
+export function identityForMemberId(memberId: string | undefined, spaceId?: string): CollabIdentity {
+  const s = load();
+  if (memberId && memberId !== HOST_OWNER_ID) {
+    const m = s.members.find((x) => x.id === memberId && x.active !== false);
+    if (m) return { id: m.id, name: m.name, role: m.role, via: 'member', spaceId: m.spaceId ?? spaceId ?? DEFAULT_SPACE_ID };
+  }
+  return { id: HOST_OWNER_ID, name: s.workspace.ownerName, role: 'owner', via: 'loopback', spaceId: spaceId ?? DEFAULT_SPACE_ID };
+}
+
 export function recordTaskRequester(taskId: string, identity: CollabIdentity, spaceId?: string): void {
   const s = load();
   const entry = ensureEntry(s, taskId);

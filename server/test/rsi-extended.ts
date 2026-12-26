@@ -166,26 +166,31 @@ async function main(): Promise<void> {
     for (let i = 0; i < 200; i++) if (st.inCanaryBucket(v1.id, `task_${i}`)) hits += 1;
     ok('灰度分桶按 taskId 哈希稳定且比例大致接近设定 50%', hits > 60 && hits < 140 && st.inCanaryBucket(v1.id, 'task_1') === st.inCanaryBucket(v1.id, 'task_1'));
 
-    // 注入使用日志：5 个试用任务里 3 个点踩（负向率 60%）→ 自动回滚到 v1
-    const cur = st.get(v1.id)!;
+    // 小样本点踩不再自动回滚：3/5 点踩仍保持 canary 且 liveVersion 不变（防小样本误杀）
     st.recordUse(v1.id, 'u1'); st.recordUse(v1.id, 'u2'); st.recordUse(v1.id, 'u3'); st.recordUse(v1.id, 'u4'); st.recordUse(v1.id, 'u5');
-    void cur;
-    const evs: FeedbackEvent[] = [
+    const smallEvs: FeedbackEvent[] = [
       { id: 'e1', at: 1, signal: 'task_criticized', taskId: 'u1' },
       { id: 'e2', at: 2, signal: 'task_criticized', taskId: 'u2' },
       { id: 'e3', at: 3, signal: 'task_criticized', taskId: 'u3' },
       { id: 'e4', at: 4, signal: 'task_praised', taskId: 'u4' },
       { id: 'e5', at: 5, signal: 'task_praised', taskId: 'u5' },
     ];
-    const changes = st.evaluateCanary(evs);
-    ok('灰度负向反馈超 40% 自动回滚到上一稳定版 v1 内容', changes.length === 1 && st.get(v1.id)!.status === 'active' && st.get(v1.id)!.liveVersion === 3 && st.readContent(v1.id) === st.readContent(v1.id, { version: 1 }));
+    ok('3 条点踩小样本不触发自动回滚/暂停（状态与版本不变）', st.evaluateCanary(smallEvs).length === 0 && st.get(v1.id)!.status === 'canary' && st.get(v1.id)!.liveVersion === 2);
 
-    // 健康灰度自动转正
+    // 累计 12 个试用任务其中 8 个负向（负向率 67%，对照组健康）→ 给出人工回滚建议但仍不自动改状态
+    for (let i = 6; i <= 12; i++) st.recordUse(v1.id, `u${i}`);
+    const negFb: FeedbackEvent[] = [...smallEvs];
+    for (let i = 6; i <= 12; i++) negFb.push({ id: `e${i}`, at: i, signal: i <= 11 ? 'task_criticized' : 'task_praised', taskId: `u${i}` });
+    for (let i = 1; i <= 20; i++) negFb.push({ id: `c${i}`, at: 100 + i, signal: i <= 2 ? 'task_criticized' : 'task_praised', taskId: `ctrl_${i}` });
+    const advisories = st.evaluateCanary(negFb);
+    ok('负向显著高于对照组时给出人工回滚建议且绝不自动改状态', advisories.length === 1 && advisories[0]!.includes('建议人工') && st.get(v1.id)!.status === 'canary' && st.get(v1.id)!.liveVersion === 2);
+
+    // 健康灰度（≥20 条高赞低踩）只给转正建议，不自动转正
     st.approve(v1.id, { version: 2, canary: true, ratio: 0.2 });
-    for (let i = 1; i <= 10; i++) st.recordUse(v1.id, `g${i}`);
-    const evs2: FeedbackEvent[] = Array.from({ length: 10 }, (_, i) => ({ id: `p${i}`, at: i, signal: 'task_praised' as const, taskId: `g${i + 1}` }));
-    st.evaluateCanary(evs2);
-    ok('灰度反馈健康（≥10 样本且负向 <15%）自动转正为正式 active', st.get(v1.id)!.status === 'active');
+    for (let i = 1; i <= 25; i++) st.recordUse(v1.id, `g${i}`);
+    const evs2: FeedbackEvent[] = Array.from({ length: 25 }, (_, i) => ({ id: `p${i}`, at: i, signal: 'task_praised' as const, taskId: `g${i + 1}` }));
+    const promoteAdv = st.evaluateCanary(evs2);
+    ok('灰度反馈健康（≥20 样本）只给转正建议、不自动转正', promoteAdv.length === 1 && promoteAdv[0]!.includes('转正') && st.get(v1.id)!.status === 'canary');
   }
 
   // 7. R3 自适应路由评分与提示词生成

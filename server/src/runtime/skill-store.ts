@@ -348,50 +348,62 @@ export class SkillStore {
     this.persist();
   }
 
-  /** 用真实人类反馈事件对处于灰度（canary）的技能做自动治理：返回发生变更的说明列表 */
+  /**
+   * 灰度手艺人类反馈评估（只产出建议，绝不基于少量噪声反馈自动回滚/自动转正）：
+   * - 对比试用组（usageLog 中真实加载过的任务）与同期对照组（未加载该手艺的其它任务）的人类赞/踩/插话率；
+   * - 样本量、对照组基线与相对恶化幅度同时满足保守门槛时才输出「建议人工处理」，由主人在手艺库一键确认回滚/转正；
+   * - 这样彻底避免「3 条点踩误杀好手艺」与「同链任务连坐」。
+   */
   evaluateCanary(feedbackEvents: FeedbackEvent[]): string[] {
-    const changes: string[] = [];
+    const advisories: string[] = [];
+    const humanSignals = new Set(['task_praised', 'task_criticized', 'task_steered']);
     const byTask = new Map<string, FeedbackEvent[]>();
     for (const e of feedbackEvents) {
+      if (!humanSignals.has(e.signal)) continue;
       const arr = byTask.get(e.taskId) ?? [];
       arr.push(e);
       byTask.set(e.taskId, arr);
     }
+    const lastHumanSignal = (taskId: string): string | undefined => {
+      const evs = (byTask.get(taskId) ?? []).sort((a, b) => a.at - b.at);
+      return evs[evs.length - 1]?.signal;
+    };
 
     for (const s of Object.values(this.skills)) {
       if (s.status !== 'canary') continue;
       const taskIds = [...new Set((s.usageLog ?? []).map((x) => x.taskId))];
-      let pos = 0;
-      let neg = 0;
-      for (const tid of taskIds) {
-        const evs = byTask.get(tid) ?? [];
-        // 只看真实人类反馈（点赞/点踩/插话纠正），不把自动状态当成人审结论
-        const humanEvs = evs.filter((e) => e.signal === 'task_praised' || e.signal === 'task_criticized' || e.signal === 'task_steered');
-        if (humanEvs.length === 0) continue;
-        const last = humanEvs.sort((a, b) => a.at - b.at)[humanEvs.length - 1]!;
-        if (last.signal === 'task_praised') pos += 1;
-        else neg += 1;
-      }
-      const decisions = pos + neg;
-      if (decisions >= 3 && neg >= 3 && neg / decisions >= 0.4) {
-        const target = s.previousLiveVersion;
-        if (target !== null && target !== undefined) {
-          const prevLive = s.liveVersion;
-          this.rollback(s.id, target);
-          changes.push(`灰度手艺「${s.name}」负向人类反馈占比 ${Math.round((neg / decisions) * 100)}%（${neg}/${decisions}），已自动回滚到上一稳定版 v${target}（试用版本 v${prevLive} 已下线）`);
-        } else {
-          this.pause(s.id);
-          changes.push(`首次上线的灰度手艺「${s.name}」负向人类反馈占比 ${Math.round((neg / decisions) * 100)}%（${neg}/${decisions}），已自动暂停停用`);
+      const treatSet = new Set(taskIds);
+      const rateOf = (ids: string[]): { pos: number; neg: number } => {
+        let pos = 0;
+        let neg = 0;
+        for (const tid of ids) {
+          const sig = lastHumanSignal(tid);
+          if (!sig) continue;
+          if (sig === 'task_praised') pos += 1;
+          else neg += 1;
         }
-      } else if (decisions >= 10 && neg / decisions < 0.15) {
-        s.status = 'active';
-        s.previousLiveVersion = null;
-        s.updatedAt = this.now();
-        this.persist();
-        changes.push(`灰度手艺「${s.name}」通过试用（${decisions} 次人类反馈仅 ${neg} 次负向），已自动转正为正式启用`);
+        return { pos, neg };
+      };
+      const t = rateOf(taskIds);
+      const allHumanTaskIds = [...byTask.keys()].filter((tid) => !treatSet.has(tid));
+      const c = rateOf(allHumanTaskIds);
+      const tDec = t.pos + t.neg;
+      const cDec = c.pos + c.neg;
+      const tNegRate = tDec > 0 ? t.neg / tDec : 0;
+      const cNegRate = cDec > 0 ? c.neg / cDec : 0;
+
+      if (tDec >= 10 && tNegRate >= 0.4 && (cDec >= 10 ? tNegRate - cNegRate >= 0.1 : tNegRate >= 0.6)) {
+        const diffPct = cDec >= 10 ? `，对照组负向率 ${Math.round(cNegRate * 100)}%（${c.neg}/${cDec}），相对高 ${Math.round((tNegRate - cNegRate) * 100)}pp` : '（对照组样本尚不足 10 条）';
+        advisories.push(
+          `灰度手艺「${s.name}」负向人类反馈偏高：试用组 ${t.neg}/${tDec}（${Math.round(tNegRate * 100)}%）${diffPct}。建议人工审阅后手动回滚或暂停（系统不自动回滚，防止小样本误杀）。`,
+        );
+      } else if (tDec >= 20 && tNegRate < 0.15 && (cDec >= 10 ? tNegRate <= cNegRate + 0.05 : true)) {
+        advisories.push(
+          `灰度手艺「${s.name}」试用反馈较稳：${tDec} 次人类反馈负向率 ${Math.round(tNegRate * 100)}%${cDec >= 10 ? `（对照组 ${Math.round(cNegRate * 100)}%）` : ''}。如认可可手动转正为正式启用（系统不自动转正）。`,
+        );
       }
     }
-    return changes;
+    return advisories;
   }
 
   /** 技能盘点建议（不自动删除/合并，只给用户可一键处理的提示）：长期未使用 + 触发词高度重叠 */

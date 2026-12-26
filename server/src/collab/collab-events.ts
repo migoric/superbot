@@ -11,6 +11,7 @@ export interface CollabEvent {
   seq: number;
   type: CollabEventType;
   taskId?: string;
+  spaceId?: string;
   at: number;
 }
 
@@ -27,6 +28,7 @@ let ring: CollabEvent[] = [];
 
 interface Waiter {
   since: number;
+  spaceId?: string;
   resolve: (batch: CollabEventBatch) => void;
   timer: NodeJS.Timeout;
 }
@@ -37,14 +39,20 @@ export function currentCollabSeq(): number {
   return seq;
 }
 
-function collect(since: number): CollabEventBatch {
+/** 空间过滤：不带 spaceId 的全局事件（成员/空间名单变更等）所有空间都收；带 spaceId 的事件只唤醒同空间客户端 */
+function eventMatchesSpace(e: CollabEvent, spaceId?: string): boolean {
+  if (!spaceId || !e.spaceId) return true;
+  return e.spaceId === spaceId || e.type === 'member';
+}
+
+function collect(since: number, spaceId?: string): CollabEventBatch {
   if (ring.length > 0 && since < ring[0].seq - 1) {
     return { seq, events: [], full: true };
   }
   if (ring.length === 0 && since < seq) {
     return { seq, events: [], full: true };
   }
-  return { seq, events: ring.filter((e) => e.seq > since), full: false };
+  return { seq, events: ring.filter((e) => e.seq > since && eventMatchesSpace(e, spaceId)), full: false };
 }
 
 function settle(w: Waiter, batch: CollabEventBatch): void {
@@ -54,20 +62,24 @@ function settle(w: Waiter, batch: CollabEventBatch): void {
   w.resolve(batch);
 }
 
-export function publishCollabEvent(type: CollabEventType, taskId?: string): void {
+export function publishCollabEvent(type: CollabEventType, taskId?: string, spaceId?: string): void {
   seq += 1;
-  ring.push({ seq, type, ...(taskId ? { taskId } : {}), at: Date.now() });
+  ring.push({ seq, type, ...(taskId ? { taskId } : {}), ...(spaceId ? { spaceId } : {}), at: Date.now() });
   if (ring.length > RING_CAP) ring = ring.slice(ring.length - RING_CAP);
   if (waiters.size === 0) return;
   for (const w of Array.from(waiters)) {
-    if (w.since < seq) settle(w, collect(w.since));
+    if (w.since >= seq) continue;
+    const batch = collect(w.since, w.spaceId);
+    // 其它空间的事件不再把本空间的长轮询全部叫醒做全量 /board 拉取
+    if (batch.events.length > 0 || batch.full) settle(w, batch);
   }
 }
 
 /**
  * since 缺省/非法时立即返回当前游标（客户端首轮对齐基线，不回放历史事件）。
  */
-export function waitCollabEvents(sinceRaw: unknown, timeoutMsRaw?: unknown): Promise<CollabEventBatch> {
+export function waitCollabEvents(sinceRaw: unknown, timeoutMsRaw?: unknown, opts?: { spaceId?: string }): Promise<CollabEventBatch> {
+  const spaceId = opts?.spaceId;
   if (sinceRaw === undefined || sinceRaw === null || sinceRaw === '') {
     return Promise.resolve({ seq, events: [], full: false });
   }
@@ -75,7 +87,7 @@ export function waitCollabEvents(sinceRaw: unknown, timeoutMsRaw?: unknown): Pro
   if (!Number.isInteger(since) || since < 0) {
     return Promise.resolve({ seq, events: [], full: true });
   }
-  const now = collect(since);
+  const now = collect(since, spaceId);
   if (now.events.length > 0 || now.full) return Promise.resolve(now);
 
   const parsedTimeout = Number(timeoutMsRaw);
@@ -86,6 +98,7 @@ export function waitCollabEvents(sinceRaw: unknown, timeoutMsRaw?: unknown): Pro
   return new Promise<CollabEventBatch>((resolve) => {
     const w: Waiter = {
       since,
+      ...(spaceId ? { spaceId } : {}),
       resolve,
       timer: setTimeout(() => settle(w, { seq, events: [], full: false }), timeoutMs),
     };

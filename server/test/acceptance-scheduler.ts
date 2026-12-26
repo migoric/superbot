@@ -136,15 +136,18 @@ await check('模型冷却熔断：403/429 立即冷却并跳过走备用；全�
   assert.deepEqual(after.usable.sort(), ['backup-a', 'primary']);
 });
 
-await check('零模型合批匹配：只合并在跑（queued/running）同空间同 coalesceKey 的任务', () => {
+await check('零模型合批匹配：合并 queued/running/suspended 同空间同 coalesceKey 的任务（挂起不重复重派），优先在跑任务', () => {
   const recs = [
     { taskId: 't_done', status: 'succeeded', spec: { options: { blackboard: { coalesceKey: 'auto:1', spaceId: 's1' } } } },
-    { taskId: 't_susp', status: 'suspended', spec: { options: { blackboard: { coalesceKey: 'auto:1', spaceId: 's1' } } } },
+    { taskId: 't_susp', status: 'suspended', createdAt: 10, spec: { options: { blackboard: { coalesceKey: 'auto:1', spaceId: 's1' } } } },
     { taskId: 't_other_space', status: 'running', spec: { options: { blackboard: { coalesceKey: 'auto:1', spaceId: 's2' } } } },
     { taskId: 't_active', status: 'running', createdAt: 50, spec: { options: { blackboard: { coalesceKey: 'auto:1', spaceId: 's1' } } } },
   ];
   const found = findCoalescibleRecord(recs, { coalesceKey: 'auto:1', spaceId: 's1', defaultSpaceId: 'default' });
   assert.equal(found?.taskId, 't_active');
+  // 只有挂起待批任务时也合并复用，不再叠加一条新的挂起任务形成审批风暴
+  const suspOnly = recs.filter((r) => r.taskId !== 't_active');
+  assert.equal(findCoalescibleRecord(suspOnly, { coalesceKey: 'auto:1', spaceId: 's1', defaultSpaceId: 'default' })?.taskId, 't_susp');
   assert.equal(findCoalescibleRecord(recs, { coalesceKey: 'auto:2', spaceId: 's1', defaultSpaceId: 'default' }), undefined);
 });
 
@@ -319,7 +322,7 @@ await check('有副作用工具交付绝不自动改写正文；复核超时/报
     { taskText: '总结这段话', finalText: '这是一段足够长度的正常交付总结，内容完整。', criteria: ['完整'] },
     { callModel: async () => { throw new Error('HTTP 503 upstream down'); } },
   );
-  assert.equal(down.verification.status, 'passed');
+  assert.equal(down.verification.status, 'unverified');
   assert.equal(down.verification.mode, 'rules');
 
   const mockOut = await verifyDelivery(
@@ -554,7 +557,7 @@ try {
     assert.ok(Array.isArray(done1.acceptanceCriteria) && (done1.acceptanceCriteria as unknown[]).length > 0);
     assert.equal(done1.deliveryLevel, 'L2');
     const ver = (done1.result as { verification?: { status?: string } } | undefined)?.verification;
-    assert.ok(ver && (ver.status === 'passed' || ver.status === 'issues_found'));
+    assert.ok(ver && (ver.status === 'passed' || ver.status === 'issues_found' || ver.status === 'unverified'));
 
     let waited = 0;
     while (pushes.length === 0 && waited < 6000) {

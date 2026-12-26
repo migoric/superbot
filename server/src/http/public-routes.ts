@@ -27,6 +27,7 @@ export function createPublicRoutes(s: HttpServices, webRoot: string): Array<Rout
           ok: true,
           mock: MOCK,
           runtimeBuild,
+          protocolVersion: 1,
           inFlight: runner.inFlight,
           suspended: runner.suspendedSummary,
           bots: listBots().length,
@@ -69,7 +70,7 @@ export function createPublicRoutes(s: HttpServices, webRoot: string): Array<Rout
           coalesceKey: webhookCoalesceKey,
         });
         if (!rec.coalesced) {
-          recordTaskRequester(rec.taskId, { id: `webhook:${hook.id}`, name: `Webhook · ${hook.name.slice(0, 20)}`, role: 'member', via: 'member' }, hookSpaceId);
+          recordTaskRequester(rec.taskId, { id: `webhook:${hook.id}`, name: `Webhook · ${hook.name.slice(0, 20)}`, role: 'member', via: 'loopback' }, hookSpaceId);
         }
         const updated = recordWebhookTrigger(hook.id, rec.taskId);
         runtime().audit.append({

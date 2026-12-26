@@ -12,7 +12,7 @@ import {
 } from './automations.js';
 import { runAutomationPrecheck } from './precheck.js';
 import { runtime } from '../runtime/index.js';
-import { DEFAULT_SPACE_ID, recordTaskRequester } from '../collab/collab-store.js';
+import { DEFAULT_SPACE_ID, identityForMemberId } from '../collab/collab-store.js';
 import type { DispatchService } from '../tasks/dispatch-service.js';
 import type { AsyncRunner } from '@migor/agentia';
 
@@ -107,12 +107,10 @@ export function createAutomationScheduler(deps: {
             botId: a.botId ?? undefined,
             contextId: `auto-${a.id}`,
             spaceId: autoSpace,
+            requester: identityForMemberId(a.createdById, autoSpace),
             coalesce: true,
             coalesceKey: `auto:${a.id}`,
           });
-          if (!rec.coalesced) {
-            recordTaskRequester(rec.taskId, { id: `automation:${a.id}`, name: a.createdByName ? `${a.createdByName}（定时）` : '定时调度', role: 'member', via: 'member' }, autoSpace);
-          }
           recordAutomationRun(a.id, rec.taskId, true, now, 'auto');
           saveAutomationPrecheckState(a.id, decision.state);
           console.log(`[automation] ${a.human} 预检通过开工：${a.title} → ${rec.taskId}（${decision.reason}）`);
@@ -123,12 +121,10 @@ export function createAutomationScheduler(deps: {
           botId: a.botId ?? undefined,
           contextId: `auto-${a.id}`,
           spaceId: autoSpace,
+          requester: identityForMemberId(a.createdById, autoSpace),
           coalesce: true,
           coalesceKey: `auto:${a.id}`,
         });
-        if (!rec.coalesced) {
-          recordTaskRequester(rec.taskId, { id: `automation:${a.id}`, name: a.createdByName ? `${a.createdByName}（定时）` : '定时调度', role: 'member', via: 'member' }, autoSpace);
-        }
         recordAutomationRun(a.id, rec.taskId, true, now, 'auto');
         console.log(`[automation] ${a.human} 到点开工：${a.title} → ${rec.taskId}`);
       }

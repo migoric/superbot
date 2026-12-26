@@ -10,9 +10,8 @@
  * 提炼器在 demo 里是**确定性的规则抽取**（零 key）；生产换成 LLM 抽取时，接口不变，
  * 只要实现 `ExtractStrategy` 即可 —— 这正是「记忆是可审计的数据，不是模型权重」的好处。
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
 import type { MemoryEntry, MemoryKind, MemoryScope, MemoryTier, StrategyOptions } from './types.js';
+import { readJsonFileSafe, writeJsonAtomic } from './safe-json.js';
 
 /** 提炼策略：从一段对话/任务结果里抽出候选事实 */
 export interface ExtractStrategy {
@@ -71,7 +70,7 @@ export function normalizeMemoryValue(value: string): string {
 }
 
 export function hasNegation(value: string): boolean {
-  return /(不要|别|不能|无需|避免|不再|不要再用|别用)/.test(value);
+  return /(不要|别|不能|无需|避免|不再|不要再用|别用|禁用|勿|换成|改用|停止|严禁|不许|切勿|拒绝)/.test(value);
 }
 
 function bigrams(s: string): Set<string> {
@@ -261,9 +260,10 @@ export class MemorySystem {
     this.now = opts.now ?? Date.now;
     this.extractor = opts.extractor ?? new RuleExtractor();
     this.file = opts.file && opts.file !== ':memory:' ? opts.file : undefined;
-    if (this.file && existsSync(this.file)) {
-      try {
-        const raw = JSON.parse(readFileSync(this.file, 'utf8')) as unknown;
+    if (this.file) {
+      const res = readJsonFileSafe(this.file);
+      if (res.ok) {
+        const raw = res.raw;
         const list = Array.isArray(raw) ? raw : (raw as { entries?: unknown })?.entries;
         if (Array.isArray(list)) {
           for (const item of list) {
@@ -272,18 +272,13 @@ export class MemorySystem {
             }
           }
         }
-      } catch {
-        // 损坏的本地记忆文件不清空盘，只以空内存启动；下次写入时重写
       }
     }
   }
 
   private persist(): void {
     if (!this.file) return;
-    mkdirSync(dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify({ entries: this.entries }, null, 2)}\n`, 'utf8');
-    renameSync(tmp, this.file);
+    writeJsonAtomic(this.file, { entries: this.entries });
   }
 
   private nextId(key: string, at: number): string {
@@ -385,24 +380,23 @@ export class MemorySystem {
     return this.commitCandidates(candidates, opts);
   }
 
-  /** A 写入路径（异步 LLM 策略）：优先 extractAsync，异常/空结果自动回退同步规则提炼 */
+  /** A 写入路径（异步 LLM 策略）：优先 extractAsync；仅在模型异常/未配置时回退同步规则，模型明确判空 [] 时不回退 */
   async writePathAsync(text: string, origin: MemoryEntry['origin'], source: string, opts: MemoryWriteOptions = {}): Promise<WritePathResult> {
     let candidates: MemoryEntry[] = [];
     if (this.extractor.extractAsync) {
       try {
         candidates = await this.extractor.extractAsync(text, origin, source, this.now());
       } catch {
-        candidates = [];
+        candidates = this.extractor.extract(text, origin, source, this.now());
       }
-    }
-    if (candidates.length === 0) {
+    } else {
       candidates = this.extractor.extract(text, origin, source, this.now());
     }
     candidates = candidates.map((c) => ({ ...c, kind: c.kind ?? opts.kind ?? inferMemoryKind(c.key) }));
     return this.commitCandidates(candidates, opts);
   }
 
-  /** 使用指定提炼策略（如允许借用主模型的 LlmExtractStrategy）做手动触发提炼，失败回退默认策略 */
+  /** 使用指定提炼策略（如允许借用主模型的 LlmExtractStrategy）做手动触发提炼，异常回退默认策略、明确判空不回退 */
   async learnWith(
     text: string,
     origin: MemoryEntry['origin'],
@@ -412,9 +406,10 @@ export class MemorySystem {
   ): Promise<WritePathResult> {
     let candidates: MemoryEntry[] = [];
     if (strategy.extractAsync) {
-      try { candidates = await strategy.extractAsync(text, origin, source, this.now()); } catch { candidates = []; }
+      try { candidates = await strategy.extractAsync(text, origin, source, this.now()); } catch { candidates = strategy.extract(text, origin, source, this.now()); }
+    } else {
+      candidates = strategy.extract(text, origin, source, this.now());
     }
-    if (candidates.length === 0) candidates = strategy.extract(text, origin, source, this.now());
     return this.commitCandidates(candidates.map((c) => ({ ...c, kind: c.kind ?? opts.kind ?? inferMemoryKind(c.key) })), opts);
   }
 
@@ -520,6 +515,12 @@ export class MemorySystem {
    * 随后执行 working → episodic → semantic → profile 层级晋升。可安全周期性重复调用（幂等）。
    */
   optimize(): { merged: number; reinforced: number; promoted: number } {
+    // 已撤销墓碑保留 30 天供审计追溯后物理清理，避免 entries 无限膨胀拖慢每次全量序列化
+    const tombstoneCutoff = this.now() - 30 * 24 * 3600_000;
+    for (let i = this.entries.length - 1; i >= 0; i--) {
+      const e = this.entries[i]!;
+      if (e.revoked && e.at < tombstoneCutoff) this.entries.splice(i, 1);
+    }
     const active = this.entries
       .filter((e) => !e.revoked && !e.needConfirm && !e.key.startsWith('rule:'))
       .sort((a, b) => b.confidence - a.confidence || b.at - a.at)

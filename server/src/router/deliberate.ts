@@ -187,6 +187,18 @@ export function readDeliberateSeed(raw: unknown): DeliberateSeed | undefined {
 
 const live = new Map<string, DeliberationView>();
 
+/** 清理 30 分钟未更新的实时进度缓存，最多保留 50 个圆桌，防 live Map 只进不出无限膨胀 */
+function sweepDeliberationLive(): void {
+  const cutoff = Date.now() - 30 * 60_000;
+  for (const [id, v] of live) {
+    if ((v.updatedAt ?? v.createdAt ?? 0) < cutoff && v.status !== 'running') live.delete(id);
+  }
+  if (live.size > 50) {
+    const entries = [...live.entries()].sort((a, b) => (a[1].updatedAt ?? 0) - (b[1].updatedAt ?? 0));
+    for (const [id] of entries.slice(0, live.size - 50)) live.delete(id);
+  }
+}
+
 function cloneView(v: DeliberationView): DeliberationView {
   return JSON.parse(JSON.stringify(v)) as DeliberationView;
 }
@@ -867,6 +879,7 @@ export async function runRoundtable(input: RunRoundtableInput): Promise<AgentRun
     createdAt: started,
     updatedAt: started,
   };
+  sweepDeliberationLive();
   live.set(seed.id, view);
 
   for (const r of view.rounds) {
@@ -1005,6 +1018,7 @@ export async function runRoundtable(input: RunRoundtableInput): Promise<AgentRun
     view.status = view.finalText ? 'succeeded' : 'failed';
     if (!view.finalText) view.error = '定稿没有产出内容';
     view.updatedAt = now();
+    sweepDeliberationLive();
 
     recorder.setAttribute(rootId, 'deliberation', JSON.stringify(view));
     recorder.end(rootId, { status: view.status === 'succeeded' ? 'ok' : 'error' });

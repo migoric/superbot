@@ -55,14 +55,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.nsh
-          key: nsh-${{ runner.os }}-${{ runner.arch }}-v1
+          key: nsh-${{ runner.os }}-${{ runner.arch }}-v0.11.0
 
       - name: 安装 NSH（官方安装脚本）
         id: nsh-setup
         run: |
-          if ! command -v "$HOME/.local/bin/nsh" >/dev/null 2>&1; then
-            curl -fsSL https://nsh.dev/install.sh | sh
-          fi
+          export NSH_VERSION="v0.11.0"
+          # 锁定 NSH 版本安装（不复用可能缓存了其它版本二进制的 ~/.nsh，防工具链漂移破坏产物可重复性）
+          curl -fsSL https://nsh.dev/install.sh | NSH_VERSION="$NSH_VERSION" sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           NV="$( "$HOME/.local/bin/nsh" --version | head -n 1 | tr ' ' '-' )"
           echo "version=$NV" >> "$GITHUB_OUTPUT"
@@ -173,10 +173,15 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${SIGN_CERT_P12_B64}" ]; then
-            echo "::notice::未配置 MACOS_SIGNING_CERT_P12_BASE64，本次使用 ad-hoc 签名（升级后 TCC / 钥匙串 ACL 可能需重新授权）"
-            echo "identity=-" >> "$GITHUB_OUTPUT"
-            echo "mode=ad-hoc" >> "$GITHUB_OUTPUT"
-            exit 0
+            # 演练（adhoc=true）允许 ad hoc 打包；正式发布（tag / adhoc=false）缺证书必须阻断，避免用户升级后丢 TCC 权限且签名体系静默漂移
+            if [ "${{ github.event_name == 'workflow_dispatch' && inputs.adhoc }}" = "true" ]; then
+              echo "::warning::打包演练：未配置 MACOS_SIGNING_CERT_P12_BASE64，本次演练产物使用 ad-hoc 签名"
+              echo "identity=-" >> "$GITHUB_OUTPUT"
+              echo "mode=ad-hoc" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::正式发布缺少 MACOS_SIGNING_CERT_P12_BASE64 证书。为防止静默降级为 ad-hoc 签名（导致升级丢权限），本次发布已阻断。" >&2
+            exit 1
           fi
           KC="$RUNNER_TEMP/superbot-selfsigned.keychain-db"
           KC_PW="$(openssl rand -hex 24)"
@@ -256,7 +261,12 @@ jobs:
             echo "UPDATE_MANIFEST_KEY=$RUNNER_TEMP/update-manifest.secret" >> "$GITHUB_ENV"
             echo "已启用更新清单 Ed25519 签名"
           else
-            echo "::warning::未配置 UPDATE_MANIFEST_SECRET_B64，latest.json 不带签名"
+            if [ "${{ github.event_name == 'workflow_dispatch' && inputs.adhoc }}" = "true" ]; then
+              echo "::warning::打包演练：未配置 UPDATE_MANIFEST_SECRET_B64，latest.json 不带签名"
+            else
+              echo "::error::正式发布缺少 UPDATE_MANIFEST_SECRET_B64：客户端内置 updater.publicKey 要求更新清单必须签名，拒绝发布未签名 latest.json。" >&2
+              exit 1
+            fi
           fi
 
       - name: 构建内嵌后端单包（DMG + 更新归档 + latest.json + latest.json.sig）

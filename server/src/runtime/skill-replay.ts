@@ -75,10 +75,42 @@ export async function replayValidateSkill(input: {
     const bb = bbOf(r);
     return String(bb.taskText ?? (r.spec as { messages?: Array<{ content?: unknown }> } | undefined)?.messages?.[0]?.content ?? '').slice(0, 900);
   };
-  const heldOut = succeeded.filter((r) => !trainedIds.has(String(r.taskId ?? ''))).slice(-3);
+  const heldOutPool = succeeded.filter((r) => !trainedIds.has(String(r.taskId ?? '')));
+  // 优先挑选与技能触发词/描述有词面重叠的留出题（更贴近技能适用场景），不足时用其余留出题补齐
+  const trigTerms = (input.skill.triggers ?? []).concat(input.skill.description.split(/[\s，。,、的]+/)).map((t) => t.toLowerCase()).filter((t) => t.length >= 2).slice(0, 12);
+  const relevance = (r: Record<string, unknown>): number => {
+    const t = taskTextOf(r).toLowerCase();
+    return trigTerms.reduce((acc, w) => acc + (t.includes(w) ? 1 : 0), 0);
+  };
+  const rankedHeldOut = [...heldOutPool].sort((a, b) => relevance(b) - relevance(a) || Number(b.createdAt ?? 0) - Number(a.createdAt ?? 0));
+  const heldOut = rankedHeldOut.slice(0, 3);
   const usedFallback = heldOut.length === 0;
-  const sample = (usedFallback ? succeeded.slice(0, 2) : heldOut).slice(0, 3);
+  // simulation 模式下绝不拿训练原题顶替留出集盲测（static 仅看结构，可用 heldOut 或普通成功样本做展示参考）
+  const sample = mode === 'simulation' ? heldOut : (heldOut.length > 0 ? heldOut : succeeded.slice(-3)).slice(0, 3);
   const sampleTaskIds = sample.map((r) => String(r.taskId ?? '')).filter(Boolean);
+
+  // 模拟验证无留出集：直接判不通过并如实说明（绝不用训练原题或静态分冒充验证通过）
+  if (mode === 'simulation' && sample.length === 0) {
+    return {
+      version: input.skill.latestVersion,
+      at: now(),
+      mode: 'simulation',
+      scoreBaseline: 0,
+      scoreCandidate: 0,
+      delta: 0,
+      tokenOverheadPct: 0,
+      verdict: 'fail',
+      securityPass: security.pass,
+      securityIssues: security.issues,
+      sampleTaskIds: [],
+      simulated: false,
+      report: [
+        '模式：模型推演对比验证（未执行）',
+        `安全与结构检查：${security.pass ? '通过' : `未通过（${security.issues.join('；')}）`}`,
+        '结论：未通过——缺少未参与本版本蒸馏的留出集任务，拒绝拿训练原题冒充盲测通过。请先积累几单新的同类成功任务后再验证，或改用「静态结构检查」（仅验安全与步骤结构，不代表效果提升）。',
+      ].join('\n'),
+    };
+  }
 
   const modelJudges: SimJudge[] = [];
   let simFailed = 0;
@@ -147,8 +179,13 @@ export async function replayValidateSkill(input: {
   const tokenOverheadPct = Math.round((skillTokens / 4_000) * 1000) / 10;
 
   const stepCount = (input.content.match(/^\s*(?:\d+\.|[-*])\s+\S/gm) ?? []).length;
+  // 请求 simulation 却零有效模型样本（全部降级为启发式）时，绝不允许靠启发式高分判 pass
+  const simulationFailedCompletely = mode === 'simulation' && (modelJudges.length === 0 || effectiveMode !== 'simulation');
+  if (simulationFailedCompletely && !notes.some((n) => n.includes('未通过模型验证'))) {
+    notes.push('未通过模型验证：模型推演未产出有效评分，不能把静态结构启发分当作效果验证通过');
+  }
   const verdict: 'pass' | 'fail' =
-    security.pass && (
+    security.pass && !simulationFailedCompletely && (
       effectiveMode === 'static'
         ? stepCount >= 2
         : (delta >= 3 || (scoreBaseline >= 80 && delta >= -1 && tokenOverheadPct < 15))
@@ -157,7 +194,7 @@ export async function replayValidateSkill(input: {
       : 'fail';
 
   const report = [
-    `模式：${effectiveMode === 'simulation' ? '沙盒模拟回放（对比推演打分，未执行任何真实工具）' : '静态结构门控（仅验安全与步骤结构，不含模型效果对比）'}${usedFallback && effectiveMode === 'simulation' ? '（留出集不足，回退使用了部分来源任务样本）' : ''}`,
+    `模式：${effectiveMode === 'simulation' ? '沙盒模拟回放（对比推演打分，未执行任何真实工具）' : '静态结构门控（仅验安全与步骤结构，不含模型效果对比）'}${usedFallback && effectiveMode === 'simulation' ? '（留出集不足）' : ''}`,
     `验证样本：${sampleTaskIds.length > 0 ? sampleTaskIds.join('、') : '无（纯静态）'}（样本数 ${judges.length}）`,
     `安全与结构检查：${security.pass ? '通过' : `未通过（${security.issues.join('；')}）`}`,
     `基线均分 ${scoreBaseline} → 技能方案均分 ${scoreCandidate}（Δ ${delta >= 0 ? '+' : ''}${delta}），技能注入额外上下文负担约 ${tokenOverheadPct}%（约 ${skillTokens} tokens）`,
@@ -177,7 +214,7 @@ export async function replayValidateSkill(input: {
     securityPass: security.pass,
     securityIssues: security.issues,
     sampleTaskIds,
-    simulated: true,
+    simulated: effectiveMode === 'simulation' && modelJudges.length > 0,
     report,
   };
 }

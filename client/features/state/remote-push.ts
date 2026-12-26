@@ -5,8 +5,13 @@
  * - 结果按渠道逐条如实展示（HTTP 状态 / 业务错误），不笼统报「已推送」。
  */
 import { signal } from "nsh";
-import { DEFAULT_REMOTE_NOTIFY, patchAppSettings, postRemoteNotifyTest, type RemoteNotifyDto } from "../core/api";
+import {
+  DEFAULT_REMOTE_NOTIFY,
+  patchAppSettings,
+  postRemoteNotifyTest,
+} from "../core/api";
 
+import type { RemoteNotifyDto } from "../core/api";
 export const remoteNotify = signal<RemoteNotifyDto>({ ...DEFAULT_REMOTE_NOTIFY });
 export const remoteNotifySaving = signal(false);
 export const remoteNotifyError = signal<string | null>(null);

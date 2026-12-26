@@ -46,7 +46,7 @@ export function readChainCompactBlock(chainId: string, tasksFile?: string): stri
   }
 }
 
-function readCompactMeta(chainId: string, tasksFile?: string): { at?: number; beforeChars?: number; afterChars?: number; savedPct?: number; method?: 'model' | 'rule' } | null {
+function readCompactMeta(chainId: string, tasksFile?: string): { at?: number; coveredTaskIds?: string[]; beforeChars?: number; afterChars?: number; savedPct?: number; method?: 'model' | 'rule' } | null {
   const paths = compactFilePaths(chainId, tasksFile);
   if (!paths || !existsSync(paths.meta)) return null;
   try {
@@ -72,9 +72,15 @@ export function buildChainContextForDispatch(
   if (!memo) return undefined;
   const meta = readCompactMeta(chainId, tasksFile);
   const since = meta?.at ?? 0;
-  const newer = since > 0
-    ? allRecords.filter((r) => (contextIdOfRecord(r) === chainId || r.taskId === chainId) && Number(r.updatedAt ?? r.createdAt ?? 0) > since)
-    : [];
+  // 优先按快照已覆盖的 taskId 集合判定增量：模型摘要期间完成的任务不在 coveredTaskIds 中，必然被当成新增轮次附上，绝不丢失
+  const newer = Array.isArray(meta?.coveredTaskIds)
+    ? (() => {
+        const covered = new Set(meta!.coveredTaskIds);
+        return allRecords.filter((r) => (contextIdOfRecord(r) === chainId || r.taskId === chainId) && !covered.has(String(r.taskId ?? '')));
+      })()
+    : since > 0
+      ? allRecords.filter((r) => (contextIdOfRecord(r) === chainId || r.taskId === chainId) && Number(r.updatedAt ?? r.createdAt ?? 0) > since)
+      : [];
   const newerText = newer.length > 0 ? (buildContextText(newer, chainId) ?? '') : '';
   const head = `【本链已压缩交接摘要：压缩点之前的多轮历史已整理为以下备忘；其后新增轮次附在末尾】\n${memo}`;
   return newerText ? `${head}\n\n【压缩点之后新增的后续对话轮次（原文）】\n${newerText}` : head;
@@ -98,7 +104,8 @@ export function computeChainContextStats(
   const effectiveContextChars = (compactCtx ?? rawContext).length;
   const handoff = buildHandoffBlock(chainId, tasksFile) ?? '';
   // 与 DispatchService 实际拼装口径一致（handoffBlock + contextBlock），压缩后占比会立刻真实下降
-  const contextChars = effectiveContextChars + (handoff ? handoff.length + 2 : 0);
+  // 压缩备忘本身已纳入最新 HANDOFF 摘要，有压缩上下文时不再额外叠加 handoff 长度
+  const contextChars = effectiveContextChars + (!compactCtx && handoff ? handoff.length + 2 : 0);
   const estimatedContextTokens = Math.round(contextChars / 2.2);
   const contextBudgetTokens = envPositiveInt('SUPERDESK_CONTEXT_BUDGET_TOKENS', 80_000);
   const chainTotalTokens = related.reduce((acc, r) => acc + usageTokensOf(r), 0);
@@ -139,6 +146,14 @@ export async function compactTaskChain(opts: {
   summarize?: (raw: string) => Promise<string | null>;
 }): Promise<{ ok: true; beforeChars: number; afterChars: number; savedPct: number; method: 'model' | 'rule'; text: string; stats: ChainContextStats } | { error: string }> {
   const related = opts.allRecords.filter((r) => contextIdOfRecord(r) === opts.chainId || r.taskId === opts.chainId);
+  // 空闲门控：链上还有在跑/排队/等审批任务时拒绝压缩，避免把进行中的半截任务固化进历史备忘
+  const activeCount = related.filter((r) => r.status === 'queued' || r.status === 'running' || r.status === 'suspended').length;
+  if (activeCount > 0) {
+    return { error: `这条承接链上还有 ${activeCount} 条正在执行或等待审批的任务，请等它们结束后再压缩（防止压缩窗口内任务丢失或状态错乱）` };
+  }
+  // 在调用模型前固定快照水位：记录快照时刻与已纳入备忘的任务 ID
+  const snapshotAt = Date.now();
+  const coveredTaskIds = related.map((r) => String(r.taskId ?? '')).filter(Boolean);
   const rawContext = buildContextText(related, opts.chainId) ?? '';
   const handoffRaw = buildHandoffBlock(opts.chainId, opts.tasksFile) ?? '';
   const handoff = handoffRaw;
@@ -186,7 +201,7 @@ export async function compactTaskChain(opts: {
     const afterChars = text.trim().length;
     const savedPct = Math.max(0, Math.round((1 - afterChars / Math.max(1, beforeChars)) * 100));
     const metaTmp = `${paths.meta}.${process.pid}.tmp`;
-    writeFileSync(metaTmp, JSON.stringify({ at: Date.now(), beforeChars, afterChars, savedPct, method }), { encoding: 'utf8', mode: 0o600 });
+    writeFileSync(metaTmp, JSON.stringify({ at: snapshotAt, coveredTaskIds: coveredTaskIds.slice(-1000), beforeChars, afterChars, savedPct, method }), { encoding: 'utf8', mode: 0o600 });
     renameSync(metaTmp, paths.meta);
     const stats = computeChainContextStats(opts.allRecords, opts.chainId, opts.tasksFile);
     return { ok: true, beforeChars, afterChars, savedPct, method, text: text.trim(), stats };

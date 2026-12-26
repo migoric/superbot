@@ -9,7 +9,7 @@ import { runtime } from '../../runtime/index.js';
 import { skillStore } from '../../runtime/skill-store.js';
 import { distillSkillProposal } from '../../runtime/skill-distill.js';
 import { skillCatalog } from '../../tools/skill-catalog.js';
-import { replayValidateSkill } from '../../runtime/skill-replay.js';
+import { replayValidateSkill, checkSkillSecurity } from '../../runtime/skill-replay.js';
 
 export function createSkillRoutes(s: HttpServices): RouteDef[] {
   const refreshAll = async (): Promise<void> => {
@@ -59,6 +59,7 @@ export function createSkillRoutes(s: HttpServices): RouteDef[] {
             ...(typeof body.skillId === 'string' && body.skillId ? { existingSkillId: body.skillId } : {}),
             ...(typeof body.nameHint === 'string' && body.nameHint.trim() ? { nameHint: body.nameHint.trim() } : {}),
             ...(typeof body.instruction === 'string' && body.instruction.trim() ? { instruction: body.instruction.trim() } : {}),
+            feedback: runtime().feedback.list({ limit: 5_000 }),
           },
         );
         if ('error' in result) return json(res, 400, { error: result.error });
@@ -81,6 +82,11 @@ export function createSkillRoutes(s: HttpServices): RouteDef[] {
         const version = typeof body.version === 'number' && Number.isInteger(body.version) ? body.version : undefined;
         const cur = skillStore().get(id);
         const targetV = version ?? cur?.latestVersion ?? 1;
+        const targetContent = skillStore().readContent(id, { version: targetV });
+        const sec = targetContent ? checkSkillSecurity(targetContent) : { pass: false, issues: ['版本快照不存在'] };
+        if (!sec.pass) {
+          return json(res, 409, { error: `安全红线检查未通过，禁止上线（force=true 也不能豁免注入/危险命令红线）：${sec.issues.join('；')}`, securityPass: false, securityIssues: sec.issues });
+        }
         if (cur?.lastValidation && cur.lastValidation.version === targetV && cur.lastValidation.verdict === 'fail' && body.force !== true) {
           return json(res, 409, { error: '该版本回放验证未跑赢基线或未通过安全结构检查，请审阅验证报告后确认是否仍要强制启用（force=true）。', requiresForce: true, validation: cur.lastValidation });
         }
@@ -132,6 +138,11 @@ export function createSkillRoutes(s: HttpServices): RouteDef[] {
         const version = typeof body.version === 'number' && Number.isInteger(body.version) ? body.version : undefined;
         const cur = skillStore().get(id);
         const targetV = version ?? cur?.latestVersion ?? 1;
+        const targetContent = skillStore().readContent(id, { version: targetV });
+        const sec = targetContent ? checkSkillSecurity(targetContent) : { pass: false, issues: ['版本快照不存在'] };
+        if (!sec.pass) {
+          return json(res, 409, { error: `安全红线检查未通过，禁止上线（force=true 也不能豁免注入/危险命令红线）：${sec.issues.join('；')}`, securityPass: false, securityIssues: sec.issues });
+        }
         if (cur?.lastValidation && cur.lastValidation.version === targetV && cur.lastValidation.verdict === 'fail' && body.force !== true) {
           return json(res, 409, { error: '该版本回放验证未通过，灰度上线同样受门控保护；请审阅报告后确认是否强制灰度（force=true）。', requiresForce: true, validation: cur.lastValidation });
         }
@@ -240,6 +251,9 @@ export function createSkillRoutes(s: HttpServices): RouteDef[] {
           distilledBy: 'manual',
         });
         if (body.approve === true) {
+          const nextContent = skillStore().readContent(id, { version: skill.latestVersion }) ?? content;
+          const sec = checkSkillSecurity(nextContent);
+          if (!sec.pass) return json(res, 409, { error: `草稿已保存，但安全红线未通过，拒绝直接启用：${sec.issues.join('；')}`, securityPass: false, securityIssues: sec.issues });
           const approved = skillStore().approve(id, skill.latestVersion)!;
           await refreshAll();
           return json(res, 200, { ok: true, skill: approved });

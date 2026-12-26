@@ -89,7 +89,7 @@ export interface ShortReportInput {
   resultText?: string;
   errorText?: string;
   pendingSummary?: string;
-  verificationStatus?: 'passed' | 'issues_found' | 'skipped';
+  verificationStatus?: 'passed' | 'issues_found' | 'skipped' | 'unverified';
   revised?: boolean;
   maxChars?: number;
 }
@@ -131,6 +131,7 @@ export function formatShortReport(input: ShortReportInput): ShortReport {
     const tags: string[] = [];
     if (input.verificationStatus === 'passed') tags.push(input.revised ? '✅ 自检复核并修订后交付' : '✅ 交付自检通过');
     else if (input.verificationStatus === 'issues_found') tags.push('⚠️ 自检发现疑点，请过目确认');
+    else if (input.verificationStatus === 'unverified') tags.push('△ 自检模型暂不可用，结论未经完整复核');
     const footer = tags.length > 0 ? `\n${tags.join(' ')}` : '';
     const guide = '\n打开 SuperBot 查看完整交付';
     body = `${conclusion}${footer}`;

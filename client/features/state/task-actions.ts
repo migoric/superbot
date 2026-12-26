@@ -1,104 +1,59 @@
-import { taskFromRecord } from "./board-store";
 /**
  * 任务动作：审批/拒绝、取消、置顶、归档与撤销、重命名、重派与接着交代
  * 拆分自原 store.ts（按领域内聚，跨模块依赖显式 import；对外统一门面见 ./store.ts）。
  */
-import { computed, effect, signal, Notifications, type InputRef } from "nsh";
+import {
+  signal,
+} from "nsh";
 import { platform } from "nsh";
 import { hapticNotify } from "../../ui/foundation/native";
-import { dismissToast, showToast } from "../../ui/toast";
-import { attachmentsPayload, clearAttachments } from "../core/attachments";
-import { applyRemoteNotify } from "./remote-push";
 import {
-  postMemoryFact,
-  deleteAutomation,
-  deleteBotRule,
-  deleteCoderCredential,
-  fetchAutomations,
-  fetchBoard,
-  fetchBots,
-  fetchAppSettings,
-  fetchCodeDefaults,
-  fetchCoders,
-  fetchHive,
-  fetchProjects,
-  fetchAudit,
-  fetchGatewayPolicy,
-  fetchMemory,
-  fetchMarket,
-  fetchSuggestions,
+  showToast,
+} from "../../ui/toast";
+
+
+import {
   fetchTask,
-  revokeMemory,
-  patchAutomation,
-  patchBot,
-  patchAppSettings,
-  patchCodeDefaults,
-  postAutomation,
-  postAutomationRun,
-  postAutomationStructured,
-  postAutomationToggle,
-  postBot,
   postCancelTask,
-  postCoderCredential,
   postDecision,
   postDispatch,
-  postGatewayTrust,
-  postMarketInstall,
-  postRoute,
   postTaskMeta,
-  type AuditDto,
-  type AutomationDto, type AutomationPrecheckDto,
-  type AutomationScheduleDto,
-  type CodeDefaultsDto,
-  type NotificationPrefsDto,
-  type NotificationScope,
-  type CodeOptsDto,
-  type ProjectDto,
-  type BotDto,
-  type CoderDto,
-  type CoderCredentialsDto,
-  type CodersPayload,
-  type GatewayPolicyDto,
-  type MemoryDto,
-  type MemoryKind,
-  type ContentBlock,
-  type DeliberationViewDto,
-  type HiveBotDto,
-  type HiveResponse,
-  type MarketDto,
-  type RecentDto,
-  type RoutePlanDto,
-  type RuleDto,
-  type TaskRecord,
-  type TemplateDto,
-  type TraceEvent,
-  type TraceSpan,
 } from "../core/api";
 import {
-  fromDto,
   canExecutePlan,
-  ROUTER_BOT,
-  projectName,
-  toTask as toTaskModel,
-  type TaskState,
-  type Connection,
-  type Task,
-  type Bot,
-  type FilterId,
-  type BotMood
 } from "../core/task-model";
+
 import {
-  applyCodersPayload,
-  coders,
-  closeCoderKeyDialog,
-  refreshCodersNow,
-} from "./coder-keys";
-import { approvalBlockReason, authError, canApproveTask, collabState, isCollabOwner, isViewer, refreshCollabState } from "./collab";
-import {  HOST_PHONE, actionError, applyLocalMeta, archivedCache, botFilter, connection, filter, isHttpClientError, isTaskActive, loadTaskDetail, messageOf, query, refresh, selectedId, selectedTask, syncError, taskDetails, tasks, visibleTasks  } from "./board-store";
+  approvalBlockReason,
+  canApproveTask,
+  isViewer,
+} from "./collab";
 import { detailMode, detailOpen, selectTask, view } from "./navigation-store";
 import { draft, focusComposer, sending, setTargetBot } from "./dispatch-store";
 import { bots } from "./bots-store";
 
+import { lazyBoard, registerTaskActionsExports } from "./store-bus";
+import type { Task } from "../core/task-model";
+const taskFromRecord = lazyBoard("taskFromRecord");
+const HOST_PHONE = platform.os === "ios" || platform.os === "android";
+const actionError = lazyBoard("actionError");
+const applyLocalMeta = lazyBoard("applyLocalMeta");
+const archivedCache = lazyBoard("archivedCache");
+const botFilter = lazyBoard("botFilter");
+const connection = lazyBoard("connection");
+const filter = lazyBoard("filter");
+const isHttpClientError = lazyBoard("isHttpClientError");
+const isTaskActive = lazyBoard("isTaskActive");
+const loadTaskDetail = lazyBoard("loadTaskDetail");
+const messageOf = lazyBoard("messageOf");
+const query = lazyBoard("query");
+const refresh = lazyBoard("refresh");
+const selectedId = lazyBoard("selectedId");
+const selectedTask = lazyBoard("selectedTask");
+const syncError = lazyBoard("syncError");
+const taskDetails = lazyBoard("taskDetails");
+const tasks = lazyBoard("tasks");
+const visibleTasks = lazyBoard("visibleTasks");
 export const followUpSending = signal(false);
 
 export const followUpError = signal<string | null>(null);
@@ -118,24 +73,33 @@ export async function archiveFailedTasks(): Promise<number> {
   if (targets.length === 0) return 0;
   archivingFailed.set(true);
   try {
+    const okIds: string[] = [];
     for (let i = 0; i < targets.length; i += 8) {
-      await Promise.all(
-        targets.slice(i, i + 8).map((t) => postTaskMeta(t.id, { archived: true }).catch(() => null)),
-      );
+      const batch = targets.slice(i, i + 8);
+      const results = await Promise.allSettled(batch.map((t) => postTaskMeta(t.id, { archived: true })));
+      results.forEach((r, idx) => {
+        if (r.status === "fulfilled") okIds.push(batch[idx]!.id);
+      });
     }
     await refresh();
-    const ids = targets.map((t) => t.id);
+    if (okIds.length === 0) {
+      actionError.set("批量归档失败：没有一条任务写入成功，请检查本机连接后重试");
+      showToast({ kind: "error", title: "批量归档失败", description: "服务端拒绝了写入请求，请检查连接与权限", duration: 6000 });
+      return 0;
+    }
+    const failedCount = targets.length - okIds.length;
+    actionError.set(failedCount > 0 ? `有 ${failedCount} 条任务归档失败（已如实保留未归档），可稍后重试` : null);
     showToast({
-      kind: "success",
-      title: `已归档 ${targets.length} 条失败任务`,
-      description: "可在「归档」筛选里查看，误归档可一键撤销",
+      kind: failedCount > 0 ? "info" : "success",
+      title: failedCount > 0 ? `已归档 ${okIds.length}/${targets.length} 条失败任务（${failedCount} 条未成功）` : `已归档 ${okIds.length} 条失败任务`,
+      description: failedCount > 0 ? "只有成功的条目已归档；撤销按钮只会还原已成功归档的那部分" : "可在「归档」筛选里查看，误归档可一键撤销",
       duration: 9000,
       actionLabel: "撤销",
       onAction: () => {
-        void restoreArchivedTasks(ids);
+        void restoreArchivedTasks(okIds);
       },
     });
-    return targets.length;
+    return okIds.length;
   } finally {
     archivingFailed.set(false);
   }
@@ -145,14 +109,18 @@ export async function archiveFailedTasks(): Promise<number> {
 
 export async function restoreArchivedTasks(ids: string[]): Promise<number> {
   if (isViewer() || ids.length === 0) return 0;
+  let restored = 0;
   for (let i = 0; i < ids.length; i += 8) {
-    await Promise.all(
-      ids.slice(i, i + 8).map((id) => postTaskMeta(id, { archived: false }).catch(() => null)),
-    );
+    const results = await Promise.allSettled(ids.slice(i, i + 8).map((id) => postTaskMeta(id, { archived: false })));
+    restored += results.filter((r) => r.status === "fulfilled").length;
   }
   await refresh();
-  showToast({ kind: "info", title: `已恢复 ${ids.length} 条任务`, duration: 3500 });
-  return ids.length;
+  showToast({
+    kind: restored === ids.length ? "info" : restored === 0 ? "error" : "info",
+    title: restored === ids.length ? `已恢复 ${restored} 条任务` : `已恢复 ${restored}/${ids.length} 条任务（${ids.length - restored} 条未成功）`,
+    duration: 4500,
+  });
+  return restored;
 }
 
 /** 把选段整理成单行内联引用，追加到已有草稿末尾（追问输入框是单行输入，内联引用不会撑破行内编辑）。 */
@@ -225,7 +193,7 @@ export async function redispatch(id: string): Promise<void> {
     const bb = rec?.spec?.options?.blackboard;
     const originalText = (rec?.taskText ?? bb?.taskText ?? t.taskText ?? "").trim() || t.title;
     const codeOpts = rec?.codeOpts ?? t.codeOpts;
-    const attachments = bb?.attachmentInputs?.filter((a) => a && typeof a.name === "string" && typeof a.text === "string");
+    const attachments = bb?.attachmentInputs?.filter((a: unknown): a is { name: string; text: string } => Boolean(a && typeof a === "object" && typeof (a as { name?: unknown }).name === "string" && typeof (a as { text?: unknown }).text === "string"));
     const res = await postDispatch(originalText, {
       ...(t.contextId ? { contextId: t.contextId } : {}),
       ...(codeOpts && Object.keys(codeOpts).length > 0 ? { codeOpts } : {}),
@@ -239,8 +207,12 @@ export async function redispatch(id: string): Promise<void> {
     selectedId.set(res.taskId);
     await refresh();
   } catch (e) {
-    connection.set("offline");
-    syncError.set(messageOf(e));
+    // 400/401/409 等 HTTP 业务错误说明服务在线：展示动作原因，绝不把全局连接误标成 offline
+    actionError.set(messageOf(e));
+    if (!isHttpClientError(e)) {
+      connection.set("offline");
+      syncError.set(messageOf(e));
+    }
   } finally {
     sending.set(false);
   }
@@ -497,3 +469,5 @@ export const taskRenamingId = signal<string | null>(null);
 export const taskRenameDraft = signal("");
 
 export const taskRenameSaving = signal(false);
+
+registerTaskActionsExports({ redispatch });

@@ -10,7 +10,7 @@
 import { currentPrimaryModel, fallbackModelsFor } from '../router/model-chain.js';
 import { researchGroundingIssues, type GroundingSignals } from './evidence.js';
 
-export type VerificationStatus = 'passed' | 'issues_found' | 'skipped';
+export type VerificationStatus = 'passed' | 'issues_found' | 'skipped' | 'unverified';
 
 export interface DeliveryVerification {
   status: VerificationStatus;
@@ -379,7 +379,7 @@ export async function verifyDelivery(
     const critic = parseCriticJson(criticRaw);
     if (!critic) {
       return finish(
-        { status: detIssues.length > 0 ? 'issues_found' : 'passed', mode: 'rules', criteria, issues: detIssues, notes: '模型复核返回格式异常，已采用规则自检结果' },
+        { status: detIssues.length > 0 ? 'issues_found' : 'unverified', mode: 'rules', criteria, issues: detIssues, notes: '模型复核返回格式异常，未完成模型复核；仅确定性规则未发现硬伤，请人工过目' },
         finalText,
       );
     }
@@ -452,11 +452,11 @@ export async function verifyDelivery(
   } catch {
     return finish(
       {
-        status: detIssues.length > 0 ? 'issues_found' : 'passed',
+        status: detIssues.length > 0 ? 'issues_found' : 'unverified',
         mode: 'rules',
         criteria,
         issues: detIssues,
-        notes: '模型复核暂不可用（超时或通道异常），已按规则自检完成交付',
+        notes: '模型复核暂不可用（超时或通道异常），未完成模型复核；仅确定性规则未发现硬伤，结论标记为未完整验证',
       },
       finalText,
     );

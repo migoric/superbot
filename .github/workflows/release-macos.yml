@@ -44,13 +44,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.nsh
-          key: nsh-${{ runner.os }}-${{ runner.arch }}-v1
+          key: nsh-${{ runner.os }}-${{ runner.arch }}-v0.11.0
 
       - name: 安装 NSH（官方安装脚本）
         run: |
-          if ! command -v "$HOME/.local/bin/nsh" >/dev/null 2>&1; then
-            curl -fsSL https://nsh.dev/install.sh | sh
-          fi
+          export NSH_VERSION="v0.11.0"
+          # 锁定 NSH 版本安装（不复用可能缓存了其它版本二进制的 ~/.nsh，防工具链漂移破坏产物可重复性）
+          curl -fsSL https://nsh.dev/install.sh | NSH_VERSION="$NSH_VERSION" sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/nsh" --version
 

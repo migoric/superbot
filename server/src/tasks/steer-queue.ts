@@ -7,7 +7,8 @@
  * - 严格串行：同一 chainId 下只要还有任何非终态任务（queued / running / suspended），就绝不自动并发起新分支；
  *   一次 drain 对同一 chain 最多派出 1 条排队项，剩下的等下一轮（续派任务完成后）再继续。
  * - 重启可恢复：队列落盘 steer-queue.json（原子替换），进程重启后由 BackgroundJobs 每 5s 兜底扫描继续派发。
- * - 防并发双派：JS 单线程内先同步把状态从 pending 改成 dispatched 并落盘，再 await submit；配合 claiming 内存集合双保险。
+ * - 防并发双派与防丢单：在途认领由内存 claiming 集合同步互斥；提交前不预写 dispatched 状态（避免「已标 dispatched 但进程崩溃/提交失败」永久丢单），
+ *   每次提交携带幂等键 steer-q:<item.id> —— 即便 submit 成功后、落盘前断电重启，重启重试也只会复用同一底层任务，绝不丢单也不双跑。
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -17,6 +18,7 @@ import type { CodeOptsInput } from './task-input.js';
 import { contextIdOfRecord } from './context.js';
 import { taskSpaceOfRecord } from './task-space.js';
 import type { DispatchSubmitOptions } from './dispatch-service.js';
+import type { CollabIdentity } from '../collab/collab-store.js';
 import type { AsyncRunner, TaskRecord } from '@migor/agentia';
 
 export interface SteerQueueItem {
@@ -28,6 +30,7 @@ export interface SteerQueueItem {
   source: string;
   botId?: string;
   codeOpts?: CodeOptsInput;
+  requester?: CollabIdentity;
   status: 'pending' | 'dispatched' | 'cancelled' | 'failed';
   attempts: number;
   createdAt: number;
@@ -88,6 +91,7 @@ export class SteerQueueStore {
     source?: string;
     botId?: string;
     codeOpts?: CodeOptsInput;
+    requester?: CollabIdentity;
   }): SteerQueueItem {
     const now = this.now();
     const item: SteerQueueItem = {
@@ -99,6 +103,7 @@ export class SteerQueueStore {
       source: input.source ?? 'followup',
       ...(input.botId ? { botId: input.botId } : {}),
       ...(input.codeOpts ? { codeOpts: input.codeOpts } : {}),
+      ...(input.requester ? { requester: input.requester } : {}),
       status: 'pending',
       attempts: 0,
       createdAt: now,
@@ -149,29 +154,35 @@ export class SteerQueueStore {
     const dispatched: SteerQueueItem[] = [];
     for (const item of pending) {
       if (activeChains.has(item.chainId) || handledThisRound.has(item.chainId) || this.claiming.has(item.id)) continue;
-      // 同步占坑：立刻改状态并落盘，其他并发 drain 不会再选它
+      // 同步占坑：claiming 内存集合挡住本进程并发 drain；磁盘上保持 pending 直到 submit 真正成功
       this.claiming.add(item.id);
       handledThisRound.add(item.chainId);
-      item.status = 'dispatched';
-      item.attempts += 1;
-      item.updatedAt = this.now();
-      this.persist();
       try {
         const rec = await opts.submit(item.text, {
           source: item.source || 'followup',
           contextId: item.chainId,
           spaceId: item.spaceId,
+          idempotencyKey: `steer-q:${item.id}`,
           ...(item.botId ? { botId: item.botId } : {}),
           ...(item.codeOpts ? { codeOpts: item.codeOpts } : {}),
+          ...(item.requester ? { requester: item.requester } : {}),
         });
+        item.attempts += 1;
+        item.status = 'dispatched';
         item.dispatchedTaskId = String(rec.taskId);
         item.dispatchedAt = this.now();
+        item.updatedAt = this.now();
+        delete item.lastError;
         this.persist();
         dispatched.push({ ...item });
         opts.onAudit?.(item, true, `排队交代已自动续派（新任务 ${rec.taskId}）：${item.text.slice(0, 40)}`);
       } catch (e) {
         item.lastError = e instanceof Error ? e.message.slice(0, 200) : String(e);
+        // 额度超限（429）只是暂缓，不消耗失败重试次数，等下轮/调额后再派
+        const st = (e as { status?: number; statusCode?: number } | null)?.status ?? (e as { statusCode?: number } | null)?.statusCode;
+        if (st !== 429) item.attempts += 1;
         item.status = item.attempts >= 3 ? 'failed' : 'pending';
+        item.updatedAt = this.now();
         this.persist();
         opts.onAudit?.(item, false, `排队交代续派失败：${item.lastError}`);
       } finally {

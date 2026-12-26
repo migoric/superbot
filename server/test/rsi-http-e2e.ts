@@ -233,9 +233,15 @@ try {
     const valFail = await req(`/skills/${badId}/validate`, 'POST', { mode: 'static' });
     ok('危险技能回放验证 verdict 为 fail', valFail.status === 200 && valFail.json.validation.verdict === 'fail' && valFail.json.validation.securityPass === false);
     const blocked = await req(`/skills/${badId}/approve`, 'POST', {});
-    ok('回放验证失败且未带 force 时启用被 409 拦下', blocked.status === 409 && blocked.json.requiresForce === true);
-    const forced = await req(`/skills/${badId}/approve`, 'POST', { force: true });
-    ok('人类显式 force=true 二次确认后仍可强制启用（人拥有最终权威）', forced.status === 200 && forced.json.skill.status === 'active');
+    ok('危险技能验证未带 force 被 409 拦下且明确不提供 force 豁免（requiresForce 不为 true）', blocked.status === 409 && blocked.json.securityPass === false && blocked.json.requiresForce !== true);
+    const forcedDanger = await req(`/skills/${badId}/approve`, 'POST', { force: true });
+    ok('含 rm -rf 等安全红线技能即使 force=true 也拒绝上线', forcedDanger.status === 409 && forcedDanger.json.securityPass === false);
+    // 纯质量不达标（无安全红线、无编号步骤）的草稿：人审后 force=true 可覆盖启发式 verdict
+    await req(`/skills/${badId}/edit`, 'POST', { content: '---\nname: 纯段落手艺\ndescription: "x"\n---\n\n这是一段没有任何编号步骤与列表步骤的长篇背景介绍文字，虽然字数足够长也包含触发场景说明，但全是散乱描述而没有一条可执行步骤流程。\n' });
+    const valNoStep = await req(`/skills/${badId}/validate`, 'POST', { mode: 'static' });
+    ok('无安全红线但无步骤的静态验证 securityPass=true 且 verdict=fail', valNoStep.status === 200 && valNoStep.json.validation.securityPass === true && valNoStep.json.validation.verdict === 'fail');
+    const forcedQuality = await req(`/skills/${badId}/approve`, 'POST', { force: true });
+    ok('人类显式 force=true 可覆盖纯质量/启发式验证未通过（但不能豁免安全红线）', forcedQuality.status === 200 && forcedQuality.json.skill.status === 'active');
 
     // 灰度开启接口
     const can = await req(`/skills/${skId}/canary`, 'POST', { ratio: 0.3 });
