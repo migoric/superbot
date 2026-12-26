@@ -26,7 +26,7 @@ const ITEMS: { id: ViewId; label: string; icon: IconName; testID: string; go: ()
   { id: "now", label: "此刻", icon: "breeze-spark", testID: "nav-now", go: openNow },
   { id: "hive", label: "专员", icon: "users", testID: "nav-hive", go: openHive },
   { id: "automations", label: "自动化", icon: "breeze-clock", testID: "nav-automations", go: openAutomations },
-  { id: "governance", label: "权限记忆", icon: "breeze-shield", testID: "nav-governance", go: openGovernance },
+  { id: "governance", label: "治理", icon: "breeze-shield", testID: "nav-governance", go: openGovernance },
 ];
 
 export function Rail() {

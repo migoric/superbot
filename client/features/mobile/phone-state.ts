@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { composerRef } from "../state/dispatch-store";
 
 /** 手机端底部四个一级页签（工作台 / 专员 / 自动化 / 管理） */
 export type PhoneSection = "tasks" | "bots" | "automations" | "manage";
@@ -44,12 +45,20 @@ export function openPhoneDispatch(mode: "fan" | "team" = "fan"): void {
   if (phoneSection() !== "tasks") phoneSection.set("tasks");
   phoneDockMode.set(mode);
   phoneDockOpen.set(true);
+  // 「点 + 立刻说话」：fan 模式展开后自动聚焦底部唯一派活输入框弹出键盘；
+  // 上方打字/点将与速派气泡保持可见，用户仍可一键切点将（切点将时不弹键盘）。
+  if (mode === "fan") {
+    setTimeout(() => {
+      if (phoneDockOpen() && phoneDockMode() === "fan") composerRef()?.focus();
+    }, 80);
+  }
 }
 
 export function closePhoneDispatch(): void {
   phoneDockOpen.set(false);
   phoneDockMode.set("fan");
   phoneInputFocused.set(false);
+  composerRef()?.blur();
 }
 
 export function openPhoneManageSubpage(sub: PhoneManageSubpage): void {

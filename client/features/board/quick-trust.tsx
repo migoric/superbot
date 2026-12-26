@@ -109,7 +109,7 @@ export function QuickTrustRow(props: { task: () => Task; testID?: string; touchF
             <Text class="text-small font-semibold text-foreground">确认顺手放权（免审批）</Text>
             <Text class="text-caption leading-relaxed text-muted-foreground">{target()?.scopeText ?? ""}</Text>
             <Text class="text-caption leading-snug text-approval">
-              开启后，当前正在等的这批同类任务也会立即接着跑；每次自动批准都会记入执行记录，随时可在「权限记忆」页收回。也可选「仅 30 分钟免批」，到期自动恢复人工审批。
+              开启后，当前正在等的这批同类任务也会立即接着跑；每次自动批准都会记入执行记录，随时可在「治理」页收回。也可选「仅 30 分钟免批」，到期自动恢复人工审批。
             </Text>
             <If when={inlineError() !== null}>
               <Text testID={`${baseTestID}-error`} class="text-caption text-destructive">{inlineError() ?? ""}</Text>

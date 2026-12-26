@@ -32,6 +32,7 @@ test("权限记忆筛选胶囊：四颗按钮等高对齐，且内部文字框�
   const app = await desktop(routes);
   await app.waitFor("id:nav-governance");
   await app.press("id:nav-governance");
+  await app.press("id:gov-view-memory");
   await app.waitFor("id:memory-filter-all");
 
   const tree = app.layoutTree();

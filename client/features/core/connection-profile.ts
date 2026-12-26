@@ -17,8 +17,9 @@ export async function saveVerifiedConnection(
     return { ok: false, error: probe.error ?? "目标服务不可达", base: API_BASE };
   }
 
-  // setApiKey 默认会重置 ACTIVE_SPACE_ID：同一服务仅换密钥/重连时传 preserveSpace 保留用户当前空间
-  if (input.saveKey !== false) await setApiKey(secret || null, { preserveSpace: sameBase });
+  // setApiKey 默认会重置 ACTIVE_SPACE_ID：同一服务仅换密钥/重连时传 preserveSpace 保留用户当前空间；
+  // 成员令牌（sbt_）绑定服务端所属空间，不沿用本机先前手动选择的空间头。
+  if (input.saveKey !== false) await setApiKey(secret || null, { preserveSpace: sameBase && !secret.startsWith("sbt_") });
   await setApiBase(input.base);
   await hooks?.onSaved?.();
   return { ok: true, probeError: probe.ok ? undefined : probe.error, base: API_BASE };

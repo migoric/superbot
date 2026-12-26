@@ -136,7 +136,7 @@ test("手机：填入成员令牌连接后显示当前成员身份与角色", as
   await app.clear("id:phone-api-key-input");
   await app.type("id:phone-api-key-input", "sbt_member_viewer_token");
   await app.press("id:phone-connection-save");
-  await app.waitFor(`text:已连接 ${BASE}，地址和密钥已保存在这台手机。`);
+  await app.waitFor("text:已作为「小阅」接入协作空间（角色：只读成员），权限已按你的角色生效。");
   await app.waitFor("text:小阅 · 只读成员");
 
   // 清理模块级访问密钥与协作身份，避免影响后续同进程测试

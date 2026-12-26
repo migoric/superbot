@@ -1,4 +1,5 @@
 import { Clipboard, Text, View, effect, signal } from "nsh";
+import { formatMemberInviteText } from "../core/pairing";
 import { Input } from "nsh/base";
 import { fetchRemoteAccess, setApiKey, updateRemoteAccess, type ApprovalPolicy, type MemberRole, type PublicMemberDto, type RemoteAccessDto } from "../core/api";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
@@ -176,11 +177,12 @@ export function CollabTab() {
     if (!current) return;
     const url = lan()?.enabled === true ? (lan()?.urls?.[0] ?? lan()?.bonjourUrl ?? "") : "";
     const spaceLabel = spaces().find((sp) => sp.id === current.memberSpaceId)?.name ?? collabState()?.workspace.name ?? "SuperBot 协作空间";
-    const text = [
-      `邀请你加入「${spaceLabel}」（角色：${roleLabel(current.role)}）`,
-      url ? `Mac 服务地址：${url}` : "Mac 服务地址：局域网共享尚未开启，请让负责人先在「协作空间」开启局域网共享后重发地址",
-      `成员令牌（粘贴到 访问密钥）：${current.token}`,
-    ].join("\n");
+    const text = formatMemberInviteText({
+      base: url,
+      token: current.token,
+      spaceName: spaceLabel,
+      roleLabel: roleLabel(current.role),
+    });
     void Clipboard.writeText(text).then(
       () => copied.set(true),
       () => collabError.set("复制失败，请手动选中文本复制"),
@@ -491,7 +493,7 @@ export function CollabTab() {
           <View class="gap-1">
             <Text class="text-body font-semibold text-foreground">成员与邀请</Text>
             <Text class="text-caption leading-relaxed text-muted-foreground">
-              添加成员后会生成一枚 sbt_ 开头的独立令牌，服务端只存哈希。把令牌发给对方，对方在「通用 → 访问密钥」或手机「管理 → 连接」里粘贴即可。
+              添加成员后会生成一枚绑定该空间与角色的独立令牌（服务端只存哈希）。点下方「复制邀请配对串」把整段发给对方，对方在手机「管理 → 连接」或桌面「设置 → 通用」一键粘贴即可连上地址并自动进入所属空间。
             </Text>
           </View>
 
@@ -551,7 +553,7 @@ export function CollabTab() {
                 <Text class="min-w-0 flex-1 text-caption text-muted-foreground">
                   刷新或关闭此卡片后无法再查看完整令牌；如遗失请使用「轮换」重新签发。
                 </Text>
-                <Button testID="collab-copy-invite" label={copied() ? "已复制邀请" : "复制邀请信息"} size="xs" variant="secondary" onPress={copyInvite} />
+                <Button testID="collab-copy-invite" label={copied() ? "已复制配对串" : "复制邀请配对串"} size="xs" variant="secondary" onPress={copyInvite} />
                 <Button testID="collab-dismiss-invite" label="知道了" size="xs" variant="ghost" onPress={() => issued.set(null)} />
               </View>
             </View>

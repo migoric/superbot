@@ -16,12 +16,16 @@ test("桌面：准则页展示权限分级与执行记录，撤销规矩记忆�
   const app = await desktop(routes);
   await app.waitFor("id:nav-governance");
   await app.press("id:nav-governance");
+  await app.press("id:gov-view-memory");
   await app.waitFor("id:gov-memory");
   await app.waitFor("id:memory-revoke-rule_translator_rule_1");
   await app.press("id:memory-revoke-rule_translator_rule_1");
   await app.waitFor("id:memory-revoke-rule_translator_rule_1", { state: "gone" });
+  await app.press("id:gov-view-audit");
   await app.wheel("id:governance-scroll", { y: 600 });
   await app.waitFor("text:撤销长期记忆：翻译保留术语不要意译");
+  await app.press("id:gov-view-trust");
+  await app.waitFor("id:gov-gateway");
   expect(app.texts()).toContain("工具权限分级");
   const req = app.requests().find((r) => r.method === "POST" && r.url.endsWith("/memory/revoke"));
   expect(req?.body).toBe(JSON.stringify({ key: "rule:translator:rule_1" }));
@@ -52,7 +56,10 @@ test("桌面：工具免审批放权需亲手二次确认才生效，收回放�
   await app.press("id:trust-confirm-screen_click");
   await app.waitFor("id:trust-confirm-card-screen_click", { state: "gone" });
   await app.waitFor("text:已放权 1 项");
+  await app.press("id:gov-view-audit");
   await app.waitFor("text:放权免审批：点击屏幕元素");
+  await app.press("id:gov-view-trust");
+  await app.waitFor("id:trust-toggle-screen_click");
   const enableReqs = app.requests().filter((r) => r.method === "POST" && r.url.endsWith("/gateway/trust"));
   expect(enableReqs.length).toBe(1);
   expect(enableReqs[0]?.body).toBe(JSON.stringify({ tool: "screen_click", enabled: true }));
@@ -153,7 +160,7 @@ test("桌面：结果区 Markdown 原生渲染——加粗、行内代码与代�
   expect(texts.some((t) => t.includes("const answer = 42"))).toBe(true);
 });
 
-test("桌面：任务结果可导出 Markdown 并复制分享文本，准则页可创建排除密钥的数据备份", async () => {
+test("桌面：任务结果可导出 Markdown 与一键复制正文（已去掉重复的分享文本钮），治理页可创建排除密钥的数据备份", async () => {
   const { routes } = fakeSuperdesk({ records: [doneRecord()] });
   const app = await desktop(routes);
   await app.waitFor("id:task-task_done");
@@ -163,10 +170,12 @@ test("桌面：任务结果可导出 Markdown 并复制分享文本，准则页�
   await app.waitFor("text:已导出 task_done-mock.md");
   expect(app.requests().some((r) => r.method === "POST" && r.url.endsWith("/tasks/task_done/export"))).toBe(true);
 
-  await app.press("id:share-task-text");
-  await app.waitFor("text:分享文本已复制，可直接粘贴到微信、邮件或文档。");
+  expect(app.shows("id:share-task-text")).toBe(false);
+  await app.press("id:copy-result");
+  await app.waitFor("text:已复制");
 
   await app.press("id:nav-governance");
+  await app.press("id:gov-view-audit");
   await app.waitFor("id:data-backup-create");
   await app.press("id:data-backup-create");
   await app.waitFor("text:已备份 3 个数据文件到 SuperBot-backup-mock.tar.gz；密钥和配对凭据已自动排除。");
@@ -534,6 +543,7 @@ test("桌面：准则页可直接记一条事实、敏感内容被拦、再一�
   const app = await desktop(fake.routes);
   await app.waitFor("id:nav-governance");
   await app.press("id:nav-governance");
+  await app.press("id:gov-view-memory");
   await app.waitFor("id:memory-add-input");
 
   await app.type("id:memory-add-input", "我的 key 是 sk-live-abcdef 帮我记住");

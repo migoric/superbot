@@ -55,6 +55,7 @@ test("桌面记忆页修复：待确认项只在确认框出现一次，按 id �
   );
   const app = await desktop(fake.routes);
   await app.press("id:nav-governance");
+  await app.press("id:gov-view-memory");
   await app.waitFor("id:gov-memory");
 
   // 顶部待确认框展示一次；下方主列表不再重复出现同一条待确认项

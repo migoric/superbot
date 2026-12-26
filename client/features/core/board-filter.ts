@@ -13,6 +13,7 @@ export interface BotSearchInfo {
 export function taskSearchHaystack(t: Task, bot?: BotSearchInfo | null): string {
   return [
     t.title,
+    t.taskText ?? "",
     t.resultText ?? "",
     t.error ?? "",
     bot?.name ?? "",

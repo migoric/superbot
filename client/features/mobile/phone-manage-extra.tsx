@@ -1,7 +1,8 @@
 import { Clipboard, Text, View, signal } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Icon } from "../../ui/icon";
-import { fetchMemory, type MemoryKind } from "../core/api";
+import { fetchMemory, API_BASE, type MemoryKind } from "../core/api";
+import { formatMemberInviteText } from "../core/pairing";
 import {
   activeSpaceId,
   addCollabMemberAction,
@@ -38,7 +39,7 @@ export function PhoneSpaceSection() {
   const spaceName = signal("");
   const memberName = signal("");
   const memberRole = signal<MemberRole>("member");
-  const issuedToken = signal<{ name: string; token: string } | null>(null);
+  const issuedToken = signal<{ name: string; token: string; role: MemberRole; spaceId: string } | null>(null);
   const localMsg = signal("");
 
   const spaces = () => collabState()?.spaces ?? [];
@@ -51,7 +52,7 @@ export function PhoneSpaceSection() {
     localMsg.set("");
     const res = await addCollabMemberAction(name, memberRole(), currentSpace());
     if (res) {
-      issuedToken.set({ name: res.member.name, token: res.token });
+      issuedToken.set({ name: res.member.name, token: res.token, role: res.member.role, spaceId: res.member.spaceId ?? currentSpace() });
       memberName.set("");
     }
   };
@@ -167,17 +168,33 @@ export function PhoneSpaceSection() {
           </BaseButton>
           <If when={issuedToken() !== null}>
             <View testID="phone-member-token-box" class="gap-2 rounded-xl bg-primary/[0.06] p-2.5">
-              <Text class="text-caption text-muted-foreground">{`「${issuedToken()?.name ?? ""}」的令牌（只显示一次，请发给本人）：`}</Text>
+              <Text class="text-caption text-muted-foreground">{`「${issuedToken()?.name ?? ""}」的邀请（只显示一次令牌）：`}</Text>
               <Text class="font-mono text-xs text-foreground">{issuedToken()?.token ?? ""}</Text>
               <BaseButton
                 testID="phone-member-token-copy"
                 onPress={() => {
-                  const t = issuedToken()?.token;
-                  if (t) void Clipboard.writeText(t).then(() => localMsg.set("令牌已复制到手机剪贴板"));
+                  const cur = issuedToken();
+                  if (!cur) return;
+                  const base = API_BASE.includes("127.0.0.1") || API_BASE.includes("localhost") ? "" : API_BASE;
+                  const spaceName = spaces().find((s) => s.id === cur.spaceId)?.name ?? collabState()?.workspace.name ?? "协作空间";
+                  const text = formatMemberInviteText({ base, token: cur.token, spaceName, roleLabel: roleLabel(cur.role) });
+                  void Clipboard.writeText(text).then(() =>
+                    localMsg.set(base ? "邀请配对串已复制（含 Mac 地址与令牌），发给对方一键粘贴即入空间" : "邀请已复制（当前 Mac 地址为回环地址，对方需另问局域网地址）"),
+                  );
                 }}
                 class="h-10 items-center justify-center rounded-lg bg-primary"
               >
-                <Text class="text-caption font-semibold text-primary-foreground">复制令牌</Text>
+                <Text class="text-caption font-semibold text-primary-foreground">复制邀请配对串</Text>
+              </BaseButton>
+              <BaseButton
+                testID="phone-member-token-copy-raw"
+                onPress={() => {
+                  const t = issuedToken()?.token;
+                  if (t) void Clipboard.writeText(t).then(() => localMsg.set("仅令牌已复制"));
+                }}
+                class="h-9 items-center justify-center rounded-lg bg-secondary"
+              >
+                <Text class="text-caption font-medium text-foreground">仅复制令牌</Text>
               </BaseButton>
             </View>
           </If>

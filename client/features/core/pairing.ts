@@ -13,6 +13,15 @@ export function formatPairingText(base: string, key?: string | null): string {
   return cleanKey ? `${cleanBase}（访问密钥：${cleanKey}）` : cleanBase;
 }
 
+/** 成员邀请配对串：把 Mac 局域网地址与 sbt_ 成员令牌打包成一段文本，对方一键粘贴即入所属空间 */
+export function formatMemberInviteText(input: { base: string; token: string; spaceName?: string; roleLabel?: string }): string {
+  const cleanBase = input.base.trim().replace(/\/+$/, "");
+  const pair = formatPairingText(cleanBase, input.token.trim());
+  const spaceLabel = (input.spaceName ?? "协作空间").trim() || "协作空间";
+  const roleSuffix = input.roleLabel ? `（角色：${input.roleLabel}）` : "";
+  return `${cleanBase ? "" : "（尚未开启局域网共享，请让负责人先开启后重发）"}【SuperBot 协作邀请】加入「${spaceLabel}」${roleSuffix}\n${pair}\n在 SuperBot 手机「管理 → 连接」或桌面「设置 → 通用」粘贴这段邀请即可自动接入空间。`;
+}
+
 function validBase(url: string): boolean {
   const u = url.trim().replace(/\/+$/, "");
   return /^https?:\/\/[^\s（）()]+/.test(u);
@@ -64,7 +73,7 @@ export function parsePairingText(raw: string): { base: string; key: string } | n
   if (!validBase(base)) return null;
 
   let key = "";
-  const cnLabel = text.match(/访问密钥\s*[：:]\s*([^\s（）()]+)/);
+  const cnLabel = text.match(/(?:访问密钥|成员令牌)(?:（[^）]*）|\([^)]*\))?\s*[：:]\s*([^\s（）()，,]+)/);
   const sbKey = text.match(/\b(?:sbp|sbt)_[A-Za-z0-9_\-]{6,}\b/);
   if (cnLabel?.[1]) key = cnLabel[1].replace(/[）)]+$/, "");
   else if (sbKey?.[0]) key = sbKey[0];

@@ -15,6 +15,7 @@ import {
   connection,
   gatewayPolicy,
   governanceError,
+  governanceLoadError,
   memoryData,
   memoryRevoking,
   isCollabOwner,
@@ -44,15 +45,14 @@ const DECISION_LABEL: Record<string, string> = {
   record: "记录",
 };
 
-function SectionCard(props: { index: string; label: string; note: string; testID?: string; children?: ReturnType<typeof View> }) {
+function SectionCard(props: { label: string; note: string; testID?: string; children?: ReturnType<typeof View> }) {
   return (
     <View
       testID={props.testID}
       class="rounded-[22px] border border-border/50 bg-card p-5"
       style={{ boxShadow: SHADOW_CARD }}
     >
-      <View class="mb-4 flex-row items-baseline gap-2.5 border-b border-border/60 pb-3">
-        <Text class="text-caption font-medium tabular-nums text-faint" style={{ fontFamily: MONO }}>{props.index}</Text>
+      <View class="mb-4 flex-row flex-wrap items-baseline gap-2.5 border-b border-border/60 pb-3">
         <Text class="text-body font-semibold text-foreground">{props.label}</Text>
         <View class="flex-1" />
         <Text class="text-caption text-faint">{props.note}</Text>
@@ -281,7 +281,7 @@ function GatewaySection(props: { policy: () => GatewayPolicyDto | null }) {
   const candidates = () => p()?.trust?.candidates ?? [];
   const enabledCount = () => p()?.trust?.autoApprove.length ?? 0;
   return (
-    <SectionCard testID="gov-gateway" index="01" label="工具权限分级" note="默认逐项批准 · 放权需亲手确认">
+    <SectionCard testID="gov-gateway" label="工具权限分级" note="默认逐项批准 · 放权需亲手确认">
       <If when={p() !== null}>
         <View class="gap-5">
           <View class="gap-4">
@@ -332,7 +332,12 @@ function GatewaySection(props: { policy: () => GatewayPolicyDto | null }) {
         </View>
       </If>
       <If when={p() === null}>
-        <Text class="text-small text-faint">正在读取权限配置；若一直空白，请确认本地服务已升级到当前版本。</Text>
+        <If when={governanceLoadError() !== null} else={<Text class="text-small text-faint">正在读取权限配置；若一直空白，请确认本地服务已升级到当前版本。</Text>}>
+          <View class="flex-row items-center gap-3">
+            <Text class="min-w-0 flex-1 text-small text-muted-foreground">权限配置加载失败，请检查服务连接后重试。</Text>
+            <Button testID="gateway-load-retry" label="重试" variant="secondary" size="xs" onPress={() => void refreshGovernance()} />
+          </View>
+        </If>
       </If>
     </SectionCard>
   );
@@ -352,7 +357,7 @@ function safeTestIdKey(key: string): string {
 function AuditSection(props: { data: () => AuditDto | null }) {
   const events = () => (props.data()?.events ?? []).slice().reverse();
   return (
-    <SectionCard testID="gov-audit" index="03" label="执行记录" note="只增不改 · 重启后仍保留">
+    <SectionCard testID="gov-audit" label="执行记录" note="只增不改 · 重启后仍保留">
       <If when={events().length > 0}>
         <View class="gap-1">
           <Each of={events().slice(0, 40)} key={(e) => e.seq}>
@@ -443,11 +448,20 @@ function DataBackupCard() {
   );
 }
 
+type GovSectionId = "trust" | "memory" | "skills" | "audit";
+
+const GOV_SECTIONS: Array<{ id: GovSectionId; label: string; hint: string }> = [
+  { id: "trust", label: "权限放权", hint: "工具分级与目录免审批" },
+  { id: "memory", label: "长期记忆", hint: "规矩、偏好与来源记忆" },
+  { id: "skills", label: "手艺与进化", hint: "手艺库、反馈账本与外部经验" },
+  { id: "audit", label: "执行记录与备份", hint: "审计流水与数据备份" },
+];
+
 export function GovernancePanel() {
-  const section = signal<"all" | "trust" | "memory" | "skills" | "evolution" | "audit">("all");
-  const show = (id: "trust" | "memory" | "skills" | "evolution" | "audit") => section() === "all" || section() === id;
+  // 默认只展开「权限放权」一个分区，不再一次铺满「全部」大长页；分区切换时按需刷新数据
+  const section = signal<GovSectionId>("trust");
+  const activeHint = () => GOV_SECTIONS.find((s) => s.id === section())?.hint ?? "";
   effect(() => {
-    // 读取响应式依赖（连接状态与当前分区），确保重连或切回治理页时会重新拉取记忆与放权数据
     connection();
     section();
     void refreshGovernanceAll();
@@ -455,26 +469,16 @@ export function GovernancePanel() {
   return (
     <Scroll class="min-h-0 flex-1 bg-transparent" testID="governance-scroll">
       <View class="mx-auto w-full max-w-[880px] gap-4 px-8 pb-14 pt-5">
-        <View class="mb-2 gap-2">
-          <Text class="text-caption text-faint">权限记忆 · 放权、长期记忆、执行记录与备份</Text>
-          <Text class="text-hero font-semibold tracking-[-0.03em] text-foreground">权限、记忆与备份</Text>
+        <View class="mb-1 gap-2">
+          <Text class="text-caption text-faint">治理 · {activeHint()}</Text>
+          <Text class="text-hero font-semibold tracking-[-0.03em] text-foreground">治理</Text>
           <Text class="text-body leading-relaxed text-muted-foreground">
-            哪些操作可以直接跑、哪些必须你点头，你定下的长期规矩，以及每一次派活和拍板的真实记录。
+            管好放权边界、长期规矩与记忆、专员手艺进化，以及每一次拍板的真实记录。
           </Text>
         </View>
         <If when={isCollabOwner()}>
           <View class="flex-row flex-wrap items-center gap-2 pb-1">
-            <Each
-              of={[
-                { id: "all" as const, label: "全部" },
-                { id: "trust" as const, label: "工具权限与放权" },
-                { id: "memory" as const, label: "长期规矩与记忆" },
-                { id: "skills" as const, label: "专员手艺库" },
-                { id: "evolution" as const, label: "来源与反馈" },
-                { id: "audit" as const, label: "执行记录与备份" },
-              ]}
-              key={(x) => x.id}
-            >
+            <Each of={GOV_SECTIONS} key={(x) => x.id}>
               {(x) => (
                 <BaseButton
                   testID={`gov-view-${x().id}`}
@@ -492,6 +496,31 @@ export function GovernancePanel() {
               )}
             </Each>
           </View>
+          <If when={governanceLoadError() !== null}>
+            <View testID="gov-load-error" class="flex-row items-center gap-3 rounded-xl border border-approval/30 bg-approval/[0.07] px-3.5 py-2.5">
+              <Text class="min-w-0 flex-1 text-caption leading-snug text-foreground">{governanceLoadError() ?? ""}</Text>
+              <Button testID="gov-load-retry" label="重试" variant="secondary" size="xs" onPress={() => void refreshGovernanceAll()} />
+            </View>
+          </If>
+          <View class="gap-4">
+            <If when={section() === "trust"}>
+              <GatewaySection policy={gatewayPolicy} />
+              <CoderEnginesEntry />
+            </If>
+            <If when={section() === "memory"}>
+              <MemoryManagerCard />
+              <SourceReachabilityCard />
+            </If>
+            <If when={section() === "skills"}>
+              <SkillWorkshopCard />
+              <FeedbackLedgerCard />
+              <ExternalSessionsCard />
+            </If>
+            <If when={section() === "audit"}>
+              <AuditSection data={auditData} />
+              <DataBackupCard />
+            </If>
+          </View>
         </If>
         <If when={!isCollabOwner()}>
           <View testID="governance-owner-only-hint" class="rounded-xl border border-border/60 bg-secondary/40 px-4 py-3">
@@ -499,32 +528,6 @@ export function GovernancePanel() {
               全量审计记录、长期记忆与全局放权仅空间负责人可查看和管理；你仍可浏览任务、认领跟进并添加协作备注。
             </Text>
           </View>
-        </If>
-        <If when={isCollabOwner()}>
-          {/* 按编号顺序渲染：01 权限放权 → 02 记忆 → 03 手艺库 → 04 来源与反馈 → 05 审计与备份，修复「全部」下 02 排在 01 前面的错位 */}
-          <If when={show("trust")}>
-            <GatewaySection policy={gatewayPolicy} />
-          </If>
-          <If when={show("memory")}>
-            <MemoryManagerCard />
-          </If>
-          <If when={show("skills")}>
-            <SkillWorkshopCard />
-          </If>
-          <If when={show("evolution")}>
-            <SourceReachabilityCard />
-            <FeedbackLedgerCard />
-            <ExternalSessionsCard />
-          </If>
-          <If when={section() === "all" || section() === "audit"}>
-            <DataBackupCard />
-          </If>
-          <If when={show("audit")}>
-            <AuditSection data={auditData} />
-          </If>
-          <If when={section() === "all"}>
-            <CoderEnginesEntry />
-          </If>
         </If>
       </View>
     </Scroll>

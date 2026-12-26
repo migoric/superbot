@@ -31,6 +31,8 @@ import { SettingsPanel } from "./features/settings/index";
 import { TaskList } from "./features/board/task-list";
 import { Toolbar } from "./features/board/toolbar";
 import { Button } from "./ui/button";
+import { BotAvatar } from "./ui/avatar";
+import { Icon } from "./ui/icon";
 import { Toaster } from "./ui/toast";
 import { SHADOW_CARD } from "./ui/foundation/atmosphere";
 import { CSS_SPRING, SPRING } from "./ui/foundation/motion";
@@ -164,7 +166,7 @@ const SECTION_NAME: Record<string, string> = {
   now: "此刻",
   hive: "专员团队",
   automations: "自动化",
-  governance: "权限与记忆",
+  governance: "治理",
 };
 
 function ContextAction(props: {
@@ -217,7 +219,16 @@ function ContextBar() {
       <If when={view() === "hive" || view() === "tasks" || view() === "now"}>
         <ContextAction testID="bot-new" label="新专员" kind="outline" onPress={() => openBotForm()} />
       </If>
-      <ContextAction testID="quick-open-top" label="快捷派活" kind="primary" onPress={() => openQuick()} />
+      <If when={view() === "tasks"} else={<ContextAction testID="quick-open-top" label="快捷派活" kind="primary" onPress={() => openQuick()} />}>
+        <BaseButton
+          testID="quick-open-top"
+          accessibilityLabel="快捷派活（⇧⌘Space）"
+          onPress={() => openQuick()}
+          class="size-8 flex-row items-center justify-center rounded-full hover:bg-foreground/[0.06] active:scale-95"
+        >
+          <Icon name="zap" class="size-4 tint-muted-foreground" />
+        </BaseButton>
+      </If>
     </TitleBar>
   );
 }
@@ -277,7 +288,15 @@ function TasksWorkspace() {
             <Composer compact />
             <Toolbar />
             <TaskList />
-            <View class="shrink-0 gap-2 border-t border-border/60 px-3.5 py-2.5">
+            <View class="shrink-0 gap-1.5 border-t border-border/60 px-3 py-2.5">
+              <View class="flex-row items-center justify-between px-1">
+                <Text class="text-[10px] font-medium leading-3 text-faint">按专员筛选</Text>
+                <If when={botFilter() !== null}>
+                  <BaseButton testID="roster-filter-clear" onPress={() => botFilter.set(null)} class="h-4 px-1">
+                    <Text class="text-[10px] leading-3 text-primary">取消筛选</Text>
+                  </BaseButton>
+                </If>
+              </View>
               <View class="flex-row flex-wrap items-center gap-1">
                 <Each of={roster()} key={(b) => b.id}>
                   {(b) => {
@@ -295,12 +314,15 @@ function TasksWorkspace() {
                               hapticSelection();
                               botFilter.set(active() ? null : b().id);
                             }}
-                            class={`justify-center h-7 flex-row items-center rounded-md px-2 transition-all ${
-                              active() ? "bg-secondary" : "hover:bg-secondary/60"
+                            class={`justify-center h-7 flex-row items-center gap-1 rounded-full border px-2 transition-all ${
+                              active() ? "border-primary/35 bg-primary/12" : "border-transparent hover:bg-secondary/70"
                             }`}
                             style={{ transitionTimingFunction: CSS_SPRING.press }}
                           >
-                            <Text class={`text-caption leading-4 ${active() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
+                            <View class="size-4 items-center justify-center rounded-full overflow-hidden">
+                              <BotAvatar hue={b().hue} mood="idle" name={b().name} botId={b().id} pixelSize={16} />
+                            </View>
+                            <Text class={`text-caption leading-4 ${active() ? "font-semibold text-primary" : "font-medium text-muted-foreground"}`}>
                               {b().name}
                             </Text>
                           </BaseButton>

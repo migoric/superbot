@@ -7,6 +7,7 @@ import { ProgressLine } from "../../ui/progress";
 import { MarkdownBody } from "../board/markdown-body";
 import { TaskSession } from "../board/session";
 import { RoundtablePanel } from "../board/deliberation";
+import { OriginalPromptDisclosure } from "../board/inspector";
 import { fetchTaskChanges, fetchTaskDiff, postTaskExport } from "../core/api";
 import type { TaskChangesDto } from "../core/api";
 import {
@@ -281,7 +282,8 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean; topBa
                       <Text class="mt-0.5 text-caption text-muted-foreground">{metaStatus(task())}</Text>
                     </View>
                   </View>
-                  <Text class="text-[22px] font-bold leading-snug tracking-tight text-foreground">{task().title}</Text>
+                  <Text class="text-[20px] font-bold leading-snug tracking-tight text-foreground">{task().title}</Text>
+                  <OriginalPromptDisclosure text={task().taskText} title={task().title} compact />
                   <Text class="text-caption text-faint">
                     {task().state === "running" || task().state === "queued" ? `已执行 ${durationLabel(task())} · 进度 ${percent()}%` : `用时 ${durationLabel(task())}`}
                   </Text>

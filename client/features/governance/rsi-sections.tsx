@@ -6,7 +6,7 @@ import { Button } from "../../ui/button";
 import type { MemoryKind } from "../core/api";
 import { MEMORY_KIND_BADGE_CLS, MEMORY_KIND_LABEL, memoryKindOf as sharedMemoryKindOf, memoryScopeLabel, pendingMemoryList } from "../core/memory-model";
 import { postMemoryFact } from "../core/api";
-import { addMemoryFact, botById, bots, governanceError, memoryData, memoryRevoking, revokeMemoryEntry, refreshGovernance, refresh } from "../state/store";
+import { addMemoryFact, botById, bots, governanceError, governanceLoadError, memoryData, memoryRevoking, revokeMemoryEntry, refreshGovernance, refresh } from "../state/store";
 import { postDispatch } from "../core/api";
 import {
   confirmMemoryEntry,
@@ -38,11 +38,10 @@ import {
   refreshExternalSessionsNow,
 } from "../state/rsi";
 
-function Card(props: { testID: string; index: string; title: string; note?: string; children?: ReturnType<typeof View> }) {
+function Card(props: { testID: string; index?: string; title: string; note?: string; children?: ReturnType<typeof View> }) {
   return (
     <View testID={props.testID} class="rounded-[22px] border border-border/50 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
       <View class="mb-3.5 flex-row flex-wrap items-baseline gap-2.5 border-b border-border/60 pb-3">
-        <Text class="text-caption font-medium tabular-nums text-faint" style={{ fontFamily: MONO }}>{props.index}</Text>
         <Text class="text-body font-semibold text-foreground">{props.title}</Text>
         {props.note ? <Text class="ml-auto text-caption text-faint">{props.note}</Text> : null}
       </View>
@@ -280,7 +279,14 @@ export function MemoryManagerCard() {
         </View>
       </If>
       <If when={filteredMemoryEntries(memoryData()).length === 0}>
-        <Text class="text-small text-faint">没有符合条件的记忆。可以直接记一条规矩，或点右上角「从一段经验提炼规矩」。</Text>
+        <If when={memoryData() === null && governanceLoadError() !== null} else={
+          <Text class="text-small text-faint">{memoryData() === null ? "正在读取记忆…" : "没有符合条件的记忆。可以直接记一条规矩，或点右上角「从一段经验提炼规矩」。"}</Text>
+        }>
+          <View class="flex-row items-center gap-3 rounded-xl border border-approval/30 bg-approval/[0.06] px-3.5 py-2.5" testID="memory-load-error">
+            <Text class="min-w-0 flex-1 text-small text-muted-foreground">记忆列表加载失败，当前没有可显示的数据（不是空列表）。</Text>
+            <Button testID="memory-load-retry" label="重试加载" variant="secondary" size="xs" onPress={() => void refreshGovernance()} />
+          </View>
+        </If>
       </If>
       <If when={governanceError() !== null}>
         <Text testID="gov-error" class="mt-2 text-small text-destructive">{governanceError() ?? ""}</Text>

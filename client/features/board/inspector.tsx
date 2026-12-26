@@ -40,6 +40,32 @@ const MORE_MENU_END = "opacity-0 scale-[0.98]";
 const MORE_MENU_ITEM =
   "h-8 flex-row items-center gap-2 rounded-xl px-2.5 text-small text-foreground transition-colors duration-100 hover:bg-accent focus:bg-accent active:bg-selected";
 
+/** 完整任务原文折叠块：短标题负责扫读，原始指令与约束放在这里随时展开核对 */
+export function OriginalPromptDisclosure(props: { text?: string; title: string; compact?: boolean }) {
+  const open = signal(false);
+  const full = () => (props.text ?? "").trim();
+  const showToggle = () => full().length > 0 && full() !== props.title.trim();
+  return (
+    <If when={showToggle()}>
+      <View class="mt-2 gap-1.5" testID="task-original-prompt-box">
+        <BaseButton
+          testID="task-original-prompt-toggle"
+          onPress={() => open.set(!open())}
+          class="h-6 flex-row items-center gap-1 self-start rounded-md px-1.5 hover:bg-secondary/60"
+        >
+          <Icon name={open() ? "chevron-down" : "chevron-right"} class="size-3 tint-muted-foreground" />
+          <Text class="text-caption font-medium text-muted-foreground">{open() ? "收起任务原文" : "查看任务原文"}</Text>
+        </BaseButton>
+        <If when={open()}>
+          <View class={`rounded-xl border border-border/50 bg-secondary/25 ${props.compact ? "px-3 py-2.5" : "px-3.5 py-3"}`}>
+            <Text testID="task-original-prompt-text" class={`select-text ${props.compact ? "text-caption" : "text-small"} leading-relaxed text-foreground`}>{full()}</Text>
+          </View>
+        </If>
+      </View>
+    </If>
+  );
+}
+
 export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
   const task = () => props.task();
   const panelW = () => props.panelW?.() ?? 760;
@@ -238,6 +264,7 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
                   >
                     {task().title}
                   </Text>
+                  <OriginalPromptDisclosure text={task().taskText} title={task().title} />
 
                   <View class="mt-3.5 flex-row flex-wrap items-center gap-x-4 gap-y-1">
                     <Text class="text-caption tabular-nums text-muted-foreground" style={{ fontFamily: MONO }}>

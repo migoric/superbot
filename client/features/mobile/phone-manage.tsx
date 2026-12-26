@@ -131,7 +131,12 @@ function PhoneConnectionPanel() {
       }
       failed.set(false);
       base.set(API_BASE);
-      feedback.set(`已连接 ${target}，地址和密钥已保存在这台手机。`);
+      if (secret.startsWith("sbt_")) {
+        const me = collabState()?.me;
+        feedback.set(me ? `已作为「${me.name}」接入协作空间（角色：${roleLabel(me.role)}），权限已按你的角色生效。` : `已凭成员令牌接入 ${target}，权限已按你的角色生效。`);
+      } else {
+        feedback.set(`已连接 ${target}，地址和密钥已保存在这台手机。`);
+      }
     } catch (error) {
       failed.set(true);
       feedback.set(error instanceof Error ? error.message : "连接失败");
@@ -168,7 +173,7 @@ function PhoneConnectionPanel() {
         })()}
         class="h-11 flex-row items-center justify-center rounded-2xl border border-primary/25 bg-primary/10 px-4"
       >
-        <Text class="text-small font-semibold text-primary">{busy() ? "正在测试连接…" : "粘贴配对信息并连接（地址+密钥一次填入）"}</Text>
+        <Text class="text-small font-semibold text-primary">{busy() ? "正在测试连接…" : "粘贴配对 / 成员邀请串连接（自动填地址与密钥）"}</Text>
       </BaseButton>
 
       <Text class="px-2 text-xs font-semibold text-muted-foreground">服务参数</Text>

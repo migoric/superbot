@@ -414,17 +414,22 @@ export function PhoneVerificationCard(props: { task: () => Task }) {
         </BaseButton>
       </View>
       <If when={noteOpen()}>
-        <View class="flex-row items-center gap-2 rounded-xl bg-secondary/40 px-3 py-1.5">
-          <Input
-            testID="phone-task-feedback-note"
-            value={noteText()}
-            onChange={({ value }) => noteText.set(value)}
-            placeholder="可选：补一句哪里不对，自动沉淀为避坑记忆…"
-            class="h-9 min-w-0 flex-1 bg-transparent text-caption text-foreground"
-          />
-          <BaseButton testID="phone-task-feedback-submit" disabled={taskRatingBusy() !== null} onPress={() => void submitNote()} class="h-8 items-center justify-center rounded-lg bg-primary px-3">
-            <Text class="text-caption font-semibold text-primary-foreground">提交</Text>
-          </BaseButton>
+        <View class="gap-1.5 rounded-xl bg-secondary/40 px-3 py-2">
+          <View class="flex-row items-center gap-2">
+            <Input
+              testID="phone-task-feedback-note"
+              value={noteText()}
+              onChange={({ value }) => noteText.set(value)}
+              placeholder="可选：补一句哪里不对，自动沉淀为避坑记忆…"
+              class="h-9 min-w-0 flex-1 bg-transparent text-caption text-foreground"
+            />
+            <BaseButton testID="phone-task-feedback-submit" disabled={taskRatingBusy() !== null} onPress={() => void submitNote()} class="h-8 items-center justify-center rounded-lg bg-primary px-3">
+              <Text class="text-caption font-semibold text-primary-foreground">提交</Text>
+            </BaseButton>
+          </View>
+          <Text testID="phone-task-feedback-hint" class="text-[11px] leading-snug text-faint">
+            改进说明只影响下次偏好与记忆，不改本单结果；要改当前交付请用下方「接着交代」。
+          </Text>
         </View>
       </If>
       <If when={taskRatingBusy() !== null}>

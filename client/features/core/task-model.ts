@@ -206,6 +206,9 @@ export function parseInput(raw: unknown): Record<string, unknown> {
 }
 
 /** 追问会把【承接上下文…】拼进首条 user 消息；展示与再派生标题时只取用户本轮要求的首行。 */
+/** 列表与详情主标题最大字符数：完整指令放到详情「任务原文」折叠块展示 */
+export const TASK_TITLE_MAX_CHARS = 28;
+
 export function cleanTaskTitle(raw: string): string {
   const main = raw.split(/\n*\s*【承接上下文：/)[0] ?? "";
   const firstLine = main
@@ -213,7 +216,31 @@ export function cleanTaskTitle(raw: string): string {
     .map((s) => s.trim())
     .find(Boolean) ?? "";
   if (!firstLine) return "";
-  return firstLine.length > 120 ? `${firstLine.slice(0, 119)}…` : firstLine;
+  // 去掉开头的 @专员 点名前缀（由谁接的活由头像与专员名表达，避免标题都是 @某某 开头）
+  const withoutMention = firstLine.replace(/^(?:@[^\s@]+\s+)+/, "").trim() || firstLine;
+  // 本身已经简短（≤28 字）的指令原样保留自然措辞（如「帮我写周报」「以后翻译保留术语，不要意译」）
+  if (withoutMention.length <= TASK_TITLE_MAX_CHARS) return withoutMention;
+  // 长指令：优先提取「…」/“…”里的明确主题（如「请写一篇笔记，主题是「本地优先」…」）
+  const quoted = withoutMention.match(/[「“]([^」”]{4,32})[」”]/)?.[1]?.trim();
+  let candidate = quoted ?? withoutMention;
+  // 去掉客套前缀与格式约束从句（保留「不要意译」这类语义规矩，只切「不要使用…」「要求…」等交付约束）
+  candidate = candidate.replace(/^(?:请帮我|请帮忙|麻烦你|麻烦|请|帮我|帮忙)\s*/, "") || candidate;
+  const cut = candidate.match(/^([\s\S]{6,}?)[，,。；;]\s*(?:要求|需要|注意|格式|约束|必须|不要使|请勿|篇幅|字数|输出|包含)/);
+  if (cut?.[1]) candidate = cut[1].trim();
+  candidate = candidate.replace(/[。．.]+$/, "").trim() || withoutMention;
+  return candidate.length > TASK_TITLE_MAX_CHARS ? `${candidate.slice(0, TASK_TITLE_MAX_CHARS - 1)}…` : candidate;
+}
+
+/** 用户完整任务原文（去掉注入的承接上下文后缀），供详情「任务原文」折叠块展示 */
+export function originalPromptOf(rec: TaskRecord): string {
+  const direct = rec.taskText ?? rec.spec?.options?.blackboard?.taskText;
+  if (typeof direct === "string" && direct.trim()) return direct.split(/\n*\s*【承接上下文：/)[0]!.trim();
+  for (const m of rec.spec?.messages ?? []) {
+    if (m.role === "user" && typeof m.content === "string" && m.content.trim()) {
+      return m.content.split(/\n*\s*【承接上下文：/)[0]!.trim();
+    }
+  }
+  return "";
 }
 
 export function titleOf(rec: TaskRecord): string {
@@ -793,7 +820,7 @@ export function toTask(rec: TaskRecord, botList: Bot[] = []): Task {
     acceptanceCriteria: rec.acceptanceCriteria,
     deliveryLevel: rec.deliveryLevel,
     verification: rec.result?.verification,
-    taskText: rec.taskText ?? rec.spec?.options?.blackboard?.taskText,
+    taskText: originalPromptOf(rec) || undefined,
     codeOpts: rec.codeOpts ?? rec.spec?.options?.blackboard?.codeOpts,
     deliberation: rec.deliberation,
     contextId: rec.contextId,

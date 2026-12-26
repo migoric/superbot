@@ -9,7 +9,7 @@ import { botById, canExecutePlan, executePlan, formatClock, formatTokens, isView
 import { AgentActionCards } from "./agent-action-cards";
 import { MarkdownBody } from "./markdown-body";
 import { copied } from "./session";
-import { Clipboard, signal, Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "../../ui/icon";
 import { revealPath } from "nsh/desktop";
@@ -46,20 +46,13 @@ export function ResultSection(props: { task: () => Task; copied: () => boolean; 
       noteOpen.set(false);
     }
   };
-  const share = async () => {
-    const text = `# ${task().title}\n\n${task().resultText ?? ""}\n\n—— 来自 SuperBot`;
-    await Clipboard.writeText(text).then(
-      () => showToast({ kind: "success", title: "分享文本已复制，可直接粘贴到微信、邮件或文档。" }),
-      () => showToast({ kind: "error", title: "复制分享文本失败，请重试。" }),
-    );
-  };
   return (
     <View
       testID="result-section"
       class="gap-3 rounded-2xl border border-border/60 bg-background/50 px-5 py-4"
       style={enter.style}
     >
-      <View class="flex-row items-center gap-1.5">
+      <View class="flex-row items-center gap-1">
         <Text class="min-w-0 flex-1 text-small font-semibold tracking-wide text-foreground">结果</Text>
         <Button
           testID="task-praise-btn"
@@ -88,33 +81,40 @@ export function ResultSection(props: { task: () => Task; copied: () => boolean; 
             void rateTaskDelivery(task().id, "down");
           }}
         />
+        <View class="mx-1 h-3.5 w-px bg-border/70" />
         <Button
           testID="export-task-markdown"
+          icon="download"
           label={exportBusy() ? "导出中…" : "导出 .md"}
           variant="ghost"
           size="xs"
           disabled={exportBusy()}
           onPress={() => void exportMarkdownFile(task().id)}
         />
-        <Button testID="share-task-text" label="分享文本" variant="ghost" size="xs" onPress={() => void share()} />
         <Button
           testID="copy-result"
-          label={props.copied() ? "已复制" : "复制"}
+          icon="copy"
+          label={props.copied() ? "已复制" : "复制正文"}
           variant="ghost"
           size="xs"
           onPress={props.onCopy}
         />
       </View>
       <If when={noteOpen()}>
-        <View class="flex-row items-center gap-2 rounded-xl border border-border/60 bg-background/60 px-3 py-2">
-          <Input
-            testID="task-feedback-note-input"
-            value={noteDraft()}
-            onChange={({ value }) => noteDraft.set(value)}
-            placeholder="可选：补一句具体哪里不对，会自动沉淀为避坑记忆…"
-            class="h-8 min-w-0 flex-1 bg-transparent text-small text-foreground"
-          />
-          <Button testID="task-feedback-submit" label="提交说明" size="xs" disabled={taskRatingBusy() !== null} onPress={() => void submitNote()} />
+        <View class="gap-1.5 rounded-xl border border-border/60 bg-background/60 px-3 py-2">
+          <View class="flex-row items-center gap-2">
+            <Input
+              testID="task-feedback-note-input"
+              value={noteDraft()}
+              onChange={({ value }) => noteDraft.set(value)}
+              placeholder="可选：补一句具体哪里不对，会自动沉淀为避坑记忆…"
+              class="h-8 min-w-0 flex-1 bg-transparent text-small text-foreground"
+            />
+            <Button testID="task-feedback-submit" label="提交说明" size="xs" disabled={taskRatingBusy() !== null} onPress={() => void submitNote()} />
+          </View>
+          <Text testID="task-feedback-note-hint" class="text-caption leading-snug text-faint">
+            改进说明只用于记住偏好、改进下次表现，不会修改当前交付；要修改这份结果请用下方「接着交代」。
+          </Text>
         </View>
       </If>
       <If when={taskRatingFeedback()?.taskId === task().id}>

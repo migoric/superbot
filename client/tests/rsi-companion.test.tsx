@@ -144,6 +144,7 @@ test("权限记忆：待确认记忆确认后才生效；专员手艺库草稿�
   const app = await desktop(routes);
   await app.waitFor("id:nav-governance");
   await app.press("id:nav-governance");
+  await app.press("id:gov-view-memory");
   await app.waitFor("id:memory-pending-box");
   await app.waitFor("id:memory-confirm-m_1");
   await app.press("id:memory-confirm-m_1");
@@ -247,7 +248,7 @@ test("外部 Claude 会话卡：只读列出摘要并可一键接力派活给专
   const app = await desktop(routes);
   await app.waitFor("id:nav-governance");
   await app.press("id:nav-governance");
-  await app.press("id:gov-view-evolution");
+  await app.press("id:gov-view-skills");
   await app.waitFor("id:external-relay-sess_relay_1");
   await app.press("id:external-relay-sess_relay_1");
   await app.waitUntil(() =>

@@ -99,6 +99,7 @@ function PhoneFanArea() {
             onPress={() => {
               hapticSelection();
               phoneInputFocused.set(false);
+              composerRef()?.blur();
               phoneDockMode.set("team");
             }}
             class="w-full flex-row h-12 items-center justify-center gap-1.5 rounded-full border border-primary/20 bg-card/95 px-4 active:scale-95"
@@ -283,15 +284,15 @@ export function PhoneDispatchPanel() {
   return (
     <View class="w-full gap-1.5 bg-transparent" style={{ alignSelf: "stretch" }}>
       <If when={showInput()}>
-        <If
-          when={inputActive()}
-          else={
-            <If when={phoneDockMode() === "team"} else={<PhoneFanArea />}>
-              <PhoneCastingCard />
+        <If when={phoneDockMode() === "team" && !inputActive()} else={
+          <View class="w-full gap-1.5" style={{ alignSelf: "stretch" }}>
+            <If when={phoneDockMode() === "fan"}>
+              <PhoneFanArea />
             </If>
-          }
-        >
-          <PhonePickedChips />
+            <PhonePickedChips />
+          </View>
+        }>
+          <PhoneCastingCard />
         </If>
         <PhoneDispatchInputBar onSent={() => closePhoneDispatch()} />
       </If>

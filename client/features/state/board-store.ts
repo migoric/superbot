@@ -212,15 +212,29 @@ export async function refreshBotsNow(): Promise<void> {
 }
 
 
+/** 治理基础数据（放权/审计/记忆）拉取失败提示：与「加载成功但没有数据」严格区分 */
+export const governanceLoadError = signal<string | null>(null);
+
 export async function refreshGovernance(): Promise<void> {
-  const [gateway, audit, memory] = await Promise.all([
-    fetchGatewayPolicy().catch(() => null),
-    fetchAudit().catch(() => null),
-    fetchMemory().catch(() => null),
+  const settle = <T,>(p: Promise<T>) => p.then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
+  const [gatewayRes, auditRes, memoryRes] = await Promise.all([
+    settle(fetchGatewayPolicy()),
+    settle(fetchAudit()),
+    settle(fetchMemory()),
   ]);
-  if (gateway) gatewayPolicy.set(gateway);
-  if (audit) auditData.set(audit);
-  if (memory) memoryData.set(memory);
+  const failedLabels: string[] = [];
+  if (gatewayRes.ok) gatewayPolicy.set(gatewayRes.value);
+  else failedLabels.push("权限配置");
+  if (auditRes.ok) auditData.set(auditRes.value);
+  else failedLabels.push("执行记录");
+  if (memoryRes.ok) memoryData.set(memoryRes.value);
+  else failedLabels.push("长期记忆");
+  if (failedLabels.length > 0) {
+    const firstErr = !gatewayRes.ok ? gatewayRes.error : !auditRes.ok ? auditRes.error : !memoryRes.ok ? memoryRes.error : null;
+    governanceLoadError.set(`${failedLabels.join("、")}加载失败${firstErr ? `：${messageOf(firstErr)}` : "，请检查服务连接后重试"}`);
+  } else {
+    governanceLoadError.set(null);
+  }
 }
 
 

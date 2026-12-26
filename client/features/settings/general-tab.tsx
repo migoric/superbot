@@ -4,8 +4,9 @@ import { shellInfo } from "nsh/updater";
 import { autoCheckUpdates, checkManualUpdate, setAutoCheckUpdates, updateState } from "../update/update-controller";
 import { edgeEnabled, setEdgeEnabled } from "../edge/edge-state";
 import { API_BASE, API_KEY, DEFAULT_API_BASE, fetchLanPairing, fetchRemoteAccess, isValidApiBase, probeBackend, setApiBase, setApiKey, updateRemoteAccess, type RemoteAccessDto } from "../core/api";
-import { formatPairingText } from "../core/pairing";
+import { formatPairingText, parsePairingText } from "../core/pairing";
 import { saveVerifiedConnection } from "../core/connection-profile";
+import { refreshCollabState } from "../state/collab";
 import { remoteNotify, remoteNotifyDirty, remoteNotifyError, remoteNotifySaving, remotePushTestOk, remotePushTestResult, remotePushTesting, saveRemoteNotify, setRemoteDraft, testRemotePush, toggleRemoteNotifyEnabled } from "../state/remote-push";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
 import { Button } from "../../ui/button";
@@ -187,6 +188,46 @@ export function GeneralTab() {
     } catch (e) {
       apiKeyMsgOk.set(false);
       apiKeyMsg.set(e instanceof Error ? e.message : "保存访问密钥失败");
+    } finally {
+      apiKeySaving.set(false);
+    }
+  };
+
+  const pastePairingString = async () => {
+    if (apiKeySaving()) return;
+    const clip = await Clipboard.readText().catch(() => "");
+    const parsed = parsePairingText(clip);
+    if (!parsed || !parsed.key) {
+      apiKeyMsgOk.set(false);
+      apiKeyMsg.set("剪贴板里没识别到完整的配对串：请让负责人点「复制邀请信息」或「复制配对」后把整段文字发给你。");
+      return;
+    }
+    apiKeySaving.set(true);
+    apiKeyMsg.set(null);
+    try {
+      const result = await saveVerifiedConnection(
+        { base: parsed.base, key: parsed.key },
+        {
+          onSaved: async () => {
+            resetRefreshCaches();
+            await refreshCollabState();
+            await refresh();
+          },
+        },
+      );
+      if (!result.ok) {
+        apiKeyMsgOk.set(false);
+        apiKeyMsg.set(`未连接（探测未通过）：${result.error ?? "目标服务不可达"}`);
+        return;
+      }
+      apiBaseDraft.set(API_BASE);
+      currentBase.set(API_BASE);
+      apiKeyDraft.set(parsed.key);
+      apiKeyMsgOk.set(true);
+      apiKeyMsg.set(parsed.key.startsWith("sbt_") ? "已识别成员邀请配对串，按你的角色加入对应空间。" : "已从配对串自动填入地址与密钥并完成连接。");
+    } catch (e) {
+      apiKeyMsgOk.set(false);
+      apiKeyMsg.set(e instanceof Error ? e.message : "配对连接失败");
     } finally {
       apiKeySaving.set(false);
     }
@@ -409,6 +450,17 @@ export function GeneralTab() {
           <If when={authError() !== null}>
             <Text testID="settings-auth-error-hint" class="text-caption leading-snug text-destructive">{`当前凭据未通过验证：${authError() ?? ""}。可重新填写成员令牌或访问密钥。`}</Text>
           </If>
+          <View class="flex-row items-center justify-between pt-0.5">
+            <Text class="text-caption text-faint">收到负责人发的整段「邀请配对串」？不用拆开抄地址和令牌</Text>
+            <Button
+              testID="settings-pair-paste"
+              label={apiKeySaving() ? "连接中…" : "粘贴邀请配对串"}
+              variant="secondary"
+              size="xs"
+              disabled={apiKeySaving()}
+              onPress={() => void pastePairingString()}
+            />
+          </View>
         </View>
         <View class="gap-2.5 border-t border-border/50 pt-2.5" testID="settings-update-card">
           <View class="flex-row items-center gap-2">
@@ -465,10 +517,10 @@ export function GeneralTab() {
           </If>
         </View>
         <View class="flex-row items-center border-t border-border/50 pt-2.5">
-          <Text class="min-w-0 flex-1 text-caption text-muted-foreground">审批放权、长期规矩与执行记录仍在「权限记忆」里管理</Text>
+          <Text class="min-w-0 flex-1 text-caption text-muted-foreground">审批放权、长期规矩与执行记录都在「治理」页里管理</Text>
           <Button
             testID="settings-open-governance"
-            label="打开权限记忆"
+            label="打开治理页"
             variant="ghost"
             size="sm"
             onPress={() => {

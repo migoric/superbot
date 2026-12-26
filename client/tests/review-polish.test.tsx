@@ -72,7 +72,7 @@ test("桌面：此刻展示今日完成汇总与静默标签，并能一键只�
   await app.waitFor("id:task-task_quiet_now");
 });
 
-test("桌面：自动化拆分为定时与 Webhook 两段；权限记忆页支持跳段筛选", async () => {
+test("桌面：自动化拆分为定时与 Webhook 两段；治理页默认只展开权限放权分区并支持切换", async () => {
   const { routes } = fakeSuperdesk({ records: [doneRecord()] });
   const app = await desktop(routes);
   await app.waitFor("id:nav-automations");
@@ -86,7 +86,12 @@ test("桌面：自动化拆分为定时与 Webhook 两段；权限记忆页支�
 
   await app.press("id:nav-governance");
   await app.waitFor("id:gov-gateway");
-  expect(app.shows("id:gov-memory")).toBe(true);
+  // 默认只展开「权限放权」，不再铺满全部大长页，且卡片不再有手写数字编号
+  expect(app.shows("id:gov-memory")).toBe(false);
+  expect(app.shows("id:gov-view-all")).toBe(false);
+  expect(app.texts()).not.toContain("01");
+  expect(app.texts()).not.toContain("02");
+  expect(app.texts()).toContain("治理");
 
   await app.press("id:gov-view-memory");
   await app.waitFor("id:gov-memory");
@@ -95,8 +100,11 @@ test("桌面：自动化拆分为定时与 Webhook 两段；权限记忆页支�
   await app.press("id:gov-view-trust");
   await app.waitFor("id:gov-gateway");
   expect(app.shows("id:gov-memory")).toBe(false);
-  await app.press("id:gov-view-all");
-  await app.waitFor("id:gov-memory");
+
+  await app.press("id:gov-view-audit");
+  await app.waitFor("id:gov-audit");
+  await app.waitFor("id:data-backup-create");
+  expect(app.shows("id:gov-gateway")).toBe(false);
 });
 
 test("桌面：非负责人打开设置能看到只读模型页签且看不到密钥编辑框", async () => {

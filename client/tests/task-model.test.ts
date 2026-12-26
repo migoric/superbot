@@ -109,7 +109,13 @@ test("纯模型：titleOf 剥掉追问拼接的承接上下文块并只取首行
   expect(titleOf(withCtx)).toBe("把昨天的工作区改动汇总成几句话发给我");
   expect(titleOf(rec({ taskId: "tc2", spec: { messages: [{ role: "user", content: "第一行是标题\n第二行补充说明很长" }] } }))).toBe("第一行是标题");
   const longTitle = "很".repeat(150);
-  expect(titleOf(rec({ taskId: "tc3", spec: { messages: [{ role: "user", content: longTitle }] } })).length).toBe(120);
+  expect(titleOf(rec({ taskId: "tc3", spec: { messages: [{ role: "user", content: longTitle }] } })).length).toBe(28);
+  // 长指令自动提取「…」主题做短标题，完整约束放详情「任务原文」
+  const longPrompt = "请写一篇约500字的笔记，主题是「本地优先 AI 工具的交互设计原则」。要求包含 3 个二级标题、若干加粗要点，不要使用任何工具。";
+  const longRec = rec({ taskId: "tc4", spec: { messages: [{ role: "user", content: longPrompt }] } });
+  expect(titleOf(longRec)).toBe("本地优先 AI 工具的交互设计原则");
+  expect(toTask(longRec).taskText).toBe(longPrompt);
+  expect(titleOf(rec({ taskId: "tc5", spec: { messages: [{ role: "user", content: "@知微 请帮我调研三个向量数据库的差异，要求给出对比表格和最终推荐，字数不限" }] } }))).toBe("调研三个向量数据库的差异");
 });
 
 test("纯模型：isCodingTool 与 codingEngineName 覆盖 claude_code 与四引擎映射", () => {
