@@ -1,0 +1,669 @@
+/**
+ * 看板数据与派生列表：任务信号、详情缓存、轮询刷新、筛选计数与搜索同步
+ * 拆分自原 store.ts（按领域内聚，跨模块依赖显式 import；对外统一门面见 ./store.ts）。
+ */
+import { computed, effect, signal, Notifications, type InputRef } from "nsh";
+import { platform } from "nsh";
+import { hapticNotify } from "../../ui/native";
+import { dismissToast, showToast } from "../../ui/toast";
+import { edgeEnabled, edgeFocusTaskId, edgePresentNonce, edgeWorkbenchOpen } from "../edge/edge-state";
+import { attachmentsPayload, clearAttachments } from "../core/attachments";
+import { applyRemoteNotify } from "./remote-push";
+import {
+  postMemoryFact,
+  deleteAutomation,
+  deleteBotRule,
+  deleteCoderCredential,
+  fetchAutomations,
+  fetchBoard,
+  fetchBots,
+  fetchAppSettings,
+  fetchCodeDefaults,
+  fetchCoders,
+  fetchHive,
+  fetchProjects,
+  fetchAudit,
+  fetchGatewayPolicy,
+  fetchMemory,
+  fetchMarket,
+  fetchSuggestions,
+  fetchTask,
+  revokeMemory,
+  patchAutomation,
+  patchBot,
+  patchAppSettings,
+  patchCodeDefaults,
+  postAutomation,
+  postAutomationRun,
+  postAutomationStructured,
+  postAutomationToggle,
+  postBot,
+  postCancelTask,
+  postCoderCredential,
+  postDecision,
+  postDispatch,
+  postGatewayTrust,
+  postMarketInstall,
+  postRoute,
+  postTaskMeta,
+  type AuditDto,
+  type AutomationDto, type AutomationPrecheckDto,
+  type AutomationScheduleDto,
+  type CodeDefaultsDto,
+  type NotificationPrefsDto,
+  type NotificationScope,
+  type CodeOptsDto,
+  type ProjectDto,
+  type BotDto,
+  type CoderDto,
+  type CoderCredentialsDto,
+  type CodersPayload,
+  type GatewayPolicyDto,
+  type MemoryDto,
+  type MemoryKind,
+  type ContentBlock,
+  type DeliberationViewDto,
+  type HiveBotDto,
+  type HiveResponse,
+  type MarketDto,
+  type RecentDto,
+  type RoutePlanDto,
+  type RuleDto,
+  type TaskRecord,
+  type TemplateDto,
+  type TraceEvent,
+  type TraceSpan,
+} from "../core/api";
+import {
+  fromDto,
+  canExecutePlan,
+  ROUTER_BOT,
+  projectName,
+  toTask as toTaskModel,
+  type TaskState,
+  type Connection,
+  type Task,
+  type Bot,
+  type FilterId,
+  type BotMood
+} from "../core/task-model";
+import {
+  applyCodersPayload,
+  coders,
+  closeCoderKeyDialog,
+  refreshCodersNow,
+} from "./coder-keys";
+import { approvalBlockReason, authError, canApproveTask, collabState, isCollabOwner, isViewer, refreshCollabState } from "./collab";
+import { detailDismissed, phoneManageOpen, view } from "./navigation-store";
+import { recentAsks, templates } from "./dispatch-store";
+import { botById, bots, hiveData } from "./bots-store";
+import { automations } from "./automations-store";
+import { trackTaskNotifications } from "./settings-store";
+import { auditData, gatewayPolicy, memoryData } from "./governance-store";
+
+export function taskFromRecord(rec: TaskRecord): Task {
+  return toTaskModel(rec, bots());
+}
+
+
+
+
+export const HOST_PHONE = platform.os === "ios" || platform.os === "android";
+
+// ---------------------------------------------------------------- 状态
+
+
+export const tasks = signal<Task[]>([]);
+
+export const connection = signal<Connection>("connecting");
+
+export const syncError = signal<string | null>(null);
+
+export const taskDetails = signal<Record<string, TaskRecord>>({});
+/** 详情页「接着交代」与圆桌定稿「一键派行动 / 再辩一轮」的发送状态与错误 */
+
+export const hasMoreOlder = signal(false);
+
+export const filter = signal<FilterId>("all");
+
+export const botFilter = signal<string | null>(null);
+
+export const selectedId = signal<string | null>(null);
+
+export const query = signal("");
+/** 手机端：列表 / 详情两个页面 */
+
+export const tick = signal(0);
+/** 派活输入框的 ref：⌘K 和菜单的「派活…」都聚焦到这里 */
+
+
+export function messageOf(e: unknown): string {
+  if (e instanceof Error && e.message) return e.message;
+  const s = String(e ?? "");
+  return s || "请求失败";
+}
+
+
+let inflight = false;
+
+let again = false;
+
+let loadedExtraRecords = new Map<string, TaskRecord>();
+
+let loadedRecentCount = 0;
+
+let didInitialExtras = false;
+
+let lastSlowFetchAt = 0;
+
+let lastBotsRaw = "";
+
+let lastAutosRaw = "";
+
+let lastHiveRaw = "";
+
+let lastTemplatesRaw = "";
+
+let lastAsksRaw = "";
+
+const taskRawCache = new Map<string, string>();
+
+const taskObjCache = new Map<string, Task>();
+
+/** 切换后端接口地址时调用：清空按内容指纹复用的渲染缓存，确保新服务的数据一定刷进界面 */
+
+export function resetRefreshCaches(): void {
+  lastBotsRaw = "";
+  lastAutosRaw = "";
+  lastHiveRaw = "";
+  lastTemplatesRaw = "";
+  lastAsksRaw = "";
+  taskRawCache.clear();
+  taskObjCache.clear();
+}
+
+/** 切换协作空间时调用：清空当前看板、详情、个人归档与分页缓存，防止 A 空间数据残留在 B 空间视图里 */
+
+export function resetSpaceViewCaches(): void {
+  // 切空间时清掉上一空间弹出的驻留通知，避免 A 空间任务标题残留在 B 空间屏幕
+  dismissToast();
+  resetRefreshCaches();
+  loadedExtraRecords = new Map();
+  loadedRecentCount = 0;
+  didInitialExtras = false;
+  lastSlowFetchAt = 0;
+  taskDetails.set({});
+  tasks.set([]);
+  archivedCache.set([]);
+  selectedId.set(null);
+}
+
+
+export function isHttpClientError(e: unknown): boolean {
+  const status = (e as { status?: unknown } | null)?.status;
+  return typeof status === "number" && status >= 400 && status < 500;
+}
+
+
+export async function refreshBotsNow(): Promise<void> {
+  const serverBots = await fetchBots();
+  lastBotsRaw = JSON.stringify(serverBots);
+  bots.set([...serverBots.map(fromDto), ROUTER_BOT]);
+}
+
+
+export async function refreshGovernance(): Promise<void> {
+  const [gateway, audit, memory] = await Promise.all([
+    fetchGatewayPolicy().catch(() => null),
+    fetchAudit().catch(() => null),
+    fetchMemory().catch(() => null),
+  ]);
+  if (gateway) gatewayPolicy.set(gateway);
+  if (audit) auditData.set(audit);
+  if (memory) memoryData.set(memory);
+}
+
+
+export async function refreshAutomationsNow(): Promise<void> {
+  const autos = await fetchAutomations().catch(() => null);
+  if (autos) automations.set(autos);
+}
+
+/** 拉看板第一页 + bot 名单（核心）；旁路数据按当前视图与节流懒拉，避免空闲时每 1.5s 打满 9 个端点 */
+/**
+ * 任务列表内容指纹（替代每 1.5s 对每个任务做全量 JSON.stringify）：
+ * 只拼接影响卡片/看板渲染的字段摘要，finalText 取长度+首尾片段，liveSteps 取步数+末步状态。
+ */
+
+function taskFingerprint(rec: TaskRecord): string {
+  const r = rec.result;
+  const finalText = typeof r?.finalText === "string" ? r.finalText : "";
+  const live = Array.isArray(rec.liveSteps) ? rec.liveSteps : [];
+  const lastLive = live.length > 0 ? (live[live.length - 1] as unknown as Record<string, unknown>) : undefined;
+  const pend = Array.isArray(rec.pendingApprovals) ? rec.pendingApprovals.length : 0;
+  const u = (rec.usageTotal ?? {}) as Record<string, unknown>;
+  return [
+    rec.status,
+    rec.customTitle ?? "",
+    rec.pinned ? 1 : 0,
+    rec.archived ? 1 : 0,
+    rec.suspendedSince ?? 0,
+    rec.finishedAt ?? 0,
+    pend,
+    finalText.length,
+    finalText.slice(0, 40),
+    finalText.slice(-48),
+    r?.verification?.status ?? "",
+    r?.verification?.revised ? 1 : 0,
+    r?.verification?.notes?.length ?? 0,
+    rec.deliberation?.updatedAt ?? 0,
+    rec.collab?.version ?? "",
+    live.length,
+    String(lastLive?.state ?? lastLive?.status ?? ""),
+    u.inputTokens ?? 0,
+    u.outputTokens ?? 0,
+    rec.codeOpts?.engine ?? "",
+    rec.codeOpts?.mode ?? "",
+  ].join("|");
+}
+
+
+export async function refresh(): Promise<void> {
+  if (inflight) {
+    again = true;
+    return;
+  }
+  inflight = true;
+  try {
+    const wantHive = view() === "hive" || !didInitialExtras;
+    const wantAutos = view() === "automations" || phoneManageOpen() || !didInitialExtras;
+    const wantGov = view() === "governance";
+    const wantSlow = !didInitialExtras || Date.now() - lastSlowFetchAt > 30_000;
+    void refreshCollabState();
+
+    const [board, serverBots, hive, autos, serverCoders, suggestions, slowGateway] = await Promise.all([
+      fetchBoard(),
+      fetchBots(),
+      wantHive ? fetchHive().catch(() => null) : Promise.resolve(null),
+      wantAutos ? fetchAutomations().catch(() => null) : Promise.resolve(null),
+      wantSlow ? fetchCoders().catch(() => null) : Promise.resolve(null),
+      wantSlow ? fetchSuggestions().catch(() => null) : Promise.resolve(null),
+      wantSlow ? fetchGatewayPolicy().catch(() => null) : Promise.resolve(null),
+    ]);
+    if (wantSlow) lastSlowFetchAt = Date.now();
+    if (slowGateway) gatewayPolicy.set(slowGateway);
+    didInitialExtras = true;
+
+    const seen: Record<string, TaskRecord> = {};
+    for (const rec of loadedExtraRecords.values()) seen[rec.taskId] = rec;
+    for (const rec of board.recent) seen[rec.taskId] = rec;
+    for (const rec of board.needsAction) seen[rec.taskId] = rec;
+    // 内容指纹未变的任务复用旧 Task 对象引用，减少整棵列表/卡片的重渲染
+    for (const key of Array.from(taskRawCache.keys())) {
+      if (!(key in seen)) {
+        taskRawCache.delete(key);
+        taskObjCache.delete(key);
+      }
+    }
+    const mapped = Object.keys(seen).map((id) => {
+      const rawJson = taskFingerprint(seen[id]);
+      const prevObj = taskObjCache.get(id);
+      if (prevObj && taskRawCache.get(id) === rawJson) return prevObj;
+      const nextObj = taskFromRecord(seen[id]);
+      taskRawCache.set(id, rawJson);
+      taskObjCache.set(id, nextObj);
+      return nextObj;
+    });
+    mapped.sort((a, b) => b.createdAt - a.createdAt);
+    if (loadedRecentCount === 0) loadedRecentCount = board.recent.length;
+    hasMoreOlder.set(mapped.length < (board.summary?.total ?? mapped.length));
+
+    const botsRaw = JSON.stringify(serverBots);
+    if (botsRaw !== lastBotsRaw) {
+      lastBotsRaw = botsRaw;
+      bots.set([...serverBots.map(fromDto), ROUTER_BOT]);
+    }
+    if (hive) {
+      const hiveRaw = JSON.stringify(hive);
+      if (hiveRaw !== lastHiveRaw) {
+        lastHiveRaw = hiveRaw;
+        hiveData.set(hive);
+      }
+    }
+    if (autos) {
+      const autosRaw = JSON.stringify(autos);
+      if (autosRaw !== lastAutosRaw) {
+        lastAutosRaw = autosRaw;
+        automations.set(autos);
+      }
+    }
+    if (serverCoders) applyCodersPayload(serverCoders);
+    if (suggestions) {
+      const tplRaw = JSON.stringify(suggestions.templates);
+      const asksRaw = JSON.stringify(suggestions.recent);
+      if (tplRaw !== lastTemplatesRaw) {
+        lastTemplatesRaw = tplRaw;
+        templates.set(suggestions.templates);
+      }
+      if (asksRaw !== lastAsksRaw) {
+        lastAsksRaw = asksRaw;
+        recentAsks.set(suggestions.recent);
+      }
+    }
+    const prevTasks = tasks();
+    const tasksUnchanged = prevTasks.length === mapped.length && mapped.every((t, i) => prevTasks[i] === t);
+    if (!tasksUnchanged) tasks.set(mapped);
+    connection.set("online");
+    syncError.set(null);
+    if (authError()) authError.set(null);
+    trackTaskNotifications(mapped);
+
+    if (wantGov) void refreshGovernance();
+
+    // 选中任务：没有详情缓存、状态变了、或圆桌还在推进时，补拉一次完整详情（含 trace / deliberation）
+    const sel = selectedTask();
+    if (sel) {
+      const rawSel = seen[sel.id];
+      const cached = taskDetails()[sel.id];
+      const stale =
+        !cached ||
+        (rawSel !== undefined &&
+          (cached.status !== rawSel.status ||
+            cached.finishedAt !== rawSel.finishedAt ||
+            cached.deliberation?.updatedAt !== rawSel.deliberation?.updatedAt ||
+            cached.collab?.version !== rawSel.collab?.version)) ||
+        sel.deliberation?.status === "running";
+      if (stale) void loadTaskDetail(sel.id);
+    }
+  } catch (e) {
+    const status = (e as { status?: unknown } | null)?.status;
+    if (status === 401 || status === 403) {
+      authError.set(messageOf(e));
+      syncError.set(messageOf(e));
+    } else {
+      connection.set("offline");
+      syncError.set(messageOf(e));
+    }
+  } finally {
+    inflight = false;
+    if (again) {
+      again = false;
+      void refresh();
+    }
+  }
+}
+
+/** 任务列表底部「加载更早」：按服务端 offset 翻更早一页合并去重 */
+
+export async function loadOlderTasks(): Promise<void> {
+  try {
+    const page = await fetchBoard({ limit: 30, offset: loadedRecentCount });
+    const fresh: TaskRecord[] = [];
+    for (const rec of [...page.recent, ...page.needsAction]) {
+      if (!loadedExtraRecords.has(rec.taskId)) {
+        loadedExtraRecords.set(rec.taskId, rec);
+        fresh.push(rec);
+      }
+    }
+    loadedRecentCount += page.recent.length;
+    await refresh();
+  } catch (e) {
+    syncError.set(messageOf(e));
+  }
+}
+
+
+export const archivedCache = signal<Task[]>([]);
+
+
+export const counts = computed(() => {
+  const list = tasks();
+  const seen = new Set(list.filter((t) => t.archived).map((t) => t.id));
+  const extraArchived = archivedCache().filter((t) => t.archived && !seen.has(t.id)).length;
+  return {
+    all: list.filter((t) => !t.archived).length,
+    approval: list.filter((t) => !t.archived && t.state === "needs_approval").length,
+    running: list.filter((t) => !t.archived && (t.state === "running" || t.state === "queued")).length,
+    done: list.filter((t) => !t.archived && (t.state === "done" || t.state === "failed")).length,
+    archived: list.filter((t) => t.archived).length + extraArchived,
+  };
+});
+
+
+function matchesFilters(t: Task, skipQuery = false): boolean {
+  const b = botFilter();
+  if (b && t.botId !== b) return false;
+  const f = filter();
+  if (f === "archived") {
+    if (!t.archived) return false;
+    return true;
+  }
+  if (t.archived) return false;
+  if (f === "approval" && t.state !== "needs_approval") return false;
+  if (f === "running" && t.state !== "running" && t.state !== "queued") return false;
+  if (f === "done" && t.state !== "done" && t.state !== "failed") return false;
+  if (skipQuery) return true;
+  const q = query().trim().toLowerCase();
+  if (q) {
+    const bot = botById(t.botId);
+    const hay = [
+      t.title,
+      t.resultText ?? "",
+      t.error ?? "",
+      bot?.name ?? "",
+      bot?.role ?? "",
+      ...t.steps.map((s) => s.label),
+      ...t.pending.flatMap((p) => [p.action, p.detail]),
+    ]
+      .join("\n")
+      .toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
+}
+
+
+const LANE: Record<TaskState, number> = {
+  needs_approval: 0,
+  running: 1,
+  queued: 1,
+  done: 2,
+  failed: 2,
+};
+
+/**
+ * 列表看到的顺序：等你拍板的在最上，其次进行中，最后已结束；组内新任务在上。
+ * 默认选中的是「屏幕上的第一条」，所以它和列表里高亮的那行永远是同一条。
+ */
+
+export function visibleTasks(): Task[] {
+  const base = tasks();
+  if (filter() === "archived") {
+    const seen = new Set(base.filter((t) => t.archived).map((t) => t.id));
+    const merged = [...base, ...archivedCache().filter((t) => !seen.has(t.id))];
+    return merged.filter((t) => matchesFilters(t)).sort((a, b) => b.createdAt - a.createdAt);
+  }
+  const local = base.filter((t) => matchesFilters(t));
+  const q = query().trim();
+  if (q && filter() !== "archived") {
+    const seen = new Set(local.map((t) => t.id));
+    for (const rec of remoteSearchRecords()) {
+      if (seen.has(rec.taskId)) continue;
+      const t = taskFromRecord(rec);
+      if (matchesFilters(t)) local.push(t);
+    }
+  }
+  return local.sort(
+    (a, b) =>
+      LANE[a.state] - LANE[b.state] ||
+      Number(b.pinned === true) - Number(a.pinned === true) ||
+      b.createdAt - a.createdAt,
+  );
+}
+
+/** 选中的任务；它被筛掉时退回到列表里的第一条，详情永远说的是屏幕上看得见的任务。 */
+
+export function selectedTask(): Task | undefined {
+  if (detailDismissed()) return undefined;
+  const list = visibleTasks();
+  const id = selectedId();
+  const base = list.find((t) => t.id === id) ?? list[0];
+  if (!base) return undefined;
+  return withDetail(base);
+}
+
+/** 把 /tasks/:id 拉到的完整详情（trace 推导出的 steps/sessions、deliberation）合并进列表项，列表最新状态优先 */
+
+function withDetail(base: Task): Task {
+  const rec = taskDetails()[base.id];
+  if (!rec) return base;
+  const full = taskFromRecord(rec);
+  const steps = full.steps.length > 0 ? full.steps : base.steps;
+  return {
+    ...full,
+    title: base.title,
+    customTitle: base.customTitle,
+    archived: base.archived,
+    pinned: base.pinned,
+    cancelled: base.cancelled ?? full.cancelled,
+    state: base.state,
+    steps,
+    resultText: base.state === "done" ? (full.resultText ?? base.resultText) : base.resultText,
+    pending: base.state === "needs_approval" ? (full.pending.length > 0 ? full.pending : base.pending) : [],
+    deliberation: rec.deliberation ?? base.deliberation,
+    collab: full.collab ?? base.collab,
+  };
+}
+
+
+const detailInflight = new Set<string>();
+
+export async function loadTaskDetail(taskId: string): Promise<void> {
+  if (detailInflight.has(taskId)) return;
+  detailInflight.add(taskId);
+  try {
+    const rec = await fetchTask(taskId);
+    taskDetails.update((m) => {
+      const cur = m[taskId];
+      // 防旧包覆盖新协作状态：在途详情响应回来时若已有更新的协作版本，保留新版协作字段
+      if (cur && (cur.collab?.version ?? 0) > (rec.collab?.version ?? 0)) {
+        return { ...m, [taskId]: { ...rec, collab: cur.collab } };
+      }
+      return { ...m, [taskId]: rec };
+    });
+  } catch {
+    // 详情接口暂时不可用时用列表数据兜底，不打断页面
+  } finally {
+    detailInflight.delete(taskId);
+  }
+}
+
+/**
+ * 每条任务的起点取 startedAt ?? createdAt —— 这段等待是 superdesk 真正耗掉的时间。
+ * 没结束的（running / 待批准）算到此刻；读 tick() 让界面每秒重算。
+ */
+
+export function elapsed(task: Task): string {
+  // 已结束任务的时间固定不变，不订阅每秒时钟，避免整列历史卡片每秒重渲染
+  if (task.finishedAt == null) tick();
+  const start = task.startedAt ?? task.createdAt;
+  const end = task.finishedAt ?? Date.now();
+  const s = Math.max(0, Math.round((end - start) / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${String(m % 60).padStart(2, "0")}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
+/** 派活时实时预判：和 superdesk Router 的 system prompt 同一套判断规则。 */
+
+export function setFilter(id: FilterId) {
+  view.set("tasks");
+  filter.set(id);
+  botFilter.set(null);
+}
+
+/** 对当前选中的任务执行命令；不适用时静默，菜单的 disabled 负责提示不可用 */
+
+
+export function isTaskActive(t: Task): boolean {
+  return t.state === "running" || t.state === "queued" || t.state === "needs_approval";
+}
+
+
+export function applyLocalMeta(id: string, patch: Partial<Task>): void {
+  tasks.update((list) => list.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+  archivedCache.update((list) => list.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+  remoteSearchRecords.update((list) =>
+    list.map((r) =>
+      r.taskId === id
+        ? {
+            ...r,
+            ...(patch.title !== undefined ? { customTitle: patch.title } : {}),
+            ...(patch.archived !== undefined ? { archived: patch.archived } : {}),
+            ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
+          }
+        : r,
+    ),
+  );
+}
+
+export const remoteSearchRecords = signal<TaskRecord[]>([]);
+
+export function startSearchSync(): void {
+  if (searchSyncStarted) return;
+  searchSyncStarted = true;
+  effect(() => {
+    if (filter() !== "archived") return;
+    fetchBoard({ archived: true, limit: 60 })
+      .then((b) => {
+        const mapped = new Map<string, Task>();
+        for (const rec of [...b.recent, ...b.needsAction]) mapped.set(rec.taskId, taskFromRecord(rec));
+        archivedCache.update((prev) => {
+          for (const t of prev) if (!mapped.has(t.id) && t.archived) mapped.set(t.id, t);
+          return [...mapped.values()];
+        });
+      })
+      .catch(() => {});
+  });
+  effect(() => {
+    const q = query().trim();
+    if (searchSyncTimer) clearTimeout(searchSyncTimer);
+    const seq = ++searchSeq;
+    if (!q || filter() === "archived") {
+      if (remoteSearchRecords().length > 0) remoteSearchRecords.set([]);
+      return;
+    }
+    searchSyncTimer = setTimeout(() => {
+      void fetchBoard({ limit: 40, q })
+        .then((b) => {
+          if (seq !== searchSeq || query().trim() !== q) return;
+          const seen = new Set<string>();
+          const merged: TaskRecord[] = [];
+          for (const rec of [...b.needsAction, ...b.recent]) {
+            if (seen.has(rec.taskId)) continue;
+            seen.add(rec.taskId);
+            merged.push(rec);
+          }
+          remoteSearchRecords.set(merged);
+        })
+        .catch(() => {});
+    }, 250);
+  });
+}
+
+// ---------------------------------------------------------------- 自动化结构化排期与运行历史
+
+
+let searchSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+let searchSyncStarted = false;
+
+let searchSeq = 0;
+
+/** 后端全文搜索：本地即时过滤之外，防抖 250ms 去服务端搜未加载进列表的历史任务 */
+
+
+export const actionError = signal<string | null>(null);

@@ -6,7 +6,7 @@ import { Scroll, Text, View } from "nsh";
 import { Dialog, Switch } from "nsh/base";
 import { SHADOW_FLOAT } from "../../ui/atmosphere";
 import { Button } from "../../ui/button";
-import { MarkdownBody } from "../../ui/markdown";
+import { MarkdownBody } from "../board/markdown-body";
 import { riseIn } from "../../ui/motion";
 import { ProgressLine } from "../../ui/progress";
 import { formatBytes, updateProgressPercent } from "./update-model";

@@ -1,0 +1,91 @@
+/**
+ * 前端架构与工具链门禁（由 scripts/run-tests.mjs 自动发现并在独立子进程运行）：
+ * 1. ui/ 为纯展示组件层：不依赖业务状态层 features/state，也不依赖任何 feature 视图目录；
+ * 2. 状态层按领域拆分：store.ts 只做 re-export 门面（禁止重新长回上帝文件），8 个领域模块存在且单文件不超过 900 行；
+ * 3. 业务 Markdown 正文唯一归属 features/board/markdown-body.tsx（不在 ui/ 留同名副本）；
+ * 4. TypeScript 工具链锁定 7.1 主版本系列。
+ */
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, dirname, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SERVER_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const REPO_ROOT = join(SERVER_ROOT, '..');
+const CLIENT_DIR = join(REPO_ROOT, 'client');
+
+let passed = 0;
+function ok(cond: unknown, msg: string): asserts cond {
+  assert.ok(cond, msg);
+  passed++;
+}
+
+function walkFiles(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) walkFiles(p, out);
+    else if (p.endsWith('.ts') || p.endsWith('.tsx')) out.push(p);
+  }
+  return out;
+}
+
+function main(): void {
+  // 1. ui/ 纯展示层
+  const uiFiles = walkFiles(join(CLIENT_DIR, 'ui'));
+  ok(uiFiles.length >= 15, `ui/ 基础组件文件齐全（${uiFiles.length} 个）`);
+  for (const file of uiFiles) {
+    const text = readFileSync(file, 'utf8');
+    const rel = relative(CLIENT_DIR, file);
+    const imports = [...text.matchAll(/(?:import|export)\s[^;]*?from\s+["']([^"']+)["']/g)].map((m) => m[1]!);
+    for (const spec of imports) {
+      assert.ok(!spec.includes('features/state'), `${rel} 不得依赖业务状态层（发现 ${spec}）`);
+      assert.ok(!spec.includes('features/board') && !spec.includes('features/dispatch') && !spec.includes('features/bots'), `${rel} 不得依赖业务视图组件（发现 ${spec}）`);
+    }
+  }
+  ok(true, 'ui/ 不依赖 features/state 或业务视图目录');
+
+  // 2. 状态层领域模块与门面约束
+  const stateDir = join(CLIENT_DIR, 'features/state');
+  const storeText = readFileSync(join(stateDir, 'store.ts'), 'utf8');
+  const storeLines = storeText.split('\n').filter((l) => l.trim().length > 0);
+  ok(storeLines.length < 60, `store.ts 保持薄门面（当前 ${storeLines.length} 个非空行 < 60）`);
+  ok(!storeText.includes('signal('), 'store.ts 不再定义业务 signal（由各领域的模块定义）');
+
+  const domainModules = [
+    'board-store.ts',
+    'navigation-store.ts',
+    'dispatch-store.ts',
+    'task-actions.ts',
+    'bots-store.ts',
+    'automations-store.ts',
+    'settings-store.ts',
+    'governance-store.ts',
+  ];
+  for (const name of domainModules) {
+    const p = join(stateDir, name);
+    ok(existsSync(p), `领域状态模块存在：${name}`);
+    const n = readFileSync(p, 'utf8').split('\n').length;
+    ok(n < 900, `${name} 单文件行数 ${n} < 900（防上帝文件回潮）`);
+  }
+
+  // 3. MarkdownBody 位置唯一
+  ok(existsSync(join(CLIENT_DIR, 'features/board/markdown-body.tsx')), 'MarkdownBody 位于 features/board/markdown-body.tsx');
+  ok(!existsSync(join(CLIENT_DIR, 'ui/markdown.tsx')), 'ui/markdown.tsx 旧路径已移除（无重复实现）');
+  ok(!existsSync(join(CLIENT_DIR, 'ui/task-checks.ts')), 'ui/task-checks.ts 已随正文移入 board/');
+
+  // 4. TypeScript 7.1 版本约束
+  const pkg = JSON.parse(readFileSync(join(SERVER_ROOT, 'package.json'), 'utf8')) as { devDependencies?: Record<string, string> };
+  const tsRange = pkg.devDependencies?.typescript ?? '';
+  ok(/^\^?7\.1\./.test(tsRange), `typescript 版本锁定 7.1 系列（当前 ${tsRange}）`);
+  const tsconfig = JSON.parse(readFileSync(join(SERVER_ROOT, 'tsconfig.json'), 'utf8')) as { compilerOptions?: { types?: string[] } };
+  ok(Array.isArray(tsconfig.compilerOptions?.types) && tsconfig.compilerOptions!.types!.includes('node'), 'tsconfig.json 显式声明 types: ["node"]（适配 TS 7）');
+
+  console.log(`\nclient-architecture 测试全部通过（${passed} 项断言）`);
+}
+
+try {
+  main();
+} catch (e) {
+  console.error('client-architecture 测试失败：', e);
+  process.exit(1);
+}

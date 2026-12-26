@@ -5,7 +5,7 @@
 本仓库是 `SuperBot` 的统一 Monorepo，由两个原本独立的仓库合并而来（两边的完整 git 提交历史均已保留）：
 
 - **`client/`** —— 原生桌面与手机客户端（原 `botfloor` 仓库，NSH + TypeScript/TSX + Signals，桌面与 iOS 共用同一份视图与状态层）。
-- **`server/`** —— 本地常驻 Agent 后端（原 `superdesk` 仓库，Node + TypeScript，负责 Router 分派、多引擎编程、圆桌交锋、审批放权与数据持久化）。
+- **`server/`** —— 本地常驻 Agent 后端（原 `superdesk` 仓库，Node + TypeScript 7.1，负责 Router 分派、多引擎编程、圆桌交锋、审批放权与数据持久化）。
 
 两端之间只通过本机 HTTP 通信（默认 `http://127.0.0.1:8788`），数据落盘在用户目录 `~/.superdesk/data`，不在仓库内；后端生产代码与依赖也安装在 `~/.superdesk/runtime`（仅当通过新版 `service.sh` 安装或重启后），由 launchd 直接运行该独立副本，移动或清理源码目录不影响已安装服务和业务数据。
 

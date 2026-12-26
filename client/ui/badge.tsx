@@ -1,5 +1,5 @@
 import { Text, View } from "nsh";
-import { STATE_META, type TaskState } from "../features/state/store";
+import { STATE_META, type TaskState } from "../features/core/task-model";
 
 /** 状态指示（v33）：一颗小圆点 + 状态文字，不套彩色胶囊底。 */
 const DOT: Record<TaskState, string> = {

@@ -21,6 +21,7 @@ import {
   draft,
   openSettings,
   previewRouteSoon,
+  recordMentionPick,
   resetCodeDefaults,
   resetDeliberateSeats,
   toggleDeliberateSeat,
@@ -368,6 +369,7 @@ export function Composer(props?: { compact?: boolean }) {
   };
   const pickMention = (b: { id: string; name: string }) => {
     const m = activeMentionRange(draft(), mentionCaret()) ?? { start: 0, end: 0, query: "" };
+    recordMentionPick(b);
     const insert = `@${b.name} `;
     const next = draft().slice(0, m.start) + insert + draft().slice(m.end);
     const nextCaret = m.start + insert.length;

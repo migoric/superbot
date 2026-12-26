@@ -89,27 +89,45 @@ nsh test tests/settings-governance.test.tsx --filter 主模型   # 指定文件�
 │   │   ├── api.ts                  #   DTO 类型与 HTTP 客户端、端点封装、密钥请求头
 │   │   ├── task-model.ts           #   纯函数领域模型：TaskRecord→Task、derive、buildSessions、cleanErrorText
 │   │   └── attachments.ts          #   派活附件选择、读取与编码
-│   ├── state/                      # 全局响应式状态与 actions
-│   │   ├── store.ts                #   主 store（任务、连接、派活、审批、治理、筛选等 signal 与轮询）
-│   │   ├── coder-keys.ts           #   四引擎密钥配置切片（store.ts 兼容 re-export）
+│   ├── state/                      # 全局响应式状态与 actions（按领域内聚的独立模块 + store.ts 兼容门面）
+│   │   ├── store.ts                #   仅 re-export 的薄门面（< 60 行，不定义 signal；新代码建议直接 import 领域模块）
+│   │   ├── board-store.ts          #   看板数据、详情缓存、轮询刷新、筛选与计数、搜索同步
+│   │   ├── navigation-store.ts     #   视图导航、详情开合与命令面板开合
+│   │   ├── dispatch-store.ts       #   草稿、结构化 @ 点名 botIds、路由预判、圆桌、快捷派活与引用追问
+│   │   ├── task-actions.ts         #   审批、取消、归档与撤销、重命名、重派与续派
+│   │   ├── bots-store.ts           #   专员名单、蜂巢、专员表单与助手市场
+│   │   ├── automations-store.ts    #   自动化定时任务与结构化排期编辑
+│   │   ├── settings-store.ts       #   设置弹窗、编程默认参数、通知偏好与系统/Toast 提醒
+│   │   ├── governance-store.ts     #   治理策略信号、记忆增删与工具/目录信任开关
+│   │   ├── coder-keys.ts           #   四引擎密钥配置切片
 │   │   ├── router-config.ts        #   主 Router 模型配置与测试保存切片
-│   │   ├── collab.ts               #   多人协作空间状态（身份/角色守卫、空间切换与空间 CRUD、成员/额度/所属空间管理、我的推送、事件长轮询循环、认领/指派 409 同步）
+│   │   ├── collab.ts               #   多人协作空间状态（身份/角色守卫、空间 CRUD、成员/额度、我的推送、事件长轮询）
+│   │   ├── rsi.ts                  #   RSI / 手艺库状态切片
 │   │   └── remote-push.ts          #   远程推送设置切片
 │   ├── board/                      # 任务看板与详情
 │   │   ├── now.tsx                 #   「此刻」工作台视图
 │   │   ├── task-list.tsx           #   任务列表（筛选、搜索、批量归档、置顶）
-│   │   ├── inspector.tsx           #   右侧详情面板（审批卡、协作与跟进卡（认领/指派/实名备注）、diff 卡、操作菜单）
+│   │   ├── inspector.tsx           #   右侧详情面板（审批卡、协作备注、diff 卡、执行轨迹与拓扑装配）
+│   │   ├── markdown-body.tsx       #   业务 Markdown 正文（链接/选区引用/searchMatches/代码块动作/清单勾选/自定义胶囊）
+│   │   ├── task-checks.ts          #   任务清单勾选回写与 Storage 持久化（纯逻辑 + signal 缓存）
+│   │   ├── topology-model.ts      #   委派拓扑纯函数布局模型（节点坐标、贝塞尔端点，纯 TSX 不引 Rust 图引擎）
+│   │   ├── delegation-topology.tsx#   委派拓扑视图（原生 Canvas 连线 + 节点卡）
+│   │   ├── agent-card-model.ts     #   受控生成式卡片白名单协议与校验（仅 decision 拍板卡）
+│   │   ├── agent-action-cards.tsx  #   方案拍板卡组件（动作只走 continueTask 后端续派回路）
 │   │   ├── session.tsx             #   会话模式视图（多 Agent 对话流）
 │   │   ├── deliberation.tsx        #   圆桌交锋视图与定稿卡
+│   │   ├── live-stream.tsx         #   实时流式思考/正文面板
 │   │   ├── quick-trust.tsx         #   审批卡「顺手放权」二次确认
 │   │   ├── toolbar.tsx             #   顶部工具栏
 │   │   └── rail.tsx                #   左侧导航栏与底部入口
 │   ├── dispatch/                   # 派活入口
-│   │   ├── composer.tsx            #   主输入框（圆桌开关、附件、草稿、发送）
+│   │   ├── composer.tsx            #   主输入框（原生 Input + @ 候选弹窗，回车发送；记录结构化 botIds）
+│   │   ├── mention-model.ts        #   @ 提及纯模型（RichEditor doc JSON → text/botIds、草稿提及裁剪）
+│   │   ├── mention-editor.tsx      #   RichEditor 真 botId 原子提及编辑器（胶囊节点、suggestion 联想；用于多行备注）
 │   │   ├── composer-extras.tsx     #   输入框辅助组件
 │   │   ├── quick.tsx               #   ⇧⌘Space 快捷派活弹窗
-│   │   ├── palette.tsx             #   ⌘K 命令面板
-│   │   └── commands.ts             #   命令面板的命令定义与动作分发
+│   │   ├── palette.tsx             #   ⌘K 命令面板（原生 Command）
+│   │   └── commands.ts             #   全局快捷键（keymap.bind）与原生菜单定义
 │   ├── bots/                       # 专员与组织
 │   │   ├── hive.tsx                #   蜂巢视图（专员状态总览）
 │   │   ├── bot-form.tsx            #   新建 / 编辑专员表单
@@ -128,12 +146,13 @@ nsh test tests/settings-governance.test.tsx --filter 主模型   # 指定文件�
 │   └── mobile/
 │       └── phone.tsx               # 移动端壳（底部 Tab、手机任务/详情/管理/圆桌视图）
 │
-├── ui/                             # 通用设计系统（原子组件，零业务依赖）
+├── ui/                             # 纯展示设计系统（只引用基础常量 core/task-model，零状态层/业务视图依赖）
 │   ├── glass/                      #   Liquid Glass 材质组件族
-│   ├── avatar.tsx                  #   Bloub 毛绒角色原生帧动画头像
+│   ├── avatar.tsx                  #   角色帧动画头像
 │   ├── icon.tsx                    #   图标注册表（唯一引用 assets/icons 的地方）
-│   ├── markdown.tsx                #   原生 TextView Markdown 渲染封装
-│   └── …                           #   button / badge / blur / motion / native / progress 等
+│   ├── image-viewer.tsx            #   支持缩放/平移的图片预览弹窗
+│   ├── toast.tsx                   #   统一 ToastManager + ToastStack 通知（支持主/次动作按钮与 updateToast）
+│   └── …                           #   button / badge / blur / motion / native / progress / tooltip 等
 │
 ├── assets/
 │   ├── avatars/                    # 7 组角色 × 4 状态的原生动画帧图（PNG）
@@ -159,12 +178,35 @@ nsh test tests/settings-governance.test.tsx --filter 主模型   # 指定文件�
 
 ---
 
-## 4. 维护约定（新代码放哪里）
+## 4. 架构分层与维护约定（新代码放哪里）
+
+### 依赖方向铁律（有自动化测试守护）
+
+```
+App.tsx（装配壳：窗口/主题/全局快捷键/路由舞台）
+   ↓
+features/<domain>/*.tsx（业务视图与领域交互）
+   ↓
+features/state/<domain>-store.ts（按领域拆分的响应式状态与 actions）
+   ↓
+features/core/（api.ts HTTP 客户端、protocol-types.ts 协议 DTO、task-model.ts 纯模型）
+```
+
+- **`ui/` 是纯展示层**：只放通用组件与设计 token，不得 import `features/state` 或任何业务视图目录（最多引用 `core/task-model` 的纯类型/常量如 `STATE_META`）。业务正文渲染器 `MarkdownBody` 因绑定了追问引用、代码交给鲁班等业务回调，归属 `features/board/markdown-body.tsx`，不放 `ui/`。
+- **状态层按领域 import**：原 2500+ 行 `store.ts` 已拆成上表 8 个领域模块；`store.ts` 保留为只做 `export *` 的兼容门面。**新代码建议直接 import 对应领域模块**（如 `from "../state/dispatch-store"`），让模块边界在编辑器里一目了然。跨模块引用在函数体内使用，避免顶层立即求值形成循环依赖 TDZ。
+- **自动化门禁**：`server/test/client-architecture.ts`（随 `npm run test:server` 自动运行）断言：`ui/` 无状态层依赖、`store.ts` 保持薄门面、8 个领域模块单文件 < 900 行、`MarkdownBody` 路径唯一、服务端 `typescript` 锁定 7.1 系列且 `tsconfig.json` 声明 `types: ["node"]`。
+
+### 日常约定
 
 - **新增一个业务页面/面板**：放进对应 `features/<domain>/` 目录，文件用短横线小写命名（如 `board/diff-viewer.tsx`）；该域只此一个主文件时用 `index.tsx`（参考 `automations/`）。
-- **跨域共享的纯函数/类型**：放 `features/core/`；需要读写全局 signal 的逻辑放 `features/state/`。
-- **通用 UI 原子组件**：放 `ui/`，不得 import `features/*` 或 `store`。
+- **跨域共享的纯函数/类型**：放 `features/core/`；需要读写全局 signal 的逻辑按上面 8 个领域放进对应的 `features/state/<domain>-*.ts`，纯计算函数尽量单独放 `*-model.ts`（不挂组件即可毫秒级单测）。
 - **测试**：所有 `*.test.ts(x)` 放 `tests/` 并按领域命名；涉及界面的复用 `tests/harness.ts` 的 `fakeSuperdesk()` + `desktop()` / `phone()`（入口已写为 `../App.tsx`）；纯逻辑直接同步 `test(...)`，不要为纯函数开 App 引擎。
-- **大文件控制**：单文件接近 800 行时优先按职责拆分子组件或纯函数（`settings/` 与 `task-model.ts` 即按此原则从千行文件拆出）。
+- **大文件控制**：单文件接近 800 行时优先按职责拆分子组件或纯函数。
+
+### 三个 P2 架构决策记录（2026-12-26）
+
+1. **`@` 真 botId 提及与聊天输入框分工**：`RichEditor` 的原子 mention 节点（存真实 `id`/`label`，Backspace 整块删）+ `suggestion` 内核插件联想已落地为 `dispatch/mention-editor.tsx`，用在 **Enter 天然换行的协作备注** 多行场景。实测 NSH 0.11 桌面原生输入框保留普通 Enter 用于分段，`RichEditorPlugin.captureKeys` 的 JS 回调在桌面 Enter 上不触发，外层 `captureKeys` 也抢不过原生输入——因此聊天主派活框继续用回车语义成熟的 `<Input>`（同样支持 `@` 候选弹窗），并把弹窗点选的**真实 `botIds`** 结构化传给 `/route` 与 `/dispatch`（后端校验后做目标兜底并向 Router 注入可信的协同点名上下文），兼顾零改名/重名歧义与原生中文输入体验。
+2. **委派拓扑用纯 TSX `Canvas` 而非 Rust `nsh-graph`/`nsh-flow`**：拓扑只是确定性分层布局 + 贝塞尔连线，纯函数布局模型（`topology-model.ts`）配原生 `<Canvas>` 即可高质量完成，避免引入 Rust nshm 破坏纯 TSX OTA 热更链路。仅在存在委派会话或多于一个会话时显示，避免普通单工具任务信息过载。
+3. **生成式 UI 走自有白名单协议而非直接放行第三方 A2UI 全量能力**：`agent-card-model.ts` 只接受 ```agent-card 围栏内的 `type: "decision"` 拍板卡（2–4 个选项、严格长度与字符白名单），唯一动作是调用既有 `continueTask` 走后端权限与任务续派校验，绝不执行模型声明的任意 URL/命令。
 
 更完整的踩坑与版本演进细节见 [`docs/development-log.md`](docs/development-log.md)，后端架构见 [`../server/README.md`](../server/README.md)，全局总览见 [`../README.md`](../README.md)。

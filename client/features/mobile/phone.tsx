@@ -9,7 +9,7 @@ import { Icon } from "../../ui/icon";
 import { riseIn, springRise, waveDelay } from "../../ui/motion";
 import { glassStyle, hapticSelection } from "../../ui/native";
 import { ProgressLine } from "../../ui/progress";
-import { MarkdownBody } from "../../ui/markdown";
+import { MarkdownBody } from "../board/markdown-body";
 import { API_BASE, API_KEY, postTaskExport, probeBackend, setApiBase, setApiKey } from "../core/api";
 import {
   approve,

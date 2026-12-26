@@ -3,7 +3,7 @@ import { BotAvatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import { StatusBadge } from "../../ui/badge";
 import { MONO } from "../../ui/type";
-import { MarkdownBody } from "../../ui/markdown";
+import { MarkdownBody } from "./markdown-body";
 import { LiveStreamPanel } from "./live-stream";
 import { SETTLE } from "../../ui/atmosphere";
 import { enterSpec, riseIn, waveDelay } from "../../ui/motion";

@@ -1,6 +1,6 @@
 import { Image, View } from "nsh";
 import type { ImageAsset } from "nsh";
-import type { BotMood } from "../features/state/store";
+import type { BotMood } from "../features/core/task-model";
 
 import routerIdle from "../assets/avatars/router-idle.png";
 import routerWorking from "../assets/avatars/router-working.png";

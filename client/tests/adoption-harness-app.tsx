@@ -1,5 +1,5 @@
 import { Text, View, mount, signal } from "nsh";
-import { MarkdownBody } from "../ui/markdown";
+import { MarkdownBody } from "../features/board/markdown-body";
 import { ProgressLine } from "../ui/progress";
 import { Toaster, showToast, updateToast } from "../ui/toast";
 import { ImagePreviewDialog } from "../ui/image-viewer";

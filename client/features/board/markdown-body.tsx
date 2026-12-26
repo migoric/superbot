@@ -2,12 +2,12 @@ import { Clipboard, Overlay, Text, View, computed, createMotion, effect, signal 
 import { Button as BaseButton, TextView } from "nsh/base";
 import type { TextViewRange, TextViewRef } from "nsh/base";
 import type { Bounds, JSX } from "nsh";
-import { quoteIntoComposer, handCodeToCoder, tasks, bots } from "../features/state/store";
-import { taskCode } from "../features/core/task-model";
-import { HintTooltip } from "./tooltip";
-import { Icon } from "./icon";
+import { quoteIntoComposer, handCodeToCoder, tasks, bots } from "../state/store";
+import { taskCode } from "../core/task-model";
+import { HintTooltip } from "../../ui/tooltip";
+import { Icon } from "../../ui/icon";
 import { applyTaskCheckOverrides, taskCheckOverridesFor, toggleTaskCheckOverride } from "./task-checks";
-import { ImagePreviewDialog } from "./image-viewer";
+import { ImagePreviewDialog } from "../../ui/image-viewer";
 
 /**
  * AI 产出的正文统一走 NSH 原生 TextView 渲染 Markdown：

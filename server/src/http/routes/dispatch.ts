@@ -41,13 +41,21 @@ export function createDispatchRoutes(s: HttpServices): RouteDef[] {
       const sanitized = runtime().sanitizeDispatch(task, source, `dispatch:${Date.now().toString(36)}`);
       task = sanitized.text;
       const bots = listBots();
+      // 结构化 @ 点名（前端候选弹窗选中后传 botIds）：存真实 botId，不受同名/半截名字影响
+      const rawBotIds = Array.isArray(body.botIds)
+        ? (body.botIds as unknown[]).filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim()).slice(0, 5)
+        : [];
+      const validBotIds = [...new Set(rawBotIds)].filter((id) => id !== 'assistant');
+      const invalidBotId = validBotIds.find((id) => !findBot(id));
+      if (invalidBotId) return json(res, 400, { error: `没有叫「${invalidBotId}」的专员` });
+      const firstIdTarget = validBotIds.length > 0 ? (findBot(validBotIds[0]!) ?? undefined) : undefined;
       // 点名某位专员（快捷派活 / 派活卡的「指定」）：不用关键词猜，直接交给那位
       const rawBot = typeof body.botId === 'string' ? body.botId.trim() : '';
       const explicit = rawBot && rawBot !== 'assistant' ? findBot(rawBot) : undefined;
       if (rawBot && rawBot !== 'assistant' && !explicit) return json(res, 400, { error: `没有叫「${rawBot}」的专员` });
       // 文本里 @ 了某位专员（「@信雅 把这句话……」）也算点名
       const mention = resolveMention(task, bots);
-      const target = explicit ?? mention ?? undefined;
+      const target = explicit ?? firstIdTarget ?? mention ?? undefined;
       if (target?.id === 'ops' && !MOCK && !localBridgeAvailable()) {
       return json(res, 409, {
         error: '妙手的本机界面执行桥当前不可用（非 macOS 或 SUPERDESK_AX_BRIDGE=0）。可先交给鲁班改代码，或知微/主笔处理文本。',
@@ -115,10 +123,7 @@ export function createDispatchRoutes(s: HttpServices): RouteDef[] {
       // 3) 圆桌探讨：前端「圆桌探讨」开关（deliberate: true）或明确讨论措辞触发
       const forceDeliberate = body.deliberate === true || body.mode === 'deliberate';
       if (forceDeliberate || (isDeliberateText(task) && !explicit)) {
-      const rawBotIds = Array.isArray(body.botIds)
-        ? (body.botIds as unknown[]).filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 5)
-        : undefined;
-      const participantSeed = rawBotIds ?? (target ? [target.id] : undefined);
+      const participantSeed = validBotIds.length > 0 ? validBotIds : (target ? [target.id] : undefined);
       const seed = buildDeliberateSeed(
         `rt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
         participantSeed,
@@ -145,12 +150,17 @@ export function createDispatchRoutes(s: HttpServices): RouteDef[] {
       }
 
       // 4) 普通派活
+      const mentionedLabels = validBotIds.map((id) => `${findBot(id)?.name ?? id}（${id}）`).join('、');
+      const mentionExtraContext = validBotIds.length >= 2
+        ? `【用户 @ 点名协同】用户在输入框里通过 @ 明确点名了这些专员协同执行：${mentionedLabels}。请中枢优先委派给上述专员分工完成并汇总结果，不要把多份活全压给一个专员。`
+        : undefined;
       const record = await submitTask(task, {
       source,
       botId: target?.id,
       contextId,
       idempotencyKey,
       ...(codeOpts ? { codeOpts } : {}),
+      ...(mentionExtraContext ? { extraContext: mentionExtraContext } : {}),
       attachments,
       spaceId,
       ...(quiet ? { quiet: true } : {}),

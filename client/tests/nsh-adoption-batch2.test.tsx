@@ -4,7 +4,7 @@ import {
   applyTaskCheckOverrides,
   taskCheckedAtIndex,
   toggleMarkdownTaskAtIndex,
-} from "../ui/task-checks";
+} from "../features/board/task-checks";
 import { desktop, fakeSuperdesk, doneRecord, type FakeRecord } from "./harness";
 
 test("任务清单 Markdown 回写：按序号切换勾选、跳过代码围栏、支持多种列表符，覆盖表不漂移", () => {

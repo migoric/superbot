@@ -7,7 +7,10 @@ import { Button } from "../../ui/button";
 import { Icon } from "../../ui/icon";
 import { StatusBadge } from "../../ui/badge";
 import { Kbd } from "../../ui/kbd";
-import { MarkdownBody } from "../../ui/markdown";
+import { MarkdownBody } from "./markdown-body";
+import { MentionRichEditor } from "../dispatch/mention-editor";
+import { DelegationTopology } from "./delegation-topology";
+import { AgentActionCards } from "./agent-action-cards";
 import { showToast } from "../../ui/toast";
 import { PaperGrain } from "../../ui/paper-grain";
 import { MONO } from "../../ui/type";
@@ -25,6 +28,7 @@ import {
   appendInlineQuote,
   approve,
   botById,
+  bots,
   cancelTask,
   continueTask,
   registerFollowupQuoteSink,
@@ -36,6 +40,7 @@ import {
   botFilter,
   taskMood,
   closeDetail,
+  setDetailMode,
   prepareRedispatchEdit,
   query,
   detailMode,
@@ -390,15 +395,15 @@ function CollabSection(props: { task: () => Task }) {
       </View>
 
       <View class="flex-row items-center gap-2">
-        <Input
-          testID="task-note-input"
-          value={noteText()}
-          onChange={({ value }) => noteText.set(value)}
-          onSubmit={() => void sendNote()}
-          submitBehavior="submit"
-          placeholder="写一条协作备注（成员都能看见）…"
-          class="h-9 min-w-0 flex-1 rounded-xl border border-border/70 bg-card px-3 text-small text-foreground placeholder:text-faint"
-        />
+        <View class="min-w-0 flex-1">
+          <MentionRichEditor
+            testID="task-note-input"
+            bots={() => bots().filter((b) => b.kind !== "router" && b.id !== "router")}
+            value={noteText}
+            onChange={(text) => noteText.set(text)}
+            placeholder="写一条协作备注（输入 @ 点名专员，成员都能看见）…"
+          />
+        </View>
         <Button
           testID="task-note-submit"
           label="添加备注"
@@ -765,6 +770,7 @@ function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy:
         </View>
       </If>
       <MarkdownBody testID="result-markdown" text={task().resultText} quote highlight={query()} taskCheckKey={task().id} />
+      <AgentActionCards task={task} markdown={task().resultText} />
       <View class="flex-row items-center gap-2 pt-1">
         <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
           {`由 ${bot()?.name ?? "助手"} 生成 · ${formatClock(task().finishedAt ?? task().createdAt)}`}
@@ -1187,6 +1193,7 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
                   </View>
                 </If>
 
+                <DelegationTopology task={task} bots={() => bots()} panelW={panelW} onInspectSession={() => setDetailMode("session")} />
                 <If when={task().deliberation === undefined && task().steps.length > 0}>
                   <View class="rounded-2xl border border-border/45 bg-secondary/10 px-4 py-3.5">
                     <View class="mb-1.5 flex-row items-baseline gap-2">
