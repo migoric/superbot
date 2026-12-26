@@ -1,9 +1,10 @@
-import { Clipboard, Overlay, Text, View, createMotion, signal } from "nsh";
-import { Button as BaseButton, TextView } from "nsh/base";
-import type { TextViewRef } from "nsh/base";
+import { Clipboard, Image, Overlay, Text, View, computed, createMotion, effect, signal } from "nsh";
+import { Button as BaseButton, Dialog, TextView } from "nsh/base";
+import type { TextViewRange, TextViewRef } from "nsh/base";
 import type { Bounds, JSX } from "nsh";
 import { quoteIntoComposer, tasks, bots } from "../features/state/store";
 import { taskCode } from "../features/core/task-model";
+import { HintTooltip } from "./tooltip";
 
 /**
  * AI 产出的正文统一走 NSH 原生 TextView 渲染 Markdown：
@@ -15,6 +16,10 @@ import { taskCode } from "../features/core/task-model";
  * 选区交互（开启 `quote` 时）：
  * - 选中文字松开后，通过 `Overlay` 按选区根坐标 `pageBounds` 在上方浮出「引用追问 / 复制」小胶囊（不被父级 overflow 裁剪）；
  * - 右键菜单统一提供：复制、复制为 Markdown、引用选段追问，链接上额外提供打开链接、复制链接。
+ *
+ * 其它原生能力：
+ * - 传入 `highlight` 时走 `searchMatches` 原生字形底色高亮，支持上一处/下一处 `revealRange` 跳转；
+ * - 正文图片点击后用原生 `Dialog` 弹出大图查看。
  */
 const MARKDOWN_OPTIONS = { preserveLineBreaks: true, html: false };
 // 流式模式：半截 ** / 反引号 / 链接自动按闭合渲染，只重绘变化的块（NSH TextView 原生能力）
@@ -45,6 +50,20 @@ const MARKDOWN_CLASSES = {
   codeBlock: "border-border/70",
 };
 
+// searchMatches 的坐标系是 TextView.plainText 的 UTF-16 下标：按原文缓存纯文本，查询词逐字输入时不必重新解析 Markdown
+const PLAIN_CACHE = new Map<string, string>();
+const MAX_MATCHES = 200;
+
+function plainTextOf(src: string): string {
+  const hit = PLAIN_CACHE.get(src);
+  if (hit !== undefined) return hit;
+  const doc = TextView.parse(src, MARKDOWN_OPTIONS, MARKDOWN_EXTENSIONS);
+  const plain = TextView.plainText(doc);
+  if (PLAIN_CACHE.size > 32) PLAIN_CACHE.clear();
+  PLAIN_CACHE.set(src, plain);
+  return plain;
+}
+
 export function MarkdownBody(props: {
   text: string | null | undefined;
   testID?: string;
@@ -52,11 +71,43 @@ export function MarkdownBody(props: {
   streaming?: boolean;
   streamingCaret?: JSX.Element;
   quote?: boolean;
+  highlight?: string | null;
 }) {
   const testID = () => props.testID ?? "markdown";
   let viewRef: TextViewRef | null = null;
   const selectedText = signal("");
   const selectedBounds = signal<Bounds | null>(null);
+  const matchIdx = signal(0);
+  const viewingImage = signal<{ src: string; alt?: string } | null>(null);
+
+  const searchRanges = computed<TextViewRange[]>(() => {
+    const q = (props.highlight ?? "").trim().toLowerCase();
+    if (!q || props.streaming) return [];
+    const lower = plainTextOf(props.text ?? "").toLowerCase();
+    const out: TextViewRange[] = [];
+    let from = 0;
+    while (out.length < MAX_MATCHES) {
+      const idx = lower.indexOf(q, from);
+      if (idx < 0) break;
+      out.push({ start: idx, end: idx + q.length });
+      from = idx + Math.max(1, q.length);
+    }
+    return out;
+  });
+
+  // 换搜索词或换正文时回到第一处
+  effect(() => {
+    props.highlight;
+    props.text;
+    matchIdx.set(0);
+  });
+
+  // 当前命中变化时让原生 TextView 把它滚到阅读位置中间
+  effect(() => {
+    const list = searchRanges();
+    const r = list[matchIdx()];
+    if (r && viewRef) viewRef.revealRange(r);
+  });
 
   const pop = createMotion({
     enter: {
@@ -88,80 +139,106 @@ export function MarkdownBody(props: {
     void Clipboard.writeText(t);
   };
 
-  const view = (
-    <TextView
-      ref={(r) => {
-        viewRef = r;
-      }}
-      testID={props.testID}
-      markdown={props.text ?? ""}
-      options={props.streaming ? STREAM_MARKDOWN_OPTIONS : MARKDOWN_OPTIONS}
-      extensions={MARKDOWN_EXTENSIONS}
-      // 内联自定义节点只承担视觉排版（TextView 选中文本手势拥有行内指针事件），不放假按钮
-      renderCustom={(node) => {
-        if (node.name === "botMention") {
-          const raw = node.text ?? "";
-          const name = node.attributes?.["1"] ?? raw.replace(/^@/, "");
-          const b = bots().find((item) => item.name === name);
-          if (!b) return <Text>{raw}</Text>;
-          return (
-            <View class="align-middle h-5 flex-row items-center rounded-full bg-signal/10 px-1.5" style={{ verticalAlign: "middle" }}>
-              <Text class="text-[13px] font-medium leading-5 text-signal-ink">{`@${name}`}</Text>
-            </View>
-          );
-        }
-        if (node.name === "taskCode") {
-          const raw = node.text ?? "";
-          const code = raw.toUpperCase();
-          const known = tasks().some((t) => taskCode(t.id) === code);
-          if (!known) return <Text>{raw}</Text>;
-          return (
-            <View class="h-5 flex-row items-center rounded-md bg-secondary px-1.5" style={{ verticalAlign: "middle" }}>
-              <Text class="font-mono text-[12px] font-medium leading-4 text-foreground">{raw}</Text>
-            </View>
-          );
-        }
-        return <Text>{node.text ?? ""}</Text>;
-      }}
-      selectable
-      links="open"
-      contextMenu={MARKDOWN_CONTEXT_MENU}
-      onContextMenuSelect={({ id }) => {
-        if (id === "copyMarkdown") {
-          if (!viewRef) return;
-          void viewRef.selectedText({ format: "markdown" }).then((text) => {
-            if (text.trim()) void Clipboard.writeText(text);
-          });
-        } else if (id === "quote") {
-          if (!viewRef) return;
-          void viewRef.selectedText().then((text) => quoteSelection(text));
-        }
-      }}
-      onSelectionChange={
-        props.quote
-          ? (e) => {
-              if (e.dragging || !e.text.trim()) {
-                if (!e.text.trim()) selectedText.set("");
-                return;
-              }
-              selectedText.set(e.text);
-              if (e.pageBounds) selectedBounds.set(e.pageBounds);
-            }
-          : undefined
-      }
-      codeBlockActions={CODE_BLOCK_ACTIONS}
-      class={props.class ?? "w-full text-[14px] text-foreground"}
-      classes={MARKDOWN_CLASSES}
-      {...(props.streamingCaret !== undefined ? { streamingCaret: props.streamingCaret } : {})}
-    />
-  );
-
-  if (!props.quote) return view;
-
   return (
     <View class="w-full">
-      {view}
-      <If when={selectedText().trim() !== "" && selectedBounds() !== null}>
+      <If when={searchRanges().length > 0}>
+        <View class="mb-2 flex-row items-center justify-end gap-1">
+          <Text testID={`${testID()}-search-count`} class="mr-1 text-caption tabular-nums text-muted-foreground">
+            {`${Math.min(matchIdx() + 1, searchRanges().length)} / ${searchRanges().length} 处命中`}
+          </Text>
+          <BaseButton
+            testID={`${testID()}-search-prev`}
+            accessibilityLabel="上一处搜索命中"
+            tooltip={<HintTooltip text="上一处" placement="top" />}
+            onPress={() => matchIdx.set((matchIdx() - 1 + searchRanges().length) % searchRanges().length)}
+            class="size-6 flex-row items-center justify-center rounded-md text-caption text-foreground transition-colors hover:bg-secondary"
+          >
+            <Text class="text-caption text-foreground">↑</Text>
+          </BaseButton>
+          <BaseButton
+            testID={`${testID()}-search-next`}
+            accessibilityLabel="下一处搜索命中"
+            tooltip={<HintTooltip text="下一处" placement="top" />}
+            onPress={() => matchIdx.set((matchIdx() + 1) % searchRanges().length)}
+            class="size-6 flex-row items-center justify-center rounded-md text-caption text-foreground transition-colors hover:bg-secondary"
+          >
+            <Text class="text-caption text-foreground">↓</Text>
+          </BaseButton>
+        </View>
+      </If>
+
+      <TextView
+        ref={(r) => {
+          viewRef = r;
+        }}
+        testID={props.testID}
+        markdown={props.text ?? ""}
+        options={props.streaming ? STREAM_MARKDOWN_OPTIONS : MARKDOWN_OPTIONS}
+        extensions={MARKDOWN_EXTENSIONS}
+        // 内联自定义节点只承担视觉排版（TextView 选中文本手势拥有行内指针事件），不放假按钮
+        renderCustom={(node) => {
+          if (node.name === "botMention") {
+            const raw = node.text ?? "";
+            const name = node.attributes?.["1"] ?? raw.replace(/^@/, "");
+            const b = bots().find((item) => item.name === name);
+            if (!b) return <Text>{raw}</Text>;
+            return (
+              <View class="align-middle h-5 flex-row items-center rounded-full bg-signal/10 px-1.5" style={{ verticalAlign: "middle" }}>
+                <Text class="text-[13px] font-medium leading-5 text-signal-ink">{`@${name}`}</Text>
+              </View>
+            );
+          }
+          if (node.name === "taskCode") {
+            const raw = node.text ?? "";
+            const code = raw.toUpperCase();
+            const known = tasks().some((t) => taskCode(t.id) === code);
+            if (!known) return <Text>{raw}</Text>;
+            return (
+              <View class="h-5 flex-row items-center rounded-md bg-secondary px-1.5" style={{ verticalAlign: "middle" }}>
+                <Text class="font-mono text-[12px] font-medium leading-4 text-foreground">{raw}</Text>
+              </View>
+            );
+          }
+          return <Text>{node.text ?? ""}</Text>;
+        }}
+        selectable
+        links="open"
+        searchMatches={searchRanges()}
+        currentSearchMatch={searchRanges().length > 0 ? Math.min(matchIdx(), searchRanges().length - 1) : null}
+        onImagePress={({ image }) => {
+          if (image.src) viewingImage.set({ src: image.src, alt: image.alt ?? undefined });
+        }}
+        contextMenu={MARKDOWN_CONTEXT_MENU}
+        onContextMenuSelect={({ id }) => {
+          if (id === "copyMarkdown") {
+            if (!viewRef) return;
+            void viewRef.selectedText({ format: "markdown" }).then((text) => {
+              if (text.trim()) void Clipboard.writeText(text);
+            });
+          } else if (id === "quote") {
+            if (!viewRef) return;
+            void viewRef.selectedText().then((text) => quoteSelection(text));
+          }
+        }}
+        onSelectionChange={
+          props.quote
+            ? (e) => {
+                if (e.dragging || !e.text.trim()) {
+                  if (!e.text.trim()) selectedText.set("");
+                  return;
+                }
+                selectedText.set(e.text);
+                if (e.pageBounds) selectedBounds.set(e.pageBounds);
+              }
+            : undefined
+        }
+        codeBlockActions={CODE_BLOCK_ACTIONS}
+        class={props.class ?? "w-full text-[14px] text-foreground"}
+        classes={MARKDOWN_CLASSES}
+        {...(props.streamingCaret !== undefined ? { streamingCaret: props.streamingCaret } : {})}
+      />
+
+      <If when={props.quote && selectedText().trim() !== "" && selectedBounds() !== null}>
         <Overlay
           anchor={selectedBounds()}
           placement="top"
@@ -194,6 +271,36 @@ export function MarkdownBody(props: {
           </View>
         </Overlay>
       </If>
+
+      <Dialog
+        open={viewingImage() !== null}
+        animation="fade"
+        onOpenChange={(e) => {
+          if (!e.open) viewingImage.set(null);
+        }}
+        backdropClass="bg-black/55"
+        accessibilityLabel="查看图片"
+        class="mx-auto mt-[72px] w-[780px] max-w-[88%] overflow-hidden rounded-2xl border border-border bg-popover p-3"
+      >
+        <If when={viewingImage() !== null}>
+          <View class="w-full gap-2">
+            <View class="flex-row items-center justify-between px-1">
+              <Text class="min-w-0 flex-1 truncate text-small text-muted-foreground">{viewingImage()?.alt ?? "图片预览"}</Text>
+              <BaseButton
+                testID="image-viewer-close"
+                onPress={() => viewingImage.set(null)}
+                class="h-7 rounded-lg px-2.5 transition-colors hover:bg-secondary"
+              >
+                <Text class="text-caption text-foreground">关闭</Text>
+              </BaseButton>
+            </View>
+            <Image
+              src={viewingImage()!.src}
+              style={{ width: "100%", height: 480, objectFit: "contain", borderRadius: 10 }}
+            />
+          </View>
+        </If>
+      </Dialog>
     </View>
   );
 }

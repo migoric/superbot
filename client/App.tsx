@@ -1,6 +1,6 @@
-import { cleanup, createMotion, effect, mount, Notifications, platform, signal, Text, View } from "nsh";
+import { cleanup, createMotion, effect, mount, Notifications, platform, signal, Storage, Text, View } from "nsh";
 import { Application, GlobalShortcut, Tray, Window } from "nsh/desktop";
-import { Button as BaseButton, TitleBar } from "nsh/base";
+import { Button as BaseButton, HoverCard, ResizablePanel, ResizablePanelGroup, TitleBar } from "nsh/base";
 import hexagonIcon from "./assets/icons/hexagon.svg";
 import { API_BASE } from "./features/core/api";
 import {
@@ -31,6 +31,7 @@ import { SettingsPanel } from "./features/settings/index";
 import { TaskList } from "./features/board/task-list";
 import { Toolbar } from "./features/board/toolbar";
 import { Button } from "./ui/button";
+import { Toaster } from "./ui/toast";
 import { SHADOW_CARD } from "./ui/atmosphere";
 import { CSS_SPRING, SPRING } from "./ui/motion";
 import { glassStyle, hapticImpact, hapticSelection } from "./ui/native";
@@ -232,67 +233,122 @@ function ContextBar() {
   );
 }
 
-/** 任务工作区：左浮板（派活 + 筛选 + 任务流 + 专员筛选脚），右浮板（详情画布） */
+const LEFT_PANE_WIDTH_KEY = "superbot.leftPaneWidth";
+const userLeftPaneW = signal<number | null>(null);
+let leftPaneHydrated = false;
+
+/** 任务工作区：左浮板（派活 + 筛选 + 任务流 + 专员筛选脚）与右浮板（详情画布）用原生可拖分栏连接 */
 function TasksWorkspace() {
   const roster = () => bots().filter((b) => b.kind !== "router").slice(0, 6);
-  // 左板宽度随工作区实测宽度在 284–360px 间伸缩，窄窗口把空间让给右侧详情，宽窗口多出的空间也归详情
+  // 未拖动过随工作区宽度在 284–360px 自适应；拖动后固定用户宽度并用 Storage 持久化
   const wsW = signal(1100);
-  const leftW = () => Math.round(Math.min(360, Math.max(284, wsW() * 0.31)));
+  const leftW = () => userLeftPaneW() ?? Math.round(Math.min(360, Math.max(284, wsW() * 0.31)));
+  const activeCountOf = (botId: string) =>
+    tasks().filter((t) => t.botId === botId && (t.state === "running" || t.state === "needs_approval")).length;
+
+  effect(() => {
+    if (leftPaneHydrated) return;
+    leftPaneHydrated = true;
+    void Storage.getItem(LEFT_PANE_WIDTH_KEY)
+      .then((v) => {
+        const n = Number(v);
+        if (v !== null && Number.isFinite(n) && n >= 284 && n <= 480) userLeftPaneW.set(Math.round(n));
+      })
+      .catch(() => undefined);
+  });
+
   return (
     <View
       testID="tasks-workspace"
-      class="min-h-0 flex-1 flex-row gap-4 px-5 pb-5 pt-0.5"
+      class="min-h-0 flex-1 flex-row px-5 pb-5 pt-0.5"
       onLayout={(e) => {
         const w = e.bounds.size.width;
         if (w > 0 && Math.abs(wsW() - w) > 0.5) wsW.set(w);
       }}
     >
-      <View
-        testID="task-list-pane"
-        class="shrink-0 flex-col overflow-hidden rounded-[18px] border border-border/70 bg-card"
-        style={{ boxShadow: SHADOW_CARD, width: leftW() }}
+      <ResizablePanelGroup
+        axis="horizontal"
+        class="min-h-0 flex-1"
+        handleClass="bg-transparent transition-colors group-hover:bg-signal/15 group-active:bg-signal/30"
+        handleAccessibilityLabel="拖动调整任务列表宽度"
+        onResize={({ sizes }) => {
+          const first = sizes[0];
+          if (first === undefined || !Number.isFinite(first)) return;
+          const rounded = Math.round(first);
+          userLeftPaneW.set(rounded);
+          void Storage.setItem(LEFT_PANE_WIDTH_KEY, String(rounded)).catch(() => undefined);
+        }}
       >
-        <Composer compact />
-        <Toolbar />
-        <TaskList />
-        <View class="shrink-0 gap-2 border-t border-border/60 px-3.5 py-2.5">
-          <View class="flex-row flex-wrap items-center gap-1">
-            <Each of={roster()} key={(b) => b.id}>
-              {(b) => {
-                const active = () => botFilter() === b().id;
-                return (
-                  <BaseButton
-                    testID={`roster-filter-${b().id}`}
-                    onPress={() => {
-                      hapticSelection();
-                      botFilter.set(active() ? null : b().id);
-                    }}
-                    class={`h-7 flex-row items-center rounded-md px-2 transition-all ${
-                      active() ? "bg-secondary" : "hover:bg-secondary/60"
-                    }`}
-                    style={{ transitionTimingFunction: CSS_SPRING.press }}
-                  >
-                    <Text class={`text-caption leading-4 ${active() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
-                      {b().name}
-                    </Text>
-                  </BaseButton>
-                );
-              }}
-            </Each>
+        <ResizablePanel size={leftW()} minSize={284} maxSize={480} fixed class="h-full">
+          <View
+            testID="task-list-pane"
+            class="h-full w-full flex-col overflow-hidden rounded-[18px] border border-border/70 bg-card"
+            style={{ boxShadow: SHADOW_CARD }}
+          >
+            <Composer compact />
+            <Toolbar />
+            <TaskList />
+            <View class="shrink-0 gap-2 border-t border-border/60 px-3.5 py-2.5">
+              <View class="flex-row flex-wrap items-center gap-1">
+                <Each of={roster()} key={(b) => b.id}>
+                  {(b) => {
+                    const active = () => botFilter() === b().id;
+                    return (
+                      <HoverCard
+                        placement="top"
+                        offset={8}
+                        openDelay={350}
+                        popupClass="w-56 rounded-2xl border border-border bg-popover p-3.5 shadow-xl"
+                        trigger={
+                          <BaseButton
+                            testID={`roster-filter-${b().id}`}
+                            onPress={() => {
+                              hapticSelection();
+                              botFilter.set(active() ? null : b().id);
+                            }}
+                            class={`h-7 flex-row items-center rounded-md px-2 transition-all ${
+                              active() ? "bg-secondary" : "hover:bg-secondary/60"
+                            }`}
+                            style={{ transitionTimingFunction: CSS_SPRING.press }}
+                          >
+                            <Text class={`text-caption leading-4 ${active() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
+                              {b().name}
+                            </Text>
+                          </BaseButton>
+                        }
+                      >
+                        <View class="w-full gap-1.5">
+                          <View class="flex-row items-center justify-between">
+                            <Text class="text-small font-semibold text-popover-foreground">{b().name}</Text>
+                            <Text class="text-caption text-signal-ink">
+                              {activeCountOf(b().id) > 0 ? `${activeCountOf(b().id)} 单在办` : "空闲"}
+                            </Text>
+                          </View>
+                          <Text class="text-caption leading-4 text-muted-foreground">{b().role || "团队专员"}</Text>
+                          <Text class="text-caption leading-4 text-faint">点击只看它的任务，再点一次恢复全部</Text>
+                        </View>
+                      </HoverCard>
+                    );
+                  }}
+                </Each>
+              </View>
+              <If when={coderHint() !== null}>
+                <Text testID="coder-hint" class="text-caption leading-4 text-approval">{coderHint() ?? ""}</Text>
+              </If>
+            </View>
           </View>
-          <If when={coderHint() !== null}>
-            <Text testID="coder-hint" class="text-caption leading-4 text-approval">{coderHint() ?? ""}</Text>
-          </If>
-        </View>
-      </View>
+        </ResizablePanel>
 
-      <View
-        testID="inspector-pane"
-        class="min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-border/70 bg-card"
-        style={{ boxShadow: SHADOW_CARD }}
-      >
-        <Inspector />
-      </View>
+        <ResizablePanel minSize={420} class="h-full">
+          <View
+            testID="inspector-pane"
+            class="h-full w-full flex-col overflow-hidden rounded-[18px] border border-border/70 bg-card"
+            style={{ boxShadow: SHADOW_CARD }}
+          >
+            <Inspector />
+          </View>
+        </ResizablePanel>
+      </ResizablePanelGroup>
     </View>
   );
 }
@@ -533,6 +589,7 @@ export function Root() {
     <>
       {IS_PHONE ? <PhoneApp /> : <DesktopApp />}
       <UpdateDialog />
+      <Toaster />
     </>
   );
 }

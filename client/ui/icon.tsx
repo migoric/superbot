@@ -133,10 +133,13 @@ const ICONS = {
 export type IconName = keyof typeof ICONS;
 
 export function Icon(props: { name: IconName; class?: string }) {
+  // 传了 text-* 颜色但没显式给 tint-* 时，用 tint-current 让图标跟随文字色，避免「图标颜色跟文字不一致」
+  const cls = props.class ?? "tint-muted-foreground";
+  const tintFix = !cls.includes("tint-") && /(?:^|\s)text-/.test(cls) ? " tint-current" : "";
   return (
     <Image
       src={ICONS[props.name]}
-      class={`size-4 shrink-0 ${props.class ?? "tint-muted-foreground"}`}
+      class={`size-4 shrink-0 ${cls}${tintFix}`}
     />
   );
 }

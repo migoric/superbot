@@ -1,13 +1,14 @@
 import { Clipboard, cleanup, effect, Scroll, signal, Text, View } from "nsh";
 import type { InputRef, ScrollRef } from "nsh";
 import { revealPath } from "nsh/desktop";
-import { DiffView, Input, Menu, MenuItem, MenuSeparator, Button as BaseButton } from "nsh/base";
+import { DiffView, Collapsible, Input, Menu, MenuItem, MenuSeparator, Button as BaseButton } from "nsh/base";
 import { BotAvatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import { Icon } from "../../ui/icon";
 import { StatusBadge } from "../../ui/badge";
 import { Kbd } from "../../ui/kbd";
 import { MarkdownBody } from "../../ui/markdown";
+import { showToast } from "../../ui/toast";
 import { PaperGrain } from "../../ui/paper-grain";
 import { MONO } from "../../ui/type";
 import { ProgressLine } from "../../ui/progress";
@@ -36,6 +37,7 @@ import {
   taskMood,
   closeDetail,
   prepareRedispatchEdit,
+  query,
   detailMode,
   elapsed,
   formatClock,
@@ -628,19 +630,17 @@ function FollowUpBar(props: { task: () => Task }) {
   );
 }
 
-const exportFeedback = signal<string | null>(null);
 const exportBusy = signal(false);
 
 async function exportMarkdownFile(taskId: string): Promise<void> {
   if (exportBusy()) return;
   exportBusy.set(true);
-  exportFeedback.set(null);
   try {
     const saved = await postTaskExport(taskId);
-    exportFeedback.set(`已导出 ${saved.filename}`);
+    showToast({ kind: "success", title: `已导出 ${saved.filename}` });
     await revealPath(saved.path).catch(() => undefined);
   } catch (error) {
-    exportFeedback.set(error instanceof Error ? `导出失败：${error.message}` : "导出失败");
+    showToast({ kind: "error", title: error instanceof Error ? `导出失败：${error.message}` : "导出失败" });
   } finally {
     exportBusy.set(false);
   }
@@ -656,8 +656,8 @@ function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy:
   const share = async () => {
     const text = `# ${task().title}\n\n${task().resultText ?? ""}\n\n—— 来自 SuperBot`;
     await Clipboard.writeText(text).then(
-      () => exportFeedback.set("分享文本已复制，可直接粘贴到微信、邮件或文档。"),
-      () => exportFeedback.set("复制分享文本失败，请重试。"),
+      () => showToast({ kind: "success", title: "分享文本已复制，可直接粘贴到微信、邮件或文档。" }),
+      () => showToast({ kind: "error", title: "复制分享文本失败，请重试。" }),
     );
   };
   return (
@@ -764,10 +764,7 @@ function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy:
           </If>
         </View>
       </If>
-      <MarkdownBody testID="result-markdown" text={task().resultText} quote />
-      <If when={exportFeedback() !== null}>
-        <Text testID="task-export-feedback" class="text-caption text-muted-foreground">{exportFeedback() ?? ""}</Text>
-      </If>
+      <MarkdownBody testID="result-markdown" text={task().resultText} quote highlight={query()} />
       <View class="flex-row items-center gap-2 pt-1">
         <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
           {`由 ${bot()?.name ?? "助手"} 生成 · ${formatClock(task().finishedAt ?? task().createdAt)}`}
@@ -782,7 +779,7 @@ const changesByTask = signal<Record<string, TaskChangesDto>>({});
 const diffTextByKey = signal<Record<string, string>>({});
 const diffOpenFile = signal<string | null>(null);
 const diffLoadingFile = signal<string | null>(null);
-const finderNotice = signal<string | null>(null);
+
 const fetchedChangeKeys = new Set<string>();
 let changesLastTaskId = "";
 
@@ -828,7 +825,6 @@ function ChangesCard(props: { task: () => Task }) {
     if (id !== changesLastTaskId) {
       changesLastTaskId = id;
       diffOpenFile.set(null);
-      finderNotice.set(null);
     }
     const key = `${id}:${t.state}:${t.finishedAt ?? ""}`;
     if (fetchedChangeKeys.has(key)) return;
@@ -866,8 +862,8 @@ function ChangesCard(props: { task: () => Task }) {
     const abs = file.startsWith("/") || !cwd ? file : `${cwd.replace(/\/+$/, "")}/${file}`;
     void revealPath(abs).catch(() => {
       void Clipboard.writeText(abs)
-        .then(() => finderNotice.set(`未授予 Finder 权限，已复制绝对路径：${abs}`))
-        .catch(() => finderNotice.set(`文件路径：${abs}`));
+        .then(() => showToast({ kind: "info", title: "已复制文件路径", description: `未授予 Finder 权限，已复制绝对路径：${abs}` }))
+        .catch(() => showToast({ kind: "info", title: "文件路径", description: abs }));
     });
   };
 
@@ -889,7 +885,23 @@ function ChangesCard(props: { task: () => Task }) {
               const open = () => diffOpenFile() === f().path;
               const statusText = () => (f().status === "added" ? "新增" : f().status === "deleted" ? "删除" : "修改");
               return (
-                <View class="gap-1.5">
+                <Collapsible
+                  open={open()}
+                  reveal
+                  class="w-full"
+                  content={
+                    <View class="pt-1.5">
+                      <View class="overflow-hidden rounded-xl border border-border/60 bg-background/80">
+                        <If when={diffLoadingFile() === f().path}>
+                          <Text class="p-3 text-caption text-muted-foreground">读取 diff…</Text>
+                        </If>
+                        <If when={diffTextByKey()[`${task().id}:${f().path}`] !== undefined}>
+                          <DiffFileBody text={diffTextByKey()[`${task().id}:${f().path}`] ?? ""} fileIndex={i()} />
+                        </If>
+                      </View>
+                    </View>
+                  }
+                >
                   <View class="flex-row items-center gap-1">
                     <BaseButton
                       testID={`diff-file-${i()}`}
@@ -915,24 +927,12 @@ function ChangesCard(props: { task: () => Task }) {
                       <Text class="text-caption text-muted-foreground">Finder</Text>
                     </BaseButton>
                   </View>
-                  <If when={open()}>
-                    <View class="overflow-hidden rounded-xl border border-border/60 bg-background/80">
-                      <If when={diffLoadingFile() === f().path}>
-                        <Text class="p-3 text-caption text-muted-foreground">读取 diff…</Text>
-                      </If>
-                      <If when={diffTextByKey()[`${task().id}:${f().path}`] !== undefined}>
-                        <DiffFileBody text={diffTextByKey()[`${task().id}:${f().path}`] ?? ""} fileIndex={i()} />
-                      </If>
-                    </View>
-                  </If>
-                </View>
+                </Collapsible>
               );
             }}
           </Each>
         </View>
-        <If when={finderNotice() !== null}>
-          <Text testID="diff-finder-notice" class="text-caption leading-snug text-muted-foreground">{finderNotice() ?? ""}</Text>
-        </If>
+
       </View>
     </If>
   );

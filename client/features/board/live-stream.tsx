@@ -1,5 +1,4 @@
-import { effect, signal, Scroll, Text, View } from "nsh";
-import type { ScrollRef } from "nsh";
+import { effect, List, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "../../ui/icon";
 import { MarkdownBody } from "../../ui/markdown";
@@ -135,6 +134,8 @@ function ThinkingChunkRow(props: { chunk: () => LiveThinkingChunkDto; showSource
  * 运行中的信息流主角：思考过程卡 + 实时成稿卡（Markdown 流式渲染 + 呼吸光标）。
  * 终态后由 ResultSection 无缝接管正文，避免同一段内容重复展示两遍。
  */
+const LIVE_ANSWER_ITEMS = [{ key: "answer" }];
+
 export function LiveStreamPanel(props: { task: () => Task }) {
   const { snap } = useLiveStream(props.task);
   const open = signal(true);
@@ -159,12 +160,7 @@ export function LiveStreamPanel(props: { task: () => Task }) {
   };
   const streamText = () => snap()?.streamText ?? "";
   const smoothAnswer = useSmoothText(streamText, 58);
-  const liveAnswerScroll = signal<ScrollRef>();
-  let stickToBottom = true;
-  effect(() => {
-    if (!smoothAnswer.text() || !stickToBottom) return;
-    liveAnswerScroll()?.scrollTo({ y: 100_000, animated: false });
-  });
+  // 贴底跟随交给 List 原生 maintainVisibleContentPosition：在阈值 36px 内随内容增长贴底，用户上翻超过阈值后保持位置不再拽回
   const hasStreamText = () => streamText().trim().length > 0;
   const showThinkingCard = () => live() && (thinkingList().length > 0 || snap()?.phase === "thinking" || (!hasStreamText() && snap()?.phase !== "tool"));
   const showLiveEmptyStatus = () => live() && !hasStreamText() && !showThinkingCard();
@@ -259,25 +255,25 @@ export function LiveStreamPanel(props: { task: () => Task }) {
               {`${streamText().length} 字`}
             </Text>
           </View>
-          <Scroll
-            ref={liveAnswerScroll}
+          <List
+            each={LIVE_ANSWER_ITEMS}
+            keyExtractor={(r) => r.key}
+            estimatedItemSize={280}
             testID="live-answer-scroll"
             class="h-[280px]"
             scrollbar={false}
-            fadingEdgeLength={8}
-            onScroll={(e) => {
-              const dist = e.contentSize.height - e.size.height - e.offset.y;
-              stickToBottom = dist < 36;
-            }}
+            maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 36 }}
           >
-            <MarkdownBody
-              testID="live-answer-markdown"
-              text={smoothAnswer.text()}
-              streaming
-              streamingCaret={<View class="h-3.5 w-1.5 rounded-full bg-signal animate-pulse" />}
-              class="w-full text-body text-foreground"
-            />
-          </Scroll>
+            {() => (
+              <MarkdownBody
+                testID="live-answer-markdown"
+                text={smoothAnswer.text()}
+                streaming
+                streamingCaret={<View class="h-3.5 w-1.5 rounded-full bg-signal animate-pulse" />}
+                class="w-full text-body text-foreground"
+              />
+            )}
+          </List>
         </View>
       </If>
     </View>

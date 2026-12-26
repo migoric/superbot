@@ -104,6 +104,22 @@ test("正文内联胶囊：@真实专员与匹配的 SB 短编号渲染为独立
   expect(app.texts().some((t) => t.includes("@不存在的角色"))).toBe(true);
 });
 
+test("详情正文接入 TextView 原生搜索高亮：工具栏搜索词命中多处时可切换上一处/下一处", async () => {
+  const rec = doneRecord();
+  rec.taskId = "task_search_hi";
+  rec.result = { ...rec.result, finalText: "第一次优化方案，随后是细节。第二次优化对比，最后是第三次优化收尾。" } as FakeRecord["result"];
+  const { routes } = fakeSuperdesk({ records: [rec] });
+  const app = await desktop(routes);
+  await app.waitFor("id:result-markdown");
+  await app.type("id:search", "优化");
+  await app.waitFor("id:result-markdown-search-count");
+  await app.waitFor("text:1 / 3 处命中");
+  await app.press("id:result-markdown-search-next");
+  await app.waitFor("text:2 / 3 处命中");
+  await app.press("id:result-markdown-search-prev");
+  await app.waitFor("text:1 / 3 处命中");
+});
+
 test("头像状态按任务隔离：已完成/失败/取消/待批/在跑互不串扰，也不被同 bot 其他在跑任务影响", () => {
   expect(taskMood({ state: "running" })).toBe("working");
   expect(taskMood({ state: "queued" })).toBe("working");
