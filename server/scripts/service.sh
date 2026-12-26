@@ -91,6 +91,28 @@ sync_runtime() {
   cp "$PROJECT_DIR/package.json" "$STAGE/package.json"
   [ -f "$PROJECT_DIR/package-lock.json" ] && cp "$PROJECT_DIR/package-lock.json" "$STAGE/package-lock.json"
   [ -f "$PROJECT_DIR/runtime-build.json" ] && cp "$PROJECT_DIR/runtime-build.json" "$STAGE/runtime-build.json"
+  # 源码安装也写入 runtime-build.json（按 dist 内容哈希生成 buildId）：保证健康检查一定能核对到新构建，不会被旧进程冒充
+  if [ ! -f "$STAGE/runtime-build.json" ]; then
+    NODE_BIN="$(pick_node)"
+    [ -n "$NODE_BIN" ] && [ -x "$NODE_BIN" ] || NODE_BIN="node"
+    BUILD_ID="$("$NODE_BIN" -e '
+      const fs = require("fs"), path = require("path"), crypto = require("crypto");
+      const root = process.argv[1];
+      const files = [];
+      (function walk(d) {
+        for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+          const p = path.join(d, e.name);
+          if (e.isDirectory()) walk(p); else if (e.name.endsWith(".js")) files.push(p);
+        }
+      })(root);
+      const h = crypto.createHash("sha256");
+      for (const f of files) h.update(path.relative(root, f)).update("\0").update(fs.readFileSync(f)).update("\0");
+      process.stdout.write(h.digest("hex").slice(0, 16));
+    ' "$STAGE/dist" 2>/dev/null || true)"
+    if [ -n "$BUILD_ID" ]; then
+      printf '{"buildId":"%s"}\n' "$BUILD_ID" > "$STAGE/runtime-build.json"
+    fi
+  fi
   if [ "${SUPERDESK_OFFLINE_BUNDLE:-0}" = "1" ]; then
     if [ ! -d "$PROJECT_DIR/node_modules/@migor/agentia" ]; then
       rm -rf "$STAGE"
@@ -247,13 +269,35 @@ EOF
 EOF
 }
 
-reload_launchd() {
-  # kickstart 不会重读磁盘上的 plist；改 plist 后必须 bootout + bootstrap 才会生效
+# launchctl bootout 是异步卸载：固定 sleep 1 在系统繁忙时会撞上 launchd 尚未摘除服务而报 Bootstrap failed: 5 (EIO)。
+# 这里先轮询确认 label 已真正消失，再对 bootstrap 做有限重试，避免热更新把服务永久留在未加载状态。
+bootstrap_with_retry() {
+  i=0
+  while [ "$i" -lt 20 ]; do
+    if launchctl bootstrap "$DOMAIN" "$PLIST_PATH" 2>/dev/null; then
+      return 0
+    fi
+    i=$((i + 1))
+    sleep 0.5
+  done
+  launchctl bootstrap "$DOMAIN" "$PLIST_PATH"
+}
+
+bootout_and_wait() {
   if is_loaded; then
     launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true
-    sleep 1
+    i=0
+    while [ "$i" -lt 40 ] && is_loaded; do
+      i=$((i + 1))
+      sleep 0.25
+    done
   fi
-  launchctl bootstrap "$DOMAIN" "$PLIST_PATH"
+}
+
+reload_launchd() {
+  # kickstart 不会重读磁盘上的 plist；改 plist 后必须 bootout + bootstrap 才会生效
+  bootout_and_wait
+  bootstrap_with_retry
 }
 
 do_install() {
@@ -285,12 +329,12 @@ do_install() {
     sleep 1.5
   fi
 
-  reload_launchd
-  if [ ! -d "$SVC_DIR/runtime.prev" ] || wait_runtime_healthy; then
+  if reload_launchd && wait_runtime_healthy; then
     echo "已加载并启动 launchd 服务 ${LABEL}（开机自启 + 崩溃自动拉起，健康检查通过）"
     do_status
   else
-    rollback_runtime || true
+    echo "加载或健康检查未通过，尝试恢复…" >&2
+    rollback_runtime || { bootout_and_wait; bootstrap_with_retry || true; }
     exit 1
   fi
 }
@@ -308,14 +352,14 @@ do_start() {
       sync_runtime
     fi
     write_service_files
-    launchctl bootstrap "$DOMAIN" "$PLIST_PATH"
+    bootstrap_with_retry
   fi
   echo "已发送启动指令"
 }
 
 do_stop() {
   if is_loaded; then
-    launchctl bootout "$DOMAIN/$LABEL" || true
+    bootout_and_wait
     echo "已停止并从 launchd 卸载（重新 start 或开机时会再拉起）"
   else
     echo "服务当前未在 launchd 中运行"
@@ -325,16 +369,23 @@ do_stop() {
 do_restart() {
   sync_runtime
   write_service_files
-  reload_launchd
   if [ "${SUPERDESK_SKIP_LAUNCHD:-0}" = "1" ]; then
     echo "已跳过 launchd 重启（SUPERDESK_SKIP_LAUNCHD=1）"
     return 0
   fi
-  if wait_runtime_healthy; then
+  if reload_launchd && wait_runtime_healthy; then
     echo "已重启 ${LABEL} 并通过健康检查（运行独立运行时 $RUNTIME_DIR/dist/main.js）"
     do_status
   else
-    rollback_runtime || true
+    echo "新运行时加载或健康检查失败，正在回滚…" >&2
+    # 有 runtime.prev 时先回滚运行时；同时保证 launchd 最终一定处于已加载状态，绝不把后端丢在未加载状态
+    if [ -d "$SVC_DIR/runtime.prev" ]; then
+      rollback_runtime || true
+    fi
+    if ! is_loaded; then
+      bootout_and_wait
+      bootstrap_with_retry || true
+    fi
     exit 1
   fi
 }
