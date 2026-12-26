@@ -193,3 +193,29 @@ test("Duo 外屏右侧竖向 Tab：Rail 避开顶部遮挡落在右走廊下半�
   expect(app.shows("id:phone-back")).toBe(false);
   expect(app.shows("id:phone-side-rail")).toBe(true);
 });
+
+test("Duo 内屏竖屏顶部横条落座：导航栏上移进 sa.top 横条，右栏控件不碰右上时钟/Wi-Fi 遮挡块", async () => {
+  const topOcc = [{ kind: "occlusion", bounds: { origin: { x: 525, y: 0 }, size: { width: 144, height: 82 } } }];
+  const m = computeDuoLayout("regular", { width: 669, height: 951 }, PORT_SA, topOcc as any);
+  expect(m.mode).toBe("split");
+  expect(m.topBarInsetMode).toBe(true);
+  expect(m.topBarRightLimitPt).toBe(517);
+
+  // 未上报顶部遮挡时保守不坐入安全区；普通 iPhone 刘海区（top≈54）也不触发
+  expect(computeDuoLayout("regular", { width: 669, height: 951 }, PORT_SA, []).topBarInsetMode).toBe(false);
+  expect(computeDuoLayout("compact", { width: 390, height: 844 }, { top: 54, right: 0, bottom: 34, left: 0 }, []).topBarInsetMode).toBe(false);
+
+  const { routes } = fakeSuperdesk();
+  const app = await open("../App.tsx", {
+    platform: "ios", width: 669, height: 951, safeArea: PORT_SA, reservedRegions: topOcc as any, network: routes as any,
+  });
+  await app.waitFor("id:phone-detail-topbar");
+  const mb = app.layout("id:phone-master-topbar")!;
+  const db = app.layout("id:phone-detail-topbar")!;
+  // 两个顶栏都在 0..82 顶部横条内，不再落在 82pt 之下空出一条带
+  expect(mb.y).toBeGreaterThanOrEqual(0);
+  expect(mb.y + mb.height).toBeLessThanOrEqual(PORT_SA.top + 1);
+  expect(db.y + db.height).toBeLessThanOrEqual(PORT_SA.top + 1);
+  // 右栏顶栏右边界严格在右上 144pt 系统块左缘（525）之前（含 1px 分栏边框余量）
+  expect(db.x + db.width).toBeLessThan(525);
+});

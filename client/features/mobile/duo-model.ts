@@ -30,6 +30,10 @@ export interface DuoLayoutSpec {
   sidePanelAlignSelf: "flex-start" | "center" | "stretch";
   /** sideTabs 模式下派活面板相对安全内容区左缘的外边距 */
   sidePanelMarginLeftPt: number;
+  /** 内屏竖屏顶部横向栏落座模式：顶部状态块只占右侧一角（左侧留出 ≥380pt 净空）时，导航栏上移坐进 sa.top 横条 */
+  topBarInsetMode: boolean;
+  /** 落座模式下顶部横条内控件的右边界上限（表面坐标点，避开右上时钟/Wi-Fi 块） */
+  topBarRightLimitPt: number;
   /** split 模式主列表占安全内容宽百分比 */
   masterWidthPct: number;
   /** divided 模式主列表像素宽（贴左半屏折痕左缘）；非 divided 为 0 */
@@ -98,6 +102,8 @@ export function computeDuoLayout(
     sidePanelWidthPt: 0,
     sidePanelAlignSelf: "stretch",
     sidePanelMarginLeftPt: 0,
+    topBarInsetMode: false,
+    topBarRightLimitPt: 0,
     masterWidthPct: 100,
     masterWidthPt: 0,
     masterHeightPt: 0,
@@ -155,9 +161,30 @@ export function computeDuoLayout(
 
   // 3) 内屏平展（折痕宽 0，无 division）：左窄右宽双栏；宽屏派活输入框按内容宽自适应 440~540pt 居中，不塞进窄列表栏
   const masterWidthPct = contentW >= 760 ? 36 : 44;
+  // 内屏竖屏顶部状态块在右上角（实测 x=525..669, 高 82），左侧留 517pt 净空：导航栏可坐进顶部横条而不占用额外纵向空间
+  let topBarInsetMode = false;
+  let topBarRightLimitPt = 0;
+  if (safeArea.top >= 70 && safeArea.right < 20) {
+    let leftmostTopOcc = win.width;
+    let foundTopOcc = false;
+    for (const r of regions) {
+      if (r.kind !== "occlusion") continue;
+      const bottom = r.bounds.origin.y + r.bounds.size.height;
+      if (r.bounds.origin.y <= 4 && bottom <= safeArea.top + 2) {
+        foundTopOcc = true;
+        leftmostTopOcc = Math.min(leftmostTopOcc, r.bounds.origin.x);
+      }
+    }
+    if (foundTopOcc && leftmostTopOcc >= 380) {
+      topBarInsetMode = true;
+      topBarRightLimitPt = Math.floor(leftmostTopOcc - 8);
+    }
+  }
   return {
     ...base,
     mode: "split",
+    topBarInsetMode,
+    topBarRightLimitPt,
     masterWidthPct,
     dockMaxWidth: 400,
     sidePanelWidthPt: Math.round(Math.min(540, Math.max(440, contentW * 0.58))),

@@ -1,4 +1,5 @@
 import { Scroll, Text, View, effect, signal } from "nsh";
+import type { ViewStyle } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { BotAvatar } from "../../ui/avatar";
 import { BrandMark } from "../../ui/brand";
@@ -364,7 +365,7 @@ function DoneRow(props: { task: () => Task }) {
   );
 }
 
-export function PhoneWorkbench(props?: { compactHeader?: boolean }) {
+export function PhoneWorkbench(props?: { compactHeader?: boolean; topBarStyle?: ViewStyle; compactNav?: boolean }) {
   const all = () => {
     const q = phoneSearchQuery().trim().toLowerCase();
     const list = tasks().filter((t) => !t.archived);
@@ -424,20 +425,28 @@ export function PhoneWorkbench(props?: { compactHeader?: boolean }) {
   return (
     <View class="flex-1 bg-transparent">
       {/* 沉浸式固定顶栏（不放进 Scroll）：透明背景透出壳层全屏氛围材质，滚动时操作入口与连接状态常驻 */}
-      <View class="min-h-[48px] flex-row items-center gap-1.5 px-4 pt-1">
-        <BrandMark tone="adaptive" size={24} />
-        <Text class="text-[17px] font-bold tracking-tight text-foreground">SuperBot</Text>
+      <View testID="phone-master-topbar" class={`flex-row items-center gap-1.5 ${props?.topBarStyle?.position === "absolute" ? "" : "px-4"}`} style={props?.topBarStyle}>
+        <BrandMark tone="adaptive" size={22} />
+        <Text class={`font-bold tracking-tight text-foreground ${props?.compactNav ? "text-small" : "text-[17px]"}`}>SuperBot</Text>
         <View class="flex-1" />
         <BaseButton
           testID="phone-connection-open"
           accessibilityLabel="连接 Mac 服务"
           onPress={() => openPhoneManageSubpage("conn")}
-          class={`h-8 flex-row items-center gap-1.5 rounded-full px-2.5 ${connection() === "online" ? "bg-secondary/70" : "bg-destructive/10"}`}
+          class={props?.compactNav
+            ? "size-10 flex-row items-center justify-center rounded-full"
+            : `h-8 flex-row items-center gap-1.5 rounded-full px-2.5 ${connection() === "online" ? "bg-secondary/70" : "bg-destructive/10"}`}
         >
-          <View class={`size-1.5 rounded-full ${connection() === "online" ? "bg-done" : connection() === "connecting" ? "bg-approval animate-pulse" : "bg-destructive"}`} />
-          <Text class={`text-[11px] font-medium ${connection() === "online" ? "text-foreground" : "text-destructive"}`}>
-            {connection() === "online" ? "Mac 已连接" : connection() === "connecting" ? "连接中" : "未连接"}
-          </Text>
+          <If when={props?.compactNav} else={
+            <>
+              <View class={`size-1.5 rounded-full ${connection() === "online" ? "bg-done" : connection() === "connecting" ? "bg-approval animate-pulse" : "bg-destructive"}`} />
+              <Text class={`text-[11px] font-medium ${connection() === "online" ? "text-foreground" : "text-destructive"}`}>
+                {connection() === "online" ? "Mac 已连接" : connection() === "connecting" ? "连接中" : "未连接"}
+              </Text>
+            </>
+          }>
+            <View class={`size-2.5 rounded-full ${connection() === "online" ? "bg-done" : connection() === "connecting" ? "bg-approval animate-pulse" : "bg-destructive"}`} />
+          </If>
         </BaseButton>
         <BaseButton
           testID="phone-quick"

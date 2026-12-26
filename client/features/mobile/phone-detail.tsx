@@ -1,4 +1,5 @@
 import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
+import type { ViewStyle } from "nsh";
 import { Button as BaseButton, Input, MenuButton } from "nsh/base";
 import { BotAvatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
@@ -303,7 +304,7 @@ function PhoneFollowUp(props: { task: () => Task }) {
   );
 }
 
-export function PhoneDetail(props: { task: () => Task; embedded?: boolean }) {
+export function PhoneDetail(props: { task: () => Task; embedded?: boolean; topBarStyle?: ViewStyle }) {
   const task = () => props.task();
   const bot = () => botById(task().botId);
   const percent = () => progressOf(task());
@@ -311,8 +312,8 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean }) {
   return (
     <View class="flex-1 bg-transparent">
       {/* 顶栏：返回（双栏内嵌时隐藏）+ iOS 分段选择器（详情/会话）+ 44pt 更多菜单 */}
-      <View class="h-12 flex-row items-center justify-between border-b border-border/40 px-3">
-        <If when={!props.embedded} else={<View class="w-2" />}>
+      <View testID="phone-detail-topbar" class={`flex-row items-center justify-between border-b border-border/40 ${props.topBarStyle?.position === "absolute" ? "border-b-0" : "px-3"}`} style={props.topBarStyle}>
+        <If when={!props.embedded} else={<If when={props.topBarStyle?.position !== "absolute"} else={<View />}><View class="w-2" /></If>}>
           <View
             testID="phone-back"
             onPress={() => detailOpen.set(false)}

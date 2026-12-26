@@ -89,6 +89,47 @@ export function PhoneApp() {
     return { width: l.dockMaxWidth || 400 };
   };
 
+  // 内屏竖屏顶部状态块只占右上 144pt（x=525..669）时：左栏导航栏与右栏详情切换栏上移坐进 sa.top=82pt 横条，并严格让开右上遮挡块
+  const splitMasterW = (): number => Math.round(((windowSize().width - sa().left - sa().right) * layout().masterWidthPct) / 100);
+
+  const masterTopBarStyle = (): ViewStyle => {
+    const l = layout();
+    if (!l.topBarInsetMode) return { height: 48 };
+    const masterW = splitMasterW();
+    return {
+      position: "absolute",
+      top: -sa().top,
+      left: 0,
+      height: sa().top,
+      width: Math.min(masterW, l.topBarRightLimitPt - sa().left),
+      paddingLeft: 4,
+      paddingRight: 4,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+    };
+  };
+
+  const detailTopBarStyle = (): ViewStyle => {
+    const l = layout();
+    if (!l.topBarInsetMode) return { height: 48 };
+    const masterW = splitMasterW();
+    const detailSurfaceLeft = sa().left + masterW;
+    const detailW = windowSize().width - sa().right - detailSurfaceLeft;
+    return {
+      position: "absolute",
+      top: -sa().top,
+      left: 0,
+      height: sa().top,
+      width: Math.max(176, Math.min(detailW, l.topBarRightLimitPt - detailSurfaceLeft)),
+      paddingLeft: 6,
+      paddingRight: 4,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+    };
+  };
+
   return (
     // 根节点全屏铺设氛围背景（含四边 safeArea、右侧 84pt 走廊与底部 Home 区），内页一律 bg-transparent，消除安全区断层与接缝
     <View class="relative flex-1 bg-background" style={{ backgroundImage: surfaceAtmosphere() }}>
@@ -107,11 +148,15 @@ export function PhoneApp() {
           style={{ flexDirection: layout().mode === "tabletop" ? "column" : "row", display: onTasks() ? "flex" : "none" }}
         >
           <View testID="phone-master-pane" class="min-w-0" style={masterStyle()}>
-            <PhoneWorkbench compactHeader={layout().mode === "tabletop"} />
+            <PhoneWorkbench
+              compactHeader={layout().mode === "tabletop"}
+              topBarStyle={masterTopBarStyle()}
+              compactNav={layout().mode === "split"}
+            />
           </View>
           <View testID="phone-detail-pane" class="min-w-0 border-border/50" style={detailStyle()}>
             <If when={selectedTask()}>
-              {(t) => <PhoneDetail task={t} embedded={layout().mode !== "single"} />}
+              {(t) => <PhoneDetail task={t} embedded={layout().mode !== "single"} topBarStyle={detailTopBarStyle()} />}
             </If>
           </View>
         </View>
