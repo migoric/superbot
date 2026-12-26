@@ -114,6 +114,18 @@ export class RuleExtractor implements ExtractStrategy {
     for (const m of text.matchAll(/(?:我偏好|我喜欢|我习惯)([^，。,\n]{2,30})/g)) {
       push(`pref.${shortHash(m[1]!.trim())}`, m[0].trim(), 'semantic');
     }
+    // 明确的未来向规矩交代（「以后/今后 X 都/要/不要 Y」「下次要/别 Y」）：零 token 兜底也能识别，key 按主题稳定以便新规矩取代旧规矩
+    for (const m of text.matchAll(/(?:以后|今后)([^，。,.\n]{0,10}?)(?:都|一律|要|不要)([^，。,\n]{1,32})/g)) {
+      const topic = (m[1] || '通用').trim() || '通用';
+      const value = m[0].trim().slice(0, 80);
+      if (!out.some((e) => e.key === `guard.topic.${shortHash(topic)}`)) {
+        out.push({ key: `guard.topic.${shortHash(topic)}`, value, tier: 'semantic', origin, source, at, confidence: 0.88, kind: 'guardrail' });
+      }
+    }
+    for (const m of text.matchAll(/下次(?:要|不要)([^，。,\n]{2,28})/g)) {
+      const value = m[0].trim().slice(0, 80);
+      out.push({ key: `guard.next.${shortHash(value.slice(2, 14))}`, value, tier: 'semantic', origin, source, at, confidence: 0.86, kind: 'guardrail' });
+    }
     const budget = text.match(/预算(?:改成|改为|调到|不超过|是|为)?\s*([\d.]+\s*(?:万|千|元|块|k|w)?)/i);
     if (budget) push('pref.budget', budget[0], 'semantic');
     // 故意产出会被 filterCandidates 拦下的敏感候选：验证「提炼不等于入库」

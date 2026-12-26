@@ -100,4 +100,18 @@ function ok(name: string, cond: boolean): void {
   ok('强化后 optimize 自动晋升记忆层级', opt.promoted >= 1 && mem.list()[0]?.tier !== 'working');
 }
 
+// 5. 零模型 RuleExtractor 识别明确「以后…都…」规矩，并按主题自动取代旧值
+{
+  const mem = new MemorySystem({ file: ':memory:', now: () => Date.now() });
+  mem.writePath('以后周报都用三段式写，不要超过300字', 'user', 'auto-task:1');
+  const first = mem.list().filter((e) => e.key.startsWith('guard.topic.'));
+  ok('零模型兜底识别「以后…都…」明确规矩', first.length >= 1 && first.some((e) => e.value.includes('三段式')));
+  // 用单句测试主题取代（避免上面一句多子句干扰主题 hash）
+  const mem2 = new MemorySystem({ file: ':memory:', now: () => Date.now() });
+  mem2.writePath('以后周报都用三段式', 'user', 'auto-task:1');
+  mem2.writePath('以后周报都用四段式', 'user', 'auto-task:2');
+  const activeRules = mem2.list().filter((e) => !e.revoked && e.key.startsWith('guard.topic.'));
+  ok('同一主题的新规矩自动取代旧规矩', activeRules.length === 1 && activeRules[0]!.value.includes('四段式'));
+}
+
 console.log(`\n${passed}/${passed} 项自动记忆与优化单元用例通过`);

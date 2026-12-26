@@ -16,14 +16,8 @@ export function buildTaskAutoLearnMaterial(rec: Record<string, unknown>): { mate
   const rawText = typeof bb.taskText === 'string' && bb.taskText.trim() ? bb.taskText : titleOfRecord(rec);
   const taskText = rawText.trim().slice(0, 1500);
   if (taskText.length < 4) return null;
-  const finalTextRaw = (rec.result as { finalText?: unknown } | undefined)?.finalText;
-  const finalText = typeof finalTextRaw === 'string' ? finalTextRaw.trim().slice(0, 1800) : '';
-  const material = [
-    '【用户本次任务交代】',
-    taskText,
-    finalText ? '\n【本次交付结果摘要（只用于理解偏好语境，不要把一次性交付内容本身当事实记下）】' : '',
-    finalText,
-  ].filter(Boolean).join('\n');
+  // 只提炼用户本人交代的内容：不混入 AI 交付结果，避免把模型自己说的话误记成「用户偏好/规矩」
+  const material = `【用户本次任务交代】\n${taskText}`;
   return { material, taskText };
 }
 
