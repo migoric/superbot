@@ -20,6 +20,7 @@ import {
   phoneDockOpen,
   phoneInputFocused,
   phoneSection,
+  phoneBotProfileId,
 } from "./phone-state";
 import { detailOpen } from "../state/store";
 import { PhoneDispatchInputBar } from "./phone-composer";
@@ -217,6 +218,7 @@ function PhoneDockBar() {
         onPress={() => {
           hapticSelection();
           // 重按当前 Tab 回根（iOS 标准 pop-to-root）
+          if (phoneSection() === id || id === "bots") phoneBotProfileId.set(null);
           if (phoneSection() === id) detailOpen.set(false);
           phoneSection.set(id);
           if (id !== "tasks") closePhoneDispatch();
@@ -306,6 +308,7 @@ export function PhoneSideRail() {
         onPress={() => {
           hapticSelection();
           // 重按当前 Tab 回根（iOS 标准 pop-to-root）
+          if (phoneSection() === id || id === "bots") phoneBotProfileId.set(null);
           if (phoneSection() === id) detailOpen.set(false);
           phoneSection.set(id);
           if (id !== "tasks") closePhoneDispatch();

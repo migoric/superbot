@@ -12,6 +12,7 @@ import { API_BASE } from "../core/api";
 import {
   approve,
   approvalBlockReason,
+  botFilter,
   botById,
   canApproveTask,
   connection,
@@ -356,6 +357,9 @@ function DoneRow(props: { task: () => Task }) {
           <Text testID={`phone-assignee-${task().id}`} class="text-caption text-primary">{`负责人：${task().collab?.assigneeName ?? ""}`}</Text>
         </If>
       </View>
+      <If when={task().pinned === true}>
+        <Icon name="pin" class="size-3.5 tint-primary" />
+      </If>
       <If when={failed()} else={<Icon name="check" class="size-4 tint-faint" />}>
         <View class="h-6 items-center justify-center rounded-full bg-destructive/10 px-2">
           <Text class="text-[11px] font-semibold text-destructive">失败</Text>
@@ -368,7 +372,8 @@ function DoneRow(props: { task: () => Task }) {
 export function PhoneWorkbench(props?: { compactHeader?: boolean; topBarStyle?: ViewStyle; compactNav?: boolean }) {
   const all = () => {
     const q = phoneSearchQuery().trim().toLowerCase();
-    const list = tasks().filter((t) => !t.archived);
+    const bf = botFilter();
+    const list = tasks().filter((t) => !t.archived && (!bf || t.botId === bf));
     const base = q ? list.filter((t) => `${t.title} ${t.resultText ?? ""}`.toLowerCase().includes(q)) : list;
     if (phoneTodayOnly()) {
       const d = new Date();
@@ -379,7 +384,10 @@ export function PhoneWorkbench(props?: { compactHeader?: boolean; topBarStyle?: 
   };
   const approvals = () => all().filter((t) => t.state === "needs_approval").sort((a, b) => a.createdAt - b.createdAt);
   const running = () => all().filter((t) => t.state === "running" || t.state === "queued").sort((a, b) => b.createdAt - a.createdAt);
-  const done = () => all().filter((t) => t.state === "done" || t.state === "failed").sort((a, b) => (b.finishedAt ?? b.createdAt) - (a.finishedAt ?? a.createdAt));
+  const done = () => all().filter((t) => t.state === "done" || t.state === "failed").sort((a, b) => {
+    if ((a.pinned === true) !== (b.pinned === true)) return a.pinned ? -1 : 1;
+    return (b.finishedAt ?? b.createdAt) - (a.finishedAt ?? a.createdAt);
+  });
   const visible = () => {
     const f = phoneFilter();
     if (f === "approval") return approvals().length > 0;
@@ -532,6 +540,19 @@ export function PhoneWorkbench(props?: { compactHeader?: boolean; topBarStyle?: 
             <BaseButton onPress={() => phoneFilter.set("done")} class="h-11 flex-1 flex-col items-center justify-center">
               <Text class="text-body font-bold text-foreground">{doneToday()}</Text>
               <Text class="text-caption text-muted-foreground">今日交付</Text>
+            </BaseButton>
+          </View>
+        </If>
+
+        {/* 专员筛选提示 chip（从详情「只看这位专员」进入时可一键清除） */}
+        <If when={botFilter() !== null}>
+          <View class="px-4 pb-2">
+            <BaseButton
+              testID="phone-bot-filter-chip"
+              onPress={() => botFilter.set(null)}
+              class="h-8 flex-row items-center self-start gap-1.5 rounded-full bg-primary/12 px-3"
+            >
+              <Text class="text-caption font-medium text-primary">{`只看：${botById(botFilter() ?? "")?.name ?? botFilter()}  ×`}</Text>
             </BaseButton>
           </View>
         </If>

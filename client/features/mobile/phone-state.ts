@@ -9,8 +9,17 @@ export const phoneSection = signal<PhoneSection>("tasks");
 export const phoneConnectionRequested = signal(false);
 
 /** 管理页二级下钻路由（null = 分组一级页） */
-export type PhoneManageSubpage = "bots" | "auto" | "gov" | "conn" | "help";
+export type PhoneManageSubpage = "bots" | "auto" | "gov" | "conn" | "help" | "space" | "memory" | "rsi";
 export const phoneManageSubpage = signal<PhoneManageSubpage | null>(null);
+
+/** 专员一级页下钻：档案页专员 id（null = 网格列表；表单与市场复用 store 的 botFormOpen / marketOpen） */
+export const phoneBotProfileId = signal<string | null>(null);
+
+/** 自动化一级页分段：定时任务 / 外部 Webhook */
+export const phoneAutoTab = signal<"schedule" | "webhook">("schedule");
+
+/** 手机详情顶部分段：详情 / 代码改动 / 会话（代码改动仅在有 diff 快照文件时出现） */
+export const phoneDetailTab = signal<"doc" | "changes" | "session">("doc");
 
 /** 中央「+」扇形与底部唯一 Input 条的展开开关（false = 仅单条玻璃 Dock，圆 + 闭合） */
 export const phoneDockOpen = signal(false);

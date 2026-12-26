@@ -768,6 +768,24 @@ export async function patchBot(id: string, input: Partial<BotInput>): Promise<Bo
   return body.bot;
 }
 
+/** 给某位专员添加一条长期规矩 */
+export async function postBotRule(botId: string, text: string): Promise<RuleDto> {
+  const res = await apiFetch(`${API_BASE}/bots/${encodeURIComponent(botId)}/rules`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw await httpError(res);
+  const body = (await res.json()) as { rule: RuleDto };
+  return body.rule;
+}
+
+/** 删除一位自建专员（内置专员服务端会拒绝） */
+export async function deleteBot(id: string): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/bots/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!res.ok) throw await httpError(res);
+}
+
 /** 删掉某位专员的一条长期规矩 */
 export async function deleteBotRule(botId: string, ruleId: string): Promise<void> {
   const res = await apiFetch(`${API_BASE}/bots/${encodeURIComponent(botId)}/rules/${encodeURIComponent(ruleId)}`, {

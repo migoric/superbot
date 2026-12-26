@@ -1,6 +1,6 @@
-import { View, effect, horizontalSizeClass, keyboardFrame, reservedRegions, safeArea, windowSize } from "nsh";
+import { View, effect, horizontalSizeClass, keyboardFrame, lifecycle, network, reservedRegions, safeArea, wakeCount, windowSize } from "nsh";
 import type { ViewStyle } from "nsh";
-import { detailOpen, phoneManageOpen, quickOpen, selectedTask } from "../state/store";
+import { detailOpen, phoneManageOpen, quickOpen, refresh, refreshCollabState, selectedTask } from "../state/store";
 import { QuickPanel } from "../dispatch/quick";
 import { PhoneWorkbench } from "./phone-list";
 import { PhoneDetail } from "./phone-detail";
@@ -30,6 +30,27 @@ export function PhoneApp() {
   const inSingleDetail = () => layout().mode === "single" && detailOpen() && selectedTask() !== undefined;
   const masterVisible = () => onTasks() && !inSingleDetail();
   const detailVisible = () => onTasks() && (layout().mode !== "single" || detailOpen()) && selectedTask() !== undefined;
+
+  // 回前台 / 设备唤醒 / 网络恢复时立即拉一次最新看板与协作状态（长轮询由 App 根组件统一 startCollabEventLoop 负责，不重复开轮询）
+  let wasBackground = false;
+  let lastNetOnline: boolean | null = null;
+  effect(() => {
+    const state = lifecycle();
+    const online = network().online;
+    const isBg = state === "background";
+    if (wasBackground && state === "active") {
+      void refresh();
+      void refreshCollabState();
+    }
+    if (lastNetOnline === false && online) {
+      void refresh();
+    }
+    wasBackground = isBg;
+    lastNetOnline = online;
+  });
+  effect(() => {
+    if (wakeCount() > 0) void refresh();
+  });
 
   effect(() => {
     if (phoneConnectionRequested()) {

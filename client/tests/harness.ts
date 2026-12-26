@@ -542,9 +542,9 @@ function fakeSuperdesk(seed?: {
       name: "内容团",
       tagline: "选题 → 核查 → 润色：把模糊的念头做成一篇能发的稿",
       bots: [
-        { name: "小选", role: "选题策划", brief: "找选题、定角度、排发布节奏。", hue: 2, skills: ["选题", "角度", "排期"], canCall: ["小核", "小润"] },
-        { name: "小核", role: "事实核查", brief: "把稿子里的数字、引文逐一核实。", hue: 3, skills: ["查证", "找来源"] },
-        { name: "小润", role: "文字润色", brief: "把初稿改顺、改短、改得像人写的。", hue: 1, skills: ["润色", "口语化"] },
+        { name: "观澜", role: "选题策划", brief: "找选题、定角度、排发布节奏。", hue: 2, skills: ["选题", "角度", "排期"], canCall: ["明鉴", "琢玉"] },
+        { name: "明鉴", role: "事实核查", brief: "把稿子里的数字、引文逐一核实。", hue: 3, skills: ["查证", "找来源"] },
+        { name: "琢玉", role: "文字润色", brief: "把初稿改顺、改短、改得像人写的。", hue: 1, skills: ["润色", "口语化"] },
       ],
     },
   ];
@@ -826,6 +826,7 @@ function fakeSuperdesk(seed?: {
       const id = decodeURIComponent(parts[0] ?? "");
       const sub = parts[1];
       if (sub === "changes") return { body: changesFixtures[id] ?? { available: false, files: [] } };
+      if (sub === "queue") return { body: { chainId: "chain_1", items: [], pendingCount: 0 } };
       if (sub === "diff") {
         const file = u.searchParams.get("file") ?? "";
         const diff = diffFixtures[`${id}:${file}`];
@@ -1202,6 +1203,34 @@ function fakeSuperdesk(seed?: {
       const m = memoryEntries.find((x) => x.key === `rule:${botId}:${ruleId}`);
       if (m) m.revoked = true;
       return { body: { ok: true } };
+    },
+    [`POST ${BASE}/bots/*/rules`]: (request: { url?: string; body?: string }) => {
+      const botId = decodeURIComponent(String(request.url ?? "").split("/bots/")[1]?.split("/")[0] ?? "");
+      const bot = botList.find((b) => b.id === botId);
+      if (!bot) return { status: 404, body: { error: "专员不存在" } };
+      const body = JSON.parse(request.body ?? "{}") as { text?: string };
+      const text = (body.text ?? "").trim();
+      if (text.length < 3) return { status: 400, body: { error: "规矩太短了" } };
+      bot.rules = bot.rules ?? [];
+      const existing = bot.rules.find((r) => r.text === text);
+      const rule = existing ?? { id: `rule_${bot.rules.length + 1}`, text, createdAt: Date.now() };
+      if (!existing) bot.rules.push(rule);
+      return { status: 201, body: { rule } };
+    },
+    [`DELETE ${BASE}/bots/*`]: (request: { url?: string }) => {
+      const rest = String(request.url ?? "").split("/bots/")[1] ?? "";
+      if (rest.includes("/rules/")) {
+        const [botIdRaw, , ruleId] = rest.split("/");
+        const bot = botList.find((b) => b.id === decodeURIComponent(botIdRaw ?? ""));
+        if (bot?.rules) bot.rules = bot.rules.filter((r) => r.id !== ruleId);
+        return { body: { ok: true } };
+      }
+      const id = decodeURIComponent(rest.split("?")[0] ?? "");
+      const bot = botList.find((b) => b.id === id);
+      if (!bot) return { status: 404, body: { error: "专员不存在" } };
+      if (bot.builtin) return { status: 400, body: { error: "内置专员不能删除" } };
+      botList.splice(botList.indexOf(bot), 1);
+      return { body: { ok: true, id } };
     },
     [`GET ${BASE}/market`]: () => ({
       body: {
@@ -1678,6 +1707,44 @@ function fakeSuperdesk(seed?: {
       }
       return { body: { automation: auto } };
     },
+    [`POST ${BASE}/tasks/*/feedback`]: () => ({ body: { ok: true } }),
+    [`GET ${BASE}/skills`]: () => ({
+      body: {
+        skills: [
+          {
+            id: "sk_1", name: "先给结论再列依据", description: "所有分析类交付先写三行结论再给推理过程。",
+            status: "active", ownerBots: ["research"], triggers: ["调研", "对比"], createdAt: 1, updatedAt: 2,
+            latestVersion: 2, liveVersion: 2,
+            versions: [{ version: 2, at: 2, note: "初版", sourceTaskIds: ["task_done"], distilledBy: "llm", chars: 120 }],
+            stats: { uses: 7, praises: 3, criticisms: 1 },
+          },
+        ],
+        catalog: [],
+      },
+    }),
+    [`GET ${BASE}/feedback`]: () => ({
+      body: { events: [], summary7d: { totals: { up: 5, down: 1 }, byBot: [] }, summaryAll: { totals: { up: 5, down: 1 }, byBot: [] } },
+    }),
+    [`POST ${BASE}/tasks/*/steer`]: (request: { url?: string; body?: string }) => {
+      const id = String(request.url ?? "").split("/tasks/")[1]?.split("/")[0] ?? "";
+      const body = JSON.parse(request.body ?? "{}") as { text?: string; mode?: "steer" | "queue" };
+      const rec = records.find((r) => r.taskId === id);
+      if (!rec) return { status: 404, body: { error: "任务不存在" } };
+      if (body.mode === "steer") {
+        const nextId = `task_steer_${records.length + 1}`;
+        records.unshift({
+          ...doneRecord(),
+          taskId: nextId,
+          status: "queued",
+          createdAt: Date.now(),
+          spec: { messages: [{ role: "user", content: body.text ?? "" }] },
+        });
+        return { status: 200, body: { ok: true, dispatched: true, taskId: nextId, mode: "steer" } };
+      }
+      return { status: 200, body: { ok: true, dispatched: false, queued: true, queueId: "q_1", mode: "queue" } };
+    },
+    [`GET ${BASE}/tasks/*/queue`]: () => ({ body: { chainId: "chain_1", items: [], pendingCount: 0 } }),
+    [`POST ${BASE}/tasks/*/queue/cancel`]: () => ({ body: { ok: true } }),
     [`POST ${BASE}/tasks/*/cancel`]: (request: { url?: string }) => {
       const id = String(request.url ?? "").split("/tasks/")[1]?.split("/")[0] ?? "";
       const rec = records.find((r) => r.taskId === id);

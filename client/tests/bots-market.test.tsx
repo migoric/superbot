@@ -196,18 +196,18 @@ test("桌面：助手市场浮层添加内容团 → POST /market/install，蜂�
   expect(app.shows("id:market-install-content")).toBe(false);
   await app.press("id:market-close");
   await app.waitFor("id:market-team-content", { state: "gone" });
-  // 蜂巢里多了小选、小核、小润；组长小选档案里能点「可以调用」跳到成员
+  // 蜂巢里多了观澜、明鉴、琢玉；组长观澜档案里能点「可以调用」跳到成员
   await app.press("id:nav-hive");
   await app.waitFor("text:TEAM · 团队协作");
   expect(app.shows("id:hive-cell-bot_new_5")).toBe(true);
   await app.press("id:hive-cell-bot_new_5");
   await app.waitFor("id:hive-detail");
-  expect(app.texts()).toContain("小选");
+  expect(app.texts()).toContain("观澜");
   expect(app.shows("id:can-call-bot_new_6")).toBe(true);
   expect(app.shows("id:can-call-bot_new_7")).toBe(true);
   await app.press("id:can-call-bot_new_6");
   await app.waitFor("text:事实核查");
-  expect(app.texts()).toContain("小核");
+  expect(app.texts()).toContain("明鉴");
 });
 
 test("桌面：助手市场有助手团/单个助手分段、搜索，以及「自己建一个」入口", async () => {

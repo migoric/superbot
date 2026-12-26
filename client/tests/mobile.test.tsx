@@ -310,6 +310,8 @@ test("手机新交互：底部四 Tab 切换专员网格、自动化与管理分
   await app.press("id:phone-nav-bots");
   await app.waitFor("id:phone-bots-card-coder");
   await app.press("id:phone-bots-card-coder");
+  await app.waitFor("id:phone-bot-profile-dispatch");
+  await app.press("id:phone-bot-profile-dispatch");
   await app.waitFor("id:dispatch");
 
   await app.press("id:phone-dock-plus");

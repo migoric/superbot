@@ -32,11 +32,15 @@ import {
   connection,
   collabState,
   identityViaLabel,
+  isCollabOwner,
+  memoryData,
   refreshCollabState,
   roleLabel,
 } from "../state/store";
+import { postDataBackup } from "../core/api";
 import { openPhoneManageSubpage, openPhoneDispatch, phoneManageSubpage, phoneSection } from "./phone-state";
 import { confirmRemoveAutomation } from "./phone-sections";
+import { PhoneMemorySection, PhoneRsiSection, PhoneSpaceSection } from "./phone-manage-extra";
 import type { PhoneManageSubpage } from "./phone-state";
 
 /** 分组行左侧彩色圆角图标块（iOS inset 风格） */
@@ -524,7 +528,47 @@ const SUB_TITLES: Record<PhoneManageSubpage, string> = {
   gov: "权限与免审批",
   conn: "连接 Mac 服务",
   help: "使用帮助与排障",
+  space: "协作空间与成员",
+  memory: "长期记忆",
+  rsi: "自进化（RSI）概览",
 };
+
+function BackupRow() {
+  const busy = signal(false);
+  const msg = signal("");
+  const isErr = signal(false);
+  const run = async () => {
+    if (busy()) return;
+    busy.set(true);
+    msg.set("");
+    try {
+      const r = await postDataBackup();
+      isErr.set(false);
+      msg.set(`已备份到 Mac：${r.filename}（不含密钥）`);
+    } catch (e) {
+      isErr.set(true);
+      msg.set(e instanceof Error ? e.message : "备份失败");
+    } finally {
+      busy.set(false);
+    }
+  };
+  return (
+    <View class="gap-1">
+      <ManageRow
+        icon="archive"
+        tint="text-emerald-700"
+        bg="rgba(53,201,172,0.15)"
+        title={busy() ? "正在备份到 Mac…" : "备份数据到 Mac"}
+        sub="任务、规则与记忆打包（自动跳过密钥文件）"
+        testID="phone-manage-backup"
+        onPress={() => void run()}
+      />
+      <If when={msg().length > 0}>
+        <Text testID="phone-backup-feedback" class={`px-3.5 pb-2 text-caption ${isErr() ? "text-destructive" : "text-done"}`}>{msg()}</Text>
+      </If>
+    </View>
+  );
+}
 
 export function PhoneManage() {
   effect(() => {
@@ -599,8 +643,46 @@ export function PhoneManage() {
             </View>
           </GroupCard>
 
+          <GroupCard title="协作、记忆与自进化">
+            <View class="gap-0">
+              <ManageRow
+                icon="users"
+                tint="text-indigo-600"
+                bg={dark() ? "rgba(129,140,248,0.18)" : "#e5e7fb"}
+                title="协作空间与成员"
+                sub="切换工作空间、邀请成员拿令牌"
+                testID="phone-manage-row-space"
+                onPress={() => openPhoneManageSubpage("space")}
+              />
+              <If when={isCollabOwner()}>
+                <ManageRow
+                  icon="inbox"
+                  tint="text-amber-700"
+                  bg={dark() ? "rgba(245,182,109,0.18)" : "#fbeedd"}
+                  title="长期记忆"
+                  sub="查看、补充或撤销已记住的内容"
+                  right={memoryData() !== null ? `${memoryData()?.count ?? 0} 条` : undefined}
+                  testID="phone-manage-row-memory"
+                  onPress={() => openPhoneManageSubpage("memory")}
+                />
+              </If>
+              <ManageRow
+                icon="sparkles"
+                tint="text-emerald-700"
+                bg={dark() ? "rgba(53,201,172,0.18)" : "#dff3ec"}
+                title="自进化（RSI）概览"
+                sub="沉淀技能版本、灰度比例与交付好评反馈"
+                testID="phone-manage-row-rsi"
+                onPress={() => openPhoneManageSubpage("rsi")}
+              />
+            </View>
+          </GroupCard>
+
           <GroupCard title="支持">
             <View class="gap-0">
+              <If when={isCollabOwner()}>
+                <BackupRow />
+              </If>
               <ManageRow
                 icon="breeze-command"
                 tint="text-muted-foreground"
@@ -644,6 +726,15 @@ export function PhoneManage() {
             </If>
             <If when={sub() === "help"}>
               <HelpSection />
+            </If>
+            <If when={sub() === "space"}>
+              <PhoneSpaceSection />
+            </If>
+            <If when={sub() === "memory"}>
+              <PhoneMemorySection />
+            </If>
+            <If when={sub() === "rsi"}>
+              <PhoneRsiSection />
             </If>
           </Scroll>
         </View>

@@ -60,7 +60,7 @@ const openKey = signal<string | null>(null);
 const busyKey = signal<string | null>(null);
 const inlineError = signal<string | null>(null);
 
-export function QuickTrustRow(props: { task: () => Task; testID?: string }) {
+export function QuickTrustRow(props: { task: () => Task; testID?: string; touchFriendly?: boolean }) {
   const target = () => trustTargetForTask(props.task());
   const cardKey = () => `${props.task().id}:${target()?.key ?? ""}`;
   const isOpen = () => target() !== null && openKey() === cardKey();
@@ -98,7 +98,7 @@ export function QuickTrustRow(props: { task: () => Task; testID?: string }) {
                   inlineError.set(null);
                   openKey.set(cardKey());
                 }}
-                class="flex-row items-center justify-center h-6 rounded-lg px-2 transition-colors hover:bg-approval/10"
+                class={`flex-row items-center justify-center rounded-lg px-2 transition-colors hover:bg-approval/10 ${props.touchFriendly ? "min-h-[40px]" : "h-6"}`}
               >
                 <Text class="text-caption font-medium text-signal-ink">{target()?.buttonLabel ?? ""}</Text>
               </BaseButton>

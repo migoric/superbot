@@ -37,6 +37,8 @@ import {
   postAutomationStructured,
   postAutomationToggle,
   postBot,
+  postBotRule,
+  deleteBot as deleteBotApi,
   postCancelTask,
   postCoderCredential,
   postDecision,
@@ -472,5 +474,30 @@ export async function removeBotRule(botId: string, ruleId: string): Promise<void
     await refreshBotsNow();
   } catch (e) {
     syncError.set(messageOf(e));
+  }
+}
+
+/** 给专员添加一条长期规矩：返回 null 成功，否则返回错误文案 */
+export async function addBotRule(botId: string, text: string): Promise<string | null> {
+  const clean = text.trim();
+  if (clean.length < 3) return "规矩至少写 3 个字，写清楚以后要照做的那句";
+  try {
+    await postBotRule(botId, clean);
+    await refreshBotsNow();
+    return null;
+  } catch (e) {
+    return messageOf(e);
+  }
+}
+
+/** 删除一位自建专员：成功后从当前列表缓存移除并刷新 */
+export async function removeCustomBot(id: string): Promise<string | null> {
+  try {
+    await deleteBotApi(id);
+    bots.set(bots().filter((b) => b.id !== id));
+    await refresh();
+    return null;
+  } catch (e) {
+    return messageOf(e);
   }
 }
