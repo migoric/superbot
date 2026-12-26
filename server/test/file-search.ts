@@ -23,6 +23,7 @@ import {
   readTextFileSafe,
   searchTextSafe,
 } from '../src/workers/research-tools.js';
+import { probeReadOnlySandbox } from '../src/tools/shell-runner.js';
 import { LocalTools } from '../src/workers/tools.js';
 import { providers } from '../src/router/registry.js';
 import { buildRouter, ROUTER_SYSTEM } from '../src/router/router.js';
@@ -149,38 +150,46 @@ try {
     console.log('✓ search_text：grep / git grep / 忽略大小写 / 正则 / include / 中文路径 / 防注入 / 截断提示全部通过');
   }
 
-  // ---------- 5. 只读 bash 内核沙箱 ----------
+  // ---------- 5. 只读 bash 内核沙箱（或 fail-closed 拒绝路径） ----------
   {
     const rt = new ResearchTools();
-    const ok = await rt.bash({ command: 'cat src/a.ts | grep ComputeTotal', cwd: D });
-    assert.ok(ok.includes('退出码 0') && ok.includes('ComputeTotal'), `只读 bash 管道命令应正常执行：${ok}`);
+    if (!(await probeReadOnlySandbox())) {
+      const denied = await rt.bash({ command: 'echo pwned > failclosed-probe.txt && cat .env', cwd: D });
+      assert.ok(denied.includes('已被只读护栏拦截') && denied.includes('无法启用内核只读沙箱'), `内核沙箱不可用时必须 fail-closed 明确拒绝：${denied}`);
+      assert.equal(existsSync(join(D, 'failclosed-probe.txt')), false, 'fail-closed 路径绝不能写出文件');
+      assert.ok(!denied.includes('SUPER_SECRET_ENV_VALUE_123'), 'fail-closed 路径绝不能读出 .env 密钥');
+      console.log('△ 只读 bash 内核沙箱不可用 → 已验证 fail-closed 拒绝路径（无降级执行）');
+    } else {
+      const ok = await rt.bash({ command: 'cat src/a.ts | grep ComputeTotal', cwd: D });
+      assert.ok(ok.includes('退出码 0') && ok.includes('ComputeTotal'), `只读 bash 管道命令应正常执行：${ok}`);
 
-    const writeAttempt = await rt.bash({ command: 'echo pwned > bash-pwn.txt && touch src/created.txt && rm -f src/a.ts', cwd: D });
-    assert.ok(!existsSync(join(D, 'bash-pwn.txt')), '只读 bash 用 > 重定向写文件必须被内核拒绝');
-    assert.ok(!existsSync(join(D, 'src', 'created.txt')), '只读 bash touch 写文件必须被拒绝');
-    assert.ok(existsSync(join(D, 'src', 'a.ts')), '只读 bash rm 删除文件必须被拒绝');
-    assert.ok(writeAttempt.includes('沙箱') || writeAttempt.includes('Operation not permitted'), '写拦截应给出可理解的沙箱提示');
+      const writeAttempt = await rt.bash({ command: 'echo pwned > bash-pwn.txt && touch src/created.txt && rm -f src/a.ts', cwd: D });
+      assert.ok(!existsSync(join(D, 'bash-pwn.txt')), '只读 bash 用 > 重定向写文件必须被内核拒绝');
+      assert.ok(!existsSync(join(D, 'src', 'created.txt')), '只读 bash touch 写文件必须被拒绝');
+      assert.ok(existsSync(join(D, 'src', 'a.ts')), '只读 bash rm 删除文件必须被拒绝');
+      assert.ok(writeAttempt.includes('沙箱') || writeAttempt.includes('Operation not permitted'), '写拦截应给出可理解的沙箱提示');
 
-    const envRead = await rt.bash({ command: 'cat .env; cat long-notes.txt | head -n 1', cwd: D });
-    assert.ok(!envRead.includes('SUPER_SECRET_ENV_VALUE_123'), '只读 bash 绝不允许读出 .env 密钥内容');
-    assert.ok(envRead.includes('第 1 行 普通内容'), '敏感文件拦截不影响正常文件读取');
+      const envRead = await rt.bash({ command: 'cat .env; cat long-notes.txt | head -n 1', cwd: D });
+      assert.ok(!envRead.includes('SUPER_SECRET_ENV_VALUE_123'), '只读 bash 绝不允许读出 .env 密钥内容');
+      assert.ok(envRead.includes('第 1 行 普通内容'), '敏感文件拦截不影响正常文件读取');
 
-    const net = await rt.bash({ command: 'curl -sS -m 3 https://example.com', cwd: D, timeout_seconds: 8 });
-    assert.ok(!net.includes('退出码 0'), '只读沙箱禁止网络连接');
+      const net = await rt.bash({ command: 'curl -sS -m 3 https://example.com', cwd: D, timeout_seconds: 8 });
+      assert.ok(!net.includes('退出码 0'), '只读沙箱禁止网络连接');
 
-    const t0 = Date.now();
-    const to = await rt.bash({ command: 'sleep 10', cwd: D, timeout_seconds: 1 });
-    assert.ok(to.includes('超时') && Date.now() - t0 < 6000, '只读 bash 超时应按时中止进程');
+      const t0 = Date.now();
+      const to = await rt.bash({ command: 'sleep 10', cwd: D, timeout_seconds: 1 });
+      assert.ok(to.includes('超时') && Date.now() - t0 < 6000, '只读 bash 超时应按时中止进程');
 
-    const falsePositive = await rt.bash({ command: 'grep ComputeTotal src/a.ts; echo security-check-word', cwd: D });
-    assert.ok(falsePositive.includes('退出码 0'), '把 security 当参数或普通字符串不应被误判为 security 命令');
+      const falsePositive = await rt.bash({ command: 'grep ComputeTotal src/a.ts; echo security-check-word', cwd: D });
+      assert.ok(falsePositive.includes('退出码 0'), '把 security 当参数或普通字符串不应被误判为 security 命令');
 
-    const secCmd = await rt.bash({ command: 'security find-generic-password -s test', cwd: D });
-    assert.ok(secCmd.includes('已被只读护栏拦截'), 'security 命令在命令位置应被前置护栏拦截');
+      const secCmd = await rt.bash({ command: 'security find-generic-password -s test', cwd: D });
+      assert.ok(secCmd.includes('已被只读护栏拦截'), 'security 命令在命令位置应被前置护栏拦截');
 
-    const gitRead = await rt.bash({ command: 'git log --oneline -n 1 || echo no-commits-yet', cwd: D });
-    assert.ok(gitRead.includes('no-commits-yet') || gitRead.includes('退出码 0'), '只读沙箱内 git 只读命令可用');
-    console.log('✓ 只读 bash 沙箱：正常管道可用，写盘/删文件/联网/.env 读取/钥匙串命令被拦截，超时与误判防护正常');
+      const gitRead = await rt.bash({ command: 'git log --oneline -n 1 || echo no-commits-yet', cwd: D });
+      assert.ok(gitRead.includes('no-commits-yet') || gitRead.includes('退出码 0'), '只读沙箱内 git 只读命令可用');
+      console.log('✓ 只读 bash 沙箱：正常管道可用，写盘/删文件/联网/.env 读取/钥匙串命令被拦截，超时与误判防护正常');
+    }
   }
 
   // ---------- 6. 顶层 bash 与工具装配隔离 ----------

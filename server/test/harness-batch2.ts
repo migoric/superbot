@@ -24,7 +24,7 @@ const {
   settleAutomationRun,
   resetAutomationCache,
 } = await import('../src/automations/automations.js');
-const { runBashSafeDetailed } = await import('../src/workers/shell-runner.js');
+const { runBashSafeDetailed, probeReadOnlySandbox } = await import('../src/workers/shell-runner.js');
 const { resolveHardCodeRoute, buildHardCodeBlock } = await import('../src/coding/hard-route.js');
 const { verifyDelivery, shouldSkipModelReview } = await import('../src/runtime/acceptance.js');
 const { writeTaskHandoff, buildHandoffBlock, handoffFilePath, handoffDir } = await import('../src/tasks/handoff.js');
@@ -57,7 +57,8 @@ try {
   assert.equal(existsSync(forbiddenTarget), false, '只读预检绝不能写出文件');
   assert.ok(touchRes.blockedReason || touchRes.code !== 0);
   const echoRes = await runBashSafeDetailed({ command: 'echo ok' }, { readOnly: true });
-  assert.equal(echoRes.code, 0);
+  if (await probeReadOnlySandbox()) assert.equal(echoRes.code, 0);
+  else assert.ok(echoRes.blockedReason, '内核沙箱不可用时只读 bash 必须 fail-closed 拒绝，不得降级执行');
   const realPre = await runAutomationPrecheck({ type: 'command', command: `touch "${forbiddenTarget}"` }, undefined);
   assert.equal(realPre.pass, false);
 

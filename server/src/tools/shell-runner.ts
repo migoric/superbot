@@ -8,7 +8,9 @@
  *     · 禁止网络连接（防外泄，查网页请用 fetch_webpage）；
  *     · 禁止读取 .ssh/.aws/.gnupg/.kube 目录、.env*、*.pem/*.key/*.p12/*.pfx、私钥与本地凭据配置——防止绕过 read_text_file 护栏；
  *   并设 GIT_OPTIONAL_LOCKS=0 避免 git 只读命令尝试写 .git/index.lock。
- *   非 darwin 或缺 sandbox-exec 时退化为严格的只读命令白名单校验。
+ *   启动前实探 sandbox-exec 是否真能应用 profile（只查文件存在不够：某些 macOS 环境
+ *   二进制存在但内核返回 sandbox_apply: Operation not permitted）；探活失败即 fail-closed
+ *   明确拒绝只读 bash，不降级到可被 python/node/tee 绕过的弱命令白名单。
  * - readOnly = false（Router 顶层 bash，由框架 approval:'required' 审批闸把关）：
  *   直接 /bin/bash -c 执行，限定超时并做输出首尾保留截断。
  *
@@ -84,10 +86,36 @@ export function buildReadOnlySandboxProfile(): string {
   ].join('\n');
 }
 
-/** 非 macOS 兜底：拒绝含重定向等写文件片段的命令（仅沙箱不可用时启用） */
-const FALLBACK_READONLY_FORBIDDEN = />>?/;
+const SANDBOX_BIN = '/usr/bin/sandbox-exec';
+const SANDBOX_PROBE_TOKEN = '__SUPERBOT_SANDBOX_PROBE_OK__';
+let readOnlySandboxProbe: Promise<boolean> | null = null;
 
-function checkReadOnlyCommandAllowed(command: string, sandboxed: boolean): string | null {
+/** 实探内核只读沙箱是否可用：只 existsSync 会把 sandbox_apply 被拒的环境误判为可用 */
+export function probeReadOnlySandbox(): Promise<boolean> {
+  if (!readOnlySandboxProbe) {
+    readOnlySandboxProbe = (async () => {
+      if (process.platform !== 'darwin' || !existsSync(SANDBOX_BIN)) return false;
+      try {
+        const r = await execFileAsync(
+          SANDBOX_BIN,
+          ['-p', buildReadOnlySandboxProfile(), '/bin/echo', SANDBOX_PROBE_TOKEN],
+          { timeout: 5000 },
+        );
+        return r.stdout.includes(SANDBOX_PROBE_TOKEN);
+      } catch {
+        return false;
+      }
+    })();
+  }
+  return readOnlySandboxProbe;
+}
+
+/** 测试辅助：清空探活缓存 */
+export function __resetSandboxProbeForTest(): void {
+  readOnlySandboxProbe = null;
+}
+
+function checkReadOnlyCommandAllowed(command: string): string | null {
   // 只检查每个命令段的可执行文件名（段首 token），避免误伤 `grep security` 这类把敏感词当搜索参数的用法。
   const segments = command.split(/\|\||&&|[|;\n()]+/);
   const systemBlocked = new Set([
@@ -107,18 +135,6 @@ function checkReadOnlyCommandAllowed(command: string, sandboxed: boolean): strin
     const base = binToken.split('/').pop() ?? '';
     if (systemBlocked.has(base)) {
       return `只读 bash 不允许执行系统控制/凭据相关命令「${base}」（如需请由用户在终端操作）。请改用 ls/find/grep/git log 等只读命令。`;
-    }
-  }
-  if (!sandboxed) {
-    for (const seg of segments) {
-      const tokens = seg.trim().split(/\s+/).filter(Boolean);
-      const first = tokens[0]?.split('/').pop() ?? '';
-      if (['rm', 'mv', 'cp', 'mkdir', 'rmdir', 'touch', 'chmod', 'curl', 'wget', 'nc', 'ssh'].includes(first)) {
-        return `沙箱不可用时的降级只读模式不允许执行「${first}」。`;
-      }
-      if (FALLBACK_READONLY_FORBIDDEN.test(seg)) {
-        return '当前环境沙箱不可用，只读 bash 处于严格命令白名单模式，含写入/重定向类片段被拒绝。';
-      }
     }
   }
   return null;
@@ -273,17 +289,22 @@ export async function runBashSafeDetailed(
 
   let bin = '/bin/bash';
   let args = ['-c', command];
-  let sandboxed = false;
   if (opts.readOnly) {
-    const sandboxBin = '/usr/bin/sandbox-exec';
-    if (process.platform === 'darwin' && existsSync(sandboxBin)) {
-      sandboxed = true;
-      const profile = buildReadOnlySandboxProfile();
-      bin = sandboxBin;
-      args = ['-p', profile, '/bin/bash', '-c', command];
+    if (!(await probeReadOnlySandbox())) {
+      return {
+        code: null,
+        timedOut: false,
+        blockedReason:
+          '当前环境无法启用内核只读沙箱（/usr/bin/sandbox-exec 不可用或被系统拒绝）。出于安全，只读 bash 已停用，不会降级执行；请改用 read_text_file / list_directory / find_files / search_text / git_changes / fetch_webpage 完成查询。',
+        text: '',
+        cwd,
+        durationMs: 0,
+      };
     }
-    const blockedReason = checkReadOnlyCommandAllowed(command, sandboxed);
+    const blockedReason = checkReadOnlyCommandAllowed(command);
     if (blockedReason) return { code: null, timedOut: false, blockedReason, text: '', cwd, durationMs: 0 };
+    bin = SANDBOX_BIN;
+    args = ['-p', buildReadOnlySandboxProfile(), '/bin/bash', '-c', command];
   }
 
   const r = await spawnCapture(bin, args, { cwd, timeoutMs, ...(opts.signal ? { signal: opts.signal } : {}) });
