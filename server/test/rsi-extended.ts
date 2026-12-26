@@ -243,9 +243,8 @@ async function main(): Promise<void> {
   // N. 任务详情实时流（正文增量、工具旁白清空、思考块去重与路由空间隔离）
   {
     const {
-      bindRunToken, pushLiveText, startLiveStep, finishLiveStep, liveStreamFor, wrapLiveModelClient,
+      bindRunToken, pushLiveText, pushLiveThinking, startLiveStep, finishLiveStep, liveStreamFor,
     } = await import('../src/tasks/live.js');
-    const { RunContext, withRunContext } = await import('@migor/agentia');
     const { createTaskRoutes } = await import('../src/http/routes/tasks.js');
 
     const taskId = 'task_live_stream_unit';
@@ -257,80 +256,24 @@ async function main(): Promise<void> {
     const stepId = startLiveStep(token, 'web_search', '网页搜索');
     ok('进入工具阶段清空旁白正文并把 phase 置为 tool', liveStreamFor(taskId).streamText === '' && liveStreamFor(taskId).phase === 'tool');
 
-    let onRegistered = false;
-    let finalCalls = 0;
-    const sseEncoder = new TextEncoder();
-    let releaseStream!: () => void;
-    const gate = new Promise<void>((r) => { releaseStream = r; });
-    let innerParsed = '';
-    const fakeClient = {
-      messages: {
-        stream: () => {
-          // 模拟真实 anthropic.js：在 stream() 内同步调用 fetch，边读 SSE 边消费
-          const resP = fetch('https://fake.local/v1/messages', { method: 'POST', body: '{}' });
-          const doneP = (async () => {
-            const res = await resP;
-            const reader = res.body!.getReader();
-            const dec = new TextDecoder();
-            let b = '';
-            for (;;) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              b += dec.decode(value, { stream: true });
-              for (const line of b.split('\n')) if (line.startsWith('data:')) innerParsed += line.slice(5).trim();
-              b = b.slice(b.lastIndexOf('\n') + 1);
-            }
-          })();
-          return {
-            on: (ev: string) => { if (ev === 'text') onRegistered = true; },
-            finalMessage: async () => {
-              finalCalls += 1;
-              await Promise.all([doneP, gate]);
-              return { content: [{ type: 'thinking', thinking: '第一段思考' }, { type: 'thinking', thinking: '第二段思考' }] };
-            },
-          };
-        },
-      },
-    };
-    const origFetch = globalThis.fetch;
-    const mockFetchImpl = (async () => new Response(new ReadableStream({
-      async start(c) {
-        c.enqueue(sseEncoder.encode('data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"第一段思考"}}\n\n'));
-        await gate;
-        c.enqueue(sseEncoder.encode('data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"第二段思考"}}\n\n'));
-        c.close();
-      },
-    }), { status: 200, headers: { 'content-type': 'text/event-stream;charset=utf-8' } })) as typeof fetch;
-    globalThis.fetch = mockFetchImpl;
-    const wrapped = wrapLiveModelClient(fakeClient, '主专员');
-    const ctx = new RunContext({ runId: 'run_ls_unit' } as never);
-    ctx.set('runToken', token);
-    try {
-      await withRunContext(ctx, async () => {
-        pushLiveText(token, '上一轮残留旁白');
-        const st = wrapped.messages.stream({ model: 'm', max_tokens: 100, messages: [] });
-        ok('stream() 返回后 globalThis.fetch 已同步恢复，不泄漏全局包装', globalThis.fetch === mockFetchImpl);
-        st.on('text', () => {});
-        // 流尚未结束（gate 未释放）时，思考增量就应实时出现在 live 快照中
-        await new Promise((r) => setTimeout(r, 30));
-        const midSnap = liveStreamFor(taskId);
-        ok('finalMessage 未返回前就能读到实时流式思考（突破 agentia 黑盒）', midSnap.thinking.some((c) => c.text.includes('第一段思考')) && midSnap.streamText === '');
-        releaseStream();
-        const m1 = await st.finalMessage();
-        await st.finalMessage();
-        if (!Array.isArray((m1 as { content?: unknown[] }).content)) throw new Error('finalMessage 应原样返回消息');
-      });
-    } finally {
-      globalThis.fetch = origFetch;
-    }
-    finishLiveStep(token, stepId, true);
+    // 原生 onThinking 实时分片喂入：无需等回合结束，连续分片合并为同一段思考
+    pushLiveThinking(token, '先分析约束');
+    pushLiveThinking(token, '，再决定工具顺序');
+    const midSnap = liveStreamFor(taskId);
+    ok('onThinking 分片实时累积进同一段思考块（工具未结束也已可读）', midSnap.thinking.length === 1 && midSnap.thinking[0]!.text === '先分析约束，再决定工具顺序');
 
-    const snap1 = liveStreamFor(taskId);
-    ok('finalMessage 落定后用完整思考块校准且字节流零损耗透传', snap1.thinking.length === 1 && snap1.thinking[0]!.text === '第一段思考\n\n第二段思考' && snap1.thinking[0]!.source === '主专员' && innerParsed.includes('thinking_delta'));
-    ok('同一流多次 finalMessage 不重复收集思考块，且 .on 正常透传', snap1.thinking.length === 1 && finalCalls === 2 && onRegistered);
+    finishLiveStep(token, stepId, true);
     ok('工具结束后 phase 回到 thinking（模型思考下一轮）', liveStreamFor(taskId).phase === 'thinking');
+
+    pushLiveText(token, '工具前的一句过渡');
+    pushLiveThinking(token, '第二轮全新思考');
+    ok('跨轮次思考自动另起新块而不与前一段拼接', liveStreamFor(taskId).thinking.length === 2 && liveStreamFor(taskId).thinking[1]!.text === '第二轮全新思考');
+
+    pushLiveThinking(token, '长'.repeat(9000));
+    ok('单段思考保留尾部 8000 字滚动上限防超长撑爆内存', (liveStreamFor(taskId).thinking.at(-1)?.text.length ?? 0) === 8000);
+
     pushLiveText(token, '这是最终回答');
-    ok('工具完成后正文增量重新累积为最终回答', liveStreamFor(taskId).streamText === '这是最终回答');
+    ok('工具完成后正文增量继续累积进流式正文', liveStreamFor(taskId).streamText.endsWith('这是最终回答'));
 
     const rec = { taskId, status: 'running', spec: { options: { blackboard: {} } } };
     const fakeRunner = { poll: async (id: string) => (id === taskId ? rec : undefined) };
@@ -347,7 +290,7 @@ async function main(): Promise<void> {
       return { status, body };
     };
     const okRes = await callRoute(ownerSpace);
-    ok('GET /tasks/:id/live-stream 路由返回在途正文与 active=true', okRes.status === 200 && okRes.body.active === true && okRes.body.streamText === '这是最终回答');
+    ok('GET /tasks/:id/live-stream 路由返回在途正文与 active=true', okRes.status === 200 && okRes.body.active === true && String(okRes.body.streamText).endsWith('这是最终回答'));
     ok('非属主空间请求 /live-stream 严格返回 404', (await callRoute(foreignSpace)).status === 404);
   }
 

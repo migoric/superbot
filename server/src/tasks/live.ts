@@ -10,7 +10,7 @@
  * 取消时框架 AsyncRunner.cancel 会 abort 本次 run 的 signal；main.ts 监听该 signal 并调用
  * abortChildrenForToken，把内部编程 Agent 的 AbortController 与子进程一并掐掉。
  */
-import type { CapabilityMiddleware, ModelClient } from '@migor/agentia';
+import type { CapabilityMiddleware } from '@migor/agentia';
 import { RunContext } from '@migor/agentia';
 
 export interface LiveStep {
@@ -36,7 +36,7 @@ export interface LiveStreamSnapshot {
   phase: 'thinking' | 'writing' | 'tool';
   /** 主循环当前轮正文增量（工具开始时清空上一轮中间旁白，避免混进最终回答） */
   streamText: string;
-  /** 已落定的模型思考块（thinking_delta 在 agentia 适配器中只在 finalMessage 汇总，按回合落定） */
+  /** 主循环实时思考块（agentia 原生 onThinking 增量累积，工具/正文开始后另起一段） */
   thinking: LiveThinkingChunk[];
   updatedAt: number;
 }
@@ -51,6 +51,7 @@ interface RunEntry {
   phase: 'thinking' | 'writing' | 'tool';
   thinking: LiveThinkingChunk[];
   thinkingSeq: number;
+  activeThinkingId: string | null;
 }
 
 const byToken = new Map<string, RunEntry>();
@@ -72,7 +73,7 @@ export function bindRunToken(taskId: string, token: string): RunEntry {
   if (!e) {
     e = {
       token, taskId, steps: [], childControllers: new Set(), touchedAt: Date.now(),
-      streamText: '', phase: 'thinking', thinking: [], thinkingSeq: 0,
+      streamText: '', phase: 'thinking', thinking: [], thinkingSeq: 0, activeThinkingId: null,
     };
     byToken.set(token, e);
   }
@@ -106,168 +107,25 @@ export function pushLiveText(token: string | undefined, delta: string): void {
   touch(e);
   e.streamText = (e.streamText + delta).slice(-120_000);
   e.phase = 'writing';
+  // 正文开始后，后续再来的思考属于下一段思考块
+  e.activeThinkingId = null;
 }
 
-function beginLiveModelTurn(token: string | undefined): void {
-  if (!token) return;
+/** 主循环思考增量（agentia 原生 onThinking 回调喂入，实时逐片追加，无需等回合结束） */
+export function pushLiveThinking(token: string | undefined, delta: string): void {
+  if (!token || !delta) return;
   const e = byToken.get(token);
   if (!e) return;
-  touch(e);
-  // 新一轮模型请求开始：清掉上一轮/上次尝试残留的正文增量，防止降级重试把两段拼一起
-  e.streamText = '';
-  if (e.phase !== 'tool') e.phase = 'thinking';
-}
-
-function thinkingBlocksOf(msg: unknown): string[] {
-  if (!msg || typeof msg !== 'object') return [];
-  const content = (msg as { content?: unknown }).content;
-  if (!Array.isArray(content)) return [];
-  const out: string[] = [];
-  for (const block of content) {
-    if (!block || typeof block !== 'object') continue;
-    const b = block as { type?: unknown; thinking?: unknown };
-    if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim()) out.push(b.thinking.trim());
-  }
-  return out;
-}
-
-function pushThinkingChunk(token: string, chunk: LiveThinkingChunk): void {
-  const e = byToken.get(token);
-  if (!e) return;
-  touch(e);
-  e.thinking.push(chunk);
-  if (e.thinking.length > 16) e.thinking.splice(0, e.thinking.length - 16);
-}
-
-function appendThinkingToChunk(token: string, chunkId: string, delta: string): void {
-  const e = byToken.get(token);
-  if (!e || !delta) return;
   touch(e);
   e.phase = 'thinking';
-  const c = e.thinking.find((x) => x.id === chunkId);
-  if (c) c.text = (c.text + delta).slice(-8000);
-}
-
-function collectThinkingFallback(token: string | undefined, msg: unknown, source: string): void {
-  if (!token) return;
-  for (const text of thinkingBlocksOf(msg)) {
-    pushThinkingChunk(token, { id: `th_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`, source, text: text.slice(0, 8000), at: Date.now() });
+  let chunk = e.activeThinkingId ? e.thinking.find((c) => c.id === e.activeThinkingId) : undefined;
+  if (!chunk) {
+    chunk = { id: `th_${++e.thinkingSeq}`, source: '主专员', text: '', at: Date.now() };
+    e.thinking.push(chunk);
+    if (e.thinking.length > 16) e.thinking.splice(0, e.thinking.length - 16);
+    e.activeThinkingId = chunk.id;
   }
-}
-
-/** 旁路解析 SSE 字节流中的 thinking_delta（原字节原样透传给 agentia，旁路异常绝不反噬主流） */
-function tapAnthropicThinkingSse(body: ReadableStream<Uint8Array>, onThinking: (delta: string) => void): ReadableStream<Uint8Array> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buf = '';
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      const { done, value } = await reader.read();
-      if (done) {
-        controller.close();
-        return;
-      }
-      controller.enqueue(value);
-      try {
-        buf += decoder.decode(value, { stream: true });
-        const lines = buf.split('\n');
-        buf = lines.pop() ?? '';
-        for (const line of lines) {
-          const clean = line.replace(/\r$/, '');
-          if (!clean.startsWith('data:')) continue;
-          const payload = clean.slice(5).trim();
-          if (!payload || payload === '[DONE]') continue;
-          const ev = JSON.parse(payload) as { type?: string; delta?: { type?: string; thinking?: unknown } };
-          if (ev?.type === 'content_block_delta' && ev.delta?.type === 'thinking_delta' && typeof ev.delta.thinking === 'string' && ev.delta.thinking) {
-            onThinking(ev.delta.thinking);
-          }
-        }
-      } catch {
-        // 畸形半截 JSON 跳过即可，与 agentia sse.js 同口径
-      }
-    },
-    cancel(reason) {
-      return reader.cancel(reason);
-    },
-  });
-}
-
-/**
- * 包装 ModelClient（不改动 node_modules 包源码）：
- * 1) 思考实时流：agentia 原生 anthropic.js 只在 finalMessage 汇总 thinking、流式过程零回调（实测模型思考 7~8s 界面全黑盒）。
- *    由于 anthropic.js 在 stream() 内**同步**调用 globalThis.fetch 发起首次请求，这里在 try/finally 内做一次同步窗口的 fetch 旁路：
- *    原字节流原封不动透传给 agentia，同时自己切 SSE 实时抽取 thinking_delta 推给 live 面板；finalMessage 落定后再做一次全量校准。
- * 2) 兜底：非 SSE 回落（部分兼容网关忽略 stream:true）或重试（退避后走原 fetch）时，finalMessage 仍会补收思考块。
- * 3) 正文增量由 router 主循环 onText 单独喂入（只含主循环正文，不混入子代理中间稿）。
- */
-export function wrapLiveModelClient<T extends ModelClient>(client: T, source = '主专员'): T {
-  return {
-    messages: {
-      stream(params) {
-        const token = currentRunToken();
-        beginLiveModelTurn(token);
-        const origFetch = globalThis.fetch;
-        let liveChunkId: string | null = null;
-        let liveThinkingChars = 0;
-        const onLiveThinking = (delta: string) => {
-          if (!token) return;
-          if (!liveChunkId) {
-            liveChunkId = `th_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-            pushThinkingChunk(token, { id: liveChunkId, source, text: delta.slice(-8000), at: Date.now() });
-          } else {
-            appendThinkingToChunk(token, liveChunkId, delta);
-          }
-          liveThinkingChars += delta.length;
-        };
-        const scopedFetch: typeof fetch = async (input, init) => {
-          const res = await origFetch(input, init);
-          const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-          const ct = res.headers.get('content-type') ?? '';
-          if (res.ok && urlStr.includes('/v1/messages') && ct.includes('event-stream') && res.body) {
-            return new Response(tapAnthropicThinkingSse(res.body, onLiveThinking), {
-              status: res.status,
-              statusText: res.statusText,
-              headers: res.headers,
-            });
-          }
-          return res;
-        };
-        let inner: ReturnType<ModelClient['messages']['stream']>;
-        try {
-          globalThis.fetch = scopedFetch;
-          inner = client.messages.stream(params);
-        } finally {
-          globalThis.fetch = origFetch;
-        }
-        let collected = false;
-        return {
-          on(event, cb) {
-            inner.on(event, cb);
-          },
-          finalMessage() {
-            return inner.finalMessage().then((msg) => {
-              if (!collected) {
-                collected = true;
-                if (liveThinkingChars === 0) {
-                  collectThinkingFallback(token, msg, source);
-                } else if (liveChunkId) {
-                  // 用 finalMessage 完整思考文本校准（覆盖多 thinking 块拼接与 8000 字滚动截断边界）
-                  const full = thinkingBlocksOf(msg).join('\n\n').slice(-8000);
-                  const e = token ? byToken.get(token) : undefined;
-                  const c = e?.thinking.find((x) => x.id === liveChunkId);
-                  if (c && e && full && c.text !== full) {
-                    c.text = full;
-                    touch(e);
-                  }
-                }
-              }
-              return msg;
-            });
-          },
-        };
-      },
-    },
-  } as T;
+  chunk.text = (chunk.text + delta).slice(-8000);
 }
 
 export function liveStreamFor(taskId: string): LiveStreamSnapshot {
@@ -292,9 +150,10 @@ export function startLiveStep(token: string | undefined, tool: string, title: st
   const e = byToken.get(token);
   if (!e) return undefined;
   touch(e);
-  // 进入工具阶段：此前的正文增量多为「我先查一下…」旁白，清掉让 streamText 专注最终成稿
+  // 进入工具阶段：此前的正文增量多为「我先查一下…」旁白，清掉让 streamText 专注最终成稿；下一轮思考另起一块
   e.streamText = '';
   e.phase = 'tool';
+  e.activeThinkingId = null;
   const id = `ls_${Date.now().toString(36)}_${++seq}`;
   e.steps.push({ id, tool, title, ...(detail ? { detail: detail.slice(0, 240) } : {}), status: 'running', startedAt: Date.now() });
   if (e.steps.length > 120) e.steps.splice(0, e.steps.length - 120);

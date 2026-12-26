@@ -21,7 +21,7 @@ import {
 } from '@migor/agentia';
 import type { CodingMode } from './coders.js';
 import type { CodingSessionTurn } from './coding-sessions.js';
-import { finishLiveStep, startLiveStep, wrapLiveModelClient } from '../tasks/live.js';
+import { finishLiveStep, startLiveStep } from '../tasks/live.js';
 import { searchTextSafe } from '../tools/research-tools.js';
 import { runBashSafe } from '../tools/shell-runner.js';
 import { apiCoderRunPolicy } from '../runtime/budget.js';
@@ -95,11 +95,11 @@ export function apiCoderSpec(id: ApiCoderId): ApiCoderSpec {
 
 export function createApiClient(spec: ApiCoderSpec): ModelClient {
   if (spec.protocol === 'anthropic') {
-    return wrapLiveModelClient(createAnthropicClient({ apiKey: spec.apiKey, baseURL: spec.baseURL }), '编程循环');
+    return createAnthropicClient({ apiKey: spec.apiKey, baseURL: spec.baseURL });
   }
   // 部分 OpenAI 兼容网关不认 stream_options.include_usage；默认非流式最稳，可用 DEEPSEEK_STREAM=1 打开流式
   const stream = nonEmpty(process.env.DEEPSEEK_STREAM) === '1';
-  return wrapLiveModelClient(createOpenAIClient({ apiKey: spec.apiKey, baseURL: spec.baseURL, stream }), '编程循环');
+  return createOpenAIClient({ apiKey: spec.apiKey, baseURL: spec.baseURL, stream });
 }
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '.nsh', '.superdesk', '__pycache__', '.next', 'target', 'out']);
