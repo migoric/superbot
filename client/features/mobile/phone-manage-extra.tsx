@@ -1,21 +1,36 @@
 import { Clipboard, Text, View, signal } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Icon } from "../../ui/icon";
-import { fetchMemory, postMemoryConfirm, postMemoryFact, postMemoryLearn, postMemoryReject, revokeMemory } from "../core/api";
+import { fetchMemory, type MemoryKind } from "../core/api";
 import {
   activeSpaceId,
   addCollabMemberAction,
+  bots,
   collabBusy,
   collabError,
   collabNotice,
   collabState,
   createSpaceAction,
+  governanceError,
   isCollabOwner,
   memoryData,
   roleLabel,
   switchCollabSpaceAction,
 } from "../state/store";
+import { addMemoryFact, memoryAdding, memoryRevoking, revokeMemoryEntry } from "../state/governance-store";
+import { confirmMemoryEntry, learnMemoryFromText, rejectMemoryEntry, rsiBusy } from "../state/rsi";
 import { refreshRsiGovernance, skillsData, feedbackData } from "../state/rsi";
+import {
+  MEMORY_KIND_BADGE_CLS,
+  MEMORY_KIND_LABEL,
+  activeMemoryCount,
+  filterMemoryList,
+  memoryKeyOf,
+  memoryKindOf,
+  memoryScopeLabel,
+  memorySourceSummary,
+  pendingMemoryList,
+} from "../core/memory-model";
 import type { MemberRole, MemoryEntryDto } from "../core/protocol-types";
 
 /** 协作空间与成员：切换当前空间、查看成员与用量、负责人新建空间 / 邀请成员（一次性令牌可复制） */
@@ -179,14 +194,13 @@ export function PhoneSpaceSection() {
   );
 }
 
-/** 长期记忆（负责人可见）：自动沉淀 + 待确认闭环（确认/忽略）+ 手动记住/AI 提炼 + 撤销（专员规矩同步清理） */
+/** 长期记忆（负责人可见）：与桌面共用 memory-model 纯模型与 rsi/governance-store 共享动作，仅保留手机端 UI 布局 */
 export function PhoneMemorySection() {
   const query = signal("");
   const text = signal("");
-  const busy = signal(false);
-  const rowBusy = signal<string | null>(null);
+  const kind = signal<MemoryKind>("fact");
+  const tab = signal<"all" | "pending" | "guardrail" | "preference" | "fact">("all");
   const feedback = signal("");
-  const tab = signal<"all" | "pending" | "preference" | "guardrail" | "fact">("all");
 
   const load = async () => {
     try {
@@ -197,108 +211,68 @@ export function PhoneMemorySection() {
   };
   void load();
 
-  const allActive = () => (memoryData()?.entries ?? []).filter((e) => !e.revoked);
-  const pendingCount = () => allActive().filter((e) => e.needConfirm).length;
-
-  const kindOf = (e: MemoryEntryDto): "preference" | "guardrail" | "fact" =>
-    e.key.startsWith("rule:") ? "guardrail" : e.kind ?? (e.key.startsWith("pref") ? "preference" : e.key.startsWith("guard") ? "guardrail" : "fact");
+  const pendingCount = () => pendingMemoryList(memoryData()).length;
 
   const entries = () => {
-    const q = query().trim().toLowerCase();
-    const t = tab();
-    return allActive()
-      .filter((e) => {
-        if (t === "pending" && !e.needConfirm) return false;
-        if (t !== "all" && t !== "pending" && kindOf(e) !== t) return false;
-        if (q && !`${e.value} ${e.key}`.toLowerCase().includes(q)) return false;
-        return true;
-      })
-      .slice(0, 80);
-  };
-
-  const kindBadge = (e: MemoryEntryDto): string => {
-    if (e.key.startsWith("rule:")) return "专员规矩";
-    const k = kindOf(e);
-    return k === "preference" ? "偏好" : k === "guardrail" ? "避坑经验" : "事实";
-  };
-
-  const sourceLabel = (e: MemoryEntryDto): string => {
-    if (e.key.startsWith("rule:")) return "专员规矩同步";
-    const origin = e.origin === "user" ? "你交代" : e.origin === "inferred" ? "自动推断" : "任务自动沉淀";
-    const scope = e.scope?.kind === "bot" && e.scope.id ? "专员专属" : "全局";
-    return `${origin} · ${scope}`;
+    const currentTab = tab();
+    return filterMemoryList(memoryData(), {
+      query: query(),
+      kind: currentTab === "pending" ? "all" : currentTab,
+      onlyPending: currentTab === "pending",
+      excludePending: currentTab !== "pending" && currentTab !== "all",
+    }).slice(0, 80);
   };
 
   const add = async () => {
-    if (busy() || text().trim().length < 2) return;
-    busy.set(true);
+    if (memoryAdding() || text().trim().length < 2) return;
     feedback.set("");
-    try {
-      memoryData.set(await postMemoryFact(text().trim()));
+    const ok = await addMemoryFact(text().trim(), kind());
+    if (ok) {
       text.set("");
       feedback.set("已记入长期记忆，后续相关任务会自动参考");
-    } catch (e) {
-      feedback.set(e instanceof Error ? e.message : "写入失败");
-    } finally {
-      busy.set(false);
+    } else {
+      feedback.set(governanceError() ?? "写入失败，请稍后重试");
     }
   };
 
   const learn = async () => {
     const q = text().trim();
-    if (busy() || q.length < 4) {
+    if (rsiBusy() !== null || q.length < 4) {
       feedback.set("请输入至少 4 个字的材料，让 AI 提炼可复用偏好或避坑规矩");
       return;
     }
-    busy.set(true);
     feedback.set("");
-    try {
-      const r = await postMemoryLearn({ text: q, apply: false });
-      memoryData.set({ entries: r.entries, count: r.count, pendingCount: r.pendingCount });
+    const ok = await learnMemoryFromText(q, undefined, false);
+    if (ok) {
       text.set("");
-      if (r.pending > 0) tab.set("pending");
-      feedback.set(
-        r.pending > 0 || r.written > 0
-          ? `AI 提炼出 ${r.pending} 条待确认候选${r.written > 0 ? `、直接写入 ${r.written} 条` : ""}；待确认项确认后才会注入任务`
-          : "这段材料里没有新的可复用经验",
-      );
-    } catch (e) {
-      feedback.set(e instanceof Error ? e.message : "提炼失败，请稍后重试");
-    } finally {
-      busy.set(false);
+      if (pendingCount() > 0) tab.set("pending");
     }
   };
 
-  const actOnRow = async (id: string, fn: () => Promise<unknown>) => {
-    if (rowBusy()) return;
-    rowBusy.set(id);
-    try {
-      await fn();
-    } catch {
-      feedback.set("操作失败，请稍后重试");
-    } finally {
-      rowBusy.set(null);
-    }
+  const confirmRow = async (e: MemoryEntryDto) => {
+    feedback.set("");
+    const ok = await confirmMemoryEntry(memoryKeyOf(e));
+    if (!ok) feedback.set(governanceError() ?? "确认失败，请稍后重试");
   };
 
-  const confirmRow = (e: MemoryEntryDto) => actOnRow(e.id ?? e.key, async () => {
-    memoryData.set(await postMemoryConfirm(e.id ?? e.key));
-  });
+  const ignoreRow = async (e: MemoryEntryDto) => {
+    feedback.set("");
+    const ok = await rejectMemoryEntry(memoryKeyOf(e));
+    if (!ok) feedback.set(governanceError() ?? "操作失败，请稍后重试");
+  };
 
-  const ignoreRow = (e: MemoryEntryDto) => actOnRow(e.id ?? e.key, async () => {
-    memoryData.set(await postMemoryReject(e.id ?? e.key));
-  });
+  const revoke = async (e: MemoryEntryDto) => {
+    if (memoryRevoking()) return;
+    feedback.set("");
+    await revokeMemoryEntry(memoryKeyOf(e));
+    if (governanceError()) feedback.set(governanceError() ?? "");
+  };
 
-  const revoke = (e: MemoryEntryDto) => actOnRow(e.key, async () => {
-    await revokeMemory(e.key);
-    await load();
-  });
-
-  const filterTabs: Array<{ id: typeof tab extends () => infer T ? T : never; label: string }> = [
+  const filterTabs: Array<{ id: "all" | "pending" | "guardrail" | "preference" | "fact"; label: string }> = [
     { id: "all", label: "全部" },
     { id: "pending", label: "待确认" },
     { id: "preference", label: "偏好" },
-    { id: "guardrail", label: "规矩经验" },
+    { id: "guardrail", label: "避坑规矩" },
     { id: "fact", label: "事实" },
   ];
 
@@ -310,7 +284,7 @@ export function PhoneMemorySection() {
       <If when={isCollabOwner()}>
         <View class="flex-row gap-2.5">
           <View class="flex-1 rounded-2xl border border-border/50 bg-card px-3.5 py-2.5">
-            <Text testID="phone-memory-active-count" class="text-body font-bold text-foreground">{allActive().filter((e) => !e.needConfirm).length}</Text>
+            <Text testID="phone-memory-active-count" class="text-body font-bold text-foreground">{activeMemoryCount(memoryData())}</Text>
             <Text class="text-caption text-muted-foreground">已生效记忆</Text>
           </View>
           <View class="flex-1 rounded-2xl border border-border/50 bg-card px-3.5 py-2.5">
@@ -329,26 +303,38 @@ export function PhoneMemorySection() {
             placeholder="直接写要记住的偏好，或粘贴一段对话让 AI 提炼…"
             class="h-11 rounded-xl bg-secondary/50 px-3 text-small text-foreground"
           />
+          <View class="flex-row items-center gap-1.5">
+            <Text class="mr-1 text-caption text-faint">分类</Text>
+            {(["fact", "preference", "guardrail"] as const).map((k) => (
+              <BaseButton
+                testID={`phone-memory-kind-${k}`}
+                onPress={() => kind.set(k)}
+                class={`h-7 items-center justify-center rounded-full px-2.5 ${kind() === k ? "bg-primary" : "bg-secondary/60"}`}
+              >
+                <Text class={`text-caption ${kind() === k ? "font-semibold text-primary-foreground" : "text-muted-foreground"}`}>{MEMORY_KIND_LABEL[k]}</Text>
+              </BaseButton>
+            ))}
+          </View>
           <View class="flex-row gap-2">
             <BaseButton
               testID="phone-memory-add"
-              disabled={busy() || text().trim().length < 2}
+              disabled={memoryAdding() || text().trim().length < 2}
               onPress={() => void add()}
               class="h-10 flex-1 items-center justify-center rounded-xl bg-primary px-4"
             >
-              <Text class="text-caption font-semibold text-primary-foreground">{busy() ? "处理中…" : "直接记住"}</Text>
+              <Text class="text-caption font-semibold text-primary-foreground">{memoryAdding() ? "处理中…" : "直接记住"}</Text>
             </BaseButton>
             <BaseButton
               testID="phone-memory-learn"
-              disabled={busy() || text().trim().length < 4}
+              disabled={rsiBusy() !== null || text().trim().length < 4}
               onPress={() => void learn()}
               class="h-10 flex-1 items-center justify-center rounded-xl bg-secondary px-4"
             >
-              <Text class="text-caption font-semibold text-foreground">AI 提炼为候选</Text>
+              <Text class="text-caption font-semibold text-foreground">{rsiBusy() === "learn-memory" ? "提炼中…" : "AI 提炼为候选"}</Text>
             </BaseButton>
           </View>
-          <If when={feedback().length > 0}>
-            <Text testID="phone-memory-feedback" class="text-caption text-muted-foreground">{feedback()}</Text>
+          <If when={feedback().length > 0 || governanceError() !== null}>
+            <Text testID="phone-memory-feedback" class={`text-caption ${feedback().length === 0 ? "text-destructive" : "text-muted-foreground"}`}>{feedback() || governanceError()}</Text>
           </If>
         </View>
 
@@ -375,7 +361,7 @@ export function PhoneMemorySection() {
         </View>
 
         <View class="gap-2">
-          <Each of={entries()} key={(e) => e.id ?? e.key}>
+          <Each of={entries()} key={(e) => memoryKeyOf(e)}>
             {(e) => (
               <View
                 testID={`phone-memory-item-${encodeURIComponent(e().key)}`}
@@ -383,10 +369,14 @@ export function PhoneMemorySection() {
               >
                 <View class="gap-1">
                   <View class="flex-row items-center gap-1.5">
-                    <Text class={`rounded-md px-1.5 py-0.5 text-[11px] font-medium ${e().needConfirm ? "bg-approval/15 text-approval" : "bg-secondary text-muted-foreground"}`}>
-                      {e().needConfirm ? "待确认" : kindBadge(e())}
+                    <Text class={`rounded-md px-1.5 py-0.5 text-[11px] font-medium ${e().needConfirm ? "bg-approval/15 text-approval" : MEMORY_KIND_BADGE_CLS[memoryKindOf(e())]}`}>
+                      {e().needConfirm ? "待确认" : e().key.startsWith("rule:") ? "专员规矩" : MEMORY_KIND_LABEL[memoryKindOf(e())]}
                     </Text>
-                    <Text class="text-[11px] text-faint">{sourceLabel(e())}</Text>
+                    <Text class="text-[11px] text-faint">
+                      {e().key.startsWith("rule:")
+                        ? "专员规矩同步"
+                        : `${memorySourceSummary(e()).split(" · ")[0]} · ${memoryScopeLabel(e().scope, (id) => bots().find((b) => b.id === id)?.name)}`}
+                    </Text>
                   </View>
                   <Text class="text-small leading-snug text-foreground">{e().value}</Text>
                 </View>
@@ -394,17 +384,18 @@ export function PhoneMemorySection() {
                   <View class="flex-row justify-end">
                     <BaseButton
                       testID={`phone-memory-revoke-${encodeURIComponent(e().key)}`}
+                      disabled={memoryRevoking() !== null}
                       onPress={() => void revoke(e())}
                       class="h-9 items-center justify-center rounded-lg bg-destructive/10 px-3"
                     >
-                      <Text class="text-caption text-destructive">撤销</Text>
+                      <Text class="text-caption text-destructive">{memoryRevoking() ? "撤销中…" : "撤销"}</Text>
                     </BaseButton>
                   </View>
                 }>
                   <View class="flex-row justify-end gap-2">
                     <BaseButton
                       testID={`phone-memory-ignore-${encodeURIComponent(e().key)}`}
-                      disabled={rowBusy() !== null}
+                      disabled={rsiBusy() !== null}
                       onPress={() => void ignoreRow(e())}
                       class="h-9 items-center justify-center rounded-lg bg-secondary px-3.5"
                     >
@@ -412,7 +403,7 @@ export function PhoneMemorySection() {
                     </BaseButton>
                     <BaseButton
                       testID={`phone-memory-confirm-${encodeURIComponent(e().key)}`}
-                      disabled={rowBusy() !== null}
+                      disabled={rsiBusy() !== null}
                       onPress={() => void confirmRow(e())}
                       class="h-9 items-center justify-center rounded-lg bg-primary px-3.5"
                     >

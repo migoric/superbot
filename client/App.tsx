@@ -34,7 +34,7 @@ import { Button } from "./ui/button";
 import { Toaster } from "./ui/toast";
 import { SHADOW_CARD } from "./ui/foundation/atmosphere";
 import { CSS_SPRING, SPRING } from "./ui/foundation/motion";
-import { glassStyle, hapticImpact, hapticSelection } from "./ui/foundation/native";
+import { hapticImpact, hapticSelection } from "./ui/foundation/native";
 import {
   bindNotificationPress,
   botFilter,
@@ -174,17 +174,6 @@ function ContextAction(props: {
   kind?: "plain" | "outline" | "primary";
 }) {
   const kind = () => props.kind ?? "plain";
-  const canGlass = platform.os === "macos" || platform.os === "ios" || platform.os === "android";
-  const glassPrimary = (): Record<string, string | undefined> =>
-    kind() === "primary" && canGlass
-      ? (glassStyle({
-          kind: "regular",
-          interactive: true,
-          blur: 20,
-          tint: "rgba(16, 148, 122, 0.86)",
-          background: "rgba(16, 148, 122, 0.14)",
-        }) as Record<string, string | undefined>)
-      : {};
   return (
     <BaseButton
       testID={props.testID}
@@ -194,12 +183,12 @@ function ContextAction(props: {
       }}
       class={`h-8 flex-row items-center justify-center px-3.5 transition-all ${
         kind() === "primary"
-          ? `${canGlass ? "rounded-full border border-primary/20" : "rounded-lg bg-primary"} hover:opacity-95`
+          ? "rounded-full bg-primary hover:opacity-95"
           : kind() === "outline"
             ? "rounded-lg border border-border bg-card hover:bg-secondary/70"
             : "rounded-lg hover:bg-foreground/[0.05]"
       }`}
-      style={{ transitionTimingFunction: CSS_SPRING.press, ...glassPrimary() }}
+      style={{ transitionTimingFunction: CSS_SPRING.press }}
     >
       <Text
         class={`text-small font-medium ${

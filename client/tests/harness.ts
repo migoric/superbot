@@ -1175,8 +1175,12 @@ function fakeSuperdesk(seed?: {
     [`POST ${BASE}/memory/revoke`]: (request: { body?: string }) => {
       const body = JSON.parse(request.body ?? "{}") as { key?: string };
       const key = body.key ?? "";
-      const entry = memoryEntries.find((m) => m.key === key);
-      if (entry) entry.revoked = true;
+      const entry = memoryEntries.find((m) => !m.revoked && (m.id === key || m.key === key));
+      if (entry) {
+        // 与后端一致：传实例 id 只撤销这一条（不误删同 key 其他作用域），传 key 则撤销该 key 下生效项
+        if (entry.id && entry.id === key) entry.revoked = true;
+        else for (const m of memoryEntries) if (m.key === key) m.revoked = true;
+      }
       if (key.startsWith("rule:")) {
         const [, ownerId, ruleId] = key.split(":");
         const owner = botList.find((b) => b.id === ownerId);

@@ -8,6 +8,7 @@ import { hapticNotify } from "../../ui/foundation/native";
 import { dismissToast, showToast } from "../../ui/toast";
 import { attachmentsPayload, clearAttachments } from "../core/attachments";
 import { applyRemoteNotify } from "./remote-push";
+import { matchesTaskSearch } from "../core/board-filter";
 import {
   postMemoryFact,
   deleteAutomation,
@@ -444,19 +445,7 @@ function matchesFilters(t: Task, skipQuery = false): boolean {
   if (skipQuery) return true;
   const q = query().trim().toLowerCase();
   if (q) {
-    const bot = botById(t.botId);
-    const hay = [
-      t.title,
-      t.resultText ?? "",
-      t.error ?? "",
-      bot?.name ?? "",
-      bot?.role ?? "",
-      ...t.steps.map((s) => s.label),
-      ...t.pending.flatMap((p) => [p.action, p.detail]),
-    ]
-      .join("\n")
-      .toLowerCase();
-    if (!hay.includes(q)) return false;
+    if (!matchesTaskSearch(t, q, botById(t.botId))) return false;
   }
   return true;
 }

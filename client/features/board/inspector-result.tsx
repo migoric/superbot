@@ -4,12 +4,14 @@ import { Button } from "../../ui/button";
 import { springRise } from "../../ui/foundation/motion";
 import { showToast } from "../../ui/toast";
 import { postTaskExport } from "../core/api";
-import { rateTaskDelivery, taskRatingBusy, taskRatingMap } from "../state/rsi";
+import { rateTaskDelivery, taskRatingBusy, taskRatingFeedback, taskRatingMap } from "../state/rsi";
 import { botById, canExecutePlan, executePlan, formatClock, formatTokens, isViewer, query, sending, type Task } from "../state/store";
 import { AgentActionCards } from "./agent-action-cards";
 import { MarkdownBody } from "./markdown-body";
 import { copied } from "./session";
 import { Clipboard, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
+import { Icon } from "../../ui/icon";
 import { revealPath } from "nsh/desktop";
 
 export const exportBusy = signal(false);
@@ -35,6 +37,15 @@ export function ResultSection(props: { task: () => Task; copied: () => boolean; 
   const issues = () => task().verification?.issues ?? [];
   const bot = () => botById(task().botId);
   const enter = springRise({ distance: 10 });
+  const noteOpen = signal(false);
+  const noteDraft = signal("");
+  const submitNote = async () => {
+    const ok = await rateTaskDelivery(task().id, "down", noteDraft());
+    if (ok) {
+      noteDraft.set("");
+      noteOpen.set(false);
+    }
+  };
   const share = async () => {
     const text = `# ${task().title}\n\n${task().resultText ?? ""}\n\n—— 来自 SuperBot`;
     await Clipboard.writeText(text).then(
@@ -64,11 +75,18 @@ export function ResultSection(props: { task: () => Task; copied: () => boolean; 
           testID="task-criticize-btn"
           icon="thumbs-down"
           iconClass={taskRatingMap()[task().id] === "down" ? "tint-signal-ink" : "tint-muted-foreground"}
-          label={taskRatingMap()[task().id] === "down" ? "已记" : "要改进"}
+          label={taskRatingMap()[task().id] === "down" ? "已记 · 补充" : "要改进"}
           variant="ghost"
           size="xs"
           disabled={taskRatingBusy() !== null}
-          onPress={() => void rateTaskDelivery(task().id, "down")}
+          onPress={() => {
+            if (taskRatingMap()[task().id] === "down") {
+              noteOpen.set(!noteOpen());
+              return;
+            }
+            noteOpen.set(true);
+            void rateTaskDelivery(task().id, "down");
+          }}
         />
         <Button
           testID="export-task-markdown"
@@ -87,6 +105,23 @@ export function ResultSection(props: { task: () => Task; copied: () => boolean; 
           onPress={props.onCopy}
         />
       </View>
+      <If when={noteOpen()}>
+        <View class="flex-row items-center gap-2 rounded-xl border border-border/60 bg-background/60 px-3 py-2">
+          <Input
+            testID="task-feedback-note-input"
+            value={noteDraft()}
+            onChange={({ value }) => noteDraft.set(value)}
+            placeholder="可选：补一句具体哪里不对，会自动沉淀为避坑记忆…"
+            class="h-8 min-w-0 flex-1 bg-transparent text-small text-foreground"
+          />
+          <Button testID="task-feedback-submit" label="提交说明" size="xs" disabled={taskRatingBusy() !== null} onPress={() => void submitNote()} />
+        </View>
+      </If>
+      <If when={taskRatingFeedback()?.taskId === task().id}>
+        <Text testID="task-rating-feedback" class={`text-caption leading-snug ${taskRatingFeedback()?.ok ? "text-muted-foreground" : "text-destructive"}`}>
+          {taskRatingFeedback()?.text ?? ""}
+        </Text>
+      </If>
       <If when={canExecutePlan(task()) && !isViewer()}>
         <View testID="execute-plan-banner" class="flex-row flex-wrap items-center gap-2.5 rounded-xl border border-border bg-muted/20 px-3 py-2.5">
           <Button
@@ -105,18 +140,26 @@ export function ResultSection(props: { task: () => Task; copied: () => boolean; 
         <View testID="task-verification-card" class="gap-2 rounded-xl border border-border bg-muted/20 px-3 py-2.5">
           <View class="flex-row flex-wrap items-center gap-2">
             <Text class="text-small font-semibold text-foreground">交付验收</Text>
-            <Text
-              testID="task-verification-status"
-              class={`text-caption font-medium ${verification()?.status === "passed" ? "text-signal-ink" : verification()?.status === "issues_found" ? "text-approval" : "text-muted-foreground"}`}
-            >
-              {verification()?.status === "passed"
-                ? verification()?.revised
-                  ? "✅ 已复核并自动修订"
-                  : "✅ 自检通过"
-                : verification()?.status === "issues_found"
-                  ? "⚠️ 有疑点待你确认"
-                  : "待交付自检"}
-            </Text>
+            <View class="flex-row items-center gap-1.5">
+              <If when={verification()?.status === "passed" || verification()?.status === "issues_found"}>
+                <Icon
+                  name={verification()?.status === "passed" ? "check-circle" : "alert"}
+                  class={`size-3.5 ${verification()?.status === "passed" ? "tint-signal-ink" : "tint-approval"}`}
+                />
+              </If>
+              <Text
+                testID="task-verification-status"
+                class={`text-caption font-medium ${verification()?.status === "passed" ? "text-signal-ink" : verification()?.status === "issues_found" ? "text-approval" : "text-muted-foreground"}`}
+              >
+                {verification()?.status === "passed"
+                  ? verification()?.revised
+                    ? "已复核并自动修订"
+                    : "自检通过"
+                  : verification()?.status === "issues_found"
+                    ? "有疑点待你确认"
+                    : "待交付自检"}
+              </Text>
+            </View>
             <If when={task().deliveryLevel}>
               <Text testID="task-delivery-level" class="text-caption text-faint">
                 {task().deliveryLevel === "L0" ? "· L0 静默归档" : task().deliveryLevel === "L2" ? "· L2 主动提醒" : "· L1 看板更新"}

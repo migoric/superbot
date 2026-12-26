@@ -3,7 +3,7 @@ import { Button as BaseButton, Input } from "nsh/base";
 import { Icon, ToggleIcon } from "../../ui/icon";
 import { Button } from "../../ui/button";
 import { fetchTaskQueue, type TaskChangesDto } from "../core/api";
-import { rateTaskDelivery, taskRatingBusy, taskRatingMap, steerActiveTask } from "../state/rsi";
+import { rateTaskDelivery, taskRatingBusy, taskRatingFeedback, taskRatingMap, steerActiveTask } from "../state/rsi";
 import {
   approvalBlockReason,
   approve,
@@ -351,6 +351,15 @@ export function PhoneVerificationCard(props: { task: () => Task }) {
   const criteria = () => t().acceptanceCriteria ?? [];
   const v = () => t().verification;
   const issues = () => v()?.issues ?? [];
+  const noteOpen = signal(false);
+  const noteText = signal("");
+  const submitNote = async () => {
+    const ok = await rateTaskDelivery(t().id, "down", noteText());
+    if (ok) {
+      noteText.set("");
+      noteOpen.set(false);
+    }
+  };
   return (
     <View testID="phone-verification-card" class="gap-2 rounded-[20px] border border-border/50 bg-card p-3.5">
       <View class="flex-row flex-wrap items-center gap-2">
@@ -390,15 +399,41 @@ export function PhoneVerificationCard(props: { task: () => Task }) {
         </BaseButton>
         <BaseButton
           testID="phone-task-criticize"
-          onPress={() => void rateTaskDelivery(t().id, "down")}
+          onPress={() => {
+            if (taskRatingMap()[t().id] === "down") {
+              noteOpen.set(!noteOpen());
+              return;
+            }
+            noteOpen.set(true);
+            void rateTaskDelivery(t().id, "down");
+          }}
           class={`h-9 flex-row items-center gap-1 rounded-full px-3 ${taskRatingMap()[t().id] === "down" ? "bg-approval/15" : "bg-secondary/70"}`}
         >
           <ToggleIcon name="thumbs-down" on={() => taskRatingMap()[t().id] === "down"} size="size-3.5" activeTint="tint-approval" />
-          <Text class="text-caption text-foreground">{taskRatingMap()[t().id] === "down" ? "已记" : "改进"}</Text>
+          <Text class="text-caption text-foreground">{taskRatingMap()[t().id] === "down" ? "已记 · 补充" : "改进"}</Text>
         </BaseButton>
       </View>
+      <If when={noteOpen()}>
+        <View class="flex-row items-center gap-2 rounded-xl bg-secondary/40 px-3 py-1.5">
+          <Input
+            testID="phone-task-feedback-note"
+            value={noteText()}
+            onChange={({ value }) => noteText.set(value)}
+            placeholder="可选：补一句哪里不对，自动沉淀为避坑记忆…"
+            class="h-9 min-w-0 flex-1 bg-transparent text-caption text-foreground"
+          />
+          <BaseButton testID="phone-task-feedback-submit" disabled={taskRatingBusy() !== null} onPress={() => void submitNote()} class="h-8 items-center justify-center rounded-lg bg-primary px-3">
+            <Text class="text-caption font-semibold text-primary-foreground">提交</Text>
+          </BaseButton>
+        </View>
+      </If>
       <If when={taskRatingBusy() !== null}>
         <Text class="text-caption text-faint">正在记录反馈…</Text>
+      </If>
+      <If when={taskRatingFeedback()?.taskId === t().id && taskRatingBusy() === null}>
+        <Text testID="phone-task-rating-feedback" class={`text-caption leading-snug ${taskRatingFeedback()?.ok ? "text-muted-foreground" : "text-destructive"}`}>
+          {taskRatingFeedback()?.text ?? ""}
+        </Text>
       </If>
     </View>
   );

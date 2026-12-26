@@ -2,7 +2,9 @@
  * RSI / 记忆治理 / 来源可达性 / 专员手艺库 / 插话队列 前端状态与动作。
  * 独立成模块，避免继续膨胀 store.ts；通过导入 store 的 memoryData / refresh 保持单一任务与记忆缓存。
  */
-import { signal } from "nsh";
+import { signal, Storage } from "nsh";
+import { filterMemoryList, memoryKeyOf, memoryLearnNotice, normalizeMemoryDto } from "../core/memory-model";
+export { memoryKeyOf } from "../core/memory-model";
 import {
   fetchMemory,
   fetchSourceStats,
@@ -68,19 +70,13 @@ export async function refreshRsiGovernance(): Promise<void> {
 }
 
 export function filteredMemoryEntries(data: MemoryDto | null) {
-  const all = (data?.entries ?? []).filter((e) => !e.revoked);
-  const q = memorySearchText().trim().toLowerCase();
-  const kind = memoryKindFilter();
-  return all.filter((e) => {
-    if (memoryOnlyPending() && !e.needConfirm) return false;
-    if (kind !== "all" && (e.kind ?? (e.key.startsWith("rule:") ? "guardrail" : "fact")) !== kind) return false;
-    if (q && !`${e.key}\n${e.value}\n${e.source}`.toLowerCase().includes(q)) return false;
-    return true;
+  // 主列表只展示已生效记忆（顶部待确认框单独展示 pending），避免同一条待确认记忆在一屏出现两次
+  return filterMemoryList(data, {
+    query: memorySearchText(),
+    kind: memoryKindFilter(),
+    onlyPending: memoryOnlyPending(),
+    excludePending: !memoryOnlyPending(),
   });
-}
-
-export function memoryKeyOf(e: { id?: string; key: string }): string {
-  return e.id ?? e.key;
 }
 
 async function runMemoryAction(key: string, fn: () => Promise<MemoryDto>): Promise<boolean> {
@@ -89,7 +85,7 @@ async function runMemoryAction(key: string, fn: () => Promise<MemoryDto>): Promi
   governanceError.set(null);
   try {
     const dto = await fn();
-    memoryData.set(dto);
+    memoryData.set(normalizeMemoryDto(dto));
     return true;
   } catch (e) {
     governanceError.set(messageOf(e));
@@ -117,14 +113,8 @@ export async function learnMemoryFromText(text: string, scope?: MemoryScopeDto, 
   governanceError.set(null);
   try {
     const r = await postMemoryLearn({ text: q, ...(scope ? { scope } : {}), ...(apply ? { apply: true } : {}) });
-    memoryData.set({ entries: r.entries, count: r.entries.length, pendingCount: r.pendingCount });
-    rsiNotice.set(
-      r.pending > 0
-        ? `已提炼 ${r.pending} 条候选规矩，请先在「待确认」里点确认后生效（避免未验证经验污染行为）`
-        : r.written > 0
-          ? `已提炼并写入 ${r.written} 条记忆`
-          : "这段材料里没有提炼出新的可复用经验（或规则未命中）",
-    );
+    memoryData.set(normalizeMemoryDto({ entries: r.entries, count: r.entries.length, pendingCount: r.pendingCount }));
+    rsiNotice.set(memoryLearnNotice(r));
     return true;
   } catch (e) {
     governanceError.set(messageOf(e));
@@ -268,18 +258,45 @@ export async function steerActiveTask(taskId: string, text: string, mode: "steer
   return res;
 }
 
+const TASK_RATING_STORAGE_KEY = "superbot.taskRatings";
 export const taskRatingMap = signal<Record<string, "up" | "down">>({});
 export const taskRatingBusy = signal<string | null>(null);
+/** 详情页直接可读的最新一次反馈结果/错误（toast 之外的常驻可访问反馈，手机与桌面详情共用） */
+export const taskRatingFeedback = signal<{ taskId: string; ok: boolean; text: string } | null>(null);
 
-export async function rateTaskDelivery(taskId: string, rating: "up" | "down"): Promise<boolean> {
+let taskRatingsHydrated = false;
+export function hydrateTaskRatings(): void {
+  if (taskRatingsHydrated) return;
+  taskRatingsHydrated = true;
+  void Storage.getItem(TASK_RATING_STORAGE_KEY)
+    .then((raw) => {
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Record<string, "up" | "down">;
+      if (parsed && typeof parsed === "object") taskRatingMap.update((cur) => ({ ...parsed, ...cur }));
+    })
+    .catch(() => undefined);
+}
+
+export async function rateTaskDelivery(taskId: string, rating: "up" | "down", note?: string): Promise<boolean> {
+  hydrateTaskRatings();
   if (taskRatingBusy()) return false;
+  const cleanNote = (note ?? "").trim().slice(0, 400);
   taskRatingBusy.set(taskId);
   try {
-    await postTaskFeedback(taskId, rating);
+    await postTaskFeedback(taskId, rating, cleanNote || undefined);
     taskRatingMap.update((m) => ({ ...m, [taskId]: rating }));
-    rsiNotice.set(rating === "up" ? "已记下好评 ✓ 这次做法会作为提炼好手艺的优先素材" : "已记下负反馈 ✓ 可顺手在「接着交代」写一句哪里不对，专员下次一起改");
+    void Storage.setItem(TASK_RATING_STORAGE_KEY, JSON.stringify(taskRatingMap())).catch(() => undefined);
+    const msg = cleanNote
+      ? `已记下${rating === "up" ? "好评与补充说明" : "改进意见"}，会自动提炼进长期记忆候选`
+      : rating === "up"
+        ? "已记下好评，这次做法会作为提炼好手艺的优先素材"
+        : "已记下改进反馈；补一句具体哪里不对，会自动沉淀成避坑记忆";
+    rsiNotice.set(msg);
+    taskRatingFeedback.set({ taskId, ok: true, text: msg });
     return true;
   } catch {
+    const msg = "反馈记录失败，请检查与 Mac 服务的连接后重试";
+    taskRatingFeedback.set({ taskId, ok: false, text: msg });
     return false;
   } finally {
     taskRatingBusy.set(null);

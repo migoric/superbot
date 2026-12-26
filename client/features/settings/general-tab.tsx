@@ -5,6 +5,7 @@ import { autoCheckUpdates, checkManualUpdate, setAutoCheckUpdates, updateState }
 import { edgeEnabled, setEdgeEnabled } from "../edge/edge-state";
 import { API_BASE, API_KEY, DEFAULT_API_BASE, fetchLanPairing, fetchRemoteAccess, isValidApiBase, probeBackend, setApiBase, setApiKey, updateRemoteAccess, type RemoteAccessDto } from "../core/api";
 import { formatPairingText } from "../core/pairing";
+import { saveVerifiedConnection } from "../core/connection-profile";
 import { remoteNotify, remoteNotifyDirty, remoteNotifyError, remoteNotifySaving, remotePushTestOk, remotePushTestResult, remotePushTesting, saveRemoteNotify, setRemoteDraft, testRemotePush, toggleRemoteNotifyEnabled } from "../state/remote-push";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
 import { Button } from "../../ui/button";
@@ -111,25 +112,28 @@ export function GeneralTab() {
     apiBaseSaving.set(true);
     apiBaseMsg.set(null);
     try {
-      const target = value === null ? DEFAULT_API_BASE : value.trim().replace(/\/+$/, "");
-      const probe = await probeBackend(target, API_KEY.trim());
-      // 非默认地址必须先真实探测通过才写入 Storage 和 API_BASE；失败保持当前连接不变
-      if (!probe.ok && value !== null) {
+      const result = await saveVerifiedConnection(
+        { base: value, key: API_KEY.trim(), saveKey: false },
+        {
+          onSaved: async () => {
+            currentBase.set(API_BASE);
+            apiBaseDraft.set(API_BASE);
+            resetRefreshCaches();
+            await refresh();
+          },
+        },
+      );
+      if (!result.ok) {
         apiBaseMsgOk.set(false);
-        apiBaseMsg.set(`未保存（探测未通过）：${probe.error ?? "目标服务不可达"}`);
+        apiBaseMsg.set(`未保存（探测未通过）：${result.error ?? "目标服务不可达"}`);
         return;
       }
-      await setApiBase(value);
-      currentBase.set(API_BASE);
-      apiBaseDraft.set(API_BASE);
-      resetRefreshCaches();
-      await refresh();
-      apiBaseMsgOk.set(probe.ok);
+      apiBaseMsgOk.set(!result.probeError);
       if (value === null) {
         apiBaseMsg.set(
-          probe.ok
+          !result.probeError
             ? "已恢复默认本机地址并立即重连。"
-            : `已恢复默认本机地址，但默认服务暂未响应：${probe.error ?? "请点「重新连接」重试"}`,
+            : `已恢复默认本机地址，但默认服务暂未响应：${result.probeError ?? "请点「重新连接」重试"}`,
         );
       } else {
         apiBaseMsg.set(`已验证连通并记住新地址：${API_BASE}`);
@@ -163,16 +167,21 @@ export function GeneralTab() {
         );
         return;
       }
-      const probe = await probeBackend(API_BASE, next);
-      if (!probe.ok) {
+      const result = await saveVerifiedConnection(
+        { base: API_BASE, key: next, saveKey: true },
+        {
+          onSaved: async () => {
+            resetRefreshCaches();
+            await refresh();
+          },
+        },
+      );
+      if (!result.ok) {
         apiKeyMsgOk.set(false);
-        apiKeyMsg.set(`未保存密钥（验证未通过）：${probe.error ?? "连接失败"}`);
+        apiKeyMsg.set(`未保存密钥（验证未通过）：${result.error ?? "连接失败"}`);
         return;
       }
-      await setApiKey(next || null);
       apiKeyDraft.set(next);
-      resetRefreshCaches();
-      await refresh();
       apiKeyMsgOk.set(true);
       apiKeyMsg.set("访问密钥已验证并保存，后续请求会自动携带 x-api-key。");
     } catch (e) {

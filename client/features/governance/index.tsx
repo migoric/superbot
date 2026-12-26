@@ -12,6 +12,7 @@ import {
   cancelTrustConfirm,
   confirmCodeCwdEnable,
   confirmTrustEnable,
+  connection,
   gatewayPolicy,
   governanceError,
   memoryData,
@@ -446,6 +447,9 @@ export function GovernancePanel() {
   const section = signal<"all" | "trust" | "memory" | "skills" | "evolution" | "audit">("all");
   const show = (id: "trust" | "memory" | "skills" | "evolution" | "audit") => section() === "all" || section() === id;
   effect(() => {
+    // 读取响应式依赖（连接状态与当前分区），确保重连或切回治理页时会重新拉取记忆与放权数据
+    connection();
+    section();
     void refreshGovernanceAll();
   });
   return (
@@ -497,29 +501,29 @@ export function GovernancePanel() {
           </View>
         </If>
         <If when={isCollabOwner()}>
-          <If when={section() === "all" || section() === "memory"}>
+          {/* 按编号顺序渲染：01 权限放权 → 02 记忆 → 03 手艺库 → 04 来源与反馈 → 05 审计与备份，修复「全部」下 02 排在 01 前面的错位 */}
+          <If when={show("trust")}>
+            <GatewaySection policy={gatewayPolicy} />
+          </If>
+          <If when={show("memory")}>
             <MemoryManagerCard />
           </If>
-          <If when={section() === "all" || section() === "skills"}>
+          <If when={show("skills")}>
             <SkillWorkshopCard />
           </If>
-          <If when={section() === "all" || section() === "evolution"}>
+          <If when={show("evolution")}>
             <SourceReachabilityCard />
             <FeedbackLedgerCard />
             <ExternalSessionsCard />
           </If>
-          <If when={show("trust")}>
-            <GatewaySection policy={gatewayPolicy} />
-          </If>
-          <If when={section() === "all"}>
-            <CoderEnginesEntry />
+          <If when={section() === "all" || section() === "audit"}>
             <DataBackupCard />
           </If>
           <If when={show("audit")}>
-            <If when={section() === "audit"}>
-              <DataBackupCard />
-            </If>
             <AuditSection data={auditData} />
+          </If>
+          <If when={section() === "all"}>
+            <CoderEnginesEntry />
           </If>
         </If>
       </View>

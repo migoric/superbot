@@ -233,7 +233,7 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
                   </View>
 
                   <Text
-                    class="mt-3 text-[24px] font-semibold leading-[1.32] tracking-[-0.02em] text-foreground"
+                    class={`mt-3 font-semibold leading-[1.32] tracking-[-0.02em] text-foreground ${task().title.length > 40 ? "text-[20px]" : "text-[24px]"}`}
                     style={{ numberOfLines: 3 }}
                   >
                     {task().title}
@@ -243,9 +243,11 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
                     <Text class="text-caption tabular-nums text-muted-foreground" style={{ fontFamily: MONO }}>
                       {`${elapsed(task())} 用时`}
                     </Text>
-                    <Text class="text-caption tabular-nums text-faint">
-                      {`· 进度 ${task().steps.length > 0 ? `${percent()}%` : "—"}`}
-                    </Text>
+                    <If when={task().steps.length > 0}>
+                      <Text class="text-caption tabular-nums text-faint">
+                        {`· 进度 ${percent()}%`}
+                      </Text>
+                    </If>
                     <Text class="text-caption tabular-nums text-faint">
                       {`· ${formatTokens(task().tokens)} tokens`}
                     </Text>

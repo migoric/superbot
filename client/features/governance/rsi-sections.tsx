@@ -4,6 +4,7 @@ import { MONO } from "../../ui/foundation/type";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
 import { Button } from "../../ui/button";
 import type { MemoryKind } from "../core/api";
+import { MEMORY_KIND_BADGE_CLS, MEMORY_KIND_LABEL, memoryKindOf as sharedMemoryKindOf, memoryScopeLabel, pendingMemoryList } from "../core/memory-model";
 import { postMemoryFact } from "../core/api";
 import { addMemoryFact, botById, bots, governanceError, memoryData, memoryRevoking, revokeMemoryEntry, refreshGovernance, refresh } from "../state/store";
 import { postDispatch } from "../core/api";
@@ -50,22 +51,16 @@ function Card(props: { testID: string; index: string; title: string; note?: stri
   );
 }
 
-const KIND_META: Record<string, { label: string; cls: string }> = {
-  fact: { label: "事实", cls: "bg-secondary text-muted-foreground" },
-  preference: { label: "偏好", cls: "bg-primary/12 text-signal-ink" },
-  guardrail: { label: "避坑规矩", cls: "bg-amber-500/12 text-approval" },
+const KIND_META: Record<MemoryKind, { label: string; cls: string }> = {
+  fact: { label: MEMORY_KIND_LABEL.fact, cls: MEMORY_KIND_BADGE_CLS.fact },
+  preference: { label: MEMORY_KIND_LABEL.preference, cls: MEMORY_KIND_BADGE_CLS.preference },
+  guardrail: { label: MEMORY_KIND_LABEL.guardrail, cls: MEMORY_KIND_BADGE_CLS.guardrail },
 };
 
-function kindOf(e: { key: string; kind?: MemoryKind }): MemoryKind {
-  return e.kind ?? (e.key.startsWith("rule:") || e.key.startsWith("guard") ? "guardrail" : e.key.startsWith("pref") ? "preference" : "fact");
-}
+const kindOf = sharedMemoryKindOf;
 
 function scopeLabel(e: { scope?: { kind: string; id?: string } }): string {
-  const s = e.scope;
-  if (!s || s.kind === "global" || !s.id) return "全局通用";
-  if (s.kind === "bot") return `仅 ${botById(s.id)?.name ?? s.id}`;
-  if (s.kind === "workspace") return `空间 ${s.id === "default" ? "默认" : s.id}`;
-  return `项目 ${s.id}`;
+  return memoryScopeLabel(e.scope, (id) => botById(id)?.name);
 }
 
 function safeKey(k: string): string {
@@ -99,10 +94,10 @@ export function MemoryManagerCard() {
     <Card testID="gov-memory" index="02" title="长期规矩与记忆" note="分槽管理 · 作用域隔离 · 敏感拦截">
       {/* 待确认区 */}
       <View testID="memory-pending-box">
-        <If when={(memoryData()?.pendingCount ?? 0) > 0}>
+        <If when={pendingMemoryList(memoryData()).length > 0}>
           <View class="mb-3 gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/8 p-3">
             <View class="flex-row items-center justify-between">
-              <Text class="text-small font-semibold text-approval">待你确认的经验（{memoryData()?.pendingCount ?? 0} 条）</Text>
+              <Text class="text-small font-semibold text-approval">待你确认的经验（{pendingMemoryList(memoryData()).length} 条）</Text>
               <Text class="text-caption text-muted-foreground">未确认前绝不注入任务，防止错误观点自我强化</Text>
             </View>
             <Each of={(memoryData()?.entries ?? []).filter((e) => e.needConfirm && !e.revoked)} key={(e) => memoryKeyOf(e)}>
@@ -174,7 +169,7 @@ export function MemoryManagerCard() {
             onPress={() => learnOpen.set(!learnOpen())}
             class="flex-row items-center justify-center rounded-lg px-2 py-1 hover:bg-secondary"
           >
-            <Text class="text-caption font-medium text-signal-ink">{learnOpen() ? "收起提炼" : "✨ 从一段经验提炼规矩"}</Text>
+            <Text class="text-caption font-medium text-signal-ink">{learnOpen() ? "收起提炼" : "从一段经验提炼规矩"}</Text>
           </BaseButton>
         </View>
         <If when={learnOpen()}>
@@ -273,7 +268,7 @@ export function MemoryManagerCard() {
                   <BaseButton
                     testID={`memory-revoke-${safeKey(e().key)}`}
                     accessibilityLabel={`撤销 ${e().value}`}
-                    onPress={() => void revokeMemoryEntry(e().key)}
+                    onPress={() => void revokeMemoryEntry(memoryKeyOf(e()))}
                     class="justify-center h-7 shrink-0 flex-row items-center rounded-lg border border-border/70 bg-card px-2.5 transition-colors hover:border-destructive/40"
                   >
                     <Text class="text-caption font-medium text-muted-foreground">{memoryRevoking() === e().key ? "撤销中" : "撤销"}</Text>

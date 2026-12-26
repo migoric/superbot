@@ -30,9 +30,8 @@ export const phoneDockMode = signal<"fan" | "team">("fan");
 /** 底部唯一 Input 是否持有焦点（驱动上方槽位从点将卡切换为队员胶囊） */
 export const phoneInputFocused = signal(false);
 
-/** 工作台内联搜索展开与关键词 */
+/** 工作台内联搜索展开（搜索关键词直接复用共享 query，与桌面全文搜索同源） */
 export const phoneSearchOpen = signal(false);
-export const phoneSearchQuery = signal("");
 export const phoneTodayOnly = signal(false);
 
 /** 工作台折叠审批卡的当前展开 id（首张默认展开，其余点按展开） */

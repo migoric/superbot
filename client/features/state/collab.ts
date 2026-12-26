@@ -10,6 +10,7 @@ import {
   fetchCollabState,
   fetchMyPush,
   getActiveSpaceId,
+  onActiveSpaceIdChange,
   patchCollabWorkspace,
   patchMyPush,
   pollCollabEvents,
@@ -42,6 +43,8 @@ export const collabNotice = signal<string | null>(null);
 export const taskCollabBusy = signal<string | null>(null);
 export const taskCollabError = signal<string | null>(null);
 export const activeSpaceId = signal<string>(getActiveSpaceId());
+// 与 api.ts 的 ACTIVE_SPACE_ID 单一事实源同步：避免界面显示空间与请求 x-space-id 请求头不一致
+onActiveSpaceIdChange((id) => activeSpaceId.set(id));
 export const myPush = signal<MyPushSettingsDto | null>(null);
 /** 401/403 凭据失效或权限被拒：服务仍在线，不误报离线 */
 export const authError = signal<string | null>(null);
@@ -105,7 +108,7 @@ export async function refreshCollabState(): Promise<void> {
     try {
       const next = await fetchCollabState();
       collabState.set(next);
-      if (next.spaceId && next.spaceId !== activeSpaceId()) activeSpaceId.set(next.spaceId);
+      // 不用响应里的 spaceId 覆盖本地选择（响应可能只是请求头回显，慢响应会冲掉用户刚切的空间）
       collabLoadError.set(null);
     } catch (e) {
       // 旁路状态拉取失败绝不把主连接标成 offline

@@ -6,6 +6,7 @@ import { Icon } from "../../ui/icon";
 import type { IconName } from "../../ui/icon";
 import { API_BASE, API_KEY, probeBackend, setApiBase, setApiKey } from "../core/api";
 import { parsePairingText } from "../core/pairing";
+import { saveVerifiedConnection } from "../core/connection-profile";
 import {
   auditData,
   automations,
@@ -113,17 +114,23 @@ function PhoneConnectionPanel() {
     busy.set(true);
     feedback.set("");
     try {
-      const result = await probeBackend(target, secret);
+      // 与桌面设置共用先探测再落盘、同服务换密钥保留当前空间的连接保存流程
+      const result = await saveVerifiedConnection(
+        { base: target, key: secret },
+        {
+          onSaved: async () => {
+            await refreshCollabState();
+            await refresh();
+          },
+        },
+      );
       if (!result.ok) {
         failed.set(true);
         feedback.set(`未连接：${result.error ?? "目标服务不可达"}`);
         return;
       }
-      await setApiKey(secret || null);
-      await setApiBase(target);
       failed.set(false);
-      await refreshCollabState();
-      await refresh();
+      base.set(API_BASE);
       feedback.set(`已连接 ${target}，地址和密钥已保存在这台手机。`);
     } catch (error) {
       failed.set(true);

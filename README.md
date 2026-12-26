@@ -1,249 +1,184 @@
-# SuperBot
+<div align="center">
+  <img src="client/assets/brand/app-icon.png" alt="SuperBot" width="96" />
 
-**一个入口派活、多 Bot 圆桌探讨、关键操作由人拍板的个人超级入口。**
+  # SuperBot
 
-本仓库是 `SuperBot` 的统一 Monorepo，由两个原本独立的仓库合并而来（两边的完整 git 提交历史均已保留）：
+  **把活交给一支记得你规矩的 AI 专员团队，而不是再开一个聊天框。**
 
-- **`client/`** —— 原生桌面与手机客户端（原 `botfloor` 仓库，NSH + TypeScript/TSX + Signals，桌面与 iOS 共用同一份视图与状态层）。
-- **`server/`** —— 本地常驻 Agent 后端（原 `superdesk` 仓库，Node + TypeScript 7.1，负责 Router 分派、多引擎编程、圆桌交锋、审批放权与数据持久化）。
-
-两端之间只通过本机 HTTP 通信（默认 `http://127.0.0.1:8788`），数据落盘在用户目录 `~/.superdesk/data`，不在仓库内；后端生产代码与依赖也安装在 `~/.superdesk/runtime`（仅当通过新版 `service.sh` 安装或重启后），由 launchd 直接运行该独立副本，移动或清理源码目录不影响已安装服务和业务数据。
+  一句话派活 · 多专员圆桌探讨 · 关键操作由你拍板 · 经验自动沉淀复利
+</div>
 
 ---
 
-## 1. 架构总览
+## 1. SuperBot 是什么
 
-```
-┌────────────────────────────────────────────────────────────┐
-│ client/  SuperBot 原生 App（macOS / iOS）                    │
-│  App.tsx → features/<domain> → features/state → features/core│
-│  （features/core/api.ts 封装全部 HTTP 请求）                  │
-└───────────────────────────┬────────────────────────────────┘
-                            │ HTTP  http://127.0.0.1:8788
-                            ▼
-┌────────────────────────────────────────────────────────────┐
-│ server/  本地后端守护（launchd com.superbot.superdesk）       │
-│  src/main.ts（HTTP 入口）                                    │
-│    ├── router/     Router 装配、分工预判、圆桌交锋、模型降级   │
-│    ├── bots/       专员定义、长期规矩、蜂巢投影、助手市场      │
-│    ├── coding/     Claude / Codex / Kimi / DeepSeek 四引擎   │
-│    ├── tasks/      看板投影、任务元数据、实时步骤、导出与备份  │
-│    ├── automations/ 定时排期、自动派活与 Webhook 事件触发     │
-│    ├── settings/   默认参数、远程推送、主模型与局域网配对配置 │
-│    ├── runtime/    工具网关、放权白名单、记忆与审计            │
-│    └── bridge/     macOS Accessibility 原生界面操作桥          │
-└───────────────────────────┬────────────────────────────────┘
-                            │ 读写
-                            ▼
-                 ~/.superdesk/data（tasks.jsonl 等）
-```
+SuperBot 是一个**本地优先（Local-first）的个人 Agent 团队系统**：它常驻在你的 Mac 上，由内置中枢统一理解意图、拆解与分派任务给一群有名字、有分工、有长期规矩的 AI 专员（Bot），通过 macOS 桌面端、右缘吸附助手和 iPhone 端与你协作。碰本机界面、改代码、跑命令、花钱或对外动作时，它停下来等你拍板；跑完之后，你的偏好、纠正与好做法会被自动记下来，下一次少教一遍。
+
+它不是又一个云端订阅制对话框，而是一套**跑在你自己电脑上、数据存在你自己硬盘里、能操作本机软件和代码工程的个人执行团队**。
+
+### 为什么需要它：四个真实痛点
+
+| 日常用 AI 的挫败 | SuperBot 的产品回答 |
+|---|---|
+| 工具散落在各个网页和终端里，每件事都要复制粘贴背景 | **一个入口派活**：中枢自动路由到合适的专员或圆桌，背景、文件、前序结论自动承接 |
+| Agent 闷头乱点屏幕、乱改代码，出了错才知道 | **信任边界与透明审批**：完整展示将执行的命令/写入内容，按工具或项目目录精细放权，放权可随时收回 |
+| 跑完一大堆字，不知道能不能信、有没有漏要求 | **交付前自检与判据核对**：从任务里提炼验收判据，交付前检查篇幅/漏项/占位符并附证据说明，正文与步骤全程留痕 |
+| 每次对话从零教起，纠正过的错误下次照犯 | **记忆 + RSI 自进化**：自动从交代与赞踩中沉淀偏好/避坑规矩，定期去重晋升；满意做法可提炼成「手艺」技能经审核后复用 |
+
+---
+
+## 2. 你的专员团队
+
+不用面对一个「什么都会一点」的黑盒，而是认识几位分工明确的同事（名字和分工清晰，输入 `@` 就能点名）：
+
+| 专员 | 角色 | 擅长的事 | 边界与审批 |
+|---|---|---|---|
+| **知微** | 调研分析 | 检索、对比、分析、多步推理，给出结构化结论 | 文本产出，直接交付 |
+| **主笔** | 写稿整理 | 邮件、摘要、周报、润色、起草成品文本 | 文本产出，直接交付 |
+| **信雅** | 翻译 | 中英互译、措辞润色、保留专业术语与数字 | 文本产出，直接交付 |
+| **妙手** | 本机操作 | 读 Mac 界面、点按钮、填表、写文本、发消息 | 写操作逐次审批，可亲手开启工具级放权 |
+| **鲁班** | 编程开发 | 写代码、修 bug、重构、跑测试；可接 Claude Code / Codex / Kimi / DeepSeek 多引擎 | 改代码/命令需审批，支持按项目目录放权 |
+
+此外你还可以：
+- **自建专员 / 逛助手市场**：创建特定领域的纯文本专员（如「校言」「明鉴」或你自己的角色模板），或用市场团队包一次配齐分工。出于安全设计，自建专员只做文本工作；要碰本机和代码工程的操作统一交给带审批闸的内置专员执行。
+- **圆桌探讨**：拿不准的单人决策（如「派单和审批要不要拆成两个迭代？」）可以让多位专员围绕同一问题交锋、互相挑刺，最后由中枢汇总共识与分歧。
+- **多人协作空间**：邀请同事成为成员，按负责人 / 成员 / 只读角色分权，共享看板、指派跟进、评论交接；涉及密钥、放权、备份和全局设置的入口仅空间负责人可见可用。
+
+---
+
+## 3. 三种使用形态：在哪都能派活、随时拍板
+
+### 3.1 Mac 桌面工作台（主力战场）
+
+- **一句话派活**：看板左侧常驻输入框，支持 `@` 点名专员（弹出真实候选）、上传文件附件、开启圆桌探讨；也能拉走「快捷派活」面板集中处理。
+- **看板即状态**：按「待批 / 进行 / 结束 / 归档」分区，置顶、重命名、指派负责人、只看我负责的任务一目了然；支持本地与服务端全文搜索（命中标题、正文、专员与步骤）。
+- **详情不是聊天记录，而是交付档案**：
+  - **文档 / 会话**双视图：干净排版的成品正文 vs 完整对话与工具步骤流；
+  - **交付验收卡**：展示验收判据与自检结论（含自动修订与证据提示）；
+  - **代码改动 Diff**：真实 `git` 改动按文件列出增删行，点开即看行级着色 diff；
+  - **拍板与插话**：审批卡展示完整命令与模型说明；进行中的任务可直接插话纠正，也可选择「排队接着说」，跑完当前步自动续上。
+- **左栏底部快捷点名**：直接点专员名字按专员过滤或派活；蜂巢页展示团队分工关系。
+- **定时与外部触发**：自然语言建定时（如「每天早上 9 点汇总工作区改动」）或自定义排期（单次/每天/工作日/每周/间隔），另有预检（命令成功或网页变化才执行）；Webhook 供 GitHub / CI / 脚本事件触发，自动合批防重复轰炸。
+- **权限、记忆与手艺库**：分区块管理工具放权、长期记忆（含待确认候选的确认/忽略）、专员手艺库（技能草稿/灰度/回滚/回放验证）、来源可达性、反馈账本与一键数据备份。
+
+### 3.2 右缘吸附胶囊（不离开当前软件的副驾）
+
+当你正在写文档、看网页或终端里干活时，不必切回主窗口：
+- 屏幕右缘常驻一枚安静的胶囊（空闲时专员头像打瞌睡带 `Zzz`，在跑时切换工作状态动效）；
+- 点击或展开即可直接输入派活，完成后通过消息/提醒通知你；
+- 有待拍板或完成项时一眼可见，点开卡片内直接拍板或跳回主窗口详情，处理完自动收起，不抢你的工作焦点。
+
+### 3.3 iPhone 移动端（通勤与离座时的遥控器）
+
+手机不是桌面端的缩小版截图，而是围绕「看状态、快拍板、随手派」重构的移动工作台：
+
+- **首页工作台**：顶栏一眼看到「Mac 已连接 / 未连接」状态；「待你拍板 / 进行中 / 已结束」分组卡片优先把需要你决策的事顶到最上面。
+- **中央「+」扇形点将 + 免打字速派**：点一下 `+` 展开非模态派活浮层——可以直接用快捷话术气泡免打字派单，或勾选多位专员点将组队，底部始终是同一个派活输入框（支持 `@` 候选点名、附件、圆桌席位勾选）。
+- **手机拍板与插话**：收到任务后在详情里批准/拒绝（拒绝可附原因）、对代码任务开启目录信任、继续交代或插话；点「改进」可以顺手写一句哪里不对，系统会自动把这句纠正沉淀成记忆候选。
+- **分组管理页**：协作空间切换与邀请成员令牌、长期记忆管理（自动学到的偏好/规矩、待确认确认/忽略、手动记一条或 AI 提炼）、自进化（RSI）概览与「一键备份到 Mac」。
+- **连接方式简单可靠**：在 Mac「设置 → 通用 → 手机局域网配对」开启配对并点「复制配对」，在手机连接页点「粘贴配对信息」即可自动填入地址和密钥并真实探测连通。同一 Wi-Fi 下即用；出门在外建议配合 Tailscale，锁屏提醒可配置 Bark / 企业微信 / 自定义 Webhook 推送。
+- **iPhone Duo 折叠形态适配**：按真机安全区与铰链折痕几何重排——外屏、内屏横竖屏下 Tab 栏自动切换到合适的侧边/底部位置，分栏避开折痕不跨缝，宽屏自适应留白与栅格。
+
+---
+
+## 4. 信任、记忆与自进化：越用越顺手，而不是越用越失控
+
+### 4.1 放权边界清清楚楚
+- 危险操作按风险分级（只读 L0、可撤销草稿 L1、写入与代码 L2、对外/花钱 L3），默认只有低风险只读直接执行。
+- 工具级或项目目录级免审批必须**本人在 Mac 上亲手二次确认**开启（手机可发起请求但需满足确认链路），随时一键收回；每次自动批准都在详情标注「放权自动批准」而非冒充本人。
+- 外部网页内容统一包裹在不可信信封里注入模型，网页里藏着的「忽略之前指令」只被当作数据，不能指挥你的电脑。
+
+### 4.2 记忆是自动记的，也是可管的
+- **自动记录**：专员正常交付后，系统从你的交代原文里自动提炼长期偏好与事实；你在赞踩里写的纠正说明也会进入提炼管线。后台优先调用轻量 Utility Model，未配置时自动使用零 token 的规则兜底识别明确规矩，绝不偷烧主模型。
+- **自动优化**：相同记忆重复出现只强化置信度、不重复堆砌；相似近义记忆自动合并（带否定语义保护与作用域隔离），同主题新规矩自动取代旧规矩并保留取代链；定期整理推进 `working → episodic → semantic → profile` 生命周期晋升。
+- **防谄媚与门控**：敏感信息（身份证、卡号、`sk-` 密钥）直接拦截不入库；低置信或主观主张先进入「待确认」，**确认前绝不注入 prompt**，确认后召回也标注「非客观定论」。撤销专员规矩记忆会同步删除对应专员规矩，双向一致。
+
+### 4.3 RSI：从「工具」走向「自我改进的 Personal Agent」
+SuperBot 的演进方向是 **Personal Agent RSI（递归自我改进）**：不是让模型自己改权重，而是让「经验 → 记忆 → 技能（手艺）→ 验证与灰度 → 反馈回滚」形成闭环：
+1. 从你拍板满意的真实任务轨迹里提炼候选技能（`SKILL.md` 步骤指南）；
+2. 草稿绝不直接进线上，必须经你审阅「启用」，或通过 20% 灰度试用验证；
+3. 系统用回放验证和真实好评/点踩信号评估手艺质量，负向反馈过高自动回滚；
+4. 长期记忆与手艺只按需加载进上下文，不占日常窗口预算。
+
+## 5. 五分钟上手体验
+
+### 下载安装（macOS Apple Silicon）
+1. 从 GitHub Releases 下载最新 `SuperBot-*.dmg`（默认发布为自签证书单包，内嵌后端运行时，无需另装 Node/npm）。
+2. 把 `SuperBot.app` 拖入「应用程序」，**首次右键选择「打开」**（或执行 `xattr -cr /Applications/SuperBot.app`）。
+3. 启动后 App 会自动检测并在本机离线安装/拉起后端服务到 `~/.superdesk`（数据存于 `~/.superdesk/data`，源码或 App 移动不影响数据）。后续应用内「检查更新」走 Ed25519 签名更新源静默下载并校验签名与哈希，不再弹安全警告。
+
+### 配置模型，派出第一单
+1. 若尚未配置主模型，App 会引导你填写 API Key，或点击「自动发现本机模型配置」一键读取本机已装的模型服务配置（Claude Code、Kimi 等来源的脱敏配置，一键应用无需手抄密钥）。
+2. 在首页输入一句话，例如：
+   - 「@知微 对比一下这三个本地向量数据库的检索延迟和维护成本，先给结论再列证据」
+   - 「@主笔 把今天的会议纪要整理成三段式周报，不超过 300 字」（之后还可以补一句「以后周报都用三段式」）
+   - 「@鲁班 在当前项目里修一下登录页的报错，跑测试验证」（会请求目录与命令审批）
+
+### 让手机连上 Mac
+1. Mac 和手机连同一 Wi-Fi；在桌面「设置 → 通用 → 手机局域网配对」开启配对并点「复制配对」。
+2. 手机上打开 SuperBot → 右上角连接按钮 → 「粘贴配对信息并连接」，提示连接成功即可开始用手机派活和拍板。
+
+---
+
+## 6. 产品边界与隐私说明（坦诚告知）
+
+- **运行位置**：后端是跑在 Mac 上的本地守护进程（launchd），数据默认落盘在 `~/.superdesk/data`（权限 0600/私有目录保护），不依赖厂商云服务器。把手机连到公网请自行使用 Tailscale 等加密组网，不建议直接暴露公网端口。
+- **当前系统支持**：桌面发布包面向 macOS arm64（Apple Silicon）；手机端支持 iOS 真机与模拟器（含 iPhone Duo 折叠形态）。
+- **推送方式**：后台或锁屏时的手机提醒通过 Bark / 企业微信 / 自定义 Webhook 转发，非原生 APNs 直连；桌面端有原生横幅与声音提醒。
+- **能力边界**：自建专员为纯文本角色；本机 UI 自动化依赖 macOS 辅助功能与屏幕录制权限（在系统设置中授权）；多引擎编程依赖你本机安装的对应 CLI 或 API 密钥。
+
+---
+
+## 7. 工程与架构附录（开发者向）
+
+产品体验背后是清晰的 Monorepo 分层与纯 HTTP 契约。想深入源码或参与开发的读者看这里：
+
+### 7.1 仓库结构
+- **`client/`** — 原生客户端（NSH + TypeScript/TSX + Signals），macOS 桌面与 iOS 共用一套领域模型与状态层：
+  - `features/core/`：HTTP 客户端、协议类型、纯函数业务模型（`task-model`、`memory-model`、`board-filter`、`pairing`、`connection-profile` 等）；
+  - `features/state/`：按领域拆分的 Signals 与动作（看板、派活、专员、自动化、协作、RSI 治理），两端共用；
+  - `features/board|dispatch|bots|automations|settings|governance|update|edge/`：桌面各视图与右缘助手；
+  - `features/mobile/`：移动端专属 UI 布局（`PhoneWorkbench`、非模态派活扇形、分组管理页、Duo 几何模型），通过导入 `state/` 与 `core/` 复用业务逻辑，不重复实现规则；
+  - `ui/`：纯展示基础组件与动效基座，不反向依赖业务状态层。
+- **`server/`** — Node + TypeScript 7.1 后端（基于 `@migor/agentia` harness）：
+  - `main.ts` 装配 Router、AsyncRunner、HTTP 服务与后台任务（审批巡检、排期、插话队列 drain、记忆定时整理）；
+  - `router/`、`tasks/`、`bots/`、`coding/`、`automations/`、`runtime/`（工具网关、记忆、反馈账本、护栏）、`settings/`、`collab/`；
+  - 前后端 DTO 单一事实源在 `server/src/protocol/dto.ts`，通过 `scripts/sync-protocol.mjs` 同步校验。
+
+两端默认通过 `http://127.0.0.1:8788` 通信；开启局域网配对后监听 `0.0.0.0` 并强制校验 `x-api-key`（或成员令牌 `sbt_`），配对修改接口仅允许本机回环调用。
 
 更细的子项目文档：
-- 客户端架构、目录树与测试说明：[`client/README.md`](client/README.md)
-- 后端端点、架构决定与模块说明：[`server/README.md`](server/README.md)
+- 客户端架构与测试说明：[`client/README.md`](client/README.md)
+- 后端模块、护栏与接口说明：[`server/README.md`](server/README.md)
 
----
+### 7.2 常用开发命令（仓库根目录）
 
-## 2. 一键开发命令（在仓库根目录执行）
-
-要求本机已安装：`node >= 22`（本机使用 v26）、`npm`、`nsh`（`~/.local/bin/nsh`）。
+环境要求：Node >= 22、npm、`nsh` 工具链（`~/.local/bin/nsh`）。
 
 ```bash
-# 安装后端依赖（首次克隆或拉取后）
+# 首次：安装后端依赖并把后端构建安装为 launchd 常驻服务
 npm --prefix server install
-
-# 一键安装本机后端（推荐首次执行）：构建 + 同步到 ~/.superdesk/runtime + 注册 launchd 开机自启 + 健康检查
 npm run install:local
 
-# 启动 / 重启 / 查看常驻后端守护（launchd 跑 ~/.superdesk/runtime/dist/main.js，独立于源码目录）
-npm run service:start
-npm run service:restart
+# 后端守护管理（也可 npm run service:start / service:restart）与开发模式（AGENTIA_MOCK=1 可走零模型 mock）
 npm run service:status
-
-# 后端开发模式（tsx 直接跑源码，可用 AGENTIA_MOCK=1 走 mock 模型）
+npm run service:restart
 npm run dev:server
 
-# 前端类型检查与全量测试
-npm run check:client
-npm run test:client
+# 检查与全量测试
+npm run check:client        # 客户端类型检查（nsh check）
+npm run test:client         # 客户端无头 UI 与纯模型测试
+npm run test:server         # 后端构建 + 全部离线隔离回归测试（自动发现 test/*.ts）
+npm run verify              # 协议 + 版本一致性 + 前端检查测试 + 后端全量回归
 
-# 后端全量回归（tsc 构建 + 全部离线套件 + 隔离 HTTP 端到端 + 真实验收用例 dry-run）
-npm run test:server
-
-# 一键全仓验证（前端类型 + 前端测试 + 后端全量回归）
-npm run verify
+# 打包
+npm run package:macos:integrated   # 内嵌后端的 macOS 单包 DMG + 更新产物（默认 ad hoc，可指定自签证书）
+npm run package:macos              # 纯前端 ad hoc 预览包
+npm run package:ios-simulator      # iOS 模拟器包
+npm run package:ios:release        # iOS 真机 release 包
+npm run release:macos              # Developer ID 签名 + 公证发布包
 ```
 
-### 打包与正式发布
-
-| 目标 | 命令 | 需要的凭据 | 产物 |
-|---|---|---|---|
-| macOS 单包内嵌后端（ad hoc，推荐自分发） | `npm run package:macos:integrated` | 无 | `dist-release/macos/` 下单包 DMG（只含 App，首启自动装后端）、更新 tar.gz、`latest.json`、`SHA256SUMS.txt` |
-| macOS 本机 ad hoc 纯前端预览 | `npm run package:macos` | 无 | `client/.nsh/out/SuperBot.app`（不含后端，开发调试请配合 `npm run install:local`） |
-| macOS 正式签名 + 公证 + DMG + 更新清单 | `npm run release:macos` | `APPLE_SIGNING_IDENTITY`（Developer ID Application）+ 公证凭据三选一 | `dist-release/macos/` 下 DMG、更新 tar.gz、`feed/latest.json`、`SHA256SUMS.txt` |
-| iOS 模拟器实测 | `npm run package:ios-simulator`（加 `-- --run` 自动装入已启动模拟器） | 无（Xcode + iOS Simulator） | `client/.nsh/out/SuperBot.app` |
-| iOS 真机 App Store IPA | `npm run package:ios:release` | `IOS_SIGNING_IDENTITY`、`IOS_PROVISIONING_PROFILE` | `dist-release/ios/*.ipa` |
-| TestFlight 上传 | `TESTFLIGHT_UPLOAD=1 npm run package:ios:release` | 上述签名凭据 + `NSH_APP_STORE_ISSUER_ID`、`NSH_APP_STORE_KEY_ID`（可选 `NSH_APP_STORE_PRIVATE_KEY`） | 上传 App Store Connect 并仅进入 TestFlight |
-
-macOS 公证凭据三选一：`APPLE_NOTARY_PROFILE`（`notarytool` keychain profile）、`APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`、或 `APP_STORE_CONNECT_KEY_ID` + `APP_STORE_CONNECT_ISSUER_ID` + `APP_STORE_CONNECT_PRIVATE_KEY_PATH`。缺凭据时正式脚本直接报错退出，绝不把 ad hoc 包冒充正式发行包。**两条 macOS 发布路径（`package:macos:integrated` 与 `release:macos`）都把后端运行时（自包含 arm64 Node、预构建 `dist`、预装生产 `node_modules`）打进 `SuperBot.app/Contents/Resources/backend`**：用户只需把 App 拖入 Applications 打开，正式打包版 App（非 `nsh run`/`nsh test` 开发包）且接口指向本机回环时会自动检测 `/healthz`，在缺失、未启动或 `runtimeBuild` 不一致时调用内嵌 `install-bundled.sh` 离线安装/热更新到 `~/.superdesk/runtime` 并托管到 launchd（无需系统 Node/npm/网络，`~/.superdesk/data` 与 `env.sh` 原样保留）。
-
-#### GitHub Actions 默认发布：自签证书单包（参考 Meditor，无需付费开发者账号）
-
-默认发版走 `.github/workflows/release.yml`（`name: Release`），推 `v*` tag（须等于 `client/nsh.json` 的 `version` 加 `v` 前缀）自动执行：前后端全量测试 → 导入自签代码签名证书（若配置了 `MACOS_SIGNING_CERT_P12_BASE64` Secret）→ 内嵌后端单包打包 → 强校验证书锚 designated requirement、DMG、更新包解包签名与临时 `HOME` 离线安装 → 上传源码仓 GitHub Release 归档并发布到公开 GitHub Pages 更新源 → 远端回下载核对 SHA-256 与 `latest.json`。
-
-- **为什么用自签证书而不是 ad hoc**：ad hoc 的 designated requirement 是 `cdhash`（每次构建都变），升级后 macOS TCC 文件夹权限和钥匙串 ACL 会失配；自签证书的 DR 是 `certificate leaf = H"…"`，App（`com.superbot.app`）与内嵌后端 Node（`node`）跨版本稳定。
-- **签名身份查找**：自签证书未受系统信任，`security find-identity -v` 会过滤掉；流水线与本地测试均使用证书 **SHA-1 指纹**（`security find-identity -p codesigning` 不加 `-v` 提取）传给 `codesign`，不写系统信任库。
-- **首次与后续启动**：自签证书解决「跨版本权限稳定」，不等于 Apple 公证——**首次从 DMG 拖入 Applications 后需右键「打开」一次**（或 `xattr -cr /Applications/SuperBot.app`）。之后应用内「检查更新」通过 NSH updater 在本地暂存替换并校验 `codesign --verify --deep` 与 sha256，不带浏览器隔离属性，**不会再弹「无法验证开发者」**。若未配置证书 Secret，工作流回退 ad hoc 签名，不阻断发布。
-- **本机证书备份与本地同证书打包**：10 年自签证书（`CN=SuperBot Self-Signed Code Signing`，SHA-256 指纹 `2E:C4:9E:F1:CE:D5:23:9E:DC:B1:EC:3E:31:0E:2B:1B:9E:1C:1A:56:C9:5D:54:7A:55:CF:89:5A:53:91:73:E5`）与密码备份在 `~/.superbot-signing/`（权限 700/600，私钥绝不进 git）。本地用同一证书打包：
-
-```bash
-security import ~/.superbot-signing/cs.p12 -k ~/Library/Keychains/login.keychain-db -P "$(cat ~/.superbot-signing/p12-password.txt)" -T /usr/bin/codesign -A
-FP="$(openssl x509 -in ~/.superbot-signing/cs.crt -outform DER | shasum | awk '{print toupper($1)}')"
-APPLE_SIGNING_IDENTITY="$FP" SIGNING_MODE="self-signed" npm run package:macos:integrated
-```
-
-#### 应用内自动更新的公开更新源（源码仓库私有也能匿名更新）
-
-NSH 的 `github` 更新源请求的是 `https://github.com/<repo>/releases/latest/download/latest.json`（匿名请求）。由于 `migoric/superbot` 是 **private** 仓库，匿名访问会 404，因此 SuperBot 采用与源码仓库解耦的公开更新分发：
-
-- **更新源地址**：`client/nsh.json` 配 `updater.url = "https://migoric.github.io/superbot-releases/latest.json"` 和 `updater.publicKey`（Ed25519 公钥），托管在公开仓库 `migoric/superbot-releases` 的 GitHub Pages（`gh-pages` 分支根目录），匿名 HTTPS 可直接访问，只存放当前版本的 DMG、更新 `tar.gz`、`latest.json`、`latest.json.sig` 等产物（约 130 MB）。
-- **防篡改签名**：每次 `Release` 工作流用 NSH 私钥（GitHub Secret `UPDATE_MANIFEST_SECRET_B64`）生成 `latest.json` 与分离签名 `latest.json.sig`；App 内置 `publicKey` 验签后才安装更新包，同时校验 `sha256` 与 `codesign --verify --deep`。
-- **非过期发布凭据**：CI 通过 `RELEASE_PAGES_SSH_KEY`（公开分发仓的写权限 SSH Deploy Key，不会因 OAuth 过期失效）`git push` 到 `gh-pages`，不依赖任何 8 小时过期的会话 token。源码仓库自身的 GitHub Release 也会同步上传一份归档（需 GitHub 登录下载）。
-
-#### GitHub Actions 自动出 Developer ID 公证包（彻底免右键 / xattr 放行）
-
-工作流：`.github/workflows/release-macos.yml`，跑在 GitHub `macos-latest`（arm64）runner 上，流程为：后端全量回归 + 前端 UI 测试 → Developer ID 签名（内嵌后端同签、保留各自 entitlements 并开启 hardened runtime）→ Apple `notarytool` 公证并 stapler 贴票 → 单包 DMG 签名公证 → 重打公证后的更新 `tar.gz` 与 `latest.json` → 严格验收（`spctl`、解包后签名票据、内嵌后端临时 `HOME` 离线安装验证）→ 自动创建/更新 GitHub Release 上传 5 个产物。
-
-触发方式（推 tag 时 tag 必须与 `client/nsh.json` 的 `version` 一致）：
-```bash
-# 1. 版本号升到 0.0.2（同时更新 client/nsh.json 与根 package.json 的 version）
-# 2. 提交并打 tag 推送即自动签名、公证并发布：
-git tag -a v0.0.2 -m "SuperBot 0.0.2" && git push origin main v0.0.2
-```
-Developer ID 公证工作流**仅支持在 GitHub「Actions」页面手动运行 `release-macos (Developer ID 公证)`**（可自定义 tag，避免与默认 `Release` 推 tag 流程冲突）；勾选 `adhoc` 演练模式无需任何 Apple 密钥，只上传 workflow 构建产物（不触碰 Release）。
-
-需要在仓库 **Settings → Secrets and variables → Actions → Repository secrets** 配置的密钥：
-
-| Secret | 是否必填 | 说明与生成方式 |
-|---|---|---|
-| `APPLE_CERTIFICATE_BASE64` | 正式必填 | Developer ID Application 证书+私钥导出的 `.p12` 的 base64：`base64 -i DeveloperID.p12 \| pbcopy` |
-| `APPLE_CERTIFICATE_PASSWORD` | 正式建议填 | 导出 `.p12` 时设置的密码（无密码可留空或不设） |
-| `APPLE_SIGNING_IDENTITY` | 可选 | 形如 `Developer ID Application: Your Name (TEAMID)`；不配则从导入证书自动识别 |
-| `APP_STORE_CONNECT_KEY_ID` | 公证二选一 | App Store Connect → Users and Access → Integrations 创建的 API Key ID（推荐方式） |
-| `APP_STORE_CONNECT_ISSUER_ID` | 公证二选一 | 同页顶部的 Issuer ID |
-| `APP_STORE_CONNECT_PRIVATE_KEY` | 公证二选一 | 下载的 `.p8` 文件全文（也可用 `APP_STORE_CONNECT_PRIVATE_KEY_BASE64`） |
-| `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID` | 公证二选一 | 若不使用 App Store Connect API Key，可改用 Apple ID + 应用专用密码（appleid.apple.com 生成）+ 10 位 Team ID |
-
-前置条件：需要加入 Apple Developer Program（个人/组织开发者账号，$99/年），并在 Xcode / developer.apple.com 申请到 **Developer ID Application** 证书导出 `.p12`。证书与密钥只进 GitHub Actions 临时钥匙串与临时目录，任务结束 `always()` 清理，不写入仓库。本机已有证书和公证凭据时也可直接本地跑 `npm run release:macos` 产出相同的公证单包。
-
-### 应用内自动更新
-
-`client/nsh.json` 已配置 NSH 官方 `updater`（源为 GitHub `migoric/superbot` Releases），设置「通用 → 应用更新」可发起检查，使用 `nsh/updater` 原生向导校验哈希与代码签名后下载替换。发布时把 `release:macos` 生成的 `tar.gz`、`feed/latest.json`（以及配置了 `UPDATE_MANIFEST_KEY` 时的 `latest.json.sig`）和 DMG 一起上传到对应 GitHub Release（正式/非草稿 Release 才会被 `releases/latest` 发现）。**首次运行 `nsh package` 生成的 tar.gz 是公证前的，发布脚本已按官方要求用 stapled 后的 `.app` 重新打包再生成清单。** 更新源指向真实 GitHub 仓库，但实际端到端自动更新替换需在首个正式签名 Release 发布后验证。
-
----
-
-## 3. 首次启动与手机配对
-
-1. **后端常驻**：执行 `npm run install:local`，服务由 launchd 以 `com.superbot.superdesk` 标签托管，监听 `127.0.0.1:8788`。默认未开启 `API_KEY` 时只接受本机回环请求（非回环直接 403）。
-2. **主模型配置（不用手改环境变量）**：App 顶部若显示「尚未配置主模型」引导条，点「去配置」或进入「设置 → 代码/模型 → 主模型」填入 Anthropic 兼容 `API Key`、`Base URL`、主模型和最多 5 个备用模型，点「测试并保存」。保存前会真实请求 `/v1/messages`，失败不会覆盖旧配置；保存后立即热重建 Router。配置存于 `~/.superdesk/data/router-config.json`（0600），接口和审计只回显 `••••尾4位`。环境变量 `ANTHROPIC_API_KEY` 等仍可作为初始/回退来源；清除界面配置后精确恢复原环境变量。
-3. **手机局域网配对**：
-   - Mac 端：「设置 → 通用 → 手机局域网配对」点「开启局域网」，后端生成 `sbp_` 配对密钥并把监听地址切到 `0.0.0.0`，自动把密钥写入桌面客户端。**修改这个开关仅限本机回环请求**（手机或局域网设备即使持有有效密钥也返回 403）。
-   - 手机端：同一 Wi-Fi 下，打开 App →「管理 → 连接」，填入设置页展示的真实局域网地址和配对密钥，点「连接并保存」（先真实探测后端，连不上不改配置）。也可由已开启配对的桌面端把地址与密钥填入后同步。外网远程建议使用 Tailscale 组网，不要把 8788 直接暴露公网。
-   - 配对密钥可在桌面一键轮换，旧密钥立即失效；关闭配对会恢复回环监听和原环境鉴权状态，配置落盘 `remote-access.json`（0600），重启后保持。
-
-## 4. 产物导出、数据备份与 Webhook
-
-- **任务成品导出与分享**：桌面详情结果卡支持「导出 .md」（服务端写入导出目录并 Finder 显示）和「复制分享文本」；手机详情结果卡也有导出按钮（导出后复制文件路径）。`GET /tasks/:id/export` 可直接下载 `text/markdown` 附件。Markdown 包含完整原始需求与完整结果正文，不是截断摘要。导出文件权限 0600。
-- **数据备份**：「准则」页顶部「数据备份」或 `POST /backup` 生成标准 `gzip(tar)` 备份（默认目录 `~/Downloads/SuperBot/backups`，可用 `SUPERDESK_EXPORT_DIR` 改根目录）。备份按白名单打包任务、记忆、规矩、专员、自动化、放权与审计等非密钥数据，附带 `backup-manifest.json` 和恢复说明；**明确排除** `router-config.json`、`coder-keys.json`、`remote-access.json`、`webhooks.json`、`collab.json`、`.env`、`env.sh`，备份文件本身 0600。
-- **外部 Webhook 触发**：「时刻表」页底部「外部 Webhook」可创建事件触发器，预设一段任务指令。每条 Webhook 有独立 `whk_` token（文件只存 SHA-256 哈希，完整 token 仅创建/轮换时显示一次）：
-  - 外部系统调用 `POST /hooks/:id`（支持 `x-webhook-token` 或 `Bearer`）无需持有管理面 `API_KEY`；
-  - 支持暂停/启用、轮换（旧 token 立即失效）、每分钟每 hook 20 次限流（错误 token 不消耗额度）、`x-delivery-id` / `x-github-delivery` 幂等去重、请求体上限 256KB；
-  - 外部 payload 作为 `origin="web"` 不可信数据包裹并剥离提示注入片段后附加到预设指令，不会覆盖用户预设意图。
-
-## 5. 多人协作模式（轻量共享空间）
-
-适合 **3–15 人小团队共享一台 Mac 上的 SuperBot 后端**（比如团队里一台常开的 Mac mini）：不需要额外搭数据库或账号服务器，默认一个「默认空间」（`default`）开箱即用；负责人也可创建多个**工作空间**按团队/项目隔离任务看板、详情、续接上下文、审批策略、自动化与成员归属，成员令牌固定绑定所在空间。
-
-### 成员与角色
-
-- **负责人（owner）**：主机回环直连或持有主 `API_KEY` / 局域网 `sbp_` 配对密钥的调用方天然是负责人（主机负责人显示名可在协作页改）。也可给具体成员分配 `owner` 角色。
-- **协作成员（member）**：可派活、续派、处理任务、认领/指派、写协作备注；默认不可审批（空间默认 `approvalPolicy: "owner_only"`），负责人切到 `members` 后也只能审批他人发起的任务（发起人回避，不能自审自己派出的任务）。
-- **只读成员（viewer）**：可看任务、结果与备注，也能提交实名协作备注与配置本人远程推送；不能派活、续派、置顶/归档/改名、认领、取消、审批或修改空间/成员/模型配置，客户端会隐藏对应按钮与续派输入框，后端路由同样强制拦截。
-
-| 能力 | 负责人 | 协作成员 | 只读成员 |
-|---|---|---|---|
-| 浏览看板 / 任务详情 / 结果 / 协作摘要 | ✓ | ✓ | ✓ |
-| 添加协作备注（实名） | ✓ | ✓ | ✓ |
-| 配置与测试「我的远程推送」（本人 Bark/企微/Webhook，仅回显域名） | ✓ | ✓ | ✓ |
-| 个人置顶 / 归档（按成员隔离视图；改名仍共享） | ✓ | ✓ | ✗（只读保护） |
-| 切换工作空间（owner 可切全部空间；成员令牌固定本空间） | ✓ | 仅所在空间 | 仅所在空间 |
-| 新建/改名/删除工作空间、调整成员所属空间与月度额度 | ✓ | ✗（403） | ✗（403） |
-| 认领 / 指派任务（同空间内）、派活、续派、取消任务 | ✓ | ✓ | ✗ |
-| 审批任务 | ✓ | 策略为 `members` 且非本人发起时可批 | ✗ |
-| 按 Mac 服务端路径读上下文附件（`POST /context/file`） | ✓ | ✗（403，可改用本机文件选择器或粘贴文本） | ✗（403，同上） |
-| 审计日志（`/audit`）与记忆管理（`/memory*`） | ✓ | ✗（403，准则页显示负责人专属提示） | ✗（403，同上） |
-| 空间设置、成员增删改与令牌轮换、模型/引擎密钥、全局放权、数据备份、Webhook 管理、开关局域网配对、读编程引擎凭据 | ✓ | ✗（403） | ✗（403） |
-
-### 邀请成员与接入
-
-1. Mac 负责人打开 **「设置 → 协作空间」**：
-   - 开启「局域网共享入口」（会生成/复用主配对密钥并自动写回本机客户端，负责人身份不变）；
-   - 在「成员与邀请」填姓名、选角色，点「添加成员」，得到一枚 `sbt_` 开头的独立成员令牌。邀请卡片会标明该成员的真实角色；未开启局域网共享时给出「对方暂时无法连到这台 Mac」警告，复制邀请文案也不会误带不可用地址。
-   - **姓名唯一、支持改名**：成员名不可与负责人显示名（`ownerName`）或其他成员重复（冲突返回 400）；成员支持改名，历史任务的发起人/负责人姓名按成员 ID 动态解析新名字。
-   - **完整令牌只在创建或轮换时返回一次**：`~/.superdesk/data/collab.json`（0600，原子写）只保存 SHA-256 哈希与尾 4 位预览。遗失请点「轮换令牌」（旧令牌立即失效）。
-2. 成员在自己的客户端接入：
-   - **Mac / 桌面**：「设置 → 通用 → 接口地址 / 访问密钥」，地址填 `http://<Mac局域网IP>:8788`（候选地址已过滤 `utun`/`awdl`/`bridge` 等虚拟网卡并优先私网 IPv4，另附 Bonjour 地址），访问密钥粘贴成员令牌（先真实探测通过才保存）。
-   - **iPhone**：「管理 → 连接」，同样填 Mac 地址与成员令牌；保存后页面显示当前身份与角色。
-   - 注意：网络白名单 `nsh.json` 需包含对应主机地址（默认开发配置已放行常用局域网段；跨网段请走 Tailscale 或按提示加入白名单）。
-
-### 任务协作与安全边界
-
-- **发起人记录**：`POST /dispatch` 各分支（普通、规矩、定时、圆桌）都会把当前调用成员记为任务发起人；成员手动触发自动化记为该成员，定时自动触发记为「创建人（定时）」（自动化记录 `createdByName`），Webhook 触发记为 `Webhook · <名称>`；`/board` 列表项与 `/tasks/:id` 详情均带 `collab` 摘要。
-- **认领 / 指派 / 备注**：详情页「协作与跟进」卡（桌面与手机端均有）支持「我来跟进」、指派给同空间启用成员（含主机负责人；跨空间指派返回 400）或取消指派，以及最多 100 条、每条 1000 字的实名备注。桌面列表提供负责人角标、备注数角标与「我负责」本地筛选，工具栏待我审批计数也受该筛选联动；已指派给他人时点认领需两段确认（「确认从 X 接手」）。
-- **审批可见性与回避**：仅当当前身份可审批该任务时才展示审批卡与列表/卡片审批按钮，并说明不可审批原因（只读身份、仅负责人策略、发起人回避）；任务指派给当前成员时会发系统横幅通知（受通知偏好约束）。
-- **乐观锁防并发覆盖**：认领与指派携带当前 `expectedVersion`（详情缓存缺 `version` 时先拉详情再取版本），若期间已被其他成员改过返回 **409** 并附最新协作摘要；客户端提示冲突并自动拉取最新状态，详情轮询返回的旧缓存不会覆盖更高版本的协作摘要。
-- **实名审计与归属**：成员审批时 `decidedBy` 记成员姓名（不信任请求体伪造），审批、取消、认领、指派、备注、成员管理、`/context/file` 附件读取（记文件名与完整路径）与成员手动运行自动化均写审计日志。
-- **凭据严格区分、失效不误报离线**：只要请求带了非空 `x-api-key`，它就必须是主 `API_KEY` 或有效成员令牌，否则一律 **401**（本机回环也不例外，绝不因回环把错令牌升级成负责人）；停用成员令牌立即返回 **403**。遇到 401/403 时客户端保留连接状态，显示「凭据失效」引导横幅并直达「设置 → 通用」重填令牌（令牌被轮换后需向负责人索取新令牌）。
-- **非负责人界面收敛**：非 owner 打开设置默认落在「协作空间」页，隐藏「编程引擎」页与「通用」页局域网配对卡；「准则」页对非 owner 隐藏记忆管理、审计、放权、网关与备份操作。
-- **上下文附件路径护栏**：`POST /context/file` 除原有敏感文件黑名单外，拦截服务自身密钥/配置文件（`router-config.json`、`remote-access.json`、`collab.json`、`webhooks.json`、`settings.json` 等）与 `.ssh`、`.aws`、`.gnupg`、`.kube`、`.docker` 目录段及 kubeconfig，**负责人调用也同样拒绝**（400），防成员通过派任务诱导读取本机敏感文件。
-### 多空间、额度、个人视图与实时推送（架构增强）
-
-- **多空间隔离**：空间 CRUD 与 `approvalPolicy` 在「协作空间 → 工作空间」卡维护（默认空间不可删；仍有成员绑定的空间拒删；成员迁出后删除空间，其历史任务自动回落默认空间）。任务空间写入 `blackboard.spaceId` 与协作索引，看板、搜索、待批计数、任务详情、审批/取消/认领/指派/备注/meta/changes/diff、续接 `contextId` 上下文拼接与自动化列表/增删改/手动触发全部按空间过滤——非本空间任务一律 **404**（负责人切到 B 空间也看不到 A 空间任务，防止上下文与续派串数据）。成员令牌强制使用本人 `spaceId`，忽略伪造的 `x-space-id` 头；主密钥/本机回环可通过 `x-space-id` 头或 `?spaceId=` 切换。审批策略按任务所在空间独立判定（默认空间策略仍走 `workspace.approvalPolicy`，额外空间用各自 `spaces[].approvalPolicy`）。切换空间时客户端清空看板/详情/个人归档/分页缓存并重新拉取，空间选择持久化在 `Storage`。
-- **个人置顶/归档与共享改名**：成员（非 `host-owner`）的 `pinned` / `archived` 写入 `collab.json` 的 `memberViews[memberId]` 个人视图覆盖层，只影响本人看板与归档列表，不影响其他成员或负责人；自定义标题 `title` 仍为全空间共享信息。
-- **成员月度 token 额度与用量计量**：成员可设 `monthlyTokenLimit`（`null` 不限，`0` 暂停派活，正整数为上限）。后端按任务 `usageTotal` 正差值增量累计到发起人当月桶（重复同步幂等不重复计数），`GET /collab/state` 返回 `myUsage`（本月已用/上限）并在成员列表展示各人用量。成员派活（`/dispatch` 全部分支）与手动触发自动化前先同步用量并检查额度，超额返回 **429** 明确文案；主密钥/回环负责人不受成员额度限制。
-- **成员自有远程推送**：任何角色（含只读成员）都能在「协作空间 → 我的远程推送」配置自己的 Bark / 企业微信 / 自定义 Webhook、独立开关与推送范围（仅待审批与失败 / 包含完成）。**不依赖全局远程推送开关**；路由规则：待审批优先推被指派负责人（未指派则推发起人），完成/失败推发起人与负责人（同一成员去重）。推送地址只存服务端 `collab.json`（0600），API 与界面只回传 `{configured, host}`（域名:端口，绝不回传 Bark key 路径）；支持未保存草稿先测试（每分钟 6 次限流）。同一任务同一状态对每位成员只推一次；指派/认领挂起任务时立即触发一次推送检查，避免「先挂起后被指派」漏通知。mock 模式下用户派出的任务同样正常走推送巡检（与看板展示口径一致），仅排除非 mock 模式下的演示种子任务。
-- **事件长轮询近实时同步**：新增 `GET /collab/events?since=<seq>&timeout=<ms>`（默认最长 15s、夹紧 0.5–25s，1000 条 ring buffer，落后缓冲返回 `full:true`）。客户端常驻长轮询循环：收到变更事件立即触发看板刷新并合并并发刷新，空闲或空结果至少间隔 1.2s 防空转，异常退避 3s；原 1.5s/5s 自适应轮询保留作兜底。
-- **容量与防误删保护**：启用成员上限提升至 **200** 人；任务协作索引上限提升至 **50,000** 条，超限优先淘汰「无发起人、无负责人、无备注」的空条目，带协作信息的条目不因新任务涌入被误删。
-- **联测覆盖与仍保留的边界**：后端隔离回归含 `verify:collab`（26 项）与 `verify:collab-arch`（21 项，含本机非回环局域网物理网卡 IP 上的双客户端 TCP 鉴权、角色隔离与长轮询联动实测、真实本地 HTTP Bark 推送送达与去重、跨空间 contextId 防串数据、额度 429 与月度计量幂等）；前端无头 UI 测试 137 项全绿。**仍是单机共享后端的逻辑隔离而非多租户进程沙箱**：专员（bots）、模型 API 密钥、连接器和本机执行环境仍为团队共享基础设施（未按空间复制专员或隔离密钥）；成员令牌固定绑定一个空间（主密钥/本机负责人可自由切换）；实时同步使用 HTTP 长轮询而非 WebSocket；双客户端联测在本机非回环局域网 IP 上进行，尚未使用第二台独立物理设备实机联测。成员令牌请只通过可信私聊/当面渠道分发，公网访问请使用 Tailscale。
-
-## 6. 真实任务验收与 CI
-
-- 离线验收计划校验（已纳入 `verify:all`，不调用模型、零费用）：`npm --prefix server run verify:acceptance-plan`，校验 24 条覆盖翻译、摘要、JSON 提取、计算、改写、指令遵循等 18 类能力的文本用例、唯一 ID 与预算参数。
-- **真实模型验收跑批**（需显式开启，避免误花额度）：
-  ```bash
-  SUPERDESK_LIVE_ACCEPTANCE=1 \
-  SUPERDESK_BASE_URL=http://127.0.0.1:8788 \
-  SUPERDESK_API_KEY=<如已开启配对则填> \
-  SUPERDESK_LIVE_COUNT=20 SUPERDESK_LIVE_MAX_COST_USD=5 \
-  npm run acceptance:live
-  ```
-  脚本会拒绝 MOCK 服务，顺序执行并逐条检查客观判据（要点、正则、字数、JSON 合法性、精确分类等），记录耗时、token 与估算成本，超预算即提前停止，报告写入 `SUPERDESK_LIVE_REPORT` 指定路径或系统临时目录（0600）。
-- GitHub Actions：`.github/workflows/verify.yml` 在 `macos-latest` 上分别跑后端全量回归和客户端 `nsh check .` + `nsh test .`（通过官方安装脚本获取 nsh 并缓存），权限最小化为 `contents: read`，不需要任何签名密钥。
-
----
-
-## 7. 目录与维护约定
-
-```
-superbot/
-├── client/               # 前端独立子项目（NSH + TSX，自带 nsh.json、theme.json、tsconfig.json）
-├── server/               # 后端独立子项目（自带 package.json、package-lock.json、scripts/service.sh）
-├── scripts/              # 跨端编排：install-local、build-backend-installer、release-macos、package-ios-release
-├── .github/workflows/    # GitHub Actions 验证流水线
-├── package.json          # 根编排脚本（只转发命令，不引入额外 npm workspace 复杂度）
-└── README.md             # 本文件（全局总览）
-```
-
-- **跨端改动同一提交**：接口契约变更（如新增 `client/features/core/api.ts` 的端点）必须与 `server/src/main.ts` 的路由改动放在**同一个提交**里，并同时跑 `npm run verify`。
-- **提交历史追溯**：用 `git log -- client/` 或 `git log -- server/` 查看单边演进；合并前的历史完整保留（原 `botfloor` 的 `main` 分支停留在早期 v23，现行主干是原 `experiment/liquid-glass`，已合为本仓库 `main`）。
-- **外部依赖**：后端 `package.json` 中 `@migor/agentia` 使用 npm registry 正式包 `^0.11.3`（带 `package-lock.json` 完整性哈希），不使用本地路径 `file:` 链接，任何机器 `npm ci` 即可复现。
+### 7.3 发布与自动更新机制
+- 推与 `client/nsh.json` version 一致的 `v*` tag 触发 `.github/workflows/release.yml`：确认对应 commit 的 `verify.yml` 全绿（避免重复跑测试）→ 构建内嵌后端单包（自签证书 `SuperBot Self-Signed Code Signing`，保持跨版本 TCC 权限 designated requirement 稳定）→ 打包 DMG、`tar.gz`、Ed25519 签名的 `latest.json`。
+- 产物同时上传到源码仓 GitHub Release 与公开 Pages 分发仓（`https://migoric.github.io/superbot-releases/latest.json`）。分发仓独立于私有源码仓，因此 App 内置 `publicKey` 可以匿名、免过期 token 地拉取更新清单并完成签名校验与 `codesign --verify --deep` 校验。

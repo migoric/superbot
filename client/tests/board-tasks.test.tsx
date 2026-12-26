@@ -553,7 +553,7 @@ test("桌面：已完成任务展示交付验收卡片（判据、自检结论�
   const app = await desktop(routes);
   await app.waitFor("text:交付验收");
   const texts = app.texts();
-  expect(texts).toContain("✅ 已复核并自动修订");
+  expect(texts).toContain("已复核并自动修订");
   expect(texts).toContain("· L2 主动提醒");
   expect(texts.some((t) => t.includes("覆盖两个方案的取舍"))).toBe(true);
 });
@@ -573,7 +573,7 @@ test("桌面：自检有疑点的任务明确展示疑点列表与 L1 标识", a
   const app = await desktop(routes);
   await app.waitFor("text:交付验收");
   const texts = app.texts();
-  expect(texts).toContain("⚠️ 有疑点待你确认");
+  expect(texts).toContain("有疑点待你确认");
   expect(texts).toContain("· L1 看板更新");
   expect(texts).toContain("⚠️ 字数要求「20 字以内」");
 });

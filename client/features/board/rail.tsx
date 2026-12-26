@@ -24,7 +24,7 @@ import {
 const ITEMS: { id: ViewId; label: string; icon: IconName; testID: string; go: () => void }[] = [
   { id: "tasks", label: "任务", icon: "breeze-grid", testID: "nav-tasks-top", go: openTaskView },
   { id: "now", label: "此刻", icon: "breeze-spark", testID: "nav-now", go: openNow },
-  { id: "hive", label: "专员", icon: "breeze-orbit", testID: "nav-hive", go: openHive },
+  { id: "hive", label: "专员", icon: "users", testID: "nav-hive", go: openHive },
   { id: "automations", label: "自动化", icon: "breeze-clock", testID: "nav-automations", go: openAutomations },
   { id: "governance", label: "权限记忆", icon: "breeze-shield", testID: "nav-governance", go: openGovernance },
 ];

@@ -20,20 +20,22 @@ import {
   elapsed,
   openQuick,
   progressOf,
+  query,
   reject,
   rejectWithReason,
   selectTask,
   taskMood,
   tasks,
+  visibleTasks,
   type StepState,
   type Task,
 } from "../state/store";
+import { sortApprovals, sortDone, sortRunning, startOfToday } from "../core/board-filter";
 
 import {
   phoneExpandedApprovalId,
   phoneFilter,
   phoneSearchOpen,
-  phoneSearchQuery,
   phoneTodayOnly,
 } from "./phone-state";
 import { openPhoneManageSubpage } from "./phone-state";
@@ -370,24 +372,16 @@ function DoneRow(props: { task: () => Task }) {
 }
 
 export function PhoneWorkbench(props?: { compactHeader?: boolean; topBarStyle?: ViewStyle; compactNav?: boolean }) {
+  // 复用桌面共享 visibleTasks：统一 query 全文口径、botFilter、归档过滤与服务端 remoteSearchRecords 合并；手机只叠加自己的分组与「只看今日」视图逻辑
   const all = () => {
-    const q = phoneSearchQuery().trim().toLowerCase();
-    const bf = botFilter();
-    const list = tasks().filter((t) => !t.archived && (!bf || t.botId === bf));
-    const base = q ? list.filter((t) => `${t.title} ${t.resultText ?? ""}`.toLowerCase().includes(q)) : list;
-    if (phoneTodayOnly()) {
-      const d = new Date();
-      const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-      return base.filter((t) => (t.finishedAt ?? t.createdAt) >= start);
-    }
-    return base;
+    const base = visibleTasks();
+    if (!phoneTodayOnly()) return base;
+    const start = startOfToday();
+    return base.filter((t) => (t.finishedAt ?? t.createdAt) >= start);
   };
-  const approvals = () => all().filter((t) => t.state === "needs_approval").sort((a, b) => a.createdAt - b.createdAt);
-  const running = () => all().filter((t) => t.state === "running" || t.state === "queued").sort((a, b) => b.createdAt - a.createdAt);
-  const done = () => all().filter((t) => t.state === "done" || t.state === "failed").sort((a, b) => {
-    if ((a.pinned === true) !== (b.pinned === true)) return a.pinned ? -1 : 1;
-    return (b.finishedAt ?? b.createdAt) - (a.finishedAt ?? a.createdAt);
-  });
+  const approvals = () => sortApprovals(all().filter((t) => t.state === "needs_approval"));
+  const running = () => sortRunning(all().filter((t) => t.state === "running" || t.state === "queued"));
+  const done = () => sortDone(all().filter((t) => t.state === "done" || t.state === "failed"));
   const visible = () => {
     const f = phoneFilter();
     if (f === "approval") return approvals().length > 0;
@@ -400,8 +394,7 @@ export function PhoneWorkbench(props?: { compactHeader?: boolean; topBarStyle?: 
     return f === "all" || f === g;
   };
   const doneToday = () => {
-    const d = new Date();
-    const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const start = startOfToday();
     return tasks().filter((t) => !t.archived && (t.state === "done" || t.state === "failed") && (t.finishedAt ?? t.createdAt) >= start).length;
   };
   const expandedId = (first: Task) => {
@@ -469,7 +462,7 @@ export function PhoneWorkbench(props?: { compactHeader?: boolean; topBarStyle?: 
           accessibilityLabel="搜索任务"
           onPress={() => {
             phoneSearchOpen.set(!phoneSearchOpen());
-            if (!phoneSearchOpen()) phoneSearchQuery.set("");
+            if (!phoneSearchOpen()) query.set("");
           }}
           class="size-10 items-center justify-center rounded-full"
         >
@@ -482,8 +475,8 @@ export function PhoneWorkbench(props?: { compactHeader?: boolean; topBarStyle?: 
         <View class="px-4 pb-2 pt-1">
           <Input
             testID="phone-search-input"
-            value={phoneSearchQuery()}
-            onChange={({ value }) => phoneSearchQuery.set(value)}
+            value={query()}
+            onChange={({ value }) => query.set(value)}
             placeholder="搜索任务标题或结果…"
             class="h-10 rounded-xl border border-border/60 bg-card px-3 text-small text-foreground placeholder:text-faint"
           />

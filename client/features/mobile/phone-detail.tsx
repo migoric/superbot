@@ -328,9 +328,8 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean; topBa
                 </View>
               </If>
 
-              <If when={(task().acceptanceCriteria?.length ?? 0) > 0 || task().verification !== undefined}>
-                <PhoneVerificationCard task={task} />
-              </If>
+              {/* 与桌面一致：即使没有自检判据的普通任务也展示反馈入口（卡内判据区为空时自动收起） */}
+              <PhoneVerificationCard task={task} />
 
               <If when={task().deliberation === undefined && task().steps.length > 0}>
                 <View class="rounded-[20px] border border-border/50 bg-card px-3.5 py-2">

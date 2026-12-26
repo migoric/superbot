@@ -15,12 +15,21 @@ const ACTIVE_SPACE_STORAGE_KEY = "superbot.activeSpaceId";
 
 /** 当前选中的协作空间（default 为默认空间，不带 x-space-id 头） */
 export let ACTIVE_SPACE_ID = "default";
+const spaceIdListeners = new Set<(id: string) => void>();
+export function onActiveSpaceIdChange(cb: (id: string) => void): () => void {
+  spaceIdListeners.add(cb);
+  return () => spaceIdListeners.delete(cb);
+}
+function notifySpaceId(id: string): void {
+  for (const cb of spaceIdListeners) cb(id);
+}
 export function getActiveSpaceId(): string {
   return ACTIVE_SPACE_ID || "default";
 }
 export async function setActiveSpaceId(id: string | null): Promise<void> {
   const clean = (id ?? "").trim() || "default";
   ACTIVE_SPACE_ID = clean;
+  notifySpaceId(clean);
   if (clean === "default") await Storage.removeItem(ACTIVE_SPACE_STORAGE_KEY).catch(() => undefined);
   else await Storage.setItem(ACTIVE_SPACE_STORAGE_KEY, clean).catch(() => undefined);
 }
@@ -51,12 +60,12 @@ export async function setApiBase(url: string | null): Promise<void> {
 }
 
 /** 保存或清除访问密钥（传空/null 清除） */
-export async function setApiKey(key: string | null): Promise<void> {
+export async function setApiKey(key: string | null, opts?: { preserveSpace?: boolean }): Promise<void> {
   const clean = key ? key.trim() : "";
   API_KEY = clean;
   if (clean) await Storage.setItem(API_KEY_STORAGE_KEY, clean);
   else await Storage.removeItem(API_KEY_STORAGE_KEY).catch(() => undefined);
-  await setActiveSpaceId(null);
+  if (!opts?.preserveSpace) await setActiveSpaceId(null);
 }
 
 /** App 启动时恢复上次保存的接口地址与访问密钥（无保存则保持默认本机地址） */
@@ -75,7 +84,10 @@ export async function hydrateApiBase(): Promise<void> {
   }
   try {
     const sp = await Storage.getItem(ACTIVE_SPACE_STORAGE_KEY);
-    if (sp && sp.trim()) ACTIVE_SPACE_ID = sp.trim();
+    if (sp && sp.trim()) {
+      ACTIVE_SPACE_ID = sp.trim();
+      notifySpaceId(ACTIVE_SPACE_ID);
+    }
   } catch {
     // 忽略读取失败
   }
