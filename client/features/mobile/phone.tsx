@@ -1,4 +1,4 @@
-import { View, effect, horizontalSizeClass, keyboardFrame, lifecycle, network, reservedRegions, safeArea, wakeCount, windowSize } from "nsh";
+import { View, createMotion, effect, horizontalSizeClass, keyboardFrame, lifecycle, network, reservedRegions, safeArea, wakeCount, windowSize } from "nsh";
 import type { ViewStyle } from "nsh";
 import { detailOpen, phoneManageOpen, quickOpen, refresh, refreshCollabState, selectedTask } from "../state/store";
 import { QuickPanel } from "../dispatch/quick";
@@ -7,9 +7,42 @@ import { PhoneDetail } from "./phone-detail";
 import { PhoneManage } from "./phone-manage";
 import { PhoneAutomationsPage, PhoneBotsPage } from "./phone-sections";
 import { PhoneDockArea, PhoneDispatchPanel, PhoneSideRail } from "./phone-dock";
-import { surfaceAtmosphere } from "../../ui/foundation/atmosphere";
+import { SETTLE, surfaceAtmosphere } from "../../ui/foundation/atmosphere";
 import { computeDuoLayout } from "./duo-model";
 import { closePhoneDispatch, openPhoneManageSubpage, phoneConnectionRequested, phoneDockOpen, phoneSection } from "./phone-state";
+
+/**
+ * Tab 页内容切换容器：各 Tab 页面常驻保留状态，激活时播放 190ms 淡入 + 轻浮起（零延迟起播，遵循系统减动效）。
+ * 非激活页仅 display:none 隐藏，不卸载不闪白。
+ */
+function PhoneTabPane(props: { active: () => boolean; style?: ViewStyle; children?: ReturnType<typeof View> }) {
+  const motion = createMotion({ initial: { opacity: 1, translateY: 0 } });
+  let first = true;
+  let prev = props.active();
+  effect(() => {
+    const on = props.active();
+    if (first) {
+      first = false;
+      prev = on;
+      return;
+    }
+    if (on && !prev) {
+      void motion.play({
+        duration: 190,
+        keyframes: [
+          { opacity: 0, translateY: 5, easing: SETTLE },
+          { opacity: 1, translateY: 0 },
+        ],
+      });
+    }
+    prev = on;
+  });
+  return (
+    <View style={{ ...motion.style, flexDirection: "column", ...props.style, display: props.active() ? "flex" : "none" }}>
+      {props.children}
+    </View>
+  );
+}
 
 /**
  * 手机 / iPhone Duo 壳（同一套 store 与 superdesk，同一套常驻组件骨架）：
@@ -164,10 +197,7 @@ export function PhoneApp() {
           paddingRight: sa().right,
         }}
       >
-        <View
-          class="flex-1"
-          style={{ flexDirection: layout().mode === "tabletop" ? "column" : "row", display: onTasks() ? "flex" : "none" }}
-        >
+        <PhoneTabPane active={onTasks} style={{ flex: 1, flexDirection: layout().mode === "tabletop" ? "column" : "row" }}>
           <View testID="phone-master-pane" class="min-w-0" style={masterStyle()}>
             <PhoneWorkbench
               compactHeader={layout().mode === "tabletop"}
@@ -180,19 +210,23 @@ export function PhoneApp() {
               {(t) => <PhoneDetail task={t} embedded={layout().mode !== "single"} topBarStyle={detailTopBarStyle()} />}
             </If>
           </View>
-        </View>
+        </PhoneTabPane>
 
-        <If when={!onTasks()}>
+        <PhoneTabPane active={() => phoneSection() === "bots"} style={{ flex: 1 }}>
           <View class="w-full flex-1 self-center" style={{ maxWidth: layout().mode !== "single" ? 960 : undefined }}>
-            <If when={phoneSection() === "manage"} else={
-              <If when={phoneSection() === "bots"} else={<PhoneAutomationsPage />}>
-                <PhoneBotsPage />
-              </If>
-            }>
-              <PhoneManage />
-            </If>
+            <PhoneBotsPage />
           </View>
-        </If>
+        </PhoneTabPane>
+        <PhoneTabPane active={() => phoneSection() === "automations"} style={{ flex: 1 }}>
+          <View class="w-full flex-1 self-center" style={{ maxWidth: layout().mode !== "single" ? 960 : undefined }}>
+            <PhoneAutomationsPage />
+          </View>
+        </PhoneTabPane>
+        <PhoneTabPane active={() => phoneSection() === "manage"} style={{ flex: 1 }}>
+          <View class="w-full flex-1 self-center" style={{ maxWidth: layout().mode !== "single" ? 960 : undefined }}>
+            <PhoneManage />
+          </View>
+        </PhoneTabPane>
 
         {/* 派活区域：Duo 外屏侧 Tab 模式下在左内容区底部展开面板；其余姿态走底部玻璃横 Dock */}
         <If when={layout().sideTabs} else={

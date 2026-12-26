@@ -6,7 +6,10 @@ import { SPRING, springRise } from "../../ui/foundation/motion";
 import { glassStyle, hapticImpact, hapticSelection } from "../../ui/foundation/native";
 import {
   botById,
+  botFormOpen,
   bots,
+  closeBotForm,
+  closeMarket,
   composerRef,
   counts,
   dispatch,
@@ -21,6 +24,7 @@ import {
   phoneInputFocused,
   phoneSection,
   phoneBotProfileId,
+  phoneManageSubpage,
 } from "./phone-state";
 import { detailOpen } from "../state/store";
 import { PhoneDispatchInputBar } from "./phone-composer";
@@ -217,15 +221,20 @@ function PhoneDockBar() {
         testID={testID}
         onPress={() => {
           hapticSelection();
-          // 重按当前 Tab 回根（iOS 标准 pop-to-root）
-          if (phoneSection() === id || id === "bots") phoneBotProfileId.set(null);
-          if (phoneSection() === id) detailOpen.set(false);
+          // 各 Tab 切换保留子页状态；重按当前 Tab 才 pop-to-root 回根页（iOS 原生 TabView 行为）
+          if (phoneSection() === id) {
+            detailOpen.set(false);
+            phoneBotProfileId.set(null);
+            phoneManageSubpage.set(null);
+            closeBotForm();
+            closeMarket();
+          }
           phoneSection.set(id);
           if (id !== "tasks") closePhoneDispatch();
         }}
         class="h-12 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl"
       >
-        <ToggleIcon name={icon} on={on} />
+        <ToggleIcon name={icon} on={on} pop />
         <Text class={`text-[10px] ${on() ? "font-bold text-primary" : "font-medium text-muted-foreground"}`}>{label}</Text>
       </BaseButton>
     );
@@ -307,15 +316,20 @@ export function PhoneSideRail() {
         testID={testID}
         onPress={() => {
           hapticSelection();
-          // 重按当前 Tab 回根（iOS 标准 pop-to-root）
-          if (phoneSection() === id || id === "bots") phoneBotProfileId.set(null);
-          if (phoneSection() === id) detailOpen.set(false);
+          // 各 Tab 切换保留子页状态；重按当前 Tab 才 pop-to-root 回根页（iOS 原生 TabView 行为）
+          if (phoneSection() === id) {
+            detailOpen.set(false);
+            phoneBotProfileId.set(null);
+            phoneManageSubpage.set(null);
+            closeBotForm();
+            closeMarket();
+          }
           phoneSection.set(id);
           if (id !== "tasks") closePhoneDispatch();
         }}
         class={`h-[52px] w-full flex-col items-center justify-center gap-0.5 rounded-2xl ${on() ? "bg-primary/12" : "bg-transparent"}`}
       >
-        <ToggleIcon name={icon} on={on} />
+        <ToggleIcon name={icon} on={on} pop />
         <Text class={`text-[10px] ${on() ? "font-bold text-primary" : "font-medium text-muted-foreground"}`}>{label}</Text>
       </BaseButton>
     );

@@ -572,9 +572,12 @@ function BackupRow() {
 
 export function PhoneManage() {
   effect(() => {
-    phoneManageOpen.set(true);
-    void refreshAutomationsNow();
-    void refreshGovernance();
+    const active = phoneSection() === "manage";
+    phoneManageOpen.set(active);
+    if (active) {
+      void refreshAutomationsNow();
+      void refreshGovernance();
+    }
     cleanup(() => phoneManageOpen.set(false));
   });
 

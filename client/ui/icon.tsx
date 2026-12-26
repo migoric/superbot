@@ -1,4 +1,4 @@
-import { Image, View } from "nsh";
+import { Image, View, createMotion, effect } from "nsh";
 import activity from "../assets/icons/activity.svg";
 import alert from "../assets/icons/alert.svg";
 import arrowUp from "../assets/icons/arrow-up.svg";
@@ -165,10 +165,30 @@ export function ToggleIcon(props: {
   size?: string;
   activeTint?: string;
   inactiveTint?: string;
+  /** 选中瞬间给一个干脆的小弹簧缩放回位（用于底部 Tab / 侧 Rail 图标，自动遵循系统减动效） */
+  pop?: boolean;
 }) {
   const s = () => props.size ?? "size-5";
+  const popMotion = createMotion({ initial: { scale: 1 } });
+  let first = true;
+  let prevOn = props.on();
+  effect(() => {
+    const on = props.on();
+    if (first) {
+      first = false;
+      prevOn = on;
+      return;
+    }
+    if (props.pop && on && !prevOn) {
+      void popMotion.play({
+        spring: { stiffness: 520, damping: 23, mass: 0.55 },
+        keyframes: [{ scale: 0.86 }, { scale: 1 }],
+      });
+    }
+    prevOn = on;
+  });
   return (
-    <View class={`${s()} shrink-0`}>
+    <View class={`${s()} shrink-0`} style={{ transform: popMotion.transform }}>
       <View class={`${s()} items-center justify-center`} style={{ display: props.on() ? "flex" : "none" }}>
         <Icon name={props.name} class={`${s()} ${props.activeTint ?? "tint-primary"}`} />
       </View>
