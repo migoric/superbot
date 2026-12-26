@@ -28,6 +28,7 @@ import { safeRelativePath } from '../../coding/git-inspect.js';
 import { taskSpaceOfRecord, isMockRecord } from '../../tasks/task-space.js';
 import { searchPaletteFiles } from '../../tasks/palette-file-search.js';
 import { toBoardSummary } from '../../protocol/conformance.js';
+import { autoLearnFromFeedbackNote } from '../../runtime/memory-auto-learn.js';
 
 function matchesBoardQuery(r: Record<string, unknown>, customTitle: string | undefined, q: string): boolean {
   if (String(customTitle ?? '').toLowerCase().includes(q) || titleOfRecord(r).toLowerCase().includes(q)) return true;
@@ -212,6 +213,16 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
         decision: 'record',
         detail: { rating: body.rating, botId },
       });
+      if (note.length >= 4) {
+        // 附带文字说明的赞踩自动异步提炼为记忆（主观主张/低置信走待确认门控），不阻塞响应
+        void autoLearnFromFeedbackNote(runtime(), {
+          taskId: id,
+          note,
+          rating: body.rating,
+          ...(botId ? { botId } : {}),
+          taskText: titleOfRecord(cur as unknown as Record<string, unknown>),
+        }).catch(() => undefined);
+      }
       return json(res, 200, { ok: true, rating: body.rating });
     },
   },

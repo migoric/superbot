@@ -3,7 +3,8 @@ import { Input, Switch } from "nsh/base";
 import { shellInfo } from "nsh/updater";
 import { autoCheckUpdates, checkManualUpdate, setAutoCheckUpdates, updateState } from "../update/update-controller";
 import { edgeEnabled, setEdgeEnabled } from "../edge/edge-state";
-import { API_BASE, API_KEY, DEFAULT_API_BASE, fetchRemoteAccess, isValidApiBase, probeBackend, setApiBase, setApiKey, updateRemoteAccess, type RemoteAccessDto } from "../core/api";
+import { API_BASE, API_KEY, DEFAULT_API_BASE, fetchLanPairing, fetchRemoteAccess, isValidApiBase, probeBackend, setApiBase, setApiKey, updateRemoteAccess, type RemoteAccessDto } from "../core/api";
+import { formatPairingText } from "../core/pairing";
 import { remoteNotify, remoteNotifyDirty, remoteNotifyError, remoteNotifySaving, remotePushTestOk, remotePushTestResult, remotePushTesting, saveRemoteNotify, setRemoteDraft, testRemotePush, toggleRemoteNotifyEnabled } from "../state/remote-push";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
 import { Button } from "../../ui/button";
@@ -183,18 +184,32 @@ export function GeneralTab() {
   };
 
   const copyLanAddress = () => {
-    const url = lanAccess()?.urls?.[0] ?? lanAccess()?.bonjourUrl ?? apiBaseDraft();
-    const text = lanIssuedKey() ? `${url}（访问密钥：${lanIssuedKey()}）` : url;
-    void Clipboard.writeText(text).then(
-      () => {
+    const fallbackUrl = lanAccess()?.urls?.[0] ?? lanAccess()?.bonjourUrl ?? apiBaseDraft();
+    void (async () => {
+      let url = fallbackUrl;
+      let fullKey = lanIssuedKey();
+      try {
+        const pair = await fetchLanPairing();
+        lanAccess.set(pair.remoteAccess);
+        url = pair.remoteAccess.urls?.[0] ?? pair.remoteAccess.bonjourUrl ?? fallbackUrl;
+        if (pair.apiKey) fullKey = pair.apiKey;
+      } catch {
+        // 旧后端不支持回环读取完整密钥时退化为已保存的本次密钥或仅地址
+      }
+      const text = formatPairingText(url, fullKey);
+      try {
+        await Clipboard.writeText(text);
         apiBaseMsgOk.set(true);
-        apiBaseMsg.set(lanIssuedKey() ? "已复制完整配对信息（地址和本次配对密钥），可直接发给手机。" : `已复制地址：${url}；访问密钥请从手机连接页手动输入。`);
-      },
-      () => {
+        apiBaseMsg.set(
+          fullKey
+            ? "已复制完整配对信息（地址+密钥），在手机上打开「连接 Mac 服务」点「粘贴配对信息」即可自动填入并连接。"
+            : `已复制地址：${url}；访问密钥请从手机连接页手动输入。`,
+        );
+      } catch {
         apiBaseMsgOk.set(false);
         apiBaseMsg.set(`复制到剪贴板失败，可手动填入：${url}`);
-      },
-    );
+      }
+    })();
   };
 
   const testFeedback = () => {

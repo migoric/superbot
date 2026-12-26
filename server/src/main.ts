@@ -40,6 +40,7 @@ import { createHttpServer } from './http/create-http-server.js';
 import type { HttpServices } from './http/services.js';
 import { BackgroundJobs, installGracefulShutdown } from './runtime/lifecycle.js';
 import { createTaskNotifier } from './runtime/task-notifier.js';
+import { autoLearnFromTask } from './runtime/memory-auto-learn.js';
 import { createAutomationScheduler } from './automations/scheduler.js';
 
 initRemoteAccess();
@@ -144,6 +145,10 @@ async function boot(): Promise<void> {
                 ...(botId ? { botId } : {}),
                 text: Array.isArray(ver.issues) ? ver.issues.filter((x): x is string => typeof x === 'string').join('；').slice(0, 300) : '交付验收存在未满足项',
               });
+            }
+            if (status === 'succeeded') {
+              // 正常交付也自动从用户交代里沉淀长期偏好/事实，并在内部去重强化、推进生命周期晋升
+              void autoLearnFromTask(rtBoot, recObj).catch(() => undefined);
             }
             if (status !== 'cancelled' && ((resObj.struggle as { notable?: boolean } | undefined)?.notable || ver.status === 'issues_found')) {
               const summary = `任务「${String(bb.taskText ?? '').slice(0, 120)}」执行中出现${(resObj.struggle as { notable?: boolean } | undefined)?.notable ? '重复检索/工具打转迹象' : ''}${ver.status === 'issues_found' ? '交付验收存在未满足项' : ''}。请提炼一条下次同类任务如何避免打转或漏项的简短可执行规矩；若纯属个案无可泛化经验请返回空。`;
@@ -254,6 +259,24 @@ async function boot(): Promise<void> {
       intervalMs: 3_000,
       immediate: true,
       run: () => notifier.remoteNotifyTick(),
+    },
+    {
+      name: 'memory-optimize',
+      intervalMs: 30 * 60_000,
+      run: () => {
+        try {
+          const r = rtBoot.memory.optimize();
+          if (r.merged > 0 || r.promoted > 0) {
+            rtBoot.audit.append({
+              traceId: `memory:optimize:${Date.now().toString(36)}`,
+              actor: 'system',
+              action: `定期记忆整理：合并重复 ${r.merged} 条、强化 ${r.reinforced} 条、晋升层级 ${r.promoted} 条`,
+              decision: 'record',
+              detail: r,
+            });
+          }
+        } catch { /* 定期记忆整理异常忽略 */ }
+      },
     },
     {
       name: 'steer-queue-drain',

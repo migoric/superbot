@@ -66,6 +66,34 @@ function shortHash(s: string): string {
   return h.toString(36);
 }
 
+export function normalizeMemoryValue(value: string): string {
+  return value.toLowerCase().replace(/[\s，。！？、；：,.!?;:（）()【】\[\]「」"'’‘\-—]/g, '');
+}
+
+export function hasNegation(value: string): boolean {
+  return /(不要|别|不能|无需|避免|不再|不要再用|别用)/.test(value);
+}
+
+function bigrams(s: string): Set<string> {
+  const out = new Set<string>();
+  for (let i = 0; i < s.length - 1; i++) out.add(s.slice(i, i + 2));
+  if (s.length === 1) out.add(s);
+  return out;
+}
+
+export function memoryValueSimilarity(a: string, b: string): number {
+  const na = normalizeMemoryValue(a);
+  const nb = normalizeMemoryValue(b);
+  if (!na || !nb) return 0;
+  if (na === nb) return 1;
+  const ga = bigrams(na);
+  const gb = bigrams(nb);
+  if (ga.size === 0 || gb.size === 0) return 0;
+  let inter = 0;
+  for (const g of ga) if (gb.has(g)) inter += 1;
+  return inter / (ga.size + gb.size - inter);
+}
+
 /**
  * 通用显式事实提炼器（零模型调用、确定可断言）：不写死任何个人领域词，
  * 抽「我的 X 是 Y」「我偏好 / 我习惯 / 我喜欢 …」「预算 …」以及会被敏感过滤器拦下的证件/密钥候选。
@@ -301,6 +329,9 @@ export class MemorySystem {
       let replaced = false;
       for (const old of olds) {
         if (old.value === entry.value) {
+          // 重复观察到同一事实：不重复插条目，只强化置信度并刷新时间（支持自动晋升生命周期）
+          old.confidence = Math.min(0.99, Math.max(old.confidence, entry.confidence) + 0.02);
+          old.at = Math.max(old.at, entry.at);
           replaced = true;
           break;
         }
@@ -470,6 +501,42 @@ export class MemorySystem {
     }
     this.persist();
     return { promoted };
+  }
+
+  /**
+   * 自动优化（C 路径巩固）：对已生效的非专员规矩记忆做归一化去重、近义合并（防否定语义误并）与置信度强化，
+   * 随后执行 working → episodic → semantic → profile 层级晋升。可安全周期性重复调用（幂等）。
+   */
+  optimize(): { merged: number; reinforced: number; promoted: number } {
+    const active = this.entries
+      .filter((e) => !e.revoked && !e.needConfirm && !e.key.startsWith('rule:'))
+      .sort((a, b) => b.confidence - a.confidence || b.at - a.at)
+      .slice(0, 300);
+    const keepers: MemoryEntry[] = [];
+    let merged = 0;
+    let reinforced = 0;
+    for (const cand of active) {
+      const keeper = keepers.find(
+        (k) =>
+          sameScope(k.scope, cand.scope) &&
+          (k.isClaim === true) === (cand.isClaim === true) &&
+          (normalizeMemoryValue(k.value) === normalizeMemoryValue(cand.value) ||
+            (hasNegation(k.value) === hasNegation(cand.value) && memoryValueSimilarity(k.value, cand.value) >= 0.84)),
+      );
+      if (!keeper) {
+        keepers.push(cand);
+        continue;
+      }
+      cand.revoked = true;
+      cand.supersededBy = keeper.id;
+      keeper.confidence = Math.min(0.99, Math.max(keeper.confidence, cand.confidence) + 0.04);
+      keeper.at = Math.max(keeper.at, cand.at);
+      merged += 1;
+      reinforced += 1;
+    }
+    const { promoted } = this.consolidate();
+    this.persist();
+    return { merged, reinforced, promoted: promoted.length };
   }
 
   /** 待确认记忆确认生效 */

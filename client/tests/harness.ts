@@ -494,6 +494,7 @@ function fakeSuperdesk(seed?: {
   const webhookList: Array<Record<string, unknown>> = [];
   let webhookCounter = 0;
   type MemEntry = {
+    id?: string;
     key: string;
     value: string;
     tier: string;
@@ -502,6 +503,11 @@ function fakeSuperdesk(seed?: {
     at: number;
     confidence: number;
     revoked?: boolean;
+    kind?: string;
+    needConfirm?: boolean;
+    isClaim?: boolean;
+    supersededBy?: string;
+    scope?: { kind: string; id?: string };
   };
   const memoryEntries: MemEntry[] = [];
   const syncBotRulesIntoMemory = () => {
@@ -1099,7 +1105,73 @@ function fakeSuperdesk(seed?: {
     [`GET ${BASE}/audit`]: () => ({
       body: { events: auditEvents, onDisk: auditEvents.length, count: auditEvents.length, record: "audit.jsonl" },
     }),
-    [`GET ${BASE}/memory`]: () => ({ body: { entries: memoryEntries, count: memoryEntries.filter((m) => !m.revoked).length } }),
+    [`GET ${BASE}/memory`]: () => ({
+      body: {
+        entries: memoryEntries.filter((m) => !m.revoked),
+        count: memoryEntries.filter((m) => !m.revoked).length,
+        pendingCount: memoryEntries.filter((m) => !m.revoked && m.needConfirm).length,
+      },
+    }),
+    [`POST ${BASE}/memory/confirm`]: (request: { body?: string }) => {
+      const body = JSON.parse(request.body ?? "{}") as { key?: string };
+      const entry = memoryEntries.find((m) => !m.revoked && m.needConfirm && (m.key === body.key || m.id === body.key));
+      if (entry) {
+        entry.needConfirm = false;
+        entry.confidence = Math.max(entry.confidence, 0.85);
+      }
+      return {
+        body: {
+          ok: Boolean(entry),
+          entries: memoryEntries.filter((m) => !m.revoked),
+          count: memoryEntries.filter((m) => !m.revoked).length,
+          pendingCount: memoryEntries.filter((m) => !m.revoked && m.needConfirm).length,
+        },
+      };
+    },
+    [`POST ${BASE}/memory/reject`]: (request: { body?: string }) => {
+      const body = JSON.parse(request.body ?? "{}") as { key?: string };
+      const entry = memoryEntries.find((m) => !m.revoked && (m.key === body.key || m.id === body.key));
+      if (entry) {
+        entry.needConfirm = false;
+        entry.revoked = true;
+      }
+      return {
+        body: {
+          ok: Boolean(entry),
+          entries: memoryEntries.filter((m) => !m.revoked),
+          count: memoryEntries.filter((m) => !m.revoked).length,
+          pendingCount: memoryEntries.filter((m) => !m.revoked && m.needConfirm).length,
+        },
+      };
+    },
+    [`POST ${BASE}/memory/learn`]: (request: { body?: string }) => {
+      const body = JSON.parse(request.body ?? "{}") as { text?: string; apply?: boolean };
+      const text = (body.text ?? "").trim();
+      const apply = body.apply === true;
+      if (text) {
+        memoryEntries.push({
+          key: `pref.learn_${memoryEntries.length + 1}`,
+          value: text.slice(0, 40),
+          tier: "semantic",
+          origin: "inferred",
+          source: "ui-learn",
+          at: 88001,
+          confidence: apply ? 0.9 : 0.7,
+          kind: "preference",
+          needConfirm: !apply,
+        });
+      }
+      return {
+        body: {
+          ok: true,
+          written: apply ? 1 : 0,
+          pending: apply ? 0 : 1,
+          entries: memoryEntries.filter((m) => !m.revoked),
+          count: memoryEntries.filter((m) => !m.revoked).length,
+          pendingCount: memoryEntries.filter((m) => !m.revoked && m.needConfirm).length,
+        },
+      };
+    },
     [`POST ${BASE}/memory/revoke`]: (request: { body?: string }) => {
       const body = JSON.parse(request.body ?? "{}") as { key?: string };
       const key = body.key ?? "";
@@ -1970,8 +2042,8 @@ function desktop(network: any) {
   return open("../App.tsx", { platform: "macos", width: 1180, height: 760, network });
 }
 
-function phone(network: any) {
-  return open("../App.tsx", { platform: "ios", width: 390, height: 844, network });
+function phone(network: any, clipboard?: string) {
+  return open("../App.tsx", { platform: "ios", width: 390, height: 844, network, ...(clipboard !== undefined ? { clipboard } : {}) });
 }
 
 // ------------------------------------------------------------------ 桌面

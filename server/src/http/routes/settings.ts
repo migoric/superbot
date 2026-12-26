@@ -12,7 +12,7 @@ import {
   getRemoteNotify, validateRemoteNotifyDraft, type RemoteNotifyPrefs,
 } from '../../settings/settings.js';
 import { sendRemoteMessages } from '../../settings/remote-notify.js';
-import { getRemoteAccessStatus, updateRemoteAccess } from '../../settings/remote-access.js';
+import { activeRemoteApiKey, getRemoteAccessStatus, updateRemoteAccess } from '../../settings/remote-access.js';
 import {
   getRouterConfigStatus, testRouterConnection, listDiscoveredModelCandidates, applyDiscoveredModel,
   fetchModelsForRouter, saveRouterConfig, clearRouterConfig,
@@ -48,6 +48,25 @@ export function createSettingsRoutes(s: HttpServices): RouteDef[] {
     handler: async (req, res, ctx) => {
       const { params, url, identity, spaceId } = ctx;
       return json(res, 200, { remoteAccess: getRemoteAccessStatus(s.getListeningHost(), PORT) });
+    },
+  },
+  {
+    method: 'POST',
+    pattern: '/settings/remote-access/pairing-info',
+    handler: async (req, res, ctx) => {
+      // 专供 Mac 桌面「复制配对」一次拿到地址+密钥：仅本机回环可用，只读返回，绝不触发监听重绑定
+      if (!isLoopbackRequest(req)) return json(res, 403, { error: '只能在运行服务的这台 Mac 上读取完整配对信息' });
+      runtime().audit.append({
+        traceId: `remote-access:pairing-info:${Date.now().toString(36)}`,
+        actor: 'human',
+        action: '本机读取完整局域网配对信息（复制配对）',
+        decision: 'record',
+      });
+      return json(res, 200, {
+        ok: true,
+        remoteAccess: getRemoteAccessStatus(s.getListeningHost(), PORT),
+        apiKey: activeRemoteApiKey(undefined) ?? null,
+      });
     },
   },
   {

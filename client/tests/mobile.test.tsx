@@ -50,7 +50,8 @@ test("手机：底部派活栏 POST /dispatch，新任务出现在列表", async
 
 test("手机：连不上时显示未连接和空状态", async () => {
   const app = await phone({ [`GET ${BASE}/board`]: { error: "offline" } });
-  await app.waitFor("text:未连接本地服务（http://127.0.0.1:8788）");
+  await app.waitFor("id:phone-offline-banner");
+  expect(app.texts().some((t) => t.includes("未连接本地服务（http://127.0.0.1:8788）"))).toBe(true);
   expect(app.texts()).toContain("连不上本地服务");
 });
 

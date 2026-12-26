@@ -490,9 +490,17 @@ export function PhoneWorkbench(props?: { compactHeader?: boolean; topBarStyle?: 
         </View>
       </If>
       <If when={connection() === "offline"}>
-        <View class="mx-4 mb-2 rounded-xl bg-destructive/10 px-3 py-2">
-          <Text class="text-xs text-destructive">{`未连接本地服务（${API_BASE}）`}</Text>
-        </View>
+        <BaseButton
+          testID="phone-offline-banner"
+          onPress={() => openPhoneManageSubpage("conn")}
+          class="mx-4 mb-2 flex-row items-center gap-2 rounded-xl bg-destructive/10 px-3 py-2.5"
+        >
+          <Text class="min-w-0 flex-1 text-xs leading-snug text-destructive">
+            {API_BASE.includes("127.0.0.1") || API_BASE.includes("localhost")
+              ? `未连接本地服务（${API_BASE}）：回环指向手机自己，点这里填 Mac 局域网地址 →`
+              : `未连接本地服务（${API_BASE}），点这里检查地址与密钥 →`}
+          </Text>
+        </BaseButton>
       </If>
 
       <Scroll class="flex-1" fadingEdgeLength={16}>

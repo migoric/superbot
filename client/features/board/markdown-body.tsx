@@ -109,18 +109,29 @@ export function MarkdownBody(props: {
     return out;
   });
 
-  // 换搜索词或换正文时回到第一处
+  // 换搜索词或换正文时回到第一处：用非响应式 key 比对，避免组件重渲染/慢机调度重跑 effect 把 matchIdx 冲回 0
+  let lastResetKey: string | null = null;
   effect(() => {
-    props.highlight;
-    props.text;
+    const key = `${props.highlight ?? ""}\u0000${props.text ?? ""}`;
+    if (key === lastResetKey) return;
+    lastResetKey = key;
     matchIdx.set(0);
   });
 
-  // 当前命中变化时让原生 TextView 把它滚到阅读位置中间
+  // 当前命中变化时让原生 TextView 把它滚到阅读位置中间（去重 + 容错，滚动失败不影响翻页）
+  let lastRevealKey = "";
   effect(() => {
     const list = searchRanges();
     const r = list[matchIdx()];
-    if (r && viewRef) viewRef.revealRange(r);
+    if (!r || !viewRef) return;
+    const key = `${r.start}:${r.end}:${matchIdx()}`;
+    if (key === lastRevealKey) return;
+    lastRevealKey = key;
+    try {
+      viewRef.revealRange(r);
+    } catch {
+      // 忽略原生滚动异常
+    }
   });
 
   const pop = createMotion({

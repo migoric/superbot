@@ -1,10 +1,11 @@
-import { cleanup, colorScheme, effect, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, colorScheme, effect, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Input, Switch } from "nsh/base";
 import { BotAvatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import { Icon } from "../../ui/icon";
 import type { IconName } from "../../ui/icon";
 import { API_BASE, API_KEY, probeBackend, setApiBase, setApiKey } from "../core/api";
+import { parsePairingText } from "../core/pairing";
 import {
   auditData,
   automations,
@@ -105,10 +106,10 @@ function PhoneConnectionPanel() {
   const keyVisible = signal(false);
   const helpOpen = signal(false);
 
-  const save = async () => {
+  const save = async (preset?: { base: string; key: string }) => {
     if (busy()) return;
-    const target = base().trim().replace(/\/+$/, "");
-    const secret = key().trim();
+    const target = (preset?.base ?? base()).trim().replace(/\/+$/, "");
+    const secret = (preset?.key ?? key()).trim();
     busy.set(true);
     feedback.set("");
     try {
@@ -142,6 +143,27 @@ function PhoneConnectionPanel() {
         </View>
       </View>
 
+      <BaseButton
+        testID="phone-pair-paste"
+        disabled={busy()}
+        onPress={() => void (async () => {
+          if (busy()) return;
+          const clip = await Clipboard.readText().catch(() => "");
+          const parsed = parsePairingText(clip);
+          if (!parsed) {
+            failed.set(true);
+            feedback.set("剪贴板里没识别到配对信息：请先在 Mac「设置 → 通用 → 手机局域网配对」点「复制配对」，再回这里粘贴。");
+            return;
+          }
+          base.set(parsed.base);
+          if (parsed.key) key.set(parsed.key);
+          await save(parsed);
+        })()}
+        class="h-11 flex-row items-center justify-center rounded-2xl border border-primary/25 bg-primary/10 px-4"
+      >
+        <Text class="text-small font-semibold text-primary">{busy() ? "正在测试连接…" : "粘贴配对信息并连接（地址+密钥一次填入）"}</Text>
+      </BaseButton>
+
       <Text class="px-2 text-xs font-semibold text-muted-foreground">服务参数</Text>
       <View class="gap-0 overflow-hidden rounded-[22px] border border-border/50 bg-card">
         <View class="gap-1.5 px-3.5 py-3">
@@ -154,6 +176,9 @@ function PhoneConnectionPanel() {
             autoComplete="off"
             class="h-10 bg-transparent font-mono text-small text-foreground"
           />
+          <If when={base().includes("127.0.0.1") || base().includes("localhost")}>
+            <Text class="text-caption leading-snug text-approval">回环地址在真机上指向手机自己；请改填 Mac 局域网 IP，或用上方「粘贴配对信息」。</Text>
+          </If>
         </View>
         <View class="gap-1.5 px-3.5 py-3">
           <View class="flex-row items-center justify-between">

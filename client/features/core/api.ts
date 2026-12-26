@@ -973,6 +973,18 @@ export async function fetchRemoteAccess(): Promise<RemoteAccessDto> {
   return ((await res.json()) as { remoteAccess: RemoteAccessDto }).remoteAccess;
 }
 
+/** 本机回环桌面端通过专用只读接口读取配对状态与完整密钥（不改监听、不重绑定），供「复制配对」一次复制地址+密钥 */
+export async function fetchLanPairing(): Promise<{ remoteAccess: RemoteAccessDto; apiKey: string | null }> {
+  const res = await apiFetch(`${API_BASE}/settings/remote-access/pairing-info`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: "{}",
+  });
+  if (!res.ok) throw await httpError(res);
+  const body = (await res.json()) as { remoteAccess: RemoteAccessDto; apiKey?: string | null };
+  return { remoteAccess: body.remoteAccess, apiKey: typeof body.apiKey === "string" && body.apiKey ? body.apiKey : null };
+}
+
 export async function updateRemoteAccess(input: { enabled: boolean; rotateKey?: boolean }): Promise<{ remoteAccess: RemoteAccessDto; apiKey: string }> {
   const res = await apiFetch(`${API_BASE}/settings/remote-access`, {
     method: "POST",
