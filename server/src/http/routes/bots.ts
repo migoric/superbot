@@ -5,8 +5,8 @@ import type { HttpServices } from '../services.js';
 import type { RouteDef } from '../router.js';
 import { json, readBody } from '../router.js';
 import { runtime } from '../../runtime/index.js';
-import { createBot, findBot, listBots, updateBot } from '../../bots/bots.js';
-import { addRule, allRules, removeRule, rulesOf } from '../../bots/rules.js';
+import { createBot, deleteBot, findBot, listBots, updateBot } from '../../bots/bots.js';
+import { addRule, allRules, removeRule, removeRulesForBot, rulesOf } from '../../bots/rules.js';
 import { installMarket, listMarket } from '../../bots/market.js';
 import { buildHive } from '../../bots/hive.js';
 import { mockTaskIdSet } from '../../tasks/task-meta.js';
@@ -120,6 +120,32 @@ export function createBotRoutes(s: HttpServices): RouteDef[] {
       detail: { botId, source: 'profile' },
       });
       json(res, 201, { rule });
+      return;
+    },
+  },
+  {
+    method: 'DELETE',
+    pattern: '/bots/:id',
+    handler: async (req, res, ctx) => {
+      const { params } = ctx;
+      try {
+      const removed = deleteBot(params.id);
+      const rules = removeRulesForBot(params.id);
+      await s.rebuildRouter();
+      const rt = runtime();
+      for (const r of rules) rt.memory.revoke(`rule:${params.id}:${r.id}`);
+      rt.audit.append({
+        traceId: `bot_del:${params.id}`,
+        actor: 'human',
+        action: `删除自建专员「${removed.name}」`,
+        decision: 'record',
+        detail: { botId: params.id, removedRules: rules.length },
+      });
+      json(res, 200, { ok: true, id: removed.id });
+      } catch (e) {
+      const status = (e as { statusCode?: number }).statusCode ?? 400;
+      json(res, status, { error: e instanceof Error ? e.message : String(e) });
+      }
       return;
     },
   },

@@ -39,17 +39,17 @@ export const TEAMS: MarketTeam[] = [
     tagline: '选题 → 核查 → 润色：把模糊的念头做成一篇能发的稿',
     bots: [
       {
-        name: '小选',
+        name: '观澜',
         role: '选题策划',
         brief: '找选题、定角度、排发布节奏，把模糊的念头变成能开工的提纲。',
         hue: 2,
         skills: ['选题', '角度', '排期'],
         agent: 'agentia',
         effort: 'high',
-        canCall: ['小核', '小润'],
+        canCall: ['明鉴', '琢玉'],
       },
       {
-        name: '小核',
+        name: '明鉴',
         role: '事实核查',
         brief: '把稿子里的数字、引文、人名逐一核实，标出没把握、需要来源的地方。',
         hue: 3,
@@ -58,7 +58,7 @@ export const TEAMS: MarketTeam[] = [
         effort: 'high',
       },
       {
-        name: '小润',
+        name: '琢玉',
         role: '文字润色',
         brief: '把初稿改顺、改短、改得像人写的，不改事实、不添新观点。',
         hue: 1,
@@ -74,17 +74,17 @@ export const TEAMS: MarketTeam[] = [
     tagline: '需求拆解 → 验收测试：把一个想法落成能照着验收的清单',
     bots: [
       {
-        name: '小需',
+        name: '析理',
         role: '需求拆解',
         brief: '把一句模糊的想法拆成可验收的需求：谁用、解决什么、验收标准、不做什么。',
         hue: 4,
         skills: ['拆需求', '写验收', '排优先级'],
         agent: 'agentia',
         effort: 'high',
-        canCall: ['小测'],
+        canCall: ['验真'],
       },
       {
-        name: '小测',
+        name: '验真',
         role: '验收测试',
         brief: '按需求写验收用例，找出边界和回归风险，给一份能照着点的检查清单。',
         hue: 3,
@@ -100,17 +100,17 @@ export const TEAMS: MarketTeam[] = [
     tagline: '术语统一 + 译文审校：让同一份材料前后一致、读着地道',
     bots: [
       {
-        name: '小审',
+        name: '校言',
         role: '译文审校',
         brief: '对照原文审译文：术语是否统一、意思有没有丢、语气是否地道，标出要改的句子。',
         hue: 5,
         skills: ['术语统一', '对照原文', '回译检查'],
         agent: 'agentia',
         effort: 'high',
-        canCall: ['小术'],
+        canCall: ['正名'],
       },
       {
-        name: '小术',
+        name: '正名',
         role: '术语管理',
         brief: '整理中英术语表，给出统一译法和禁用词，让同一份材料前后一致。',
         hue: 1,

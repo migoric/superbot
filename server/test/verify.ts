@@ -645,15 +645,15 @@ async function main(): Promise<void> {
     ]);
     const installTeam = await api('/market/install', { method: 'POST', body: JSON.stringify({ kind: 'team', id: 'content' }) });
     const teamBots = (installTeam.bots ?? []) as Array<Record<string, unknown>>;
-    const lead = teamBots.find((b) => b.name === '小选');
+    const lead = teamBots.find((b) => b.name === '观澜');
     const leadCalls = (lead?.canCall ?? []) as string[];
     checks.push([
-      '添加内容团：一次建 3 位专员，组长小选的「可以调用」指向小核 / 小润',
+      '添加内容团：一次建 3 位专员，组长观澜的「可以调用」指向明鉴 / 琢玉',
       teamBots.length === 3 &&
-        teamBots.map((b) => b.name).join(',') === '小选,小核,小润' &&
+        teamBots.map((b) => b.name).join(',') === '观澜,明鉴,琢玉' &&
         leadCalls.length === 2 &&
-        teamBots.some((b) => b.name === '小核' && leadCalls.includes(String(b.id))) &&
-        teamBots.some((b) => b.name === '小润' && leadCalls.includes(String(b.id))),
+        teamBots.some((b) => b.name === '明鉴' && leadCalls.includes(String(b.id))) &&
+        teamBots.some((b) => b.name === '琢玉' && leadCalls.includes(String(b.id))),
     ]);
     const installAgain = await api('/market/install', { method: 'POST', body: JSON.stringify({ kind: 'team', id: 'content' }) });
     checks.push(['重复添加同一个助手团被拒绝', typeof installAgain.error === 'string' && installAgain.error.includes('已经在蜂巢里')]);
@@ -680,6 +680,24 @@ async function main(): Promise<void> {
     const marketAgain = await api('/market');
     const contentTeam = ((marketAgain.teams ?? []) as Array<Record<string, unknown>>).find((t) => t.id === 'content');
     checks.push(['添加过的助手团在 /market 里标成 installed', contentTeam?.installed === true]);
+
+    // 删除自建专员：内置拒绝 400、自建连同规矩与协作关系一起清掉、不存在返回 404
+    const builtinDel = await api('/bots/research', { method: 'DELETE' });
+    checks.push(['内置专员拒绝删除（400）', typeof builtinDel.error === 'string']);
+    const tempBotRes = await api('/bots', {
+      method: 'POST',
+      body: JSON.stringify({ name: '临渊', role: '资料整理', brief: '整理资料' }),
+    });
+    const tempBotId = String((tempBotRes.bot as Record<string, unknown> | undefined)?.id ?? '');
+    await api(`/bots/${tempBotId}/rules`, { method: 'POST', body: JSON.stringify({ text: '输出先给要点' }) });
+    const delRes = await api(`/bots/${tempBotId}`, { method: 'DELETE' });
+    const botsAfterCustomDel = ((await api('/bots')).bots ?? []) as Array<Record<string, unknown>>;
+    checks.push([
+      'DELETE /bots/:id 删除自建专员并清理规矩，重复删除返回 404',
+      delRes.ok === true &&
+        !botsAfterCustomDel.some((b) => b.id === tempBotId) &&
+        typeof (await api(`/bots/${tempBotId}`, { method: 'DELETE' })).error === 'string',
+    ]);
 
     // 5.14 自动化（定时任务）：一句话建 / 列表 / 立即跑一次 / 暂停启用 / 删除
     const autoCreate = await api('/automations', {
@@ -774,7 +792,7 @@ async function main(): Promise<void> {
     const hTrans2 = hb2.find((b) => b.id === 'translator');
     const hRouter2 = hb2.find((b) => b.id === 'assistant');
     checks.push([
-      '/hive 带上长期规矩与助手设置（信雅的规矩、小选的设置 / 可以调用、中枢的规矩）',
+      '/hive 带上长期规矩与助手设置（信雅的规矩、观澜的设置 / 可以调用、中枢的规矩）',
       ((hTrans2?.rules ?? []) as Array<Record<string, unknown>>).some((r) => r.text === '翻译都保留术语，不要意译') &&
         ((hRouter2?.rules ?? []) as Array<Record<string, unknown>>).some((r) => r.text === '拿不准的先问我') &&
         hLead?.effort === 'xhigh' &&
@@ -857,7 +875,7 @@ async function main(): Promise<void> {
     checks.push(['重启后任务仍在', afterRestart.status === 'succeeded']);
     const botsAfterRestart = (await api('/bots')).bots as Array<Record<string, unknown>>;
     checks.push(['重启后新建的 bot 仍在', botsAfterRestart.some((b) => b.name === '小译')]);
-    checks.push(['重启后助手市场添加的专员仍在', botsAfterRestart.some((b) => b.name === '小选') && botsAfterRestart.some((b) => b.name === '会议纪要')]);
+    checks.push(['重启后助手市场添加的专员仍在', botsAfterRestart.some((b) => b.name === '观澜') && botsAfterRestart.some((b) => b.name === '会议纪要')]);
     const transAfterRestart = botsAfterRestart.find((b) => b.id === 'translator');
     checks.push([
       '重启后长期规矩仍在',

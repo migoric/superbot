@@ -230,6 +230,23 @@ export function findBot(id: string): BotDef | undefined {
   return listBots().find((b) => b.id === id);
 }
 
+/** 删除自建纯文本专员：内置专员拒绝删除；同步从其他专员的「可以调用」名单里摘掉并落盘 */
+export function deleteBot(id: string): { id: string; name: string } {
+  if (SEED.some((s) => s.id === id)) fail('内置专员不能删除；不需要时可改它的职责说明，或在任务里不点名它');
+  const list = loadCustoms();
+  const target = list.find((b) => b.id === id);
+  if (!target) {
+    const err = new Error('专员不存在') as Error & { statusCode?: number };
+    err.statusCode = 404;
+    throw err;
+  }
+  const next = list
+    .filter((b) => b.id !== id)
+    .map((b) => (b.canCall && b.canCall.includes(id) ? { ...b, canCall: b.canCall.filter((c) => c !== id) } : b));
+  saveCustoms(next);
+  return { id: target.id, name: target.name };
+}
+
 /** 用户新建的纯文本 bot（Router 的 system 名单只列这些，内置的有固定工具/方法） */
 export function customBots(): BotDef[] {
   return loadCustoms().map((b) => ({ ...b, agent: 'agentia' as const })).filter((b) => b.kind === 'text');

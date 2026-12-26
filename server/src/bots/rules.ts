@@ -70,6 +70,16 @@ export function allRules(): Record<string, Rule[]> {
   return load();
 }
 
+/** 清空某位专员的全部规矩并返回被删掉的列表（供删除自建专员时同步撤销记忆） */
+export function removeRulesForBot(botId: string): Rule[] {
+  const map = { ...load() };
+  const removed = map[botId] ?? [];
+  if (removed.length === 0) return [];
+  delete map[botId];
+  save(map);
+  return removed;
+}
+
 /** 加一条规矩；同一位专员下文字相同的去重（返回已有的那条）。每位最多 12 条，新的挤掉最旧的 */
 export function addRule(botId: string, rawText: string): Rule {
   const text = rawText.trim().slice(0, MAX_RULE_LEN);
