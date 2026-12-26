@@ -15,8 +15,9 @@ import { closePhoneDispatch, openPhoneManageSubpage, phoneConnectionRequested, p
  *
  * 遵循 Apple HIG「Designing for iPhone Duo」与 NSH 环境 API：
  * - 四边 safeArea 让开系统区（外屏右侧 84pt 竖轴走廊、内屏横屏右侧 84pt、内屏竖屏顶部 82pt）；
- * - Duo 外屏（compact 且右侧系统竖轴安全区 ≥72pt）：Tab 栏竖排在右侧走廊下半段的玻璃胶囊里（prominent + 在上、Tab 在下拇指区），
- *   左侧主内容区纵向全释放；点 + 后扇形/点将/输入框在左侧主内容区底部展开，键盘弹起时与 Rail 一起浮在键盘上方；
+ * - Duo 外屏与内屏横屏（右侧系统竖轴安全区 ≥72pt）：遵循 Apple HIG 竖向控制轴规则，Tab 栏竖排在右侧走廊玻璃胶囊里
+ *   （prominent + 在上、Tab 在下拇指区），内屏横屏与外屏保持同一侧边位置；仅内屏竖屏例外保留底部横向栏（safeArea.right=0 自动回退）；
+ * - 点 + 后派活面板靠近其作用内容展开（single 铺满左内容区、split/divided 对齐主列表栏且在折缝左侧不跨折缝），键盘弹起时浮在键盘上方；
  * - regular 平展（内屏）：左列表 + 右详情主从双栏，底部居中限宽玻璃 Dock；
  * - 半折左右/上下：两区贴折缝两侧，Dock 不跨折缝；
  * - 连续性：列表与详情全树各一份实例不卸载；派活草稿在全局 draft signal 中跨模式保留。
@@ -40,28 +41,38 @@ export function PhoneApp() {
     if (inSingleDetail() && phoneDockOpen()) closePhoneDispatch();
   });
 
+  // 注意 NSH 布局约定：style 中单独写 display:"flex" 会变成 row 横排，必须显式写 flexDirection:"column" 才是纵向容器
   const masterStyle = (): ViewStyle => {
     const l = layout();
     const display = masterVisible() ? ("flex" as const) : ("none" as const);
-    if (l.mode === "divided") return { width: l.masterWidthPt, flexShrink: 0, display };
-    if (l.mode === "tabletop") return { height: l.masterHeightPt, flexShrink: 0, display };
-    if (l.mode === "split") return { width: `${l.masterWidthPct}%`, flexShrink: 0, display };
-    return { flex: 1, display };
+    const base = { display, flexDirection: "column" as const };
+    if (l.mode === "divided") return { ...base, width: l.masterWidthPt, flexShrink: 0 };
+    if (l.mode === "tabletop") return { ...base, height: l.masterHeightPt, flexShrink: 0 };
+    if (l.mode === "split") return { ...base, width: `${l.masterWidthPct}%`, flexShrink: 0 };
+    return { ...base, flex: 1 };
   };
 
   const detailStyle = (): ViewStyle => {
     const l = layout();
     const display = detailVisible() ? ("flex" as const) : ("none" as const);
-    if (l.mode === "divided") return { flex: 1, marginLeft: l.detailMarginLeft, borderLeftWidth: 1, display };
-    if (l.mode === "tabletop") return { flex: 1, marginTop: l.detailMarginTop, borderTopWidth: 1, display };
-    if (l.mode === "split") return { flex: 1, borderLeftWidth: 1, display };
-    return { flex: 1, display };
+    const base = { display, flexDirection: "column" as const };
+    if (l.mode === "divided") return { ...base, flex: 1, marginLeft: l.detailMarginLeft, borderLeftWidth: 1 };
+    if (l.mode === "tabletop") return { ...base, flex: 1, marginTop: l.detailMarginTop, borderTopWidth: 1 };
+    if (l.mode === "split") return { ...base, flex: 1, borderLeftWidth: 1 };
+    return { ...base, flex: 1 };
   };
 
-  const sidePanelStyle = (): ViewStyle => ({
-    display: phoneDockOpen() || keyboardFrame().height > 0 ? "flex" : "none",
-    paddingBottom: 8,
-  });
+  const sidePanelStyle = (): ViewStyle => {
+    const l = layout();
+    return {
+      display: "flex",
+      flexDirection: "column",
+      alignSelf: l.sidePanelWidthPt > 0 ? "flex-start" : "stretch",
+      width: l.sidePanelWidthPt > 0 ? l.sidePanelWidthPt : "100%",
+      marginLeft: l.sidePanelMarginLeftPt,
+      paddingBottom: phoneDockOpen() || keyboardFrame().height > 0 ? 8 : 0,
+    };
+  };
 
   const dockOuterStyle = (): ViewStyle => {
     const l = layout();
@@ -123,13 +134,15 @@ export function PhoneApp() {
             </View>
           </View>
         }>
-          <View class="w-full" style={{ ...sidePanelStyle(), alignSelf: "stretch" }}>
-            <PhoneDispatchPanel />
+          <View testID="phone-dock-wrap" style={sidePanelStyle()}>
+            <View style={{ display: !inSingleDetail() && (phoneDockOpen() || keyboardFrame().height > 0) ? "flex" : "none", flexDirection: "column" }}>
+              <PhoneDispatchPanel />
+            </View>
           </View>
         </If>
       </View>
 
-      {/* Duo 外屏右侧竖向玻璃 Tab Rail（根无内边距，right:0 精确贴屏幕右缘 84pt 走廊，top 避开前摄与状态遮挡块） */}
+      {/* Duo 右侧竖向玻璃 Tab Rail（根无内边距，right:0 精确贴右缘 84pt 走廊；位置固定不随键盘上推，键盘弹出时自然盖在底部 Rail 上，避免挤压碰撞顶部状态区） */}
       <If when={layout().sideTabs}>
         <View
           testID="phone-side-rail"
@@ -138,7 +151,7 @@ export function PhoneApp() {
             right: 0,
             width: sa().right,
             top: layout().railTopInset,
-            bottom: sa().bottom + 12 + keyboardFrame().height,
+            bottom: sa().bottom + 12,
           }}
         >
           <PhoneSideRail />

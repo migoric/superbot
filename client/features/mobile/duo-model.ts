@@ -19,10 +19,15 @@ export type DuoLayoutMode = "single" | "split" | "divided" | "tabletop";
 export interface DuoLayoutSpec {
   /** single 单栏（外屏/窄窗）｜ split 平展双栏 ｜ divided 左右分屏避让竖折缝 ｜ tabletop 上下分屏避让横折痕 */
   mode: DuoLayoutMode;
-  /** 外屏右侧竖向 Tab 栏：系统已在右侧预留 ≥72pt 竖轴走廊（safeArea.right）时启用，Tab 放走廊下半段 */
+  /** 右侧竖向 Tab 栏：系统已在右侧预留 ≥72pt 竖轴走廊（safeArea.right）时启用。
+   *  Apple HIG：外屏与内屏横屏 Tab/工具栏都在侧边（连续一致），仅内屏竖屏例外保留横向栏（其 safeArea.right=0 天然不满足条件）。 */
   sideTabs: boolean;
   /** 右侧竖向 Rail 的顶部避让距离（表面坐标点，避开右上角前摄与系统状态遮挡块下缘） */
   railTopInset: number;
+  /** sideTabs 模式下派活面板像素宽（0 = 铺满左侧安全内容宽；split 与 divided 下均对齐主列表栏宽、位于折缝左侧） */
+  sidePanelWidthPt: number;
+  /** sideTabs 模式下派活面板相对安全内容区左缘的外边距 */
+  sidePanelMarginLeftPt: number;
   /** split 模式主列表占安全内容宽百分比 */
   masterWidthPct: number;
   /** divided 模式主列表像素宽（贴左半屏折痕左缘）；非 divided 为 0 */
@@ -69,9 +74,10 @@ export function computeDuoLayout(
   const contentW = Math.max(0, win.width - safeArea.left - safeArea.right);
   const contentH = Math.max(0, win.height - safeArea.top - safeArea.bottom);
 
-  const sideTabs = sizeClass === "compact" && safeArea.right >= 72 && contentW >= 320;
-  // 计算右上角系统状态/前摄遮挡块的下缘，让 Rail 从它下方 8pt 处开始
-  let railTopInset = safeArea.top + 48;
+  // 右侧竖轴走廊是否存在是判据本身（Duo 外屏竖屏与内屏横屏 right=84；内屏竖屏与普通 iPhone right=0）
+  const sideTabs = safeArea.right >= 72 && contentW >= 320;
+  // 计算右上角系统状态/前摄遮挡块的下缘，让 Rail 从它下方 8pt 处开始；未上报遮挡时保守留足 124pt 状态走廊
+  let railTopInset = Math.max(safeArea.top + 48, 124);
   if (sideTabs) {
     for (const r of regions) {
       if (r.kind !== "occlusion") continue;
@@ -87,6 +93,8 @@ export function computeDuoLayout(
     mode: "single",
     sideTabs,
     railTopInset: sideTabs ? railTopInset : 0,
+    sidePanelWidthPt: 0,
+    sidePanelMarginLeftPt: 0,
     masterWidthPct: 100,
     masterWidthPt: 0,
     masterHeightPt: 0,
@@ -134,15 +142,20 @@ export function computeDuoLayout(
         detailMarginLeft: Math.max(Math.ceil(fw), Math.ceil(fx + fw - masterWidthPt)),
         dockWidthPt,
         dockMarginLeft,
+        // 派活属于工作台主列表：放在折缝左侧列表栏下方，与右侧详情自带的「接着交代」输入框分栏隔离，绝不跨折缝
+        sidePanelWidthPt: masterWidthPt,
+        sidePanelMarginLeftPt: 0,
       };
     }
   }
 
-  // 3) 内屏平展（折痕宽 0，无 division）：左窄右宽双栏 + 居中限宽玻璃 Dock
+  // 3) 内屏平展（折痕宽 0，无 division）：左窄右宽双栏；有右侧竖轴走廊时 Tab 在右侧 Rail，派活面板对齐主列表栏
+  const masterWidthPct = contentW >= 760 ? 36 : 44;
   return {
     ...base,
     mode: "split",
-    masterWidthPct: contentW >= 760 ? 36 : 44,
+    masterWidthPct,
     dockMaxWidth: 400,
+    sidePanelWidthPt: Math.round((contentW * masterWidthPct) / 100),
   };
 }

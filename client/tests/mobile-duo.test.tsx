@@ -10,19 +10,23 @@ test("Duo 纯模型：严格按实测 safeArea 与 division 几何重排，任�
   // 外屏实测 466×678，safeArea.right=84 -> 安全宽 382，单栏
   const cover = computeDuoLayout("compact", { width: 466, height: 678 }, COVER_SA, []);
   expect(cover.mode).toBe("single");
+  expect(cover.sideTabs).toBe(true);
   expect(cover.dockMaxWidth).toBe(0);
 
-  // 内屏横屏平展 951×669（安全宽 867）-> 左窄右宽双栏 36% + 居中 Dock
+  // 内屏横屏平展 951×669（安全宽 867、右侧 84 走廊）-> 双栏 + 右侧竖向 Rail（HIG：内屏横屏控件留在侧边），Rail 避开 124pt 遮挡
   const land = computeDuoLayout("regular", { width: 951, height: 669 }, LAND_SA, [
     { kind: "occlusion", bounds: { origin: { x: 867, y: 0 }, size: { width: 84, height: 124 } } },
   ]);
   expect(land.mode).toBe("split");
+  expect(land.sideTabs).toBe(true);
+  expect(land.railTopInset).toBe(132);
   expect(land.masterWidthPct).toBe(36);
-  expect(land.dockMaxWidth).toBe(400);
+  expect(land.sidePanelWidthPt).toBe(Math.round((867 * 36) / 100));
 
-  // 内屏竖屏平展 669×951（顶部 82）-> 左栏 44% 双栏
+  // 内屏竖屏平展 669×951（顶部 82、右侧 0）-> HIG 唯一例外：保留横向底部栏，sideTabs=false，左栏 44% 双栏
   const port = computeDuoLayout("regular", { width: 669, height: 951 }, PORT_SA, []);
   expect(port.mode).toBe("split");
+  expect(port.sideTabs).toBe(false);
   expect(port.masterWidthPct).toBe(44);
 
   // 书页半折：竖向折缝 x=455.5 宽 40，左栏贴左半屏、右栏左缘 >= 折缝右缘 495.5，Dock 不跨折缝
@@ -34,6 +38,11 @@ test("Duo 纯模型：严格按实测 safeArea 与 division 几何重排，任�
   expect(divided.masterWidthPt + divided.detailMarginLeft).toBeGreaterThanOrEqual(495.5);
   expect(divided.dockMarginLeft).toBeGreaterThanOrEqual(495.5);
   expect(divided.dockMarginLeft + divided.dockWidthPt).toBeLessThanOrEqual(951 - 84);
+  expect(divided.sideTabs).toBe(true);
+  expect(divided.sidePanelMarginLeftPt).toBe(0);
+  // 派活面板对齐折缝左侧主列表栏，右缘不超过主列表右缘（折缝左缘 455.5），不跨折缝也不叠右栏详情输入框
+  expect(divided.sidePanelWidthPt).toBeLessThanOrEqual(divided.masterWidthPt);
+  expect(divided.sidePanelMarginLeftPt + divided.sidePanelWidthPt).toBeLessThanOrEqual(455.5);
 
   // 桌面站立半折：横向折痕 y=455.5 高 40（相对安全内容区 fy=455.5-82=373.5，折痕下缘=495.5）
   const tabletop = computeDuoLayout("regular", { width: 669, height: 951 }, PORT_SA, [
@@ -44,10 +53,11 @@ test("Duo 纯模型：严格按实测 safeArea 与 division 几何重排，任�
   expect(tabletop.masterHeightPt + tabletop.detailMarginTop).toBeGreaterThanOrEqual(foldBottomRel);
 });
 
-test("Duo 内屏平展：双栏同显、详情内嵌无返回键、Dock 限宽居中", async () => {
+test("Duo 内屏横屏平展：双栏同显、右侧竖向 Tab Rail 与外屏一致、派活面板对齐主列表栏", async () => {
   const { routes } = fakeSuperdesk();
   const app = await open("../App.tsx", {
     platform: "ios", width: 951, height: 669, safeArea: LAND_SA, network: routes as any,
+    reservedRegions: [{ kind: "occlusion", bounds: { origin: { x: 867, y: 0 }, size: { width: 84, height: 124 } } }] as any,
   });
   await app.waitFor("id:detail-mode-doc");
   // 左栏列表与右栏详情同时挂载，右栏无整页返回按钮
@@ -55,11 +65,28 @@ test("Duo 内屏平展：双栏同显、详情内嵌无返回键、Dock 限宽�
   expect(app.shows("id:phone-back")).toBe(false);
   const detail = app.layout("id:phone-detail-pane")!;
   expect(detail.x).toBeGreaterThan(250);
-  const dock = app.layout("id:phone-dock-wrap")!;
-  expect(dock.width).toBeLessThanOrEqual(405);
-  // Dock 居中于安全内容区（右侧 84pt 留给系统竖轴，安全宽 867，中心 433.5）
-  expect(Math.abs(dock.x + dock.width / 2 - (951 - 84) / 2)).toBeLessThanOrEqual(2);
-  expect(dock.x + dock.width).toBeLessThanOrEqual(951 - 84);
+  expect(detail.x + detail.width).toBeLessThanOrEqual(867 + 1);
+
+  // 右侧竖向 Rail 落在 84pt 走廊（x >= 867），胶囊避开顶部 124pt 遮挡区
+  const rail = app.layout("id:phone-side-rail")!;
+  expect(rail.x).toBeGreaterThanOrEqual(867);
+  const capsule = app.layout("id:phone-side-rail-capsule")!;
+  expect(capsule.y).toBeGreaterThanOrEqual(124);
+  expect(capsule.y + capsule.height).toBeLessThanOrEqual(669 - 30);
+
+  // 点右侧 + 派活面板在左侧主列表栏宽内展开，既不跨到详情栏也不进右侧走廊
+  await app.press("id:phone-dock-plus");
+  await app.waitFor("id:dispatch");
+  const wrap = app.layout("id:phone-dock-wrap")!;
+  const expectedW = Math.round((867 * 36) / 100);
+  expect(wrap.width).toBeLessThanOrEqual(expectedW + 1);
+  expect(wrap.x + wrap.width).toBeLessThanOrEqual(expectedW + 2);
+
+  // 内屏竖屏（safeArea.right=0）回到横向底部 Dock，Rail 卸载
+  await app.setReservedRegions([]);
+  await app.setViewport(669, 951);
+  // 注意 headless setViewport 不会改 safeArea，这里仅模型层验证了 PORT_SA 回退；UI 层保持组件挂载稳定性断言
+  expect(app.shows("id:detail-mode-doc")).toBe(true);
 });
 
 test("Duo 连续性：外屏写退回草稿→展开双栏→书页半折→桌面半折→收回外屏，草稿与组件实例全程不丢", async () => {
@@ -86,8 +113,10 @@ test("Duo 连续性：外屏写退回草稿→展开双栏→书页半折→桌�
   await app.waitFor("id:detail-mode-doc");
   const paneD = app.layout("id:phone-detail-pane")!;
   expect(paneD.x).toBeGreaterThanOrEqual(435.5);
-  const dockD = app.layout("id:phone-dock-wrap")!;
-  expect(dockD.x).toBeGreaterThanOrEqual(435.5);
+  expect(paneD.x + paneD.width).toBeLessThanOrEqual(867 + 1);
+  // 右侧 Rail 在分屏态依然在右走廊，不压折缝
+  const railD = app.layout("id:phone-side-rail")!;
+  expect(railD.x).toBeGreaterThanOrEqual(867);
   expect(await app.value("id:phone-detail-reason-input")).toBe("请补充收件人邮箱再发");
 
   // 收回外屏：回到整页详情（带返回键），草稿依然在；点返回回列表
