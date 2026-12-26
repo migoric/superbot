@@ -51,9 +51,11 @@ export function createRouterCallable(opts: {
     }
     return sharedTimeoutClient;
   };
+  // TS 7.1 收紧了上下文参数类型推断：onThinking 为可选附加字段（运行时透传给 agentia，类型层面用交叉类型显式声明）
+  type RouterRunOptions = NonNullable<Parameters<AppCallable['run']>[1]> & { onThinking?: (delta: string) => void };
   const callable: AppCallable = {
     name: getApp().name,
-    run: async (messages, opts) => {
+    run: async (messages, opts?: RouterRunOptions) => {
       const runToken = typeof opts?.blackboard?.runToken === 'string' ? opts.blackboard.runToken : undefined;
       const onAbort = (): void => abortChildrenForToken(runToken);
       if (opts?.signal) {
@@ -151,10 +153,12 @@ export function createRouterCallable(opts: {
               (opts as { onText?: (d: string) => void } | undefined)?.onText?.(delta);
               if (!MOCK && runToken) pushLiveText(runToken, delta);
             },
-            onThinking: (delta: string) => {
-              opts?.onThinking?.(delta);
-              if (!MOCK && runToken) pushLiveThinking(runToken, delta);
-            },
+            ...({
+              onThinking: (delta: string) => {
+                opts?.onThinking?.(delta);
+                if (!MOCK && runToken) pushLiveThinking(runToken, delta);
+              },
+            } as { onThinking: (delta: string) => void }),
             blackboard: { ...(opts?.blackboard ?? {}), ...(quickNews ? { quickNewsMode: true } : {}), ...(bridge ? { bridge } : {}) },
           });
           if (!MOCK) {
