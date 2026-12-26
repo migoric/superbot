@@ -17,7 +17,7 @@ import { closePhoneDispatch, openPhoneManageSubpage, phoneConnectionRequested, p
  * - 四边 safeArea 让开系统区（外屏右侧 84pt 竖轴走廊、内屏横屏右侧 84pt、内屏竖屏顶部 82pt）；
  * - Duo 外屏与内屏横屏（右侧系统竖轴安全区 ≥72pt）：遵循 Apple HIG 竖向控制轴规则，Tab 栏竖排在右侧走廊玻璃胶囊里
  *   （prominent + 在上、Tab 在下拇指区），内屏横屏与外屏保持同一侧边位置；仅内屏竖屏例外保留底部横向栏（safeArea.right=0 自动回退）；
- * - 点 + 后派活面板靠近其作用内容展开（single 铺满左内容区、split/divided 对齐主列表栏且在折缝左侧不跨折缝），键盘弹起时浮在键盘上方；
+ * - 点 + 后派活面板按屏幕宽度自适应展开（single 铺满安全宽、内屏横屏宽屏 440~540pt 居中、书页半折在折缝左侧列表栏内不跨折缝），键盘弹起时浮在键盘上方；
  * - regular 平展（内屏）：左列表 + 右详情主从双栏，底部居中限宽玻璃 Dock；
  * - 半折左右/上下：两区贴折缝两侧，Dock 不跨折缝；
  * - 连续性：列表与详情全树各一份实例不卸载；派活草稿在全局 draft signal 中跨模式保留。
@@ -67,7 +67,7 @@ export function PhoneApp() {
     return {
       display: "flex",
       flexDirection: "column",
-      alignSelf: l.sidePanelWidthPt > 0 ? "flex-start" : "stretch",
+      alignSelf: l.sidePanelAlignSelf,
       width: l.sidePanelWidthPt > 0 ? l.sidePanelWidthPt : "100%",
       marginLeft: l.sidePanelMarginLeftPt,
       paddingBottom: phoneDockOpen() || keyboardFrame().height > 0 ? 8 : 0,

@@ -21,7 +21,9 @@ test("Duo 纯模型：严格按实测 safeArea 与 division 几何重排，任�
   expect(land.sideTabs).toBe(true);
   expect(land.railTopInset).toBe(132);
   expect(land.masterWidthPct).toBe(36);
-  expect(land.sidePanelWidthPt).toBe(Math.round((867 * 36) / 100));
+  expect(land.sidePanelWidthPt).toBeGreaterThanOrEqual(440);
+  expect(land.sidePanelWidthPt).toBeLessThanOrEqual(540);
+  expect(land.sidePanelAlignSelf).toBe("center");
 
   // 内屏竖屏平展 669×951（顶部 82、右侧 0）-> HIG 唯一例外：保留横向底部栏，sideTabs=false，左栏 44% 双栏
   const port = computeDuoLayout("regular", { width: 669, height: 951 }, PORT_SA, []);
@@ -53,7 +55,7 @@ test("Duo 纯模型：严格按实测 safeArea 与 division 几何重排，任�
   expect(tabletop.masterHeightPt + tabletop.detailMarginTop).toBeGreaterThanOrEqual(foldBottomRel);
 });
 
-test("Duo 内屏横屏平展：双栏同显、右侧竖向 Tab Rail 与外屏一致、派活面板对齐主列表栏", async () => {
+test("Duo 内屏横屏平展：双栏同显、右侧竖向 Tab Rail 与外屏一致、宽屏派活面板自适应居中", async () => {
   const { routes } = fakeSuperdesk();
   const app = await open("../App.tsx", {
     platform: "ios", width: 951, height: 669, safeArea: LAND_SA, network: routes as any,
@@ -74,13 +76,16 @@ test("Duo 内屏横屏平展：双栏同显、右侧竖向 Tab Rail 与外屏一
   expect(capsule.y).toBeGreaterThanOrEqual(124);
   expect(capsule.y + capsule.height).toBeLessThanOrEqual(669 - 30);
 
-  // 点右侧 + 派活面板在左侧主列表栏宽内展开，既不跨到详情栏也不进右侧走廊
+  // 点右侧 + 派活面板在宽屏按 440~540pt 居中展开，右缘不进右侧 84pt 走廊
   await app.press("id:phone-dock-plus");
   await app.waitFor("id:dispatch");
   const wrap = app.layout("id:phone-dock-wrap")!;
-  const expectedW = Math.round((867 * 36) / 100);
-  expect(wrap.width).toBeLessThanOrEqual(expectedW + 1);
-  expect(wrap.x + wrap.width).toBeLessThanOrEqual(expectedW + 2);
+  expect(wrap.width).toBeGreaterThanOrEqual(440);
+  expect(wrap.width).toBeLessThanOrEqual(540);
+  expect(Math.abs(wrap.x + wrap.width / 2 - 867 / 2)).toBeLessThanOrEqual(2);
+  expect(wrap.x + wrap.width).toBeLessThanOrEqual(867);
+  const inputBar = app.layout("id:dispatch")!;
+  expect(inputBar.width).toBeGreaterThan(280);
 
   // 内屏竖屏（safeArea.right=0）回到横向底部 Dock，Rail 卸载
   await app.setReservedRegions([]);

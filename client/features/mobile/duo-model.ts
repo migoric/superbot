@@ -24,8 +24,10 @@ export interface DuoLayoutSpec {
   sideTabs: boolean;
   /** 右侧竖向 Rail 的顶部避让距离（表面坐标点，避开右上角前摄与系统状态遮挡块下缘） */
   railTopInset: number;
-  /** sideTabs 模式下派活面板像素宽（0 = 铺满左侧安全内容宽；split 与 divided 下均对齐主列表栏宽、位于折缝左侧） */
+  /** sideTabs 模式下派活面板像素宽（0 = 铺满安全内容宽；split 宽屏自适应 440~540pt 居中；divided 取折缝左侧列表栏宽） */
   sidePanelWidthPt: number;
+  /** sideTabs 模式下派活面板在容器内的横向对齐方式 */
+  sidePanelAlignSelf: "flex-start" | "center" | "stretch";
   /** sideTabs 模式下派活面板相对安全内容区左缘的外边距 */
   sidePanelMarginLeftPt: number;
   /** split 模式主列表占安全内容宽百分比 */
@@ -94,6 +96,7 @@ export function computeDuoLayout(
     sideTabs,
     railTopInset: sideTabs ? railTopInset : 0,
     sidePanelWidthPt: 0,
+    sidePanelAlignSelf: "stretch",
     sidePanelMarginLeftPt: 0,
     masterWidthPct: 100,
     masterWidthPt: 0,
@@ -142,20 +145,22 @@ export function computeDuoLayout(
         detailMarginLeft: Math.max(Math.ceil(fw), Math.ceil(fx + fw - masterWidthPt)),
         dockWidthPt,
         dockMarginLeft,
-        // 派活属于工作台主列表：放在折缝左侧列表栏下方，与右侧详情自带的「接着交代」输入框分栏隔离，绝不跨折缝
+        // 派活面板放在折缝左侧列表栏下方，与右侧详情自带的「接着交代」输入框分栏隔离，绝不跨折缝
         sidePanelWidthPt: masterWidthPt,
+        sidePanelAlignSelf: "flex-start",
         sidePanelMarginLeftPt: 0,
       };
     }
   }
 
-  // 3) 内屏平展（折痕宽 0，无 division）：左窄右宽双栏；有右侧竖轴走廊时 Tab 在右侧 Rail，派活面板对齐主列表栏
+  // 3) 内屏平展（折痕宽 0，无 division）：左窄右宽双栏；宽屏派活输入框按内容宽自适应 440~540pt 居中，不塞进窄列表栏
   const masterWidthPct = contentW >= 760 ? 36 : 44;
   return {
     ...base,
     mode: "split",
     masterWidthPct,
     dockMaxWidth: 400,
-    sidePanelWidthPt: Math.round((contentW * masterWidthPct) / 100),
+    sidePanelWidthPt: Math.round(Math.min(540, Math.max(440, contentW * 0.58))),
+    sidePanelAlignSelf: "center",
   };
 }
