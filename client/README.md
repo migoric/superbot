@@ -157,13 +157,15 @@ nsh test tests/settings-governance.test.tsx --filter 主模型   # 指定文件�
 │   │   ├── edge-visuals.tsx        #   共用视觉小组件（三态门面头像、进度环、轻提示工具）
 │   │   └── edge-state.ts           #   右缘几何纯函数、偏好持久化与临时 UI 信号
 │   ├── update/                     # 应用远程更新（控制器、纯模型与中文更新弹窗）
-│   └── mobile/                     # 移动端（iOS / Android）按视图职责拆分，壳层只做导航与组合
-│       ├── phone.tsx               #   壳：PhoneApp、顶栏、列表容器、底部 Tab 切换
-│       ├── phone-state.ts          #   跨页签共享信号（phoneSection / phoneConnectionRequested）
-│       ├── phone-list.tsx          #   任务筛选标签、卡片（内嵌拍板与长按菜单）与步骤行
-│       ├── phone-detail.tsx        #   任务详情（审批、圆桌、协作备注、导出结果与续派）
-│       ├── phone-composer.tsx      #   底部常驻派活栏（分工预判、圆桌开关、发送）
-│       └── phone-manage.tsx        #   管理页（专员规矩、定时任务、权限放权与连接配置）
+│   └── mobile/                     # 移动端（iOS / Android）「白瓷清风 + 非模态扇形派活」版本
+│       ├── phone.tsx               #   壳：PhoneApp（四页签与详情路由装配、键盘与安全区留白）
+│       ├── phone-state.ts          #   跨页签与派活 Dock 信号（phoneSection / phoneDockOpen / phoneDockMode 等）
+│       ├── phone-dock.tsx          #   单条液态玻璃 Dock（中央 + 旋转变 ×）+ 扇形两钮（打字/点将）+ 免打字速派 + 玩偶点将卡
+│       ├── phone-composer.tsx      #   底部唯一派活 Input 实例 PhoneDispatchInputBar（点将/速派/打字不卸载）
+│       ├── phone-list.tsx          #   融合③工作台：今日概览、首卡展开审批 Hero 卡、其余无侧边色条折叠卡、在跑实时卡
+│       ├── phone-detail.tsx        #   拍板优先详情骨架（命令原文/风险/退回意见、紧凑步骤、折叠思考与悬浮追问）
+│       ├── phone-sections.tsx      #   专员玩偶网格一级页、自动化卡片一级页
+│       └── phone-manage.tsx        #   B 式 inset 分组管理一级页 + 二级下钻页（连接页说明书默认折叠）
 │
 ├── ui/                             # 纯展示设计系统（根目录只放 .tsx 组件；只引用基础常量 core/task-model，零状态层/业务视图依赖）
 │   ├── foundation/                 #   纯 .ts 基础层（禁 import .tsx 组件）：atmosphere 表面光晕 / motion 弹簧令牌 / type 字体字阶 / native 触感与玻璃样式

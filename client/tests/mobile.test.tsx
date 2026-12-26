@@ -39,6 +39,8 @@ test("手机：底部派活栏 POST /dispatch，新任务出现在列表", async
   const { routes } = fakeSuperdesk();
   const app = await phone(routes);
   await app.waitFor("text:给李伟回复报价邮件");
+  await app.press("id:phone-dock-plus");
+  await app.waitFor("id:dispatch");
   await app.type("id:dispatch", "帮我查清楚 NSH 文档写了什么");
   await app.press("role:button[派活]");
   await app.waitFor("text:帮我查清楚 NSH 文档写了什么");
@@ -86,10 +88,16 @@ test("手机：输入「以后……」显示长期规矩提示，输入「每�
   const { routes } = fakeSuperdesk();
   const app = await phone(routes);
   await app.waitFor("text:给李伟回复报价邮件");
+  await app.press("id:phone-dock-plus");
+  await app.waitFor("id:dispatch");
   await app.type("id:dispatch", "以后翻译都保留术语");
   await app.waitFor("id:phone-special");
   expect(app.texts()).toContain("记成 信雅 的长期规矩 · 以后每次开工都带上");
   await app.press("role:button[派活]");
+  // 派出成功后 Dock 自动收回圆「+」，再次点按展开
+  await app.waitFor("id:dispatch", { state: "gone" });
+  await app.press("id:phone-dock-plus");
+  await app.waitFor("id:dispatch");
   await app.type("id:dispatch", "每天早上 9 点，把昨天的工作区改动汇总成几句话发给我");
   await app.waitFor("text:定时自动化 · 每天 09:00 到点自己开工");
 });
@@ -118,6 +126,8 @@ test("手机：管理页能删专员规矩和定时任务，底部双 Tab 切换
   const app = await phone(routes);
   await app.waitFor("id:phone-nav-manage");
   await app.press("id:phone-nav-manage");
+  await app.waitFor("id:phone-manage-row-bots");
+  await app.press("id:phone-manage-row-bots");
   await app.waitFor("id:phone-bot-rules-translator");
   await app.press("id:phone-bot-rules-translator");
   await app.waitFor("id:phone-rule-del-rule_1");
@@ -125,7 +135,9 @@ test("手机：管理页能删专员规矩和定时任务，底部双 Tab 切换
   await app.waitFor("text:翻译保留术语不要意译", { state: "gone" });
   expect(app.requests().some((r) => r.method === "DELETE" && r.url.endsWith("/bots/translator/rules/rule_1"))).toBe(true);
 
-  await app.press("id:phone-manage-seg-auto");
+  await app.press("id:phone-manage-back");
+  await app.waitFor("id:phone-manage-row-auto");
+  await app.press("id:phone-manage-row-auto");
   await app.waitFor("id:phone-auto-del-auto_m");
   await app.press("id:phone-auto-del-auto_m");
   await app.waitFor("id:phone-auto-del-auto_m", { state: "gone" });
@@ -145,8 +157,8 @@ test("手机：管理页权限记录里可二次确认开启工具免审批", as
   const app = await phone(routes);
   await app.waitFor("id:phone-nav-manage");
   await app.press("id:phone-nav-manage");
-  await app.waitFor("id:phone-manage-seg-gov");
-  await app.press("id:phone-manage-seg-gov");
+  await app.waitFor("id:phone-manage-row-gov");
+  await app.press("id:phone-manage-row-gov");
   await app.wheel("id:phone-manage-scroll", { y: 700 });
   await app.waitFor("id:phone-trust-toggle-screen_click");
   await app.press("id:phone-trust-toggle-screen_click");
@@ -179,6 +191,7 @@ test("手机：圆桌详情走完整圆桌面板不裸显 Markdown，底部可�
 test("手机：派活栏「圆桌」开关派活带上 deliberate", async () => {
   const { routes } = fakeSuperdesk();
   const app = await phone(routes);
+  await app.press("id:phone-dock-plus");
   await app.waitFor("id:phone-deliberate");
   await app.press("id:phone-deliberate");
   await app.type("id:dispatch", "新品首发该先内测还是直接公测？");
@@ -220,4 +233,89 @@ test("手机：连接页先测试 Mac 地址与密钥，失败不改地址，成
   await app.clear("id:phone-api-key-input");
   await app.press("id:phone-connection-save");
   await app.waitFor(`text:已连接 ${BASE}，地址和密钥已保存在这台手机。`);
+});
+
+test("手机新交互：圆「+」展开非模态扇形与免打字速派，点速派一键派出后可收回单条 Dock", async () => {
+  const { routes } = fakeSuperdesk();
+  const app = await phone(routes);
+  await app.waitFor("id:phone-task-task_wait");
+  // 默认收起态：只有单条玻璃 Dock，没有底部输入条
+  expect(app.shows("id:dispatch")).toBe(false);
+
+  await app.press("id:phone-dock-plus");
+  await app.waitFor("id:dispatch");
+  await app.waitFor("id:phone-fan-type");
+  await app.waitFor("id:phone-fan-team");
+  await app.waitFor("id:phone-quick-intent-1");
+
+  // 非模态：扇形展开时背景审批卡依然在屏可见
+  expect(app.shows("id:phone-task-task_wait")).toBe(true);
+
+  await app.press("id:phone-quick-intent-1");
+  await app.waitUntil(() => app.requests().some((r) => r.method === "POST" && r.url.endsWith("/dispatch")));
+  const req = app.requests().filter((r) => r.method === "POST" && r.url.endsWith("/dispatch")).pop();
+  expect(req?.body).toContain("待批准");
+});
+
+test("手机新交互：扇形切「点将」不弹键盘，点选玩偶组队后以真实 botIds 派活", async () => {
+  const { routes } = fakeSuperdesk();
+  const app = await phone(routes);
+  await app.waitFor("id:phone-dock-plus");
+  await app.press("id:phone-dock-plus");
+  await app.waitFor("id:phone-fan-team");
+  await app.press("id:phone-fan-team");
+  await app.waitFor("id:phone-casting-card");
+
+  await app.press("id:phone-cast-research");
+  await app.press("id:phone-cast-writer");
+  await app.waitFor("text:接力：知微 → 主笔");
+
+  // 在底部唯一 Input 输入交代，派出后请求体携带结构化 botIds
+  await app.type("id:dispatch", "查一下本周进展并写成简报");
+  await app.press("id:phone-dock-send");
+  await app.waitUntil(() => app.requests().some((r) => r.method === "POST" && r.url.endsWith("/dispatch")));
+  const req = app.requests().filter((r) => r.method === "POST" && r.url.endsWith("/dispatch")).pop();
+  const body = JSON.parse(req?.body ?? "{}") as { botIds?: string[]; deliberate?: boolean };
+  expect(body.botIds).toEqual(["research", "writer"]);
+  expect(body.deliberate).toBeUndefined();
+});
+
+test("手机新交互：底部四 Tab 切换专员网格、自动化与管理分组，点将卡在无展开时隐藏", async () => {
+  const { routes } = fakeSuperdesk({
+    automations: [
+      {
+        id: "auto_nav",
+        title: "每日晨报",
+        botId: null,
+        schedule: { freq: "daily", hour: 9, minute: 0 },
+        human: "每天 09:00",
+        enabled: true,
+        createdAt: 1,
+        lastRunAt: null,
+        lastTaskId: null,
+        nextRunAt: Date.now() + 3600_000,
+      },
+    ],
+  });
+  const app = await phone(routes);
+  await app.waitFor("id:phone-nav-bots");
+  await app.press("id:phone-nav-bots");
+  await app.waitFor("id:phone-bots-card-coder");
+  await app.press("id:phone-bots-card-coder");
+  await app.waitFor("id:dispatch");
+
+  await app.press("id:phone-dock-plus");
+  await app.waitFor("id:dispatch", { state: "gone" });
+  await app.press("id:phone-nav-automations");
+  await app.waitFor("id:phone-auto-toggle-auto_nav");
+
+  await app.press("id:phone-nav-manage");
+  await app.waitFor("id:phone-manage-row-conn");
+  await app.press("id:phone-manage-row-conn");
+  await app.waitFor("id:phone-connection-panel");
+  await app.press("id:phone-manage-back");
+  await app.waitFor("id:phone-manage-row-bots");
+
+  await app.press("id:phone-nav-tasks");
+  await app.waitFor("id:phone-task-task_wait");
 });

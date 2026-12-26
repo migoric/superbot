@@ -32,6 +32,11 @@ import terminal from "../assets/icons/terminal.svg";
 import wifiOff from "../assets/icons/wifi-off.svg";
 import x from "../assets/icons/x.svg";
 import zap from "../assets/icons/zap.svg";
+import users from "../assets/icons/users.svg";
+import calendar from "../assets/icons/calendar.svg";
+import sliders from "../assets/icons/sliders.svg";
+import mic from "../assets/icons/mic.svg";
+import wifi from "../assets/icons/wifi.svg";
 import breeze_grid from "../assets/icons/breeze-grid.svg";
 import breeze_spark from "../assets/icons/breeze-spark.svg";
 import breeze_orbit from "../assets/icons/breeze-orbit.svg";
@@ -100,6 +105,11 @@ const ICONS = {
   "wifi-off": wifiOff,
   x,
   zap,
+  users,
+  calendar,
+  sliders,
+  mic,
+  wifi,
   "breeze-grid": breeze_grid,
   "breeze-spark": breeze_spark,
   "breeze-orbit": breeze_orbit,

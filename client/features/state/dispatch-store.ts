@@ -120,6 +120,15 @@ export function recordMentionPick(bot: { id: string; name: string }): void {
 export function activeMentionBotIds(): string[] {
   return pruneMentionBotIds(draft(), mentionPicks());
 }
+
+/** 点将组队显式指定的 botIds（手机点将玩偶等场景：不依赖草稿里输入 @名字，派活与 /route 预判共用） */
+export const dispatchCastBotIds = signal<string[]>([]);
+
+/** 当前生效的点名 botIds：显式点将优先，其次为草稿里的 @ 提及；圆桌强制开启时不叠加 */
+function activeSeatBotIds(): string[] {
+  const cast = dispatchCastBotIds();
+  return cast.length > 0 ? cast : activeMentionBotIds();
+}
 /** 工具栏搜索框：按标题、结果、步骤、bot 名字过滤当前列表 */
 
 export const composerRef = signal<InputRef>();
@@ -209,7 +218,7 @@ export function previewRouteSoon(text: string, botId: string | null): void {
     return;
   }
   const forced = effectiveDeliberate(q);
-  const mentionIds = forced ? [] : activeMentionBotIds();
+  const mentionIds = forced ? [] : activeSeatBotIds();
   const customSeats = forced ? deliberateBotIds() : mentionIds.length > 0 ? mentionIds : null;
   const seatsKey = customSeats ? customSeats.join(",") : "";
   routeTimer = setTimeout(() => {
@@ -221,7 +230,7 @@ export function previewRouteSoon(text: string, botId: string | null): void {
       .then((plan) => {
         if (seq !== routeSeq) return;
         // 文本、圆桌开关或自选席位已经变了就不落旧结果
-        const curMentionKey = forced ? (deliberateBotIds() ? deliberateBotIds()!.join(",") : "") : activeMentionBotIds().join(",");
+        const curMentionKey = forced ? (deliberateBotIds() ? deliberateBotIds()!.join(",") : "") : activeSeatBotIds().join(",");
         if (draft().trim() !== q || effectiveDeliberate(draft()) !== forced || curMentionKey !== seatsKey) return;
         routePlan.set(plan);
       })
@@ -574,7 +583,7 @@ export async function dispatch(): Promise<void> {
     const botId = targetBotId();
     const forced = effectiveDeliberate(text);
     const attachments = draftAttachmentSnapshot();
-    const mentionIds = forced ? [] : activeMentionBotIds();
+    const mentionIds = forced ? [] : activeSeatBotIds();
     const routeBotIds = forced ? deliberateBotIds() : (mentionIds.length > 0 ? mentionIds : null);
     const res = await postDispatch(text, {
       botId: botId ?? mentionIds[0] ?? undefined,
@@ -587,6 +596,7 @@ export async function dispatch(): Promise<void> {
     draft.set("");
     query.set("");
     targetBotId.set(null);
+    dispatchCastBotIds.set([]);
     routePlan.set(null);
     deliberateMode.set(false);
     dispatchError.set(null);
