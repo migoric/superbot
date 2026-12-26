@@ -87,6 +87,23 @@ test("详情页层级：已完成任务的结果区位于执行轨迹与协作�
   if (resultBox && collabBox) expect(resultBox.y).toBeLessThan(collabBox.y);
 });
 
+test("正文内联胶囊：@真实专员与匹配的 SB 短编号渲染为独立行内节点，未知 @ 词回退纯文本", async () => {
+  const main = doneRecord();
+  main.taskId = "task_ab12cd";
+  main.result = { ...main.result, finalText: "润色交给 @信雅，顺带看看 SB-CD34，以及 @不存在的角色 保持原文。" } as FakeRecord["result"];
+  const ref = doneRecord();
+  ref.taskId = "task_cd34ef";
+  ref.result = { ...ref.result, finalText: "另一个任务的结果。" } as FakeRecord["result"];
+  const { routes } = fakeSuperdesk({ records: [main, ref] });
+  const app = await desktop(routes);
+  await app.waitFor("id:result-markdown");
+
+  // 命中的专员与已加载任务编号被拆成独立行内胶囊节点；未命中的 @ 词保留在整段文本里
+  expect(app.texts()).toContain("@信雅");
+  expect(app.texts()).toContain("SB-CD34");
+  expect(app.texts().some((t) => t.includes("@不存在的角色"))).toBe(true);
+});
+
 test("头像状态按任务隔离：已完成/失败/取消/待批/在跑互不串扰，也不被同 bot 其他在跑任务影响", () => {
   expect(taskMood({ state: "running" })).toBe("working");
   expect(taskMood({ state: "queued" })).toBe("working");

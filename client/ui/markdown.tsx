@@ -2,7 +2,8 @@ import { Clipboard, Overlay, Text, View, createMotion, signal } from "nsh";
 import { Button as BaseButton, TextView } from "nsh/base";
 import type { TextViewRef } from "nsh/base";
 import type { Bounds, JSX } from "nsh";
-import { quoteIntoComposer } from "../features/state/store";
+import { quoteIntoComposer, tasks, bots } from "../features/state/store";
+import { taskCode } from "../features/core/task-model";
 
 /**
  * AI 产出的正文统一走 NSH 原生 TextView 渲染 Markdown：
@@ -26,6 +27,12 @@ const MARKDOWN_CONTEXT_MENU = [
   { id: "openLink" },
   { id: "copyLink" },
 ];
+// 自定义内联节点：@专员名 → 专员胶囊；SB-XXXX → 任务短编号胶囊（匹配不到真实对象时在 renderCustom 里回退纯文本）
+const MARKDOWN_EXTENSIONS = [
+  { name: "botMention", pattern: "@([^\\s@.,，。:：、!！?？;；（）()【】\\[\\]]+)" },
+  { name: "taskCode", pattern: "SB-([0-9A-Za-z]{4})" },
+];
+
 const MARKDOWN_CLASSES = {
   paragraph: "leading-[1.8]",
   heading: "font-semibold text-foreground",
@@ -89,6 +96,33 @@ export function MarkdownBody(props: {
       testID={props.testID}
       markdown={props.text ?? ""}
       options={props.streaming ? STREAM_MARKDOWN_OPTIONS : MARKDOWN_OPTIONS}
+      extensions={MARKDOWN_EXTENSIONS}
+      // 内联自定义节点只承担视觉排版（TextView 选中文本手势拥有行内指针事件），不放假按钮
+      renderCustom={(node) => {
+        if (node.name === "botMention") {
+          const raw = node.text ?? "";
+          const name = node.attributes?.["1"] ?? raw.replace(/^@/, "");
+          const b = bots().find((item) => item.name === name);
+          if (!b) return <Text>{raw}</Text>;
+          return (
+            <View class="align-middle h-5 flex-row items-center rounded-full bg-signal/10 px-1.5" style={{ verticalAlign: "middle" }}>
+              <Text class="text-[13px] font-medium leading-5 text-signal-ink">{`@${name}`}</Text>
+            </View>
+          );
+        }
+        if (node.name === "taskCode") {
+          const raw = node.text ?? "";
+          const code = raw.toUpperCase();
+          const known = tasks().some((t) => taskCode(t.id) === code);
+          if (!known) return <Text>{raw}</Text>;
+          return (
+            <View class="h-5 flex-row items-center rounded-md bg-secondary px-1.5" style={{ verticalAlign: "middle" }}>
+              <Text class="font-mono text-[12px] font-medium leading-4 text-foreground">{raw}</Text>
+            </View>
+          );
+        }
+        return <Text>{node.text ?? ""}</Text>;
+      }}
       selectable
       links="open"
       contextMenu={MARKDOWN_CONTEXT_MENU}
