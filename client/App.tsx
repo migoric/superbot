@@ -297,7 +297,7 @@ function TasksWorkspace() {
                   </BaseButton>
                 </If>
               </View>
-              <View class="flex-row flex-wrap items-center gap-1">
+              <View class="flex-row flex-wrap items-center gap-0.5">
                 <Each of={roster()} key={(b) => b.id}>
                   {(b) => {
                     const active = () => botFilter() === b().id;
@@ -314,7 +314,7 @@ function TasksWorkspace() {
                               hapticSelection();
                               botFilter.set(active() ? null : b().id);
                             }}
-                            class={`justify-center h-7 flex-row items-center gap-1 rounded-full border px-2 transition-all ${
+                            class={`justify-center h-7 flex-row items-center gap-1 rounded-full border px-1.5 transition-all ${
                               active() ? "border-primary/35 bg-primary/12" : "border-transparent hover:bg-secondary/70"
                             }`}
                             style={{ transitionTimingFunction: CSS_SPRING.press }}
