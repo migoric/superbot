@@ -4,7 +4,7 @@ import { BotAvatar } from "../../ui/avatar";
 import { Button, IconButton } from "../../ui/button";
 import { Icon } from "../../ui/icon";
 import { SETTLE, SHADOW_CARD, SHADOW_FLOAT } from "../../ui/atmosphere";
-import { riseIn, SPRING } from "../../ui/motion";
+import { SPRING } from "../../ui/motion";
 import {
   closeMarket,
   installMarketItem,
@@ -62,10 +62,24 @@ function matchSingle(s: MarketSingleDto, q: string): boolean {
   return [s.name, s.role, s.tagline, s.brief ?? ""].join(" ").toLowerCase().includes(q);
 }
 
+/** 发牌式入场：参考官方 card-pack 的「逐张错峰弹簧 + 轻微缩放落位」纯 TSX 层，去掉撕箔与全息 Shader */
+function dealIn(index: number) {
+  return createMotion({
+    enter: {
+      delay: Math.min(index, 8) * 44,
+      spring: { stiffness: 280, damping: 25, mass: 0.9 },
+      keyframes: [
+        { opacity: 0, translateY: 16, scale: 0.97 },
+        { opacity: 1, translateY: 0, scale: 1 },
+      ],
+    },
+  });
+}
+
 function TeamCard(props: { team: () => MarketTeamDto; index?: number }) {
   const t = () => props.team();
   const busy = () => marketBusy();
-  const enter = riseIn({ delay: Math.min(props.index ?? 0, 6) * 36, distance: 8, duration: 360 });
+  const enter = dealIn(props.index ?? 0);
   return (
     <View
       testID={`market-team-${t().id}`}
@@ -121,7 +135,7 @@ function TeamCard(props: { team: () => MarketTeamDto; index?: number }) {
 function SingleCard(props: { single: () => MarketSingleDto; index?: number }) {
   const s = () => props.single();
   const busy = () => marketBusy();
-  const enter = riseIn({ delay: Math.min(props.index ?? 0, 6) * 36, distance: 8, duration: 360 });
+  const enter = dealIn(props.index ?? 0);
   return (
     <View
       testID={`market-single-${s().id}`}

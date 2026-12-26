@@ -1,4 +1,4 @@
-import { Clipboard, cleanup, effect, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, cleanup, createAnimatedValue, effect, Scroll, signal, Text, View } from "nsh";
 import type { InputRef, ScrollRef } from "nsh";
 import { revealPath } from "nsh/desktop";
 import { DiffView, Collapsible, Input, Menu, MenuItem, MenuSeparator, Button as BaseButton } from "nsh/base";
@@ -764,7 +764,7 @@ function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy:
           </If>
         </View>
       </If>
-      <MarkdownBody testID="result-markdown" text={task().resultText} quote highlight={query()} />
+      <MarkdownBody testID="result-markdown" text={task().resultText} quote highlight={query()} taskCheckKey={task().id} />
       <View class="flex-row items-center gap-2 pt-1">
         <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
           {`由 ${bot()?.name ?? "助手"} 生成 · ${formatClock(task().finishedAt ?? task().createdAt)}`}
@@ -954,11 +954,24 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
 
   // 入场只落位一次；切换任务不再把整屏打回 opacity 0 重播，避免旧内容淡出与列表行延迟叠出「元素停留」
   const body = springRise({ distance: 8, preset: "snappy" });
+  // 顶栏随滚动交叉淡入紧凑标题（官方 CollapsingHeader 范式：scrollValue + interpolate 在 UI 线程推进，不走 JS onScroll）
+  const detailScrollOffset = createAnimatedValue(0);
+  const compactTitleOpacity = detailScrollOffset.interpolate({
+    inputRange: [8, 56],
+    outputRange: [0, 1],
+    extrapolate: "clamp",
+  });
+  const metaOpacity = detailScrollOffset.interpolate({
+    inputRange: [8, 48],
+    outputRange: [1, 0],
+    extrapolate: "clamp",
+  });
   let lastId = "";
   effect(() => {
     const id = task().id;
     if (id === lastId) return;
     lastId = id;
+    detailScrollOffset.set(0);
     detailScroll()?.scrollTo({ y: 0, animated: false });
   });
 
@@ -996,9 +1009,22 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
         <Text class="shrink-0 text-caption tabular-nums text-faint" style={{ fontFamily: MONO }}>
           {taskCode(task().id)}
         </Text>
-        <Text class="min-w-0 flex-1 truncate text-caption tabular-nums text-faint">
-          {`${formatClock(task().createdAt)} 创建`}
-        </Text>
+        <View class="relative h-full min-w-0 flex-1 justify-center">
+          <View class="w-full" style={{ opacity: metaOpacity }}>
+            <Text class="truncate text-caption tabular-nums text-faint">
+              {`${formatClock(task().createdAt)} 创建`}
+            </Text>
+          </View>
+          <View
+            testID="detail-compact-title"
+            class="absolute left-0 right-0 flex-row items-center"
+            style={{ opacity: compactTitleOpacity, pointerEvents: "none" }}
+          >
+            <Text class="min-w-0 flex-1 truncate text-small font-medium text-foreground" style={{ numberOfLines: 1 }}>
+              {task().title}
+            </Text>
+          </View>
+        </View>
         <If when={isTaskActive(task()) && !isViewer()}>
           <Button
             testID="task-cancel-detail"
@@ -1090,7 +1116,7 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
         </Menu>
       </View>
 
-      <Scroll testID="detail-scroll" ref={detailScroll} class="min-h-0 flex-1" fadingEdgeLength={12}>
+      <Scroll testID="detail-scroll" ref={detailScroll} class="min-h-0 flex-1" fadingEdgeLength={12} scrollValue={detailScrollOffset}>
         <View class={`${compact() ? "px-4" : "px-8"} pb-16 pt-5`} style={body.style}>
           <View testID="detail-column" class="mx-auto w-full" style={{ maxWidth: panelW() >= 1280 ? 1040 : 920 }}>
             <If when={detailMode() === "doc"}>

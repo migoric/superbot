@@ -1,4 +1,4 @@
-import { Clipboard, Notifications, Text, View, effect, openUrl, signal } from "nsh";
+import { Clipboard, Notifications, Text, View, effect, keymap, openUrl, signal } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { shellInfo } from "nsh/updater";
 import { autoCheckUpdates, checkManualUpdate, setAutoCheckUpdates, updateState } from "../update/update-controller";
@@ -13,14 +13,14 @@ import { sendTestNotification, settingsHydrated, type TestNotificationResult, au
 import { FIELD, ChoiceChip } from "./shared";
 
 const SHORTCUTS: Array<{ label: string; keys: string }> = [
-  { label: "快捷派活", keys: "⇧⌘Space" },
-  { label: "命令面板", keys: "⌘K" },
-  { label: "打开设置", keys: "⌘," },
-  { label: "聚焦派活框", keys: "⇧⌘K" },
-  { label: "搜索任务", keys: "⌘F" },
-  { label: "筛选全部 / 待批 / 进行 / 结束", keys: "⌘1–4" },
-  { label: "批准当前任务", keys: "⌘↵" },
-  { label: "拒绝当前任务", keys: "⌘⌫" },
+  { label: "快捷派活", keys: keymap.label("shift+mod+space") },
+  { label: "命令面板", keys: keymap.label("mod+k") },
+  { label: "打开设置", keys: keymap.label("mod+,") },
+  { label: "聚焦派活框", keys: keymap.label("mod+shift+k") },
+  { label: "搜索任务", keys: keymap.label("mod+f") },
+  { label: "筛选全部 / 待批 / 进行 / 结束", keys: `${keymap.label("mod+1")}–4` },
+  { label: "批准当前任务", keys: keymap.label("mod+enter") },
+  { label: "拒绝当前任务", keys: keymap.label("mod+backspace") },
 ];
 
 export function GeneralTab() {

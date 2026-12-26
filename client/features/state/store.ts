@@ -1,6 +1,7 @@
 import { computed, effect, signal, Notifications, type InputRef } from "nsh";
 import { platform } from "nsh";
 import { hapticNotify } from "../../ui/native";
+import { dismissToast, showToast } from "../../ui/toast";
 import { edgeEnabled, edgeFocusTaskId, edgePresentNonce, edgeWorkbenchOpen } from "../edge/edge-state";
 import { attachmentsPayload, clearAttachments } from "../core/attachments";
 import { applyRemoteNotify } from "./remote-push";
@@ -606,6 +607,8 @@ export function resetRefreshCaches(): void {
 
 /** 切换协作空间时调用：清空当前看板、详情、个人归档与分页缓存，防止 A 空间数据残留在 B 空间视图里 */
 export function resetSpaceViewCaches(): void {
+  // 切空间时清掉上一空间弹出的驻留通知，避免 A 空间任务标题残留在 B 空间屏幕
+  dismissToast();
   resetRefreshCaches();
   loadedExtraRecords = new Map();
   loadedRecentCount = 0;
@@ -842,10 +845,34 @@ export async function archiveFailedTasks(): Promise<number> {
       );
     }
     await refresh();
+    const ids = targets.map((t) => t.id);
+    showToast({
+      kind: "success",
+      title: `已归档 ${targets.length} 条失败任务`,
+      description: "可在「归档」筛选里查看，误归档可一键撤销",
+      duration: 9000,
+      actionLabel: "撤销",
+      onAction: () => {
+        void restoreArchivedTasks(ids);
+      },
+    });
     return targets.length;
   } finally {
     archivingFailed.set(false);
   }
+}
+
+/** 批量取消归档（供归档通知的「撤销」按钮调用；每批并发 8 条，完成后统一刷新） */
+export async function restoreArchivedTasks(ids: string[]): Promise<number> {
+  if (isViewer() || ids.length === 0) return 0;
+  for (let i = 0; i < ids.length; i += 8) {
+    await Promise.all(
+      ids.slice(i, i + 8).map((id) => postTaskMeta(id, { archived: false }).catch(() => null)),
+    );
+  }
+  await refresh();
+  showToast({ kind: "info", title: `已恢复 ${ids.length} 条任务`, duration: 3500 });
+  return ids.length;
 }
 
 /** 把选段整理成单行内联引用，追加到已有草稿末尾（追问输入框是单行输入，内联引用不会撑破行内编辑）。 */
@@ -878,6 +905,28 @@ export function quoteIntoComposer(quoteText: string): void {
   setTimeout(() => {
     composerRef()?.setSelection(next.length, next.length);
   }, 30);
+}
+
+/** 代码块动作「让鲁班改这段」：把代码块装进主派活框、点名鲁班并把光标放到修改要求处 */
+export function handCodeToCoder(block: { code: string; language?: string }): void {
+  const lang = (block.language ?? "").trim();
+  const fenced = `\`\`\`${lang}\n${block.code.trimEnd()}\n\`\`\``;
+  const text = `请帮我修改这段代码：\n\n${fenced}\n\n修改要求：`;
+  draft.set(text);
+  setTargetBot("coder");
+  view.set("tasks");
+  const caretPos = text.length;
+  setTimeout(() => {
+    const r = composerRef();
+    r?.focus();
+    r?.setSelection(caretPos, caretPos);
+  }, 50);
+  showToast({
+    kind: "success",
+    title: "代码已放进派活框，并点名鲁班",
+    description: "在「修改要求：」后补充你的改动目标，回车即可派出",
+    duration: 5000,
+  });
 }
 
 export function focusComposer() {
@@ -2367,10 +2416,45 @@ function trackTaskNotifications(list: Task[]): void {
     }
     if (t.state === "needs_approval" && prev !== "needs_approval" && canApproveTask(t)) {
       notifyBanner(`task-${t.id}`, "SuperBot · 等你拍板", t.title, "approval");
+      if (bannerAllowedByPrefs("approval")) {
+        showToast({
+          kind: "info",
+          title: "等你拍板",
+          description: t.title,
+          duration: 9000,
+          actionLabel: "去处理",
+          onAction: () => openTaskInWorkspace(t.id),
+        });
+      }
     } else if ((prev === "running" || prev === "queued" || prev === "needs_approval") && (t.state === "done" || t.state === "failed")) {
       const title = t.cancelled ? "SuperBot · 任务已取消" : t.state === "done" ? "SuperBot · 任务已完成" : "SuperBot · 任务执行失败";
       const kind: BannerKind = t.cancelled ? "cancelled" : t.state === "done" ? "done" : "failed";
       notifyBanner(`task-${t.id}`, title, t.title, kind);
+      if (bannerAllowedByPrefs(kind)) {
+        if (t.state === "done" && !t.cancelled) {
+          showToast({
+            kind: "success",
+            title: "任务已完成",
+            description: t.title,
+            duration: 8000,
+            actionLabel: "查看结果",
+            onAction: () => openTaskInWorkspace(t.id),
+          });
+        } else if (t.state === "failed" && !t.cancelled) {
+          showToast({
+            kind: "error",
+            title: "任务执行失败",
+            description: t.title,
+            duration: 11000,
+            actionLabel: "重试",
+            onAction: () => {
+              void redispatch(t.id);
+            },
+            secondaryActionLabel: "查看",
+            onSecondaryAction: () => openTaskInWorkspace(t.id),
+          });
+        }
+      }
     }
     const prevAssignee = lastNotifAssignee.get(t.id);
     const nextAssignee = t.collab?.assigneeId ?? null;

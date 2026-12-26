@@ -8,6 +8,7 @@ import {
   createMotion,
   effect,
   platform,
+  motions,
   reduceMotion,
   signal,
   type InputRef,
@@ -246,12 +247,9 @@ function StageAvatar(props: { pixelSize: number }) {
   );
 }
 
-/** 10px 低饱和进度小圆环：只表达「正在动」，不用高亮荧光绿 */
+/** 10px 低饱和进度小圆环：只表达「正在动」，用 `motions.spin` 预置（自动遵守 Reduce Motion） */
 function MiniRing() {
-  const spin = createMotion({});
-  effect(() => {
-    void spin.play({ duration: 1000, iterations: "infinite", easing: "linear", keyframes: { rotate: [0, 360] } });
-  });
+  const spin = createMotion({ enter: motions.spin });
   return (
     <View
       class="shrink-0 rounded-full border-[1.5px]"
@@ -819,7 +817,9 @@ export function EdgeWorkbenchPanel(props: {
       testID="edge-workbench"
       class="h-full w-full flex-col overflow-hidden rounded-[24px] border border-[#2f5545] bg-[#13211b]"
       style={{ ...pullIn.style, transformOrigin: origin, boxShadow: SHADOW_FLOAT }}
+      captureKeys={mentionMenuOpen() ? ["up", "down", "escape"] : "none"}
       onKeyDown={(e) => {
+        if (e.isComposing) return;
         if (mentionMenuOpen()) {
           if (e.key === "ArrowDown") {
             moveMentionSelection(1);

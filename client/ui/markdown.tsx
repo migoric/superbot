@@ -1,10 +1,13 @@
-import { Clipboard, Image, Overlay, Text, View, computed, createMotion, effect, signal } from "nsh";
-import { Button as BaseButton, Dialog, TextView } from "nsh/base";
+import { Clipboard, Overlay, Text, View, computed, createMotion, effect, signal } from "nsh";
+import { Button as BaseButton, TextView } from "nsh/base";
 import type { TextViewRange, TextViewRef } from "nsh/base";
 import type { Bounds, JSX } from "nsh";
-import { quoteIntoComposer, tasks, bots } from "../features/state/store";
+import { quoteIntoComposer, handCodeToCoder, tasks, bots } from "../features/state/store";
 import { taskCode } from "../features/core/task-model";
 import { HintTooltip } from "./tooltip";
+import { Icon } from "./icon";
+import { applyTaskCheckOverrides, taskCheckOverridesFor, toggleTaskCheckOverride } from "./task-checks";
+import { ImagePreviewDialog } from "./image-viewer";
 
 /**
  * AI 产出的正文统一走 NSH 原生 TextView 渲染 Markdown：
@@ -24,7 +27,10 @@ import { HintTooltip } from "./tooltip";
 const MARKDOWN_OPTIONS = { preserveLineBreaks: true, html: false };
 // 流式模式：半截 ** / 反引号 / 链接自动按闭合渲染，只重绘变化的块（NSH TextView 原生能力）
 const STREAM_MARKDOWN_OPTIONS = { preserveLineBreaks: true, html: false, streaming: true };
-const CODE_BLOCK_ACTIONS = [{ id: "copy", label: "复制代码" }];
+const CODE_BLOCK_ACTIONS = [
+  { id: "copy", label: "复制代码" },
+  { id: "edit-with-coder", label: "让鲁班改这段" },
+];
 const MARKDOWN_CONTEXT_MENU = [
   { id: "copy" },
   { id: "copyMarkdown", label: "复制为 Markdown" },
@@ -72,6 +78,8 @@ export function MarkdownBody(props: {
   streamingCaret?: JSX.Element;
   quote?: boolean;
   highlight?: string | null;
+  /** 传入任务标识后开启 `- [ ]` 任务清单可勾选，勾选状态按该标识持久化到本机 Storage */
+  taskCheckKey?: string;
 }) {
   const testID = () => props.testID ?? "markdown";
   let viewRef: TextViewRef | null = null;
@@ -80,10 +88,16 @@ export function MarkdownBody(props: {
   const matchIdx = signal(0);
   const viewingImage = signal<{ src: string; alt?: string } | null>(null);
 
+  const renderedMarkdown = () => {
+    const key = props.taskCheckKey;
+    const base = props.text ?? "";
+    return key ? applyTaskCheckOverrides(base, taskCheckOverridesFor(key)) : base;
+  };
+
   const searchRanges = computed<TextViewRange[]>(() => {
     const q = (props.highlight ?? "").trim().toLowerCase();
     if (!q || props.streaming) return [];
-    const lower = plainTextOf(props.text ?? "").toLowerCase();
+    const lower = plainTextOf(renderedMarkdown()).toLowerCase();
     const out: TextViewRange[] = [];
     let from = 0;
     while (out.length < MAX_MATCHES) {
@@ -172,7 +186,7 @@ export function MarkdownBody(props: {
           viewRef = r;
         }}
         testID={props.testID}
-        markdown={props.text ?? ""}
+        markdown={renderedMarkdown()}
         options={props.streaming ? STREAM_MARKDOWN_OPTIONS : MARKDOWN_OPTIONS}
         extensions={MARKDOWN_EXTENSIONS}
         // 内联自定义节点只承担视觉排版（TextView 选中文本手势拥有行内指针事件），不放假按钮
@@ -233,6 +247,27 @@ export function MarkdownBody(props: {
             : undefined
         }
         codeBlockActions={CODE_BLOCK_ACTIONS}
+        renderCodeBlockAction={(action) => {
+          if (action.id === "edit-with-coder") {
+            return (
+              <View testID={`${testID()}-code-coder`} tooltip={<HintTooltip text="让鲁班改这段" placement="top" />} class="size-3.5 items-center justify-center">
+                <Icon name="terminal" class="size-3.5 tint-muted-foreground" />
+              </View>
+            );
+          }
+          return <Text class="text-caption text-muted-foreground">{action.label ?? action.id}</Text>;
+        }}
+        onCodeBlockAction={({ id, code }) => {
+          if (id === "edit-with-coder") handCodeToCoder({ code: code.code, language: code.language });
+        }}
+        onTaskPress={
+          props.taskCheckKey
+            ? ({ index, checked }) => {
+                const key = props.taskCheckKey;
+                if (key) toggleTaskCheckOverride(key, props.text ?? "", index, checked);
+              }
+            : undefined
+        }
         class={props.class ?? "w-full text-[14px] text-foreground"}
         classes={MARKDOWN_CLASSES}
         {...(props.streamingCaret !== undefined ? { streamingCaret: props.streamingCaret } : {})}
@@ -272,35 +307,7 @@ export function MarkdownBody(props: {
         </Overlay>
       </If>
 
-      <Dialog
-        open={viewingImage() !== null}
-        animation="fade"
-        onOpenChange={(e) => {
-          if (!e.open) viewingImage.set(null);
-        }}
-        backdropClass="bg-black/55"
-        accessibilityLabel="查看图片"
-        class="mx-auto mt-[72px] w-[780px] max-w-[88%] overflow-hidden rounded-2xl border border-border bg-popover p-3"
-      >
-        <If when={viewingImage() !== null}>
-          <View class="w-full gap-2">
-            <View class="flex-row items-center justify-between px-1">
-              <Text class="min-w-0 flex-1 truncate text-small text-muted-foreground">{viewingImage()?.alt ?? "图片预览"}</Text>
-              <BaseButton
-                testID="image-viewer-close"
-                onPress={() => viewingImage.set(null)}
-                class="flex-row items-center justify-center h-7 rounded-lg px-2.5 transition-colors hover:bg-secondary"
-              >
-                <Text class="text-caption text-foreground">关闭</Text>
-              </BaseButton>
-            </View>
-            <Image
-              src={viewingImage()!.src}
-              style={{ width: "100%", height: 480, objectFit: "contain", borderRadius: 10 }}
-            />
-          </View>
-        </If>
-      </Dialog>
+      <ImagePreviewDialog image={viewingImage()} onClose={() => viewingImage.set(null)} />
     </View>
   );
 }

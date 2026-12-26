@@ -1,10 +1,12 @@
-import { createMotion, effect, signal, Text, View } from "nsh";
+import { createMotion, effect, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Collapsible, Input } from "nsh/base";
 import { HintTooltip } from "../../ui/tooltip";
 import { Button } from "../../ui/button";
+import { BotAvatar } from "../../ui/avatar";
 import { Icon } from "../../ui/icon";
 import { Kbd } from "../../ui/kbd";
 import { SPRING } from "../../ui/motion";
+import { activeMentionRange, filterMentionCandidates } from "../edge/edge-state";
 import {
   openQuick,
   botById,
@@ -337,6 +339,48 @@ export function Composer(props?: { compact?: boolean }) {
   const target = () => targetBotId();
   const hasDraft = () => draft().trim().length > 0;
   const open = () => hasDraft() || target() !== null || deliberateMode();
+
+  // 主派活框 `@` 点名联想：复用右缘同一套纯函数（排除 email/URL 的 @），Backspace/移动光标自动重算
+  const mentionCaret = signal(draft().length);
+  const mentionActiveId = signal<string | null>(null);
+  const mentionDismissed = signal(false);
+  const mentionTargets = () => bots().filter((b) => b.kind !== "router" && b.id !== "router");
+  const mentionRange = () => activeMentionRange(draft(), mentionCaret());
+  const mentionCandidates = () => {
+    if (mentionDismissed()) return [];
+    const m = mentionRange();
+    if (!m) return [];
+    return filterMentionCandidates(mentionTargets(), m.query, 8);
+  };
+  const mentionMenuOpen = () => mentionCandidates().length > 0;
+  const activeMentionCandidate = () => {
+    const list = mentionCandidates();
+    const id = mentionActiveId();
+    return list.find((b) => b.id === id) ?? list[0] ?? null;
+  };
+  const moveMentionSelection = (delta: number) => {
+    const list = mentionCandidates();
+    if (list.length === 0) return;
+    const curId = activeMentionCandidate()?.id;
+    const idx = Math.max(0, list.findIndex((b) => b.id === curId));
+    const nextIdx = (idx + delta + list.length) % list.length;
+    mentionActiveId.set(list[nextIdx]!.id);
+  };
+  const pickMention = (b: { id: string; name: string }) => {
+    const m = activeMentionRange(draft(), mentionCaret()) ?? { start: 0, end: 0, query: "" };
+    const insert = `@${b.name} `;
+    const next = draft().slice(0, m.start) + insert + draft().slice(m.end);
+    const nextCaret = m.start + insert.length;
+    draft.set(next);
+    mentionCaret.set(nextCaret);
+    mentionActiveId.set(null);
+    mentionDismissed.set(false);
+    previewRouteSoon(next, targetBotId());
+    setTimeout(() => {
+      composerRef()?.focus();
+      composerRef()?.setSelection(nextCaret, nextCaret);
+    }, 30);
+  };
   // 规矩 / 定时优先于圆桌开关：后端 /dispatch 同样先判规矩与自动化，按钮文案必须与真实去向一致
   const sendLabel = () =>
     sending()
@@ -352,7 +396,17 @@ export function Composer(props?: { compact?: boolean }) {
     previewRouteSoon(draft(), target());
   });
   return (
-    <View class={compact() ? "shrink-0 px-3 pb-2 pt-2.5" : "shrink-0 px-4 pb-3 pt-3.5"} onFileDrop={handleComposerDrop}>
+    <View
+      class={compact() ? "shrink-0 px-3 pb-2 pt-2.5" : "shrink-0 px-4 pb-3 pt-3.5"}
+      onFileDrop={handleComposerDrop}
+      captureKeys={mentionMenuOpen() ? ["up", "down", "escape"] : "none"}
+      onKeyDown={(e) => {
+        if (e.isComposing || !mentionMenuOpen()) return;
+        if (e.key === "ArrowDown") moveMentionSelection(1);
+        else if (e.key === "ArrowUp") moveMentionSelection(-1);
+        else if (e.key === "Escape") mentionDismissed.set(true);
+      }}
+    >
       <If when={dispatchError() !== null}>
         <View class="mb-2 rounded-lg bg-destructive/10 px-3 py-2">
           <Text testID="dispatch-error" class="text-small leading-snug text-destructive">{dispatchError() ?? ""}</Text>
@@ -365,16 +419,26 @@ export function Composer(props?: { compact?: boolean }) {
           value={draft()}
           pasteMaxSize={512 * 1024}
           onPaste={handleComposerPaste}
+          onSelectionChange={({ start }) => mentionCaret.set(start)}
           onChange={({ value }) => {
+            const prevLen = draft().length;
+            const prevCaret = mentionCaret();
             draft.set(value);
+            mentionCaret.set(Math.max(0, Math.min(value.length, prevCaret + (value.length - prevLen))));
+            if (mentionDismissed()) mentionDismissed.set(false);
             if (dispatchError() !== null) dispatchError.set(null);
           }}
           onSubmit={() => {
+            if (mentionMenuOpen()) {
+              const b = activeMentionCandidate();
+              if (b) pickMention(b);
+              return;
+            }
             void dispatch();
           }}
           submitBehavior="submit"
           returnKeyType="send"
-          placeholder={deliberateMode() ? (compact() ? "抛出议题…" : "抛出想争论清楚的议题…") : (compact() ? "说一句话，交给团队…" : "说一句话，交给你的团队…")}
+          placeholder={deliberateMode() ? (compact() ? "抛出议题…" : "抛出想争论清楚的议题…") : (compact() ? "说一句话，交给团队…" : "说一句话，交给你的团队…（输入 @ 点名专员）")}
           class={`${compact() ? "h-8 text-small" : "h-9 text-body"} min-w-0 flex-1 bg-transparent px-0 text-foreground placeholder:text-faint`}
         />
         <BaseButton
@@ -432,6 +496,41 @@ export function Composer(props?: { compact?: boolean }) {
           <SendButton sending={sending} label={sendLabel} onPress={() => void dispatch()} />
         </If>
       </View>
+
+      <If when={mentionMenuOpen()}>
+        <View
+          testID="composer-mention-menu"
+          class="mt-1.5 flex-col rounded-xl border border-border bg-popover p-1.5 shadow-lg"
+        >
+          <View class="mb-1 flex-row items-center justify-between px-2 pt-0.5">
+            <Text class="text-caption font-medium text-foreground">点名专员</Text>
+            <Text class="text-caption text-faint">↑↓ 选择 · 回车填入 · Esc 收起</Text>
+          </View>
+          <Scroll class="max-h-[216px]">
+            <Each of={mentionCandidates()} key={(b: Bot) => b.id}>
+              {(b) => {
+                const active = () => activeMentionCandidate()?.id === b().id;
+                return (
+                  <BaseButton
+                    testID={`composer-mention-${b().id}`}
+                    accessibilityLabel={`点名 ${b().name}`}
+                    onPress={() => pickMention(b())}
+                    class={`mb-0.5 w-full flex-row items-center gap-2 rounded-lg px-2 py-1.5 ${
+                      active() ? "bg-secondary" : "bg-transparent"
+                    }`}
+                  >
+                    <BotAvatar botId={b().id} name={b().name} hue={b().hue ?? 1} mood="idle" pixelSize={22} />
+                    <Text class={`text-small ${active() ? "font-semibold text-foreground" : "text-foreground"}`}>
+                      {b().name}
+                    </Text>
+                    <Text class="ml-auto min-w-0 truncate text-caption text-muted-foreground">{b().role}</Text>
+                  </BaseButton>
+                );
+              }}
+            </Each>
+          </Scroll>
+        </View>
+      </If>
 
       <View class="mt-1.5 gap-1.5">
         <AttachmentBar testPrefix="composer-attachment" />

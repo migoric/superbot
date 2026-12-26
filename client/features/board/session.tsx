@@ -439,7 +439,7 @@ function ReplyCard(props: { task: () => Task }) {
         </View>
       </View>
       <View class="px-4 pb-4 pt-3">
-        <MarkdownBody testID="session-result-markdown" text={task().resultText} class="w-full text-body text-foreground" quote />
+        <MarkdownBody testID="session-result-markdown" text={task().resultText} class="w-full text-body text-foreground" quote taskCheckKey={task().id} />
       </View>
       <View class="flex-row items-center gap-2 border-t border-border/60 bg-secondary/45 px-4 py-2.5">
         <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground">

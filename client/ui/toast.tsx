@@ -1,10 +1,11 @@
 import { cleanup, effect, Overlay, signal, Text, View } from "nsh";
-import { Toast, ToastManager, ToastStack, type ToastEntry } from "nsh/base";
+import { Button as BaseButton, Toast, ToastManager, ToastStack, type ToastEntry } from "nsh/base";
 import { Icon, type IconName } from "./icon";
 
 /**
  * 全应用统一通知（基于 `nsh/base` 的 ToastManager + ToastStack + Toast，官方 Gallery `toast.tsx` 模式）：
  * - `showToast({ title, description, kind })` 在任意组件/回调里调用即可，右上层叠弹出，悬停展开，右滑划走，Esc 关闭最新一条；
+ * - 支持主/次动作按钮（如「查看结果」「重试」「撤销」），点击动作后自动关闭该条通知；`updateToast(id, patch)` 可原位更新文案与动作；
  * - 生命周期（入场、驻留、退场移除）由原生 `ToastManager` 驱动，UI 用 50ms 时钟推进 `advance` 并在栈为空时自动停表；
  * - Overlay 平时 `pointerEvents: "none"` 完全不挡鼠标，仅在有通知时为 `"box-none"`（自身穿透，通知卡片可点）。
  */
@@ -19,6 +20,12 @@ export interface ToastContent {
   kind?: ToastKind;
   /** 驻留毫秒数（默认 4500）；Infinity 表示不自动消失，直到用户划走或手动关闭 */
   duration?: number;
+  /** 主行动按钮文案与回调（点击后先关闭通知再执行回调） */
+  actionLabel?: string;
+  onAction?: () => void;
+  /** 次行动按钮（低调样式，如「查看」） */
+  secondaryActionLabel?: string;
+  onSecondaryAction?: () => void;
 }
 
 const LIMIT = 3;
@@ -68,6 +75,13 @@ export function dismissToast(id?: string): void {
   run();
 }
 
+/** 原位更新某条通知的文案、类型或动作（不改其剩余驻留时间） */
+export function updateToast(id: string, patch: Partial<Omit<ToastContent, "id">>): void {
+  const cur = contents()[id];
+  if (!cur) return;
+  contents.set({ ...contents(), [id]: { ...cur, ...patch, id } });
+}
+
 /** 测试或卸载前清理，避免跨用例残留栈项或计时器 */
 function resetToasts(): void {
   if (timer !== undefined) {
@@ -111,6 +125,38 @@ function ToastItem(props: { entry: ToastEntry }) {
           <Text class="text-small font-semibold leading-5 text-popover-foreground">{content().title}</Text>
           <If when={Boolean(content().description)}>
             <Text class="text-caption leading-4 text-muted-foreground">{content().description ?? ""}</Text>
+          </If>
+          <If when={Boolean(content().actionLabel || content().secondaryActionLabel)}>
+            <View class="mt-1 flex-row flex-wrap items-center gap-1.5">
+              <If when={Boolean(content().actionLabel)}>
+                <BaseButton
+                  testID={`toast-action-${props.entry.id}`}
+                  onPress={() => {
+                    const c = content();
+                    const fn = c.onAction;
+                    dismissToast(props.entry.id);
+                    fn?.();
+                  }}
+                  class="h-6 flex-row items-center justify-center self-start rounded-md bg-signal/10 px-2 transition-colors hover:bg-signal/20"
+                >
+                  <Text class="text-caption font-medium text-signal-ink">{content().actionLabel ?? ""}</Text>
+                </BaseButton>
+              </If>
+              <If when={Boolean(content().secondaryActionLabel)}>
+                <BaseButton
+                  testID={`toast-secondary-${props.entry.id}`}
+                  onPress={() => {
+                    const c = content();
+                    const fn = c.onSecondaryAction;
+                    dismissToast(props.entry.id);
+                    fn?.();
+                  }}
+                  class="h-6 flex-row items-center justify-center self-start rounded-md px-2 transition-colors hover:bg-secondary"
+                >
+                  <Text class="text-caption text-muted-foreground">{content().secondaryActionLabel ?? ""}</Text>
+                </BaseButton>
+              </If>
+            </View>
           </If>
         </View>
         <View
