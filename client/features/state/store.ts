@@ -849,20 +849,30 @@ export async function archiveFailedTasks(): Promise<number> {
   }
 }
 
-/** 把一段选中的回复按 Markdown 引用块拼进当前草稿末尾，返回合并后的文本（纯函数，便于测试）。 */
-export function appendQuoteBlock(currentDraft: string, quoteText: string): string {
-  const quote = quoteText
-    .trim()
-    .split("\n")
-    .map((line) => `> ${line}`)
-    .join("\n");
+/** 把选段整理成单行内联引用，追加到已有草稿末尾（追问输入框是单行输入，内联引用不会撑破行内编辑）。 */
+export function appendInlineQuote(currentDraft: string, quoteText: string): string {
+  const oneLine = quoteText.trim().replace(/\s+/g, " ");
+  const piece = `关于「${oneLine}」：`;
   const head = currentDraft.trim();
-  return head ? `${head}\n\n${quote}\n\n` : `${quote}\n\n`;
+  return head ? `${head} ${piece}` : piece;
 }
 
-/** 「引用追问」落点：写入派活草稿末尾、切回任务工作区并聚焦派活输入框，光标移到末尾。 */
+let followupQuoteSink: ((quoteText: string) => void) | null = null;
+/** 当前详情页「接着交代」输入框挂载时注册接收器，返回注销函数。 */
+export function registerFollowupQuoteSink(fn: (quoteText: string) => void): () => void {
+  followupQuoteSink = fn;
+  return () => {
+    if (followupQuoteSink === fn) followupQuoteSink = null;
+  };
+}
+
+/** 「引用追问」落点：优先填进当前任务的「接着交代」框并聚焦；没有追问框时兜底进全局派活草稿。 */
 export function quoteIntoComposer(quoteText: string): void {
-  const next = appendQuoteBlock(draft(), quoteText);
+  if (followupQuoteSink) {
+    followupQuoteSink(quoteText);
+    return;
+  }
+  const next = appendInlineQuote(draft(), quoteText);
   draft.set(next);
   if (view() !== "tasks") view.set("tasks");
   focusComposer();

@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { BASE, fakeSuperdesk, doneRecord, desktop, type FakeRecord } from "./harness";
-import { appendQuoteBlock, draft, quoteIntoComposer, taskMood, view } from "../features/state/store";
+import { appendInlineQuote, draft, quoteIntoComposer, registerFollowupQuoteSink, taskMood, view } from "../features/state/store";
 
 function runningRecord(id: string, title: string): FakeRecord {
   return {
@@ -96,18 +96,29 @@ test("头像状态按任务隔离：已完成/失败/取消/待批/在跑互不�
   expect(taskMood({ state: "done" })).toBe("idle");
 });
 
-test("引用追问：选段格式化为 Markdown 引用块追加到草稿末尾，保留已有草稿并切到任务视图", () => {
-  expect(appendQuoteBlock("", "第一行\n第二行")).toBe("> 第一行\n> 第二行\n\n");
-  expect(appendQuoteBlock("  继续分析：", "结论 A")).toBe("继续分析：\n\n> 结论 A\n\n");
+test("引用追问：选段整理为内联引用；优先填详情页追问框，无追问框时兜底进派活草稿", () => {
+  expect(appendInlineQuote("", "第一行\n第二行")).toBe("关于「第一行 第二行」：");
+  expect(appendInlineQuote("  继续分析：", "结论 A")).toBe("继续分析： 关于「结论 A」：");
 
   const prevDraft = draft();
   const prevView = view();
+  let off: (() => void) | null = null;
   try {
+    // 有详情页「接着交代」挂载时：填进追问框，不动全局草稿
+    let got = "";
+    off = registerFollowupQuoteSink((q) => { got = q; });
+    quoteIntoComposer("详情里的选段");
+    expect(got).toBe("详情里的选段");
+    off();
+    off = null;
+
+    // 无追问框时兜底进全局草稿并切到任务视图
     draft.set("补充问题：");
     quoteIntoComposer("选中的回复片段");
-    expect(draft()).toBe("补充问题：\n\n> 选中的回复片段\n\n");
+    expect(draft()).toBe("补充问题： 关于「选中的回复片段」：");
     expect(view()).toBe("tasks");
   } finally {
+    if (off) off();
     draft.set(prevDraft);
     view.set(prevView);
   }

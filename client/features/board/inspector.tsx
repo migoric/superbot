@@ -1,5 +1,5 @@
-import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
-import type { ScrollRef } from "nsh";
+import { Clipboard, cleanup, effect, Scroll, signal, Text, View } from "nsh";
+import type { InputRef, ScrollRef } from "nsh";
 import { revealPath } from "nsh/desktop";
 import { DiffView, Input, Menu, MenuItem, MenuSeparator, Button as BaseButton } from "nsh/base";
 import { BotAvatar } from "../../ui/avatar";
@@ -21,10 +21,12 @@ import { fetchTaskChanges, fetchTaskDiff, postTaskExport, fetchTaskQueue, type T
 import { steerActiveTask, cancelQueueItem, rateTaskDelivery, taskRatingMap, taskRatingBusy } from "../state/rsi";
 import { fetchContextStats, postContextCompact, type ContextStatsDto } from "../core/api";
 import {
+  appendInlineQuote,
   approve,
   botById,
   cancelTask,
   continueTask,
+  registerFollowupQuoteSink,
   followUpError,
   followUpSending,
   isTaskActive,
@@ -481,6 +483,18 @@ function ContextBudgetCard(props: { task: () => Task }) {
 
 function FollowUpBar(props: { task: () => Task }) {
   const text = signal("");
+  let inputEl: InputRef | undefined;
+  effect(() => {
+    const off = registerFollowupQuoteSink((quote) => {
+      text.set(appendInlineQuote(text(), quote));
+      setTimeout(() => {
+        inputEl?.focus();
+        inputEl?.reveal();
+        inputEl?.setSelection(text().length, text().length);
+      }, 20);
+    });
+    cleanup(off);
+  });
   const steerMode = signal<"queue" | "steer">("queue");
   const steerBusy = signal(false);
   const steerNotice = signal<string | null>(null);
@@ -580,6 +594,9 @@ function FollowUpBar(props: { task: () => Task }) {
       </If>
       <View class="flex-row items-center gap-2">
         <Input
+          ref={(r) => {
+            inputEl = r;
+          }}
           testID="followup-input"
           value={text()}
           onChange={({ value }) => {
