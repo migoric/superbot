@@ -428,8 +428,9 @@ test("桌面：有 git 实测改动的任务展示工作区改动卡，点击文
   await app.waitFor("id:changes-card");
   expect(app.texts().some((t) => t.includes("相对 HEAD 统计"))).toBe(true);
   await app.press("id:diff-file-0");
-  await app.waitFor("text:+新代码行");
-  expect(app.texts()).toContain("-旧代码行");
+  await app.waitFor("id:diff-view-0");
+  await app.waitFor("text:新代码行");
+  expect(app.texts()).toContain("旧代码行");
   expect(app.requests().some((r) => r.method === "GET" && r.url.includes("/tasks/task_diff_1/diff"))).toBe(true);
 });
 

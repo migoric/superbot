@@ -1,7 +1,7 @@
 import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
 import type { ScrollRef } from "nsh";
 import { revealPath } from "nsh/desktop";
-import { Input, Menu, MenuItem, MenuSeparator, Button as BaseButton } from "nsh/base";
+import { DiffView, Input, Menu, MenuItem, MenuSeparator, Button as BaseButton } from "nsh/base";
 import { BotAvatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import { Icon } from "../../ui/icon";
@@ -747,7 +747,7 @@ function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy:
           </If>
         </View>
       </If>
-      <MarkdownBody text={task().resultText} />
+      <MarkdownBody testID="result-markdown" text={task().resultText} quote />
       <If when={exportFeedback() !== null}>
         <Text testID="task-export-feedback" class="text-caption text-muted-foreground">{exportFeedback() ?? ""}</Text>
       </If>
@@ -769,14 +769,33 @@ const finderNotice = signal<string | null>(null);
 const fetchedChangeKeys = new Set<string>();
 let changesLastTaskId = "";
 
-function diffLinesOf(text: string): { id: string; text: string; tone: string }[] {
-  return text.split("\n").slice(0, 400).map((raw, i) => {
-    const line = raw.replace(/^ +/, (s) => s.replace(/ /g, " "));
-    if (raw.startsWith("+") && !raw.startsWith("+++")) return { id: String(i), text: line, tone: "text-done" };
-    if (raw.startsWith("-") && !raw.startsWith("---")) return { id: String(i), text: line, tone: "text-failed" };
-    if (raw.startsWith("@@")) return { id: String(i), text: line, tone: "font-medium text-signal-ink" };
-    return { id: String(i), text: line, tone: "text-muted-foreground" };
-  });
+/** 判断是否为 unified diff 的 hunk 正文（区别于「超出容量」「未跟踪文本」等纯文本提示）。 */
+export function isUnifiedDiffText(text: string): boolean {
+  return /(^|\n)@@\s/.test(text) || text.startsWith("diff --git ");
+}
+
+function DiffFileBody(props: { text: string; fileIndex: number }) {
+  // 原生 DiffView：词级改动高亮、语法着色、未变行折叠展开、行号与选行；非 patch 提示退回纯文本
+  if (isUnifiedDiffText(props.text)) {
+    return (
+      <DiffView
+        testID={`diff-view-${props.fileIndex}`}
+        patch={props.text}
+        layout="unified"
+        fontSize={11.5}
+        lineHeight={17}
+        softWrap
+        class="max-h-[260px] w-full"
+      />
+    );
+  }
+  return (
+    <Scroll class="max-h-[260px]">
+      <Text class="px-3 py-2 text-caption leading-5 text-muted-foreground" style={{ fontFamily: MONO }}>
+        {props.text}
+      </Text>
+    </Scroll>
+  );
 }
 
 function ChangesCard(props: { task: () => Task }) {
@@ -885,17 +904,7 @@ function ChangesCard(props: { task: () => Task }) {
                         <Text class="p-3 text-caption text-muted-foreground">读取 diff…</Text>
                       </If>
                       <If when={diffTextByKey()[`${task().id}:${f().path}`] !== undefined}>
-                        <Scroll class="max-h-[260px]">
-                          <View class="py-2">
-                            <Each of={diffLinesOf(diffTextByKey()[`${task().id}:${f().path}`] ?? "")} key={(l) => l.id}>
-                              {(line) => (
-                                <Text class={`px-3 text-[11px] leading-4 ${line().tone}`} style={{ fontFamily: MONO }}>
-                                  {line().text.length > 0 ? line().text : " "}
-                                </Text>
-                              )}
-                            </Each>
-                          </View>
-                        </Scroll>
+                        <DiffFileBody text={diffTextByKey()[`${task().id}:${f().path}`] ?? ""} fileIndex={i()} />
                       </If>
                     </View>
                   </If>

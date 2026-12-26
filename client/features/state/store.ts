@@ -849,6 +849,28 @@ export async function archiveFailedTasks(): Promise<number> {
   }
 }
 
+/** 把一段选中的回复按 Markdown 引用块拼进当前草稿末尾，返回合并后的文本（纯函数，便于测试）。 */
+export function appendQuoteBlock(currentDraft: string, quoteText: string): string {
+  const quote = quoteText
+    .trim()
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+  const head = currentDraft.trim();
+  return head ? `${head}\n\n${quote}\n\n` : `${quote}\n\n`;
+}
+
+/** 「引用追问」落点：写入派活草稿末尾、切回任务工作区并聚焦派活输入框，光标移到末尾。 */
+export function quoteIntoComposer(quoteText: string): void {
+  const next = appendQuoteBlock(draft(), quoteText);
+  draft.set(next);
+  if (view() !== "tasks") view.set("tasks");
+  focusComposer();
+  setTimeout(() => {
+    composerRef()?.setSelection(next.length, next.length);
+  }, 30);
+}
+
 export function focusComposer() {
   // 在蜂巢里也可以从菜单 / 命令面板直接来派活：先切回任务工作区，等蒙版挂上再把焦点交给输入框
   if (view() !== "tasks") {

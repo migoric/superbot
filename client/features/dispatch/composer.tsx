@@ -1,5 +1,6 @@
 import { createMotion, effect, signal, Text, View } from "nsh";
 import { Button as BaseButton, Collapsible, Input } from "nsh/base";
+import { HintTooltip } from "../../ui/tooltip";
 import { Button } from "../../ui/button";
 import { Icon } from "../../ui/icon";
 import { Kbd } from "../../ui/kbd";
@@ -379,6 +380,7 @@ export function Composer(props?: { compact?: boolean }) {
         <BaseButton
           testID="composer-attach"
           accessibilityLabel="添加附件文件"
+          tooltip={<HintTooltip text="添加附件文件" placement="bottom" />}
           onPress={() => {
             void pickAndAddAttachments();
           }}
@@ -392,6 +394,7 @@ export function Composer(props?: { compact?: boolean }) {
         <BaseButton
           testID="composer-deliberate"
           accessibilityLabel="圆桌探讨开关"
+          tooltip={<HintTooltip text="圆桌探讨：让多位专员围绕议题讨论" placement="bottom" />}
           onPress={() => {
             const next = !deliberateMode();
             deliberateMode.set(next);
@@ -415,6 +418,7 @@ export function Composer(props?: { compact?: boolean }) {
               <BaseButton
                 testID="composer-open-quick"
                 accessibilityLabel="打开快捷派活弹层"
+                tooltip={<HintTooltip text="快捷派活（⇧⌘Space）" placement="bottom" />}
                 onPress={() => openQuick()}
                 class="size-7 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:bg-secondary"
               >

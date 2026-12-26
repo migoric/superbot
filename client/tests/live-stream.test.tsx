@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { BASE, fakeSuperdesk, doneRecord, desktop, type FakeRecord } from "./harness";
-import { taskMood } from "../features/state/store";
+import { appendQuoteBlock, draft, quoteIntoComposer, taskMood, view } from "../features/state/store";
 
 function runningRecord(id: string, title: string): FakeRecord {
   return {
@@ -94,6 +94,23 @@ test("头像状态按任务隔离：已完成/失败/取消/待批/在跑互不�
   expect(taskMood({ state: "failed" })).toBe("failed");
   expect(taskMood({ state: "failed", cancelled: true })).toBe("idle");
   expect(taskMood({ state: "done" })).toBe("idle");
+});
+
+test("引用追问：选段格式化为 Markdown 引用块追加到草稿末尾，保留已有草稿并切到任务视图", () => {
+  expect(appendQuoteBlock("", "第一行\n第二行")).toBe("> 第一行\n> 第二行\n\n");
+  expect(appendQuoteBlock("  继续分析：", "结论 A")).toBe("继续分析：\n\n> 结论 A\n\n");
+
+  const prevDraft = draft();
+  const prevView = view();
+  try {
+    draft.set("补充问题：");
+    quoteIntoComposer("选中的回复片段");
+    expect(draft()).toBe("补充问题：\n\n> 选中的回复片段\n\n");
+    expect(view()).toBe("tasks");
+  } finally {
+    draft.set(prevDraft);
+    view.set(prevView);
+  }
 });
 
 test("任务窄列表紧凑派活条：保留快捷输入与图标入口，⌘ 按钮一键拉起快捷派活弹层", async () => {
