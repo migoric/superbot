@@ -20,12 +20,6 @@ import { CollabTab } from "./collab-tab";
 export function SettingsPanel() {
   const pop = riseIn({ distance: 8, duration: 300 });
   const title = () => (settingsTab() === "model" ? "模型" : settingsTab() === "code" ? "编程引擎" : settingsTab() === "collab" ? "协作空间" : "通用");
-  const subtitle = () =>
-    settingsTab() === "model"
-      ? "派活大脑、接口协议与 MCP 工具扩展"
-      : settingsTab() === "code"
-        ? "默认参数、引擎与编程密钥"
-        : "";
   return (
     <Dialog
       open={settingsOpen()}
@@ -62,11 +56,8 @@ export function SettingsPanel() {
 
         <View class="min-w-0 flex-1 flex-col">
           <View class="h-[58px] shrink-0 flex-row items-center gap-3 border-b border-border/60 px-6">
-            <View class="min-w-0 flex-1 flex-row items-baseline gap-2.5">
+            <View class="min-w-0 flex-1">
               <Text class="text-title font-semibold tracking-[-0.02em] text-popover-foreground">{title()}</Text>
-              <If when={subtitle().length > 0}>
-                <Text class="text-caption text-muted-foreground">{subtitle()}</Text>
-              </If>
             </View>
             <IconButton testID="settings-close" icon="x" label="关闭设置" size="sm" onPress={closeSettings} />
           </View>

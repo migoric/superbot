@@ -293,10 +293,10 @@ export function CollabTab() {
         </View>
         <Text class="text-caption leading-relaxed text-muted-foreground">
           {me()?.role === "viewer"
-            ? "你是只读成员：可以浏览任务、结果和备注，也能在任务详情添加协作备注；不能派活、审批或改配置。"
+            ? "只读成员：可查看任务与备注，不能派活或审批。"
             : me()?.role === "member"
-              ? "你是协作成员：可以派活、处理日常任务与认领/指派；密钥、空间与成员管理仅负责人可用。"
-              : "你是空间负责人：拥有全部权限，可邀请成员、分配角色并设置审批策略。"}
+              ? "成员：可派活与认领任务；成员与密钥管理仅负责人可用。"
+              : "负责人：可管理成员、空间与审批策略。"}
         </Text>
         <View class="flex-row flex-wrap items-center gap-2 text-caption text-muted-foreground">
           <Text testID="collab-me-space" class="text-caption text-muted-foreground">{`当前空间：${currentSpaceName()}`}</Text>
@@ -315,8 +315,8 @@ export function CollabTab() {
           <Text class="text-body font-semibold text-foreground">工作空间</Text>
           <Text class="text-caption leading-relaxed text-muted-foreground">
             {isCollabOwner()
-              ? "多空间共享同一台 Mac 后端，但任务看板、详情、续接上下文、自动化与审批策略按空间隔离；成员令牌固定绑定所在空间。"
-              : "成员令牌固定绑定所在空间，不可跨空间查看或指派。"}
+              ? "各空间的任务、自动化与审批规则相互独立"
+              : "你只能访问所在空间的任务"}
           </Text>
         </View>
         <View class="flex-row flex-wrap items-center gap-1.5">
@@ -427,7 +427,7 @@ export function CollabTab() {
             <View class="min-w-0 flex-1 gap-1">
               <Text class="text-body font-semibold text-foreground">局域网共享入口</Text>
               <Text class="text-caption leading-relaxed text-muted-foreground">
-                同一台 Mac 作为团队共享后端。成员令牌开启时后端必须配置主密钥或开启局域网监听；开启后本机会自动保存主密钥，不影响你的负责人权限。
+                开启后，同一局域网内的成员可通过配对连接这台 Mac。
               </Text>
             </View>
             <Button
@@ -493,7 +493,7 @@ export function CollabTab() {
           <View class="gap-1">
             <Text class="text-body font-semibold text-foreground">成员与邀请</Text>
             <Text class="text-caption leading-relaxed text-muted-foreground">
-              添加成员后会生成一枚绑定该空间与角色的独立令牌（服务端只存哈希）。点下方「复制邀请配对串」把整段发给对方，对方在手机「管理 → 连接」或桌面「设置 → 通用」一键粘贴即可连上地址并自动进入所属空间。
+              邀请配对串包含地址与成员令牌，发给对方粘贴即可加入对应空间。
             </Text>
           </View>
 
@@ -712,7 +712,7 @@ export function CollabTab() {
         <View class="gap-1">
           <Text class="text-body font-semibold text-foreground">我的远程推送</Text>
           <Text class="text-caption leading-relaxed text-muted-foreground">
-            只推给你本人的 Bark / 企业微信 / Webhook，由你独立开关，不受全局推送开关影响。待审批优先推给被指派负责人，完成与失败推给发起人与负责人；推送地址只存服务端私密文件，界面只回显域名。
+            只推给你个人的 Bark、企业微信或 Webhook，独立于全局推送开关。
           </Text>
         </View>
         <View class="flex-row flex-wrap items-center gap-2">

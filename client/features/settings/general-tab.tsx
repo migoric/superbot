@@ -367,7 +367,7 @@ export function GeneralTab() {
             </View>
           </View>
           <Text class={`text-caption leading-snug ${apiBaseMsg() !== null && !apiBaseMsgOk() ? "text-destructive" : "text-faint"}`}>
-            {apiBaseMsg() ?? "保存前会先真实探测目标服务，连不上不会写入配置；手机/局域网连接需配合下方访问密钥。"}
+            {apiBaseMsg() ?? "保存前会先测试连接，连不上不会保存"}
           </Text>
           <If when={isCollabOwner()}>
           <View class="gap-2 border-t border-border/50 pt-2.5" testID="settings-lan-card">
@@ -375,7 +375,7 @@ export function GeneralTab() {
               <View class="min-w-0 flex-1 gap-0.5">
                 <Text class="text-small font-medium text-foreground">手机局域网配对</Text>
                 <Text class="text-caption text-muted-foreground">
-                  {lanAccess()?.enabled ? "已开放局域网访问，所有请求都要求配对密钥" : "默认仅本机回环可访问，开启后才会监听局域网"}
+                  {lanAccess()?.enabled ? "已允许局域网设备连接（需配对密钥）" : "开启后同一 Wi-Fi 下的手机可连接"}
                 </Text>
               </View>
               <Button
@@ -402,7 +402,7 @@ export function GeneralTab() {
             </View>
             <If when={lanAccess()?.enabled}>
               <View class="flex-row items-center gap-2">
-                <Text class="min-w-0 flex-1 text-caption text-faint">密钥只保存在本机，接口仅回显 {lanAccess()?.preview ?? ""}；外网建议使用 Tailscale，不要直接暴露公网端口。</Text>
+                <Text class="min-w-0 flex-1 text-caption text-faint">外网使用建议走 Tailscale，勿直接暴露公网端口</Text>
                 <Button testID="settings-lan-rotate" label="轮换密钥" variant="ghost" size="sm" disabled={lanBusy()} onPress={() => void setLanEnabled(true, true)} />
               </View>
             </If>
@@ -445,13 +445,13 @@ export function GeneralTab() {
             </View>
           </View>
           <Text class={`text-caption leading-snug ${apiKeyMsg() !== null && !apiKeyMsgOk() ? "text-destructive" : "text-faint"}`}>
-            {apiKeyMsg() ?? "手机或远程客户端的接口地址和访问密钥必须与这台 Mac 的局域网配对设置一致；也可直接粘贴负责人发给你的成员令牌（sbt_…）。"}
+            {apiKeyMsg() ?? "支持负责人访问密钥或成员令牌（sbt_…）"}
           </Text>
           <If when={authError() !== null}>
             <Text testID="settings-auth-error-hint" class="text-caption leading-snug text-destructive">{`当前凭据未通过验证：${authError() ?? ""}。可重新填写成员令牌或访问密钥。`}</Text>
           </If>
           <View class="flex-row items-center justify-between pt-0.5">
-            <Text class="text-caption text-faint">收到负责人发的整段「邀请配对串」？不用拆开抄地址和令牌</Text>
+            <Text class="text-caption text-faint">有负责人发来的邀请配对串？直接粘贴</Text>
             <Button
               testID="settings-pair-paste"
               label={apiKeySaving() ? "连接中…" : "粘贴邀请配对串"}
@@ -466,7 +466,7 @@ export function GeneralTab() {
           <View class="flex-row items-center gap-2">
             <View class="min-w-0 flex-1 gap-0.5">
               <Text class="text-small font-medium text-foreground">应用更新</Text>
-              <Text class="text-caption text-muted-foreground">当前版本 {shellInfo().version ?? "开发运行"} · 公开更新源 migoric.github.io，Ed25519 签名与哈希校验、断点续传</Text>
+              <Text class="text-caption text-muted-foreground">当前版本 {shellInfo().version ?? "开发运行"}</Text>
             </View>
             <Button
               testID="settings-update-check"
@@ -480,7 +480,6 @@ export function GeneralTab() {
           <View class="flex-row items-center gap-3 rounded-xl bg-background/50 px-3 py-2">
             <View class="min-w-0 flex-1 gap-0.5">
               <Text class="text-caption font-medium text-foreground">自动检查更新</Text>
-              <Text class="text-caption text-muted-foreground">启动后及每 24 小时后台静默检查，发现新版本用中文面板提醒，可跳过指定版本</Text>
             </View>
             <Switch
               testID="settings-auto-update-switch"
@@ -499,7 +498,7 @@ export function GeneralTab() {
           <View class="flex-row items-center gap-3 rounded-xl bg-background/50 px-3 py-2">
             <View class="min-w-0 flex-1 gap-0.5">
               <Text class="text-caption font-medium text-foreground">右缘常驻助手</Text>
-              <Text class="text-caption text-muted-foreground">在屏幕右缘挂一颗窄胶囊显示在飞与待批数，点开即可派活、在悬浮卡里直接拍板，不开主窗口</Text>
+              <Text class="text-caption text-muted-foreground">在屏幕右缘显示快捷派活与待批入口</Text>
             </View>
             <Switch
               testID="settings-edge-companion-switch"
@@ -517,7 +516,7 @@ export function GeneralTab() {
           </If>
         </View>
         <View class="flex-row items-center border-t border-border/50 pt-2.5">
-          <Text class="min-w-0 flex-1 text-caption text-muted-foreground">审批放权、长期规矩与执行记录都在「治理」页里管理</Text>
+          <Text class="min-w-0 flex-1 text-caption text-muted-foreground">权限放权与审批规则</Text>
           <Button
             testID="settings-open-governance"
             label="打开治理页"
@@ -535,7 +534,6 @@ export function GeneralTab() {
         <View class="flex-row items-center gap-3">
           <View class="min-w-0 flex-1 gap-0.5">
             <Text class="text-body font-semibold text-foreground">系统通知</Text>
-            <Text class="text-caption text-muted-foreground">横幅提醒偏好自动保存，重开 App 沿用</Text>
           </View>
           <Text class={`text-caption ${notificationPrefsError() !== null ? "font-medium text-destructive" : "text-faint"}`}>
             {notificationPrefsSaving() ? "保存中…" : notificationPrefsError() !== null ? "保存失败" : settingsHydrated() ? "已自动保存" : "读取中…"}
@@ -545,7 +543,6 @@ export function GeneralTab() {
         <View class="flex-row items-center gap-3 rounded-xl bg-background/50 px-3 py-2.5">
           <View class="min-w-0 flex-1 gap-0.5">
             <Text class="text-small font-medium text-foreground">应用内桌面横幅</Text>
-            <Text class="text-caption text-muted-foreground">关闭后不再弹横幅，不影响任务执行与图标待批角标</Text>
           </View>
           <Switch
             testID="settings-notif-enabled"
@@ -620,18 +617,17 @@ export function GeneralTab() {
       <View class="gap-3 rounded-[20px] border border-border/60 bg-card p-4" style={{ boxShadow: SHADOW_CARD }} testID="settings-remote-notify-card">
         <View class="flex-row items-center gap-3">
           <View class="min-w-0 flex-1 gap-0.5">
-            <Text class="text-body font-semibold text-foreground">远程推送（离开 Mac 也能收到）</Text>
-            <Text class="text-caption text-muted-foreground">由后端直接发 HTTP 到手机，关掉 SuperBot 窗口也有效</Text>
+            <Text class="text-body font-semibold text-foreground">远程推送</Text>
           </View>
           <Text class={`text-caption ${remoteNotifyError() !== null ? "font-medium text-destructive" : "text-faint"}`}>
-            {remoteNotifySaving() ? "保存中…" : remoteNotifyError() !== null ? "保存失败" : remoteNotifyDirty() ? "有未保存修改" : "已保存到本机后端"}
+            {remoteNotifySaving() ? "保存中…" : remoteNotifyError() !== null ? "保存失败" : remoteNotifyDirty() ? "有未保存修改" : "已保存"}
           </Text>
         </View>
 
         <View class="flex-row items-center gap-3 rounded-xl bg-background/50 px-3 py-2.5">
           <View class="min-w-0 flex-1 gap-0.5">
             <Text class="text-small font-medium text-foreground">启用远程推送</Text>
-            <Text class="text-caption text-muted-foreground">手机装好 Bark（iPhone）或建好企业微信群机器人，把地址粘到下面即可</Text>
+            <Text class="text-caption text-muted-foreground">支持 Bark 或企业微信群机器人</Text>
           </View>
           <Switch
             testID="remote-notify-enabled"
@@ -685,11 +681,11 @@ export function GeneralTab() {
           />
         </View>
         <Text class="text-caption leading-snug text-faint">
-          三级门控：L0 静默任务仅常规完成只归档不打扰（待审批与失败仍会走 L2 提醒，避免漏拍板）；L1 常规完成只更新看板（按上方应用内通知范围提醒）；L2 才发 Bark/企微/Webhook。推送统一为 ≤450 字结论先行的短汇报。锁屏/后台提醒依赖 Bark（苹果推送通道）或企业微信通知权限，并非手机 App 自建常驻后台服务。
+          待审批和失败会推送；常规完成按上方提醒范围通知。
         </Text>
 
         <View class="flex-row items-center gap-2 border-t border-border/50 pt-2.5">
-          <Text class="min-w-0 flex-1 text-caption leading-snug text-faint">「测试推送」用当前草稿真实发一条，不用先保存</Text>
+          <Text class="min-w-0 flex-1 text-caption leading-snug text-faint">使用当前填写内容测试，无需先保存</Text>
           <Button
             testID="remote-notify-test"
             label={remotePushTesting() ? "发送中…" : "发送测试推送"}

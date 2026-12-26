@@ -207,7 +207,7 @@ test("桌面：设置弹窗编程页可配置 DeepSeek 密钥（脱敏回显不�
   const SECRET = "sk-deepseek-live-9876543210abcd";
   await app.type("id:coder-key-input", SECRET);
   await app.press("id:coder-key-save");
-  await app.waitFor("text:本机已存密钥 ••••abcd · 对所有指定该引擎的编程任务立即生效");
+  await app.waitFor("text:已保存密钥 ••••abcd");
 
   const savedReq = app.requests().find((r) => r.method === "POST" && r.url.endsWith("/coders/credentials"));
   expect(savedReq !== undefined).toBe(true);
@@ -524,7 +524,7 @@ test("桌面：手机局域网配对一键生成密钥、展示真实地址并�
 
   await app.press("id:settings-lan-toggle");
   await app.waitFor("text:已关闭局域网监听并清除本机访问密钥，服务恢复为本机回环访问。");
-  expect(app.texts()).toContain("默认仅本机回环可访问，开启后才会监听局域网");
+  expect(app.texts()).toContain("开启后同一 Wi-Fi 下的手机可连接");
 });
 
 test("桌面：通用设置可发起应用更新检查并给出反馈", async () => {

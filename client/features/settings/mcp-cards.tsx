@@ -182,10 +182,8 @@ export function McpServersCard() {
     <View testID="mcp-servers-card" class="gap-4 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
       <View class="flex-row items-start justify-between gap-3">
         <View class="min-w-0 flex-1 gap-1">
-          <Text class="text-body font-semibold text-foreground">外部工具扩展（MCP 连接器）</Text>
-          <Text class="text-caption leading-relaxed text-muted-foreground">
-            接入 GitHub、Notion、Playwright 等标准 MCP 服务，工具以 mcp_ 前缀挂进中枢主菜单，与本地工具共用审计、防打转和预算。审批类工具会挂起等你拍板；连接在后台进行，失败不影响其它任务。
-          </Text>
+          <Text class="text-body font-semibold text-foreground">MCP 连接器</Text>
+          <Text class="text-caption text-muted-foreground">把 GitHub、Notion 等外部 MCP 工具接给中枢使用</Text>
         </View>
         <Button testID="mcp-reload-btn" label={loading() ? "刷新中…" : "刷新状态"} variant="ghost" size="sm" disabled={loading()} onPress={load} />
       </View>
@@ -303,7 +301,7 @@ export function McpServersCard() {
           }
         >
           <View class="gap-2.5 rounded-xl border border-border/40 bg-secondary/20 p-3.5">
-            <Text class="text-caption text-muted-foreground">直接粘贴 Claude Desktop / Cursor 的 {"{\"mcpServers\": { ... }}"} JSON 片段，同名会更新配置。</Text>
+            <Text class="text-caption text-muted-foreground">粘贴 Claude Desktop / Cursor 的 mcpServers JSON</Text>
             <Input
               testID="mcp-import-json-input"
               multiline
@@ -381,10 +379,8 @@ export function McpReverseCard() {
     <View testID="mcp-reverse-card" class="gap-3 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
       <View class="flex-row items-start justify-between gap-3">
         <View class="min-w-0 flex-1 gap-1">
-          <Text class="text-body font-semibold text-foreground">把 SuperBot 暴露给外部 Agent（MCP 服务）</Text>
-          <Text class="text-caption leading-relaxed text-muted-foreground">
-            开启后，Cursor / Claude Code 等 MCP 客户端可直接调用 SuperBot 的「提交派活（superbot_delegate）」和「查询结果（superbot_task_result）」两个工具。任务里的危险操作仍需在 SuperBot 内审批。
-          </Text>
+          <Text class="text-body font-semibold text-foreground">开放给外部 Agent（MCP 服务）</Text>
+          <Text class="text-caption text-muted-foreground">允许 Cursor、Claude Code 向 SuperBot 派活；敏感操作仍需在这里审批</Text>
         </View>
         <Button
           testID="mcp-reverse-toggle"
@@ -398,7 +394,7 @@ export function McpReverseCard() {
       <If when={enabled()}>
         <View class="gap-1.5 rounded-xl bg-secondary/40 p-3">
           <Text class="text-small text-foreground">端点地址：{url()}</Text>
-          <Text class="text-caption text-faint">暴露工具：{tools().join("、")}（鉴权要求与负责人 API Key 一致）</Text>
+          <Text class="text-caption text-faint">工具：{tools().join("、")}</Text>
         </View>
         <View class="flex-row justify-end">
           <Button testID="mcp-reverse-copy" label="复制完整 MCP 配置 JSON" variant="ghost" size="sm" disabled={busy()} onPress={copyConfig} />

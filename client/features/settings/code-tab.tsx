@@ -57,16 +57,13 @@ export function RouterModelCard() {
     <View class="gap-4 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }} testID="router-model-card">
       <View class="gap-1">
         <View class="flex-row flex-wrap items-center gap-2">
-          <Text class="text-body font-semibold text-foreground">主模型与派活大脑</Text>
+          <Text class="text-body font-semibold text-foreground">模型服务</Text>
           <View class={`size-2 rounded-full ${config()?.configured ? "bg-done" : "bg-approval"}`} />
           <Text class="text-caption text-muted-foreground">{config()?.configured ? `已配置 ${config()?.preview ?? ""}` : "尚未配置"}</Text>
           <If when={config()?.sourceLabel != null}>
             <Text class="text-caption text-faint">· {config()?.sourceLabel}</Text>
           </If>
         </View>
-        <Text class="text-caption leading-relaxed text-muted-foreground">
-          负责理解你的一句话并分派专员。支持 Anthropic 与 OpenAI 兼容接口（含本机 LM Studio / Ollama / vLLM）；保存前会真实测试，失败不会覆盖当前可用配置。
-        </Text>
       </View>
       <View class="gap-1.5">
         <Text class="text-small font-medium text-foreground">接口协议</Text>
@@ -75,7 +72,7 @@ export function RouterModelCard() {
           <ChoiceChip testID="router-proto-openai" label="OpenAI 兼容（/v1/chat/completions）" on={routerProtocolInput() === "openai"} onPress={() => setProtocol("openai")} />
         </View>
         <If when={routerProtocolInput() === "openai"}>
-          <Text class="text-caption text-muted-foreground">本机回环地址（127.0.0.1 / localhost）的 OpenAI 服务可免 API Key；本地模型按 0 成本计入价格表，预算仍由 token 硬顶兜底。</Text>
+          <Text class="text-caption text-muted-foreground">本机 127.0.0.1 / localhost 服务无需 API Key，也不计费用。</Text>
         </If>
       </View>
       <View class="gap-1.5">
@@ -128,12 +125,12 @@ export function RouterModelCard() {
         </View>
       </If>
       <View class="gap-1.5">
-        <Text class="text-small font-medium text-foreground">{routerProtocolInput() === "openai" ? "OpenAI 兼容接口地址（根地址或 /v1 均可）" : "Anthropic 兼容接口地址"}</Text>
+        <Text class="text-small font-medium text-foreground">接口地址</Text>
         <Input
           testID="router-baseurl-input"
           value={routerBaseUrlInput()}
           onChange={({ value }) => routerBaseUrlInput.set(value)}
-          placeholder="https://api.anthropic.com"
+          placeholder={routerProtocolInput() === "openai" ? "http://127.0.0.1:1234 或 https://api.openai.com/v1" : "https://api.anthropic.com"}
           autoComplete="off"
           class={FIELD}
         />
@@ -143,9 +140,7 @@ export function RouterModelCard() {
         <View class="flex-row items-center justify-between gap-2">
           <View class="min-w-0 flex-1 gap-0.5">
             <Text class="text-small font-semibold text-foreground">本机配置自动发现</Text>
-            <Text class="text-caption leading-relaxed text-muted-foreground">
-              自动读取环境变量、Claude Code 配置、shell 配置文件与本地模型服务；未手动保存时启动会自动采用可用配置，密钥不离开本机服务。
-            </Text>
+            <Text class="text-caption text-muted-foreground">来自环境变量、Claude Code、Codex 与本地模型服务</Text>
           </View>
           <Button
             testID="router-discover-refresh"
@@ -158,7 +153,7 @@ export function RouterModelCard() {
         </View>
         <If when={discoveredCandidates().length === 0 && !discoverLoading()}>
           <Text testID="router-discover-empty" class="text-caption text-faint">
-            暂未发现可用的模型配置。可手动填写上方地址与 API Key，或在本地启动 Ollama / claude-code-router。
+            暂未发现可用配置，可在上方手动填写。
           </Text>
         </If>
         <Each of={discoveredCandidates()} key={(c) => c.id}>
@@ -221,7 +216,7 @@ export function RouterModelCard() {
         <Text testID="router-config-message" class="text-small text-done">{routerConfigMessage() ?? ""}</Text>
       </If>
       <View class="flex-row items-center gap-2">
-        <Text class="min-w-0 flex-1 text-caption text-faint">密钥保存在本机 router-config.json（0600），接口只回显尾号；保存后无需重启。</Text>
+        <Text class="min-w-0 flex-1 text-caption text-faint">密钥仅保存在本机，保存后立即生效</Text>
         <If when={config()?.source === "saved"}>
           <Button testID="router-config-clear" label="清除界面配置" variant="ghost" size="sm" disabled={routerConfigSaving()} onPress={() => void clearSavedRouterConfig()} />
         </If>
@@ -249,7 +244,6 @@ function CodeDefaultsCard() {
       <View class="flex-row items-center gap-3 border-b border-border/60 pb-3.5">
         <View class="min-w-0 flex-1 gap-0.5">
           <Text class="text-body font-semibold text-foreground">默认编程参数</Text>
-          <Text class="text-caption text-muted-foreground">自动保存，重开 App 沿用；中枢仍按任务内容与放权规则执行</Text>
         </View>
         <Text class={`shrink-0 text-caption ${codeDefaultsError() !== null ? "font-medium text-destructive" : "text-faint"}`}>
           {codeDefaultsSaving() ? "保存中…" : codeDefaultsError() !== null ? "保存失败" : settingsHydrated() ? "已自动保存" : "读取中…"}
@@ -334,7 +328,6 @@ function EngineList() {
         <Text class="text-body font-semibold text-foreground">引擎与密钥</Text>
         <Text class="text-caption text-faint">{`${readyCount()} 个就绪`}</Text>
         <View class="flex-1" />
-        <Text class="text-caption text-muted-foreground">CLI 走本机订阅 · API 用密钥即时启用</Text>
       </View>
       <View class="gap-2.5">
         <Each of={rows()} key={(r) => r.id}>
@@ -376,9 +369,9 @@ function EngineList() {
                 </View>
                 <Text class="pl-[18px] text-caption leading-relaxed text-muted-foreground">
                   {cred()?.source === "saved"
-                    ? `本机已存密钥 ${cred()?.preview ?? ""} · 对所有指定该引擎的编程任务立即生效`
+                    ? `已保存密钥 ${cred()?.preview ?? ""}`
                     : cred()?.source === "env"
-                      ? `使用环境变量密钥 ${cred()?.preview ?? ""} · 保存界面密钥可覆盖，清除后自动回退`
+                      ? `环境变量密钥 ${cred()?.preview ?? ""}（界面保存可覆盖）`
                       : r().ready
                         ? "本机已安装并登录，直接调用你的订阅额度"
                         : r().note ?? (isApi() ? "未配置 API Key，点右侧「配置密钥」即可启用（无需安装 CLI）" : "未就绪")}
@@ -416,7 +409,7 @@ function KeyEditor() {
         </BaseButton>
         <Text class="text-title font-semibold tracking-[-0.02em] text-foreground">{title()}</Text>
         <Text class="text-small leading-relaxed text-muted-foreground">
-          密钥只保存在本机 coder-keys.json（0600 权限），界面和接口只回显尾号，保存后立即生效、不用重启后端。
+          密钥仅保存在这台 Mac 上，界面只显示尾号，保存后立即生效。
         </Text>
       </View>
       <If when={cred()?.source === "saved"}>

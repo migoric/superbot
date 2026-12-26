@@ -20,9 +20,7 @@ function MemberModelCard() {
           <Text class="text-caption text-faint">密钥：{cfg()?.preview ?? "未配置"}（{cfg()?.sourceLabel ?? "本机配置"}）</Text>
         </View>
       </If>
-      <Text class="text-caption leading-relaxed text-muted-foreground">
-        主模型接口与 API 密钥仅空间负责人可修改，密钥不会下发给成员。如需更换模型或排查连接问题，请联系负责人。
-      </Text>
+      <Text class="text-caption text-muted-foreground">仅负责人可修改模型与密钥</Text>
     </View>
   );
 }
@@ -56,13 +54,10 @@ function UtilityGuardCard() {
   return (
     <View testID="utility-guard-card" class="gap-3 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
       <View class="gap-1">
-        <Text class="text-body font-semibold text-foreground">后台轻量模型与 token 硬顶</Text>
-        <Text class="text-caption leading-relaxed text-muted-foreground">
-          经验提炼、手艺蒸馏等后台活可用便宜的 Utility Model（留空时后台自动任务走零 token 规则降级，不偷花主模型钱）。单次任务累计 token 硬顶（含所有子代理）默认交互 50 万 / 自动化 40 万。
-        </Text>
+        <Text class="text-body font-semibold text-foreground">后台模型与用量上限</Text>
       </View>
       <View class="gap-1.5">
-        <Text class="text-caption text-muted-foreground">后台轻量模型名（如 kimi-k2.5-flash / deepseek-chat，可留空）</Text>
+        <Text class="text-caption text-muted-foreground">后台整理用的模型（可选，留空则不额外调用模型）</Text>
         <Input
           testID="utility-model-input"
           value={utilModel()}
@@ -72,7 +67,7 @@ function UtilityGuardCard() {
         />
       </View>
       <View class="gap-1.5">
-        <Text class="text-caption text-muted-foreground">单次任务 token 上限（填 0 或留空恢复默认 50 万）</Text>
+        <Text class="text-caption text-muted-foreground">单次任务 token 上限（含子任务，留空为默认）</Text>
         <Input
           testID="max-run-tokens-input"
           value={maxTokens()}

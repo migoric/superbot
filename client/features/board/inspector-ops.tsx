@@ -89,32 +89,27 @@ export function TaskAgentOpsPanel(props: { task: () => Task }) {
     harvestMsg.set(null);
     void harvestTasksApi({ taskIds: [props.task().id] })
       .then((r) => Clipboard.writeText(r.combinedSource))
-      .then(() => harvestMsg.set("已复制该任务的回归用例骨架（请人工核对断言后再放进测试目录）"))
+      .then(() => harvestMsg.set("已复制回归测试骨架（断言需人工核对后使用）"))
       .catch((e) => harvestMsg.set(e instanceof Error ? e.message : String(e)))
       .finally(() => harvestBusy.set(false));
   };
 
   const t = props.task;
   const isTimerSleep = () => t().suspendedReason === "timer";
-  const isApprovalSleep = () => t().state === "needs_approval";
   const isTerminal = () => t().state === "done" || t().state === "failed";
 
   return (
     <View class="gap-4">
-      <If when={isTimerSleep() || isApprovalSleep()}>
+      <If when={isTimerSleep()}>
         <View
           testID="task-sleep-card"
           class="gap-3 rounded-2xl border border-border/70 bg-secondary/30 p-4"
         >
           <View class="gap-1">
             <Text class="text-small font-semibold text-foreground">
-              {isTimerSleep() ? `定时睡眠中${t().wakeAt ? ` · 预计 ${hmOf(t().wakeAt!)} 自动唤醒` : ""}` : "任务挂起等待输入"}
+              {`睡眠中${t().wakeAt ? ` · 预计 ${hmOf(t().wakeAt!)} 唤醒` : ""}`}
             </Text>
-            <Text class="text-caption leading-relaxed text-muted-foreground">
-              {isTimerSleep()
-                ? "睡眠期间不占并发槽、不消耗模型 token，到点会自动醒来继续；如果你已经拿到外部结果（如 CI 跑完、对方已回复），可以直接发消息提前叫醒它。"
-                : "除了点审批按钮，你也可以投递一条外部回调或补充说明，任务下次继续时会一并收到。"}
-            </Text>
+            <Text class="text-caption text-muted-foreground">到点自动继续；也可以发消息叫它提前起来</Text>
           </View>
           <View class="flex-row items-center gap-2">
             <Input
