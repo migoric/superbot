@@ -1,9 +1,9 @@
 import { Clipboard, Text, View, effect, signal } from "nsh";
 import { formatMemberInviteText } from "../core/pairing";
-import { Input } from "nsh/base";
-import { fetchRemoteAccess, setApiKey, updateRemoteAccess, type ApprovalPolicy, type MemberRole, type PublicMemberDto, type RemoteAccessDto } from "../core/api";
-import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
-import { CARD, SettingsButton as Button } from "./shared";
+import { Input, Button as BaseButton, Menu, MenuItem } from "nsh/base";
+import { fetchRemoteAccess, type ApprovalPolicy, type MemberRole, type PublicMemberDto, type RemoteAccessDto } from "../core/api";
+import { Icon } from "../../ui/icon";
+import { CARD, FIELD, GroupSection, PopSelect, ROW_INPUT, Segmented, SettingRow, SettingsButton as Button, SettingsSwitch } from "./shared";
 import {
   activeSpaceId,
   addCollabMemberAction,
@@ -29,8 +29,7 @@ import {
   switchCollabSpaceAction,
   testMyPushDraft,
 } from "../state/collab";
-import { refresh, resetRefreshCaches } from "../state/store";
-import { FIELD, ChoiceChip } from "./shared";
+import { settingsTab } from "../state/store";
 
 const ROLES: Array<{ id: MemberRole; label: string }> = [
   { id: "member", label: "协作成员" },
@@ -73,8 +72,10 @@ export function CollabTab() {
   const setQuotaDraftValue = (id: string, value: string) => quotaDrafts.update((prev) => ({ ...prev, [id]: value }));
 
   const lan = signal<RemoteAccessDto | null>(null);
-  const lanBusy = signal(false);
-  const lanMsg = signal<string | null>(null);
+  const inviteOpen = signal(false);
+  const newSpaceOpen = signal(false);
+  const spaceInfoOpen = signal(false);
+  const memberEditor = signal<{ id: string; kind: "space" | "quota" } | null>(null);
 
   effect(() => {
     const w = collabState()?.workspace;
@@ -89,7 +90,7 @@ export function CollabTab() {
   });
 
   effect(() => {
-    if (isCollabOwner() && !lan()) void loadLan();
+    if (settingsTab() === "collab" && isCollabOwner()) void loadLan();
   });
 
   effect(() => {
@@ -122,30 +123,6 @@ export function CollabTab() {
       // 非负责人或旧后端不支持时静默隐藏细节
     }
   }
-
-  const toggleLan = async () => {
-    if (lanBusy()) return;
-    lanBusy.set(true);
-    lanMsg.set(null);
-    try {
-      const nextEnabled = !(lan()?.enabled ?? false);
-      const result = await updateRemoteAccess({ enabled: nextEnabled });
-      lan.set(result.remoteAccess);
-      if (nextEnabled && result.apiKey) {
-        await setApiKey(result.apiKey);
-        lanMsg.set("已开启局域网监听。本机已自动保存访问密钥；把成员令牌发给其他成员，他们用自己的令牌连接。");
-      } else {
-        await setApiKey(null);
-        lanMsg.set("已关闭局域网监听，其他设备将无法连接本机后端。");
-      }
-      resetRefreshCaches();
-      setTimeout(() => void refresh(), 650);
-    } catch (e) {
-      lanMsg.set(e instanceof Error ? e.message : "切换局域网监听失败");
-    } finally {
-      lanBusy.set(false);
-    }
-  };
 
   const submitNewMember = async () => {
     const name = memberName().trim();
@@ -270,485 +247,471 @@ export function CollabTab() {
     pushMsg.set(ok ? "已清除并关闭本人推送通道" : (collabError() ?? "清除失败"));
   };
 
+  const AVATAR_COLORS: Array<[string, string]> = [
+    ["#e3f1ec", "#0b7f6b"],
+    ["#e6eefb", "#2f6aa8"],
+    ["#fbeedd", "#9c5a13"],
+    ["#efe8f8", "#6b46a8"],
+  ];
+  const avatarColor = (name: string, host?: boolean): [string, string] => {
+    if (host) return AVATAR_COLORS[0]!;
+    let h = 0;
+    for (let i = 0; i < name.length; i++) h = (h + name.charCodeAt(i)) % 997;
+    return AVATAR_COLORS[h % AVATAR_COLORS.length]!;
+  };
+  const memberSpaceName = (m: PublicMemberDto) => spaces().find((sp) => sp.id === (m.spaceId ?? "default"))?.name ?? "默认空间";
+  const memberMetaLine = (m: PublicMemberDto) =>
+    m.isHost
+      ? `主访问密钥 · 本月已用 ${(m.usageTokens ?? 0).toLocaleString()} tokens`
+      : `令牌 ${m.preview ?? ""} · ${memberSpaceName(m)} · 本月 ${(m.usageTokens ?? 0).toLocaleString()}${m.monthlyTokenLimit != null ? ` / ${m.monthlyTokenLimit.toLocaleString()}` : ""} tokens`;
+
   return (
-    <View testID="collab-tab" class="gap-4 px-5 py-4">
+    <View testID="collab-tab" class="gap-3.5 px-5 py-4">
       <If when={collabLoadError() !== null}>
-        <View class="rounded-[10px] border border-approval/30 bg-approval/[0.06] px-3.5 py-2.5">
+        <View class="rounded-[10px] border border-approval/30 bg-approval/[0.06] px-3.5 py-2">
           <Text class="text-caption text-muted-foreground">协作状态暂未同步：{collabLoadError()}</Text>
         </View>
       </If>
 
-      {/* 1. 当前身份（紧凑两行，不重复解释角色权限长句） */}
-      <View testID="collab-me-card" class={CARD}>
-        <View class="flex-row items-center gap-2">
-          <Text testID="collab-me-name" class="text-subhead font-semibold text-foreground">{me()?.name ?? "本机负责人"}</Text>
-          <Text class="text-caption text-muted-foreground">· {identityViaLabel(me()?.via ?? "loopback")}</Text>
-          <View class="flex-1" />
-          <View class="rounded-md bg-primary/10 px-2 py-0.5">
-            <Text testID="collab-me-role" class="text-caption font-medium text-primary">{roleLabel(me()?.role ?? "owner")}</Text>
-          </View>
-        </View>
-        <View class="flex-row flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/40 pt-2.5">
-          <Text testID="collab-me-space" class="text-caption text-muted-foreground">{`当前空间：${currentSpaceName()}`}</Text>
-          <Text class="text-caption text-faint">·</Text>
-          <Text testID="collab-me-usage" class="text-caption text-muted-foreground">
-            {collabState()?.myUsage?.limit != null
-              ? `本月已用 ${collabState()?.myUsage?.tokens ?? 0} / 上限 ${collabState()?.myUsage?.limit} tokens`
-              : `本月已用 ${collabState()?.myUsage?.tokens ?? 0} tokens（不限额度）`}
-          </Text>
-        </View>
-      </View>
-
-      {/* 2. 成员与邀请（核心动线前置；表单拆行杜绝挤压裁切） */}
-      <If when={isCollabOwner()}>
-        <View class={CARD}>
-          <View class="gap-0.5">
-            <Text class="text-body font-semibold text-foreground">成员与邀请</Text>
-            <Text class="text-caption text-muted-foreground">添加成员后把邀请配对串发给对方，粘贴即可加入对应空间。</Text>
-          </View>
-
-          <View class="gap-2.5 border-t border-border/40 pt-3" testID="collab-invite-form">
-          <View class="flex-row flex-wrap items-center gap-2">
-            <Text class="text-small text-muted-foreground">加入空间</Text>
-            <Each of={spaces()} key={(sp) => sp.id}>
-              {(sp) => (
-                <ChoiceChip testID={`collab-invite-space-${sp().id}`} label={sp().name} on={inviteSpaceId() === sp().id} onPress={() => inviteSpaceId.set(sp().id)} />
-              )}
-            </Each>
-          </View>
-
-          {/* 输入框与提交按钮独占一行，绝不与角色芯片抢宽度 */}
+      {/* 1. 成员 */}
+      <GroupSection
+        title="成员"
+        cardTestID="collab-me-card"
+        action={
           <View class="flex-row items-center gap-2">
-            <View class="min-w-0 flex-1">
-              <Input
-                testID="collab-member-name-input"
-                value={memberName()}
-                onChange={({ value }) => memberName.set(value)}
-                placeholder="成员姓名或昵称，如 小李"
-                autoComplete="off"
-                class={FIELD}
-              />
-            </View>
-            <Button
-              testID="collab-member-add"
-              label={collabBusy() ? "处理中…" : "添加成员"}
-              size="sm"
-              disabled={collabBusy() || !memberName().trim()}
-              onPress={() => void submitNewMember()}
-            />
-          </View>
-          {/* 角色 chips 单独一行，横向可换行、左侧永不裁切 */}
-          <View class="flex-row items-center gap-2">
-            <Text class="w-10 shrink-0 text-caption text-muted-foreground">角色</Text>
-            <View class="flex-row flex-wrap gap-2">
-              <Each of={ROLES} key={(r) => r.id}>
-                {(r) => (
-                  <ChoiceChip
-                    testID={`collab-role-${r().id}`}
-                    label={r().label}
-                    on={memberRole() === r().id}
-                    onPress={() => memberRole.set(r().id)}
-                  />
-                )}
-              </Each>
-            </View>
-          </View>
-          </View>
-
-          <If when={issued() !== null}>
-            <View testID="collab-invite-box" class="gap-2.5 rounded-[10px] border border-primary/30 bg-primary/[0.04] p-3.5">
-              <Text class="text-small font-semibold text-foreground">请立即保存「{issued()?.memberName}」的令牌（仅显示这一次）</Text>
-              <View class="flex-row flex-wrap items-center gap-2">
-                <Text testID="collab-invite-role" class="rounded-md bg-primary/10 px-2 py-0.5 text-caption font-medium text-primary">{`角色：${roleLabel(issued()?.role ?? "member")}`}</Text>
-                <If when={lan()?.enabled !== true}>
-                  <Text testID="collab-invite-url-warning" class="text-caption text-approval">未开启局域网共享，对方暂时无法连到这台 Mac</Text>
-                </If>
-              </View>
-              <Text testID="collab-invite-token" class="select-text text-small font-semibold text-foreground">{issued()?.token ?? ""}</Text>
-              <Text class="text-caption text-faint">关闭此卡片后无法再查看完整令牌；如遗失请使用「轮换令牌」重新签发。</Text>
-              <View class="flex-row items-center justify-end gap-2">
-                <Button testID="collab-dismiss-invite" label="知道了" size="sm" variant="ghost" onPress={() => issued.set(null)} />
-                <Button testID="collab-copy-invite" label={copied() ? "已复制配对串" : "复制邀请配对串"} size="sm" variant="secondary" onPress={copyInvite} />
-              </View>
-            </View>
-          </If>
-
-          <If when={collabError() !== null}>
-            <Text testID="collab-error" class="text-small text-destructive">{collabError()}</Text>
-          </If>
-          <If when={collabNotice() !== null}>
-            <Text testID="collab-notice" class="text-small text-done">{collabNotice()}</Text>
-          </If>
-
-          <View testID="collab-members-list" class="gap-3 pt-1">
-            <Each of={members()} key={(m) => m.id}>
-              {(m, i) => (
-                <View testID={`collab-member-row-${m().id}`} class={`gap-2.5 pb-3 ${i() === 0 ? "border-t border-border/40 pt-3" : "border-t border-border/40 pt-3"}`}>
-                  <View class="flex-row flex-wrap items-center gap-2">
-                    <View class={`size-1.5 rounded-full ${m().active ? "bg-done" : "bg-faint"}`} />
-                    <Text class="text-small font-semibold text-foreground">{m().name}</Text>
-                    <If when={m().isHost}>
-                      <Text class="text-caption text-faint">本机负责人</Text>
-                    </If>
-                    <If when={!m().isHost}>
-                      <Text class="text-caption text-faint">令牌 {m().preview ?? ""}{m().active ? "" : " · 已停用"}</Text>
-                    </If>
-                    <View class="flex-1" />
-                    <If when={!m().isHost}>
-                      <View class="flex-row items-center gap-1">
-                        <Button
-                          testID={`collab-member-rename-btn-${m().id}`}
-                          label={renamingId() === m().id ? "收起" : "改名"}
-                          size="xs"
-                          variant="ghost"
-                          disabled={collabBusy()}
-                          onPress={() => {
-                            if (renamingId() === m().id) {
-                              renamingId.set(null);
-                            } else {
-                              renamingId.set(m().id);
-                              renameDraft.set(m().name);
-                            }
-                          }}
-                        />
-                        <Button testID={`collab-member-rotate-${m().id}`} label="轮换令牌" size="xs" variant="ghost" disabled={collabBusy()} onPress={() => void rotateMember(m())} />
-                        <Button
-                          testID={`collab-member-toggle-${m().id}`}
-                          label={m().active ? "停用" : "启用"}
-                          size="xs"
-                          variant="ghost"
-                          disabled={collabBusy()}
-                          onPress={() => void changeCollabMember(m().id, { active: !m().active })}
-                        />
-                        <Button
-                          testID={`collab-member-remove-${m().id}`}
-                          label={confirmRemoveId() === m().id ? "确认移除" : "移除"}
-                          size="xs"
-                          variant={confirmRemoveId() === m().id ? "primary" : "ghost"}
-                          disabled={collabBusy()}
-                          onPress={() => {
-                            if (confirmRemoveId() !== m().id) {
-                              confirmRemoveId.set(m().id);
-                              return;
-                            }
-                            confirmRemoveId.set(null);
-                            void removeCollabMemberAction(m());
-                          }}
-                        />
-                      </View>
-                    </If>
-                  </View>
-                  <If when={renamingId() === m().id && !m().isHost}>
-                    <View class="flex-row items-center gap-2">
-                      <Input
-                        testID={`collab-member-rename-input-${m().id}`}
-                        value={renameDraft()}
-                        onChange={({ value }) => renameDraft.set(value)}
-                        onSubmit={() => void saveRename(m())}
-                        submitBehavior="submit"
-                        class={FIELD}
-                      />
-                      <Button
-                        testID={`collab-member-rename-save-${m().id}`}
-                        label="保存名字"
-                        size="sm"
-                        disabled={collabBusy() || !renameDraft().trim()}
-                        onPress={() => void saveRename(m())}
-                      />
-                    </View>
-                  </If>
-                  <View class="flex-row flex-wrap items-center gap-2">
-                    <Text class="w-14 shrink-0 text-caption text-muted-foreground">角色</Text>
-                    <View class="flex-row flex-wrap gap-1.5">
-                      <Each of={ROLES} key={(r) => r.id}>
-                        {(r) => (
-                          <ChoiceChip
-                            testID={`collab-member-role-${r().id}-${m().id}`}
-                            label={r().label}
-                            on={m().role === r().id}
-                            onPress={() => {
-                              if (m().isHost || m().role === r().id) return;
-                              void changeCollabMember(m().id, { role: r().id });
-                            }}
-                          />
-                        )}
-                      </Each>
-                    </View>
-                  </View>
-                  <If when={!m().isHost}>
-                    <View class="flex-row flex-wrap items-center gap-2">
-                      <Text class="w-14 shrink-0 text-caption text-muted-foreground">空间</Text>
-                      <Each of={spaces()} key={(sp) => sp.id}>
-                        {(sp) => (
-                          <ChoiceChip
-                            testID={`collab-member-space-${sp().id}-${m().id}`}
-                            label={sp().name}
-                            on={(m().spaceId ?? "default") === sp().id}
-                            onPress={() => {
-                              if ((m().spaceId ?? "default") !== sp().id) void changeCollabMember(m().id, { spaceId: sp().id });
-                            }}
-                          />
-                        )}
-                      </Each>
-                    </View>
-                    <View class="flex-row flex-wrap items-center gap-2">
-                      <Text class="w-14 shrink-0 text-caption text-muted-foreground">额度</Text>
-                      <View class="w-32 shrink-0">
-                        <Input
-                          testID={`collab-member-quota-input-${m().id}`}
-                          value={quotaDraftValue(m())}
-                          onChange={({ value }) => setQuotaDraftValue(m().id, value)}
-                          placeholder="不限 tokens"
-                          autoComplete="off"
-                          class={FIELD}
-                        />
-                      </View>
-                      <Button
-                        testID={`collab-member-quota-save-${m().id}`}
-                        label="保存额度"
-                        size="sm"
-                        variant="secondary"
-                        disabled={collabBusy()}
-                        onPress={() => void saveMemberQuota(m())}
-                      />
-                      <Text class="min-w-0 flex-1 text-caption text-faint">
-                        {`本月已用 ${m().usageTokens ?? 0}${m().monthlyTokenLimit != null ? ` / ${m().monthlyTokenLimit}` : ""}`}
-                      </Text>
-                    </View>
-                  </If>
-                </View>
-              )}
-            </Each>
-          </View>
-        </View>
-      </If>
-
-      {/* 3. 空间管理（合并原工作空间与空间设置两张重复卡） */}
-      <View testID="collab-spaces-card" class={CARD}>
-        <View class="gap-0.5">
-          <Text class="text-body font-semibold text-foreground">空间管理</Text>
-          <Text class="text-caption text-muted-foreground">{isCollabOwner() ? "各空间的任务、自动化与审批规则相互独立" : "你只能访问所在空间的任务"}</Text>
-        </View>
-        <View class="flex-row flex-wrap items-center gap-2 border-t border-border/40 pt-3">
-          <Text class="text-small text-muted-foreground">切换空间</Text>
-          <Each of={spaces()} key={(sp) => sp.id}>
-            {(sp) => (
-              <ChoiceChip
-                testID={`collab-space-switch-${sp().id}`}
-                label={sp().name}
-                on={currentSpaceId() === sp().id}
-                onPress={() => {
-                  if (currentSpaceId() !== sp().id) void switchCollabSpaceAction(sp().id);
-                }}
-              />
-            )}
-          </Each>
-        </View>
-        <If when={isCollabOwner()}>
-          <View class="gap-2">
-            <View class="flex-row items-center gap-2">
-              <View class="min-w-0 flex-1">
-                <Input testID="collab-space-new-input" value={newSpaceName()} onChange={({ value }) => newSpaceName.set(value)} placeholder="新空间名称，如 研发一组" autoComplete="off" class={FIELD} />
-              </View>
+            <Text class="text-caption text-muted-foreground">你的角色：{roleLabel(me()?.role ?? "owner")}</Text>
+            <If when={isCollabOwner()}>
               <Button
-                testID="collab-space-create"
-                label="新建空间"
-                size="sm"
-                disabled={collabBusy() || !newSpaceName().trim()}
-                onPress={() => {
-                  void createSpaceAction(newSpaceName(), newSpacePolicy()).then((ok) => {
-                    if (ok) newSpaceName.set("");
-                  });
-                }}
+                testID="collab-invite-toggle"
+                label={inviteOpen() ? "收起邀请" : "+ 邀请成员"}
+                variant="ghost"
+                size="xs"
+                onPress={() => inviteOpen.set(!inviteOpen())}
+              />
+            </If>
+          </View>
+        }
+      >
+        <If when={!isCollabOwner()}>
+          <View class="flex-row items-center justify-between gap-3 px-3.5 py-2.5">
+            <View class="min-w-0 flex-1 gap-0.5">
+              <View class="flex-row items-center gap-1.5">
+                <Text testID="collab-me-name" class="text-small font-medium text-foreground">{me()?.name ?? "本机用户"}</Text>
+                <View class="rounded bg-secondary px-1.5 py-0.5"><Text class="text-caption text-muted-foreground">我</Text></View>
+              </View>
+              <View class="flex-row items-center gap-1.5">
+                <Text testID="collab-me-space" class="text-caption text-muted-foreground">{currentSpaceName()}</Text>
+                <Text class="text-caption text-faint">·</Text>
+                <Text testID="collab-me-usage" class="text-caption text-muted-foreground">本月已用 {collabState()?.myUsage?.tokens ?? 0} tokens</Text>
+              </View>
+            </View>
+            <Text testID="collab-me-role" class="text-small text-muted-foreground">{roleLabel(me()?.role ?? "owner")}</Text>
+          </View>
+        </If>
+
+        <If when={isCollabOwner() && inviteOpen()}>
+          <View class="gap-2.5 border-t border-border/40 bg-secondary/30 px-3.5 py-2.5" testID="collab-invite-form">
+            <View class="flex-row items-center gap-2.5">
+              <Text class="w-8 shrink-0 text-small text-muted-foreground">姓名</Text>
+              <View class="min-w-0 flex-1">
+                <Input testID="collab-member-name-input" value={memberName()} onChange={({ value }) => memberName.set(value)} placeholder="输入成员姓名，如 小李" autoComplete="off" class={FIELD} />
+              </View>
+            </View>
+            <View class="flex-row items-center gap-2.5">
+              <Text class="w-8 shrink-0 text-small text-muted-foreground">角色</Text>
+              <Segmented
+                items={ROLES.map((r) => ({ id: r.id, label: r.label, testID: `collab-role-${r.id}` }))}
+                selected={memberRole()}
+                onSelect={(id) => memberRole.set(id as MemberRole)}
               />
             </View>
-            <View class="flex-row flex-wrap items-center gap-2">
-              <Text class="text-caption text-muted-foreground">新空间审批权限</Text>
-              <ChoiceChip testID="collab-space-new-policy-members" label="成员可审批" on={newSpacePolicy() === "members"} onPress={() => newSpacePolicy.set("members")} />
-              <ChoiceChip testID="collab-space-new-policy-owner" label="仅负责人审批" on={newSpacePolicy() === "owner_only"} onPress={() => newSpacePolicy.set("owner_only")} />
-            </View>
-          </View>
-          <View class="gap-3">
-            <Each of={spaces()} key={(sp) => sp.id}>
-              {(sp) => (
-                <View testID={`collab-space-row-${sp().id}`} class="gap-2 border-t border-border/40 pt-3">
-                  <View class="flex-row flex-wrap items-center gap-2">
-                    <Text class="text-small font-semibold text-foreground">{sp().name}</Text>
-                    <Text class="text-caption text-faint">{sp().isDefault ? "默认空间" : `${sp().memberCount} 位成员`}</Text>
-                    <View class="flex-1" />
-                    <Button
-                      testID={`collab-space-rename-btn-${sp().id}`}
-                      label={renamingSpaceId() === sp().id ? "收起" : "改名"}
-                      size="xs"
-                      variant="ghost"
-                      onPress={() => {
-                        if (renamingSpaceId() === sp().id) renamingSpaceId.set(null);
-                        else {
-                          renamingSpaceId.set(sp().id);
-                          spaceRenameDraft.set(sp().name);
-                        }
-                      }}
-                    />
-                    <If when={!sp().isDefault}>
-                      <Button testID={`collab-space-delete-${sp().id}`} label="删除" size="xs" variant="ghost" disabled={collabBusy()} onPress={() => void deleteSpaceAction(sp().id)} />
-                    </If>
-                  </View>
-                  <View class="flex-row flex-wrap items-center gap-2">
-                    <Text class="w-14 shrink-0 text-caption text-muted-foreground">审批</Text>
-                    <ChoiceChip
-                      testID={`collab-space-policy-members-${sp().id}`}
-                      label="成员可审批"
-                      on={sp().approvalPolicy === "members"}
-                      onPress={() => {
-                        if (sp().approvalPolicy !== "members") void saveSpaceAction(sp().id, { approvalPolicy: "members" });
-                      }}
-                    />
-                    <ChoiceChip
-                      testID={`collab-space-policy-owner-${sp().id}`}
-                      label="仅负责人审批"
-                      on={sp().approvalPolicy === "owner_only"}
-                      onPress={() => {
-                        if (sp().approvalPolicy !== "owner_only") void saveSpaceAction(sp().id, { approvalPolicy: "owner_only" });
-                      }}
-                    />
-                  </View>
-                  <If when={renamingSpaceId() === sp().id}>
-                    <View class="flex-row items-center gap-2">
-                      <Input testID={`collab-space-rename-input-${sp().id}`} value={spaceRenameDraft()} onChange={({ value }) => spaceRenameDraft.set(value)} class={FIELD} />
-                      <Button
-                        testID={`collab-space-rename-save-${sp().id}`}
-                        label="保存名称"
-                        size="sm"
-                        disabled={collabBusy() || !spaceRenameDraft().trim()}
-                        onPress={() => {
-                          void saveSpaceAction(sp().id, { name: spaceRenameDraft() }).then((ok) => {
-                            if (ok) renamingSpaceId.set(null);
-                          });
-                        }}
-                      />
-                    </View>
-                  </If>
-                </View>
-              )}
-            </Each>
-          </View>
-
-          {/* 默认空间名称与负责人（保留 collab-policy-* 与空间名/负责人 testID 供现有流程使用） */}
-          <View class="gap-3 border-t border-border/40 pt-3">
-            <Text class="text-small font-semibold text-foreground">空间信息</Text>
-            <View class="flex-row gap-3">
-              <View class="min-w-0 flex-1 gap-1.5">
-                <Text class="text-small text-muted-foreground">空间名称</Text>
-                <Input testID="collab-space-name-input" value={spaceName()} onChange={({ value }) => spaceName.set(value)} class={FIELD} />
-              </View>
-              <View class="min-w-0 flex-1 gap-1.5">
-                <Text class="text-small text-muted-foreground">负责人显示名</Text>
-                <Input testID="collab-owner-name-input" value={ownerName()} onChange={({ value }) => ownerName.set(value)} class={FIELD} />
-              </View>
-            </View>
-            <View class="flex-row flex-wrap items-center gap-2">
-              <Text class="text-small text-muted-foreground">默认空间审批</Text>
-              <ChoiceChip testID="collab-policy-members" label="成员也可审批" on={policy() === "members"} onPress={() => policy.set("members")} />
-              <ChoiceChip testID="collab-policy-owner" label="仅负责人审批" on={policy() === "owner_only"} onPress={() => policy.set("owner_only")} />
+            <View class="flex-row items-center gap-2.5">
+              <Text class="w-8 shrink-0 text-small text-muted-foreground">空间</Text>
+              <PopSelect
+                testID="collab-invite-space-select"
+                label={spaces().find((sp) => sp.id === inviteSpaceId())?.name ?? currentSpaceName()}
+                selectedId={inviteSpaceId()}
+                items={spaces().map((sp) => ({ id: sp.id, label: sp.name, testID: `collab-invite-space-${sp.id}` }))}
+                onSelect={(id) => inviteSpaceId.set(id)}
+                minWidth={170}
+              />
               <View class="flex-1" />
               <Button
-                testID="collab-space-save"
-                label={collabBusy() ? "保存中…" : "保存设置"}
+                testID="collab-member-add"
+                label={collabBusy() ? "处理中…" : "生成邀请"}
+                variant="primary"
                 size="sm"
-                disabled={collabBusy() || !spaceName().trim() || !ownerName().trim()}
-                onPress={() => void saveCollabWorkspace({ name: spaceName(), ownerName: ownerName(), approvalPolicy: policy() })}
+                disabled={collabBusy() || !memberName().trim()}
+                onPress={() => void submitNewMember()}
               />
+            </View>
+          </View>
+        </If>
+
+        <If when={issued() !== null}>
+          <View testID="collab-invite-box" class="gap-2 border-t border-border/40 bg-primary/[0.04] px-3.5 py-2.5">
+            <View class="flex-row flex-wrap items-center gap-2">
+              <Text class="text-small font-semibold text-foreground">「{issued()?.memberName}」的邀请令牌（仅显示一次）</Text>
+              <Text testID="collab-invite-role" class="rounded bg-primary/10 px-1.5 py-0.5 text-caption text-primary">{`角色：${roleLabel(issued()?.role ?? "member")}`}</Text>
+            </View>
+            <Text testID="collab-invite-token" class="select-text text-small font-semibold text-foreground">{issued()?.token ?? ""}</Text>
+            <If when={lan()?.enabled !== true}>
+              <View class="flex-row items-center justify-between gap-2">
+                <Text testID="collab-invite-url-warning" class="min-w-0 flex-1 text-caption text-approval">未开启局域网共享，对方暂时无法连到这台 Mac</Text>
+                <Button testID="collab-invite-enable-lan" label="去开启" variant="ghost" size="xs" onPress={() => settingsTab.set("general")} />
+              </View>
+            </If>
+            <View class="flex-row items-center justify-end gap-2">
+              <Button testID="collab-dismiss-invite" label="知道了" size="sm" variant="ghost" onPress={() => issued.set(null)} />
+              <Button testID="collab-copy-invite" label={copied() ? "已复制配对串" : "复制邀请配对串"} size="sm" variant="secondary" onPress={copyInvite} />
+            </View>
+          </View>
+        </If>
+
+        <If when={collabError() !== null}>
+          <View class="border-t border-border/40 px-3.5 py-2">
+            <Text testID="collab-error" class="text-caption text-destructive">{collabError()}</Text>
+          </View>
+        </If>
+        <If when={collabNotice() !== null}>
+          <View class="border-t border-border/40 px-3.5 py-2">
+            <Text testID="collab-notice" class="text-caption text-done">{collabNotice()}</Text>
+          </View>
+        </If>
+
+        <If when={isCollabOwner()}>
+          <View testID="collab-members-list">
+            <Each of={members()} key={(m) => m.id}>
+              {(m) => {
+                const [bg, fg] = avatarColor(m().name, m().isHost);
+                return (
+                  <View testID={`collab-member-row-${m().id}`} class="border-t border-border/40">
+                    <View class="min-h-[50px] flex-row items-center justify-between gap-3 px-3.5 py-2">
+                      <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
+                        <View class="size-7 shrink-0 items-center justify-center rounded-full" style={{ backgroundColor: bg }}>
+                          <Text class="text-small font-semibold" style={{ color: fg }}>{m().name.slice(0, 1)}</Text>
+                        </View>
+                        <View class="min-w-0 flex-1 gap-0.5">
+                          <View class="flex-row items-center gap-1.5">
+                            <Text class={`text-small font-medium ${m().active ? "text-foreground" : "text-muted-foreground"}`}>{m().name}</Text>
+                            <If when={!m().active}>
+                              <Text class="text-caption text-approval">已停用</Text>
+                            </If>
+                          </View>
+                          <Text class="truncate text-caption text-muted-foreground">{memberMetaLine(m())}</Text>
+                        </View>
+                      </View>
+                      <View class="shrink-0 flex-row items-center gap-2">
+                        <If when={!m().isHost} else={<Text class="text-small text-muted-foreground">{roleLabel(m().role)}</Text>}>
+                          <PopSelect
+                            testID={`collab-member-role-select-${m().id}`}
+                            label={roleLabel(m().role)}
+                            selectedId={m().role}
+                            minWidth={104}
+                            items={ROLES.map((r) => ({ id: r.id, label: r.label, testID: `collab-member-role-${r.id}-${m().id}` }))}
+                            onSelect={(rid) => {
+                              if (rid !== m().role) void changeCollabMember(m().id, { role: rid as MemberRole });
+                            }}
+                          />
+                        </If>
+                        <If when={!m().isHost}>
+                          <Menu
+                            presentation="auto"
+                            placement="bottom"
+                            align="end"
+                            offset={4}
+                            popupClass="min-w-[168px] rounded-[10px] border border-border/70 bg-popover p-1 shadow-xl"
+                            trigger={
+                              <BaseButton testID={`collab-member-more-${m().id}`} accessibilityLabel={`${m().name} 更多操作`} class="size-7 items-center justify-center rounded-md hover:bg-secondary">
+                                <Icon name="breeze-more" class="size-4 tint-muted-foreground" />
+                              </BaseButton>
+                            }
+                          >
+                            <MenuItem testID={`collab-member-rename-btn-${m().id}`} onSelect={() => { renamingId.set(m().id); renameDraft.set(m().name); }} class="h-8 flex-row items-center rounded-md px-2.5 hover:bg-accent">
+                              <Text class="text-small text-foreground">改名</Text>
+                            </MenuItem>
+                            <MenuItem
+                              testID={`collab-menu-space-${m().id}`}
+                              onSelect={() => memberEditor.set(memberEditor()?.id === m().id && memberEditor()?.kind === "space" ? null : { id: m().id, kind: "space" })}
+                              class="h-8 flex-row items-center rounded-md px-2.5 hover:bg-accent"
+                            >
+                              <Text class="text-small text-foreground">调整所属空间</Text>
+                            </MenuItem>
+                            <MenuItem
+                              testID={`collab-menu-quota-${m().id}`}
+                              onSelect={() => memberEditor.set(memberEditor()?.id === m().id && memberEditor()?.kind === "quota" ? null : { id: m().id, kind: "quota" })}
+                              class="h-8 flex-row items-center rounded-md px-2.5 hover:bg-accent"
+                            >
+                              <Text class="text-small text-foreground">调整月度额度</Text>
+                            </MenuItem>
+                            <MenuItem testID={`collab-member-rotate-${m().id}`} disabled={collabBusy()} onSelect={() => void rotateMember(m())} class="h-8 flex-row items-center rounded-md px-2.5 hover:bg-accent">
+                              <Text class="text-small text-foreground">轮换令牌</Text>
+                            </MenuItem>
+                            <MenuItem testID={`collab-member-toggle-${m().id}`} disabled={collabBusy()} onSelect={() => void changeCollabMember(m().id, { active: !m().active })} class="h-8 flex-row items-center rounded-md px-2.5 hover:bg-accent">
+                              <Text class="text-small text-foreground">{m().active ? "停用成员" : "启用成员"}</Text>
+                            </MenuItem>
+                            <MenuItem
+                              testID={`collab-member-remove-${m().id}`}
+                              disabled={collabBusy()}
+                              destructive
+                              onSelect={() => {
+                                if (confirmRemoveId() !== m().id) {
+                                  confirmRemoveId.set(m().id);
+                                  collabNotice.set(`再次打开 ··· 菜单点「确认移除」以移除 ${m().name}`);
+                                  setTimeout(() => { if (confirmRemoveId() === m().id) confirmRemoveId.set(null); }, 5000);
+                                  return;
+                                }
+                                confirmRemoveId.set(null);
+                                void removeCollabMemberAction(m());
+                              }}
+                              class="h-8 flex-row items-center rounded-md px-2.5 hover:bg-accent"
+                            >
+                              <Text class="text-small text-destructive">{confirmRemoveId() === m().id ? "确认移除成员" : "移除成员"}</Text>
+                            </MenuItem>
+                          </Menu>
+                        </If>
+                      </View>
+                    </View>
+                    <If when={renamingId() === m().id}>
+                      <View class="flex-row items-center gap-2 border-t border-border/40 bg-secondary/20 px-3.5 py-2">
+                        <Input testID={`collab-member-rename-input-${m().id}`} value={renameDraft()} onChange={({ value }) => renameDraft.set(value)} onSubmit={() => void saveRename(m())} submitBehavior="submit" class={FIELD} />
+                        <Button testID={`collab-member-rename-save-${m().id}`} label="保存名字" size="sm" disabled={collabBusy() || !renameDraft().trim()} onPress={() => void saveRename(m())} />
+                        <Button label="取消" variant="ghost" size="sm" onPress={() => renamingId.set(null)} />
+                      </View>
+                    </If>
+                    <If when={memberEditor()?.id === m().id && memberEditor()?.kind === "space"}>
+                      <View class="flex-row flex-wrap items-center gap-2 border-t border-border/40 bg-secondary/20 px-3.5 py-2">
+                        <Text class="text-caption text-muted-foreground">所属空间</Text>
+                        <Each of={spaces()} key={(sp) => sp.id}>
+                          {(sp) => (
+                            <Button
+                              testID={`collab-member-space-${sp().id}-${m().id}`}
+                              label={sp().name}
+                              size="xs"
+                              variant={((m().spaceId ?? "default") === sp().id) ? "primary" : "secondary"}
+                              onPress={() => {
+                                if ((m().spaceId ?? "default") !== sp().id) void changeCollabMember(m().id, { spaceId: sp().id });
+                              }}
+                            />
+                          )}
+                        </Each>
+                      </View>
+                    </If>
+                    <If when={memberEditor()?.id === m().id && memberEditor()?.kind === "quota"}>
+                      <View class="flex-row items-center gap-2 border-t border-border/40 bg-secondary/20 px-3.5 py-2">
+                        <Text class="text-caption text-muted-foreground">月度额度</Text>
+                        <Input testID={`collab-member-quota-input-${m().id}`} value={quotaDraftValue(m())} onChange={({ value }) => setQuotaDraftValue(m().id, value)} placeholder="不限 tokens" autoComplete="off" class={`${ROW_INPUT} w-[140px]`} />
+                        <Button testID={`collab-member-quota-save-${m().id}`} label="保存额度" size="sm" variant="secondary" disabled={collabBusy()} onPress={() => void saveMemberQuota(m())} />
+                        <Text class="text-caption text-faint">留空不限，0 暂停派活</Text>
+                      </View>
+                    </If>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+        </If>
+      </GroupSection>
+
+      {/* 2. 空间 */}
+      <GroupSection
+        title="空间"
+        cardTestID="collab-spaces-card"
+        action={
+          <If when={isCollabOwner()}>
+            <View class="flex-row items-center gap-1">
+              <Button testID="collab-rename-info-toggle" label={spaceInfoOpen() ? "收起" : "重命名"} variant="ghost" size="xs" onPress={() => spaceInfoOpen.set(!spaceInfoOpen())} />
+              <Button testID="collab-new-space-toggle" label={newSpaceOpen() ? "收起" : "+ 新建空间"} variant="ghost" size="xs" onPress={() => newSpaceOpen.set(!newSpaceOpen())} />
+            </View>
+          </If>
+        }
+      >
+        <SettingRow
+          divider={false}
+          label="当前空间"
+          ctrl={
+            <PopSelect
+              testID="collab-space-current-select"
+              label={currentSpaceName()}
+              selectedId={currentSpaceId()}
+              minWidth={180}
+              items={spaces().map((sp) => ({ id: sp.id, label: sp.name, testID: `collab-space-switch-${sp.id}` }))}
+              onSelect={(id) => {
+                if (id !== currentSpaceId()) void switchCollabSpaceAction(id);
+              }}
+            />
+          }
+        />
+        <Each of={spaces()} key={(sp) => sp.id}>
+          {(sp) => (
+            <View testID={`collab-space-row-${sp().id}`} class="border-t border-border/40">
+              <View class="min-h-[40px] flex-row items-center justify-between gap-3 px-3.5 py-2">
+                <View class="min-w-0 flex-1 flex-row items-center gap-2">
+                  <Text class="truncate text-small text-foreground">{sp().name}</Text>
+                  <If when={sp().isDefault} else={<Text class="text-caption text-muted-foreground">{`${sp().memberCount} 位成员`}</Text>}>
+                    <View class="rounded bg-secondary px-1.5 py-0.5"><Text class="text-caption text-muted-foreground">默认</Text></View>
+                  </If>
+                </View>
+                <View class="shrink-0 flex-row items-center gap-2">
+                  <If when={isCollabOwner()} else={<Text class="text-caption text-muted-foreground">{sp().approvalPolicy === "members" ? "成员可审批" : "仅负责人审批"}</Text>}>
+                    <PopSelect
+                      testID={`collab-space-policy-select-${sp().id}`}
+                      label={sp().approvalPolicy === "members" ? "成员可审批" : "仅负责人审批"}
+                      selectedId={sp().approvalPolicy}
+                      minWidth={124}
+                      items={[
+                        { id: "members", label: "成员可审批", testID: `collab-space-policy-members-${sp().id}` },
+                        { id: "owner_only", label: "仅负责人审批", testID: `collab-space-policy-owner-${sp().id}` },
+                      ]}
+                      onSelect={(pol) => {
+                        if (pol !== sp().approvalPolicy) void saveSpaceAction(sp().id, { approvalPolicy: pol as ApprovalPolicy });
+                      }}
+                    />
+                    <Menu
+                      presentation="auto"
+                      placement="bottom"
+                      align="end"
+                      offset={4}
+                      popupClass="min-w-[140px] rounded-[10px] border border-border/70 bg-popover p-1 shadow-xl"
+                      trigger={
+                        <BaseButton testID={`collab-space-more-${sp().id}`} accessibilityLabel={`${sp().name} 更多操作`} class="size-7 items-center justify-center rounded-md hover:bg-secondary">
+                          <Icon name="breeze-more" class="size-4 tint-muted-foreground" />
+                        </BaseButton>
+                      }
+                    >
+                      <MenuItem
+                        testID={`collab-space-rename-btn-${sp().id}`}
+                        onSelect={() => {
+                          if (renamingSpaceId() === sp().id) renamingSpaceId.set(null);
+                          else { renamingSpaceId.set(sp().id); spaceRenameDraft.set(sp().name); }
+                        }}
+                        class="h-8 flex-row items-center rounded-md px-2.5 hover:bg-accent"
+                      >
+                        <Text class="text-small text-foreground">重命名空间</Text>
+                      </MenuItem>
+                      <If when={!sp().isDefault}>
+                        <MenuItem testID={`collab-space-delete-${sp().id}`} destructive disabled={collabBusy()} onSelect={() => void deleteSpaceAction(sp().id)} class="h-8 flex-row items-center rounded-md px-2.5 hover:bg-accent">
+                          <Text class="text-small text-destructive">删除空间</Text>
+                        </MenuItem>
+                      </If>
+                    </Menu>
+                  </If>
+                </View>
+              </View>
+              <If when={renamingSpaceId() === sp().id && isCollabOwner()}>
+                <View class="flex-row items-center gap-2 border-t border-border/40 bg-secondary/20 px-3.5 py-2">
+                  <Input testID={`collab-space-rename-input-${sp().id}`} value={spaceRenameDraft()} onChange={({ value }) => spaceRenameDraft.set(value)} class={FIELD} />
+                  <Button testID={`collab-space-rename-save-${sp().id}`} label="保存名称" size="sm" onPress={() => { void saveSpaceAction(sp().id, { name: spaceRenameDraft() }).then((ok) => { if (ok) renamingSpaceId.set(null); }); }} />
+                </View>
+              </If>
+            </View>
+          )}
+        </Each>
+
+        <If when={newSpaceOpen() && isCollabOwner()}>
+          <View class="gap-2.5 border-t border-border/40 bg-secondary/20 px-3.5 py-2.5">
+            <View class="flex-row items-center gap-2">
+              <Input testID="collab-space-new-input" value={newSpaceName()} onChange={({ value }) => newSpaceName.set(value)} placeholder="新空间名称，如 研发一组" autoComplete="off" class={FIELD} />
+              <Button testID="collab-space-create" label="新建空间" variant="secondary" size="sm" disabled={collabBusy() || !newSpaceName().trim()} onPress={() => { void createSpaceAction(newSpaceName(), newSpacePolicy()).then((ok) => { if (ok) { newSpaceName.set(""); newSpaceOpen.set(false); } }); }} />
+            </View>
+            <View class="flex-row items-center gap-2">
+              <Text class="text-caption text-muted-foreground">审批权限</Text>
+              <Segmented
+                items={[
+                  { id: "members", label: "成员可审批", testID: "collab-space-new-policy-members" },
+                  { id: "owner_only", label: "仅负责人审批", testID: "collab-space-new-policy-owner" },
+                ]}
+                selected={newSpacePolicy()}
+                onSelect={(id) => newSpacePolicy.set(id as ApprovalPolicy)}
+              />
+            </View>
+          </View>
+        </If>
+
+        <If when={spaceInfoOpen() && isCollabOwner()}>
+          <View class="gap-2.5 border-t border-border/40 bg-secondary/20 px-3.5 py-2.5">
+            <View class="flex-row items-center gap-2.5">
+              <Text class="w-16 shrink-0 text-small text-muted-foreground">空间名称</Text>
+              <View class="min-w-0 flex-1"><Input testID="collab-space-name-input" value={spaceName()} onChange={({ value }) => spaceName.set(value)} class={FIELD} /></View>
+            </View>
+            <View class="flex-row items-center gap-2.5">
+              <Text class="w-16 shrink-0 text-small text-muted-foreground">我的显示名</Text>
+              <View class="min-w-0 flex-1"><Input testID="collab-owner-name-input" value={ownerName()} onChange={({ value }) => ownerName.set(value)} class={FIELD} /></View>
+            </View>
+            <View class="flex-row flex-wrap items-center gap-2.5">
+              <Text class="w-16 shrink-0 text-small text-muted-foreground">审批策略</Text>
+              <Segmented
+                items={[
+                  { id: "members", label: "成员也可审批", testID: "collab-policy-members" },
+                  { id: "owner_only", label: "仅负责人审批", testID: "collab-policy-owner" },
+                ]}
+                selected={policy()}
+                onSelect={(id) => policy.set(id as ApprovalPolicy)}
+              />
+              <View class="flex-1" />
+              <Button testID="collab-space-save" label={collabBusy() ? "保存中…" : "保存设置"} size="sm" disabled={collabBusy() || !spaceName().trim() || !ownerName().trim()} onPress={() => void saveCollabWorkspace({ name: spaceName(), ownerName: ownerName(), approvalPolicy: policy() })} />
             </View>
           </View>
         </If>
         <If when={collabError() !== null}>
-          <Text testID="collab-space-error" class="text-small text-destructive">{collabError()}</Text>
+          <View class="border-t border-border/40 px-3.5 py-2">
+            <Text testID="collab-space-error" class="text-caption text-destructive">{collabError()}</Text>
+          </View>
         </If>
-      </View>
+      </GroupSection>
 
-      {/* 4. 局域网共享入口 */}
-      <If when={isCollabOwner()}>
-        <View class={CARD}>
-          <View class="flex-row items-center gap-3">
-            <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="text-body font-semibold text-foreground">局域网共享入口</Text>
-              <Text class="text-caption text-muted-foreground">开启后，同一局域网内的成员可通过配对连接这台 Mac。</Text>
-            </View>
-            <Button
-              testID="collab-lan-toggle"
-              label={lanBusy() ? "切换中…" : lan()?.enabled ? "关闭局域网共享" : "开启局域网共享"}
-              size="sm"
-              variant={lan()?.enabled ? "secondary" : "primary"}
-              disabled={lanBusy()}
-              onPress={() => void toggleLan()}
-            />
-          </View>
-          <If when={lan()?.enabled}>
-            <View class="gap-1 border-t border-border/40 pt-2.5" testID="collab-lan-urls">
-              <Each of={lan()?.urls ?? []} key={(u) => u}>
-                {(u) => <Text class="text-small text-foreground">{u()}</Text>}
-              </Each>
-            </View>
-          </If>
-          <If when={lanMsg() !== null}>
-            <Text class="text-caption text-muted-foreground">{lanMsg()}</Text>
-          </If>
-        </View>
-      </If>
-
-      {/* 5. 我的远程推送 */}
-      <View testID="collab-my-push-card" class={CARD}>
-        <View class="gap-0.5">
-          <Text class="text-body font-semibold text-foreground">我的远程推送</Text>
-          <Text class="text-caption text-muted-foreground">只推给你个人的 Bark、企业微信或 Webhook，独立于全局推送开关。</Text>
-        </View>
-        <View class="flex-row flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/40 pt-3">
-          <View class="flex-row items-center gap-2">
-            <Text class="text-small text-muted-foreground">开关</Text>
-            <ChoiceChip testID="collab-mypush-enabled" label={pushEnabled() ? "已开启" : "已关闭"} on={pushEnabled()} onPress={() => pushEnabled.set(!pushEnabled())} />
-          </View>
-          <View class="flex-row flex-wrap items-center gap-2">
-            <Text class="text-small text-muted-foreground">范围</Text>
-            <ChoiceChip testID="collab-mypush-events-attention" label="仅待审批与失败" on={pushEvents() === "attention"} onPress={() => pushEvents.set("attention")} />
-            <ChoiceChip testID="collab-mypush-events-all" label="包含任务完成" on={pushEvents() === "all"} onPress={() => pushEvents.set("all")} />
-          </View>
-        </View>
-        <View class="gap-2">
-          <Input
-            testID="collab-mypush-bark"
-            value={pushBark()}
-            onChange={({ value }) => pushBark.set(value)}
-            placeholder={myPush()?.bark.configured ? `Bark 已配置（${myPush()?.bark.host ?? ""}），留空保持不变` : "Bark 地址，如 https://api.day.app/你的Key"}
-            autoComplete="off"
-            class={FIELD}
+      {/* 3. 共享与个人推送 */}
+      <GroupSection title="共享与个人推送" cardTestID="collab-my-push-card">
+        <SettingRow
+          divider={false}
+          label="我的个人推送"
+          tip="只推给你个人的 Bark、企业微信或 Webhook，独立于全局推送开关；开启后展开地址设置"
+          ctrl={
+            <SettingsSwitch testID="collab-mypush-enabled" accessibilityLabel="我的个人推送开关" checked={pushEnabled()} onChange={() => pushEnabled.set(!pushEnabled())} />
+          }
+        />
+        <If when={pushEnabled()}>
+          <SettingRow
+            label="推送范围"
+            ctrl={
+              <Segmented
+                items={[
+                  { id: "attention", label: "仅待审批与失败", testID: "collab-mypush-events-attention" },
+                  { id: "all", label: "包含任务完成", testID: "collab-mypush-events-all" },
+                ]}
+                selected={pushEvents()}
+                onSelect={(id) => pushEvents.set(id as "attention" | "all")}
+              />
+            }
           />
-          <Input
-            testID="collab-mypush-wechat"
-            value={pushWechat()}
-            onChange={({ value }) => pushWechat.set(value)}
-            placeholder={myPush()?.wechat.configured ? `企业微信已配置（${myPush()?.wechat.host ?? ""}），留空保持不变` : "企业微信机器人 Webhook（可选）"}
-            autoComplete="off"
-            class={FIELD}
-          />
-          <Input
-            testID="collab-mypush-webhook"
-            value={pushWebhook()}
-            onChange={({ value }) => pushWebhook.set(value)}
-            placeholder={myPush()?.webhook.configured ? `Webhook 已配置（${myPush()?.webhook.host ?? ""}），留空保持不变` : "自定义 Webhook 地址（可选）"}
-            autoComplete="off"
-            class={FIELD}
-          />
-        </View>
-        <Text class="text-caption text-faint">提示：清空输入框后保存不会删除原地址；如需删除请点「清除并关闭」。</Text>
-        <View class="flex-row flex-wrap items-center gap-2">
-          <Button testID="collab-mypush-save" label={pushBusy() ? "处理中…" : "保存我的推送"} size="sm" disabled={pushBusy()} onPress={() => void doSaveMyPush()} />
-          <Button testID="collab-mypush-test" label="发送测试推送" size="sm" variant="secondary" disabled={pushBusy()} onPress={() => void doTestMyPush()} />
-          <Button testID="collab-mypush-clear" label="清除并关闭" size="sm" variant="ghost" disabled={pushBusy()} onPress={() => void doClearMyPushUrls()} />
-        </View>
+          <View class="gap-2 border-t border-border/40 bg-secondary/20 px-3.5 py-2.5">
+            <Input testID="collab-mypush-bark" value={pushBark()} onChange={({ value }) => pushBark.set(value)} placeholder={myPush()?.bark.configured ? `Bark 已配置（${myPush()?.bark.host ?? ""}），留空保持不变` : "Bark 地址，如 https://api.day.app/你的Key"} autoComplete="off" class={FIELD} />
+            <Input testID="collab-mypush-wechat" value={pushWechat()} onChange={({ value }) => pushWechat.set(value)} placeholder={myPush()?.wechat.configured ? `企业微信已配置（${myPush()?.wechat.host ?? ""}），留空保持不变` : "企业微信机器人 Webhook（可选）"} autoComplete="off" class={FIELD} />
+            <Input testID="collab-mypush-webhook" value={pushWebhook()} onChange={({ value }) => pushWebhook.set(value)} placeholder={myPush()?.webhook.configured ? `Webhook 已配置（${myPush()?.webhook.host ?? ""}），留空保持不变` : "自定义 Webhook 地址（可选）"} autoComplete="off" class={FIELD} />
+          </View>
+          <View class="flex-row items-center justify-end gap-2 border-t border-border/40 px-3.5 py-2">
+            <Button testID="collab-mypush-clear" label="清除并关闭" size="sm" variant="ghost" disabled={pushBusy()} onPress={() => void doClearMyPushUrls()} />
+            <Button testID="collab-mypush-test" label="发送测试推送" size="sm" variant="secondary" disabled={pushBusy()} onPress={() => void doTestMyPush()} />
+            <Button testID="collab-mypush-save" label={pushBusy() ? "处理中…" : "保存我的推送"} size="sm" variant="primary" disabled={pushBusy()} onPress={() => void doSaveMyPush()} />
+          </View>
+        </If>
         <If when={pushMsg() !== null}>
-          <Text testID="collab-mypush-msg" class={`text-small ${pushMsgOk() ? "text-done" : "text-destructive"}`}>{pushMsg()}</Text>
+          <View class="border-t border-border/40 px-3.5 py-2">
+            <Text testID="collab-mypush-msg" class={`text-caption ${pushMsgOk() ? "text-done" : "text-destructive"}`}>{pushMsg()}</Text>
+          </View>
         </If>
-      </View>
+        <If when={isCollabOwner()}>
+          <SettingRow
+            label="局域网连接与配对"
+            ctrl={
+              <>
+                <Button testID="collab-lan-goto-general" label="前往通用设置" variant="ghost" size="sm" onPress={() => settingsTab.set("general")} />
+                <Icon name="breeze-chevron-right" class="size-3.5 tint-muted-foreground" />
+              </>
+            }
+          />
+        </If>
+      </GroupSection>
     </View>
   );
 }

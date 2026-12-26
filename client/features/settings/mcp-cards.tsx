@@ -1,7 +1,7 @@
 import { Clipboard, Text, View, effect, signal } from "nsh";
 import { Input } from "nsh/base";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
-import { CARD, SettingsButton as Button } from "./shared";
+import { CARD, SettingsButton as Button, SettingRow, SettingsSwitch } from "./shared";
 import type { McpServerDto } from "../core/api";
 import {
   createMcpServerApi,
@@ -375,35 +375,40 @@ export function McpReverseCard() {
   };
 
   return (
-    <View testID="mcp-reverse-card" class={CARD}>
-      <View class="flex-row items-start justify-between gap-3">
-        <View class="min-w-0 flex-1 gap-1">
-          <Text class="text-body font-semibold text-foreground">开放给外部 Agent（MCP 服务）</Text>
-          <Text class="text-caption text-muted-foreground">允许 Cursor、Claude Code 向 SuperBot 派活；敏感操作仍需在这里审批</Text>
-        </View>
-        <Button
-          testID="mcp-reverse-toggle"
-          label={busy() ? "切换中…" : enabled() ? "已开启 · 点击关闭" : "开启服务"}
-          variant={enabled() ? "secondary" : "primary"}
-          size="sm"
-          disabled={busy()}
-          onPress={toggle}
-        />
-      </View>
+    <View testID="mcp-reverse-card">
+      <SettingRow
+        label="开放给外部 Agent"
+        tip="把 SuperBot 作为 MCP 服务暴露给 Cursor、Claude Code（/mcp）；敏感操作仍需在这里审批"
+        ctrl={
+          <SettingsSwitch
+            testID="mcp-reverse-toggle"
+            accessibilityLabel="开放给外部 Agent 开关"
+            checked={enabled()}
+            disabled={busy()}
+            onChange={toggle}
+          />
+        }
+      />
       <If when={enabled()}>
-        <View class="gap-1 border-t border-border/40 pt-3">
-          <Text class="text-small text-foreground">端点地址：{url()}</Text>
-          <Text class="text-caption text-faint">工具：{tools().join("、")}</Text>
-        </View>
-        <View class="flex-row justify-end">
-          <Button testID="mcp-reverse-copy" label="复制完整 MCP 配置 JSON" variant="ghost" size="sm" disabled={busy()} onPress={copyConfig} />
+        <View class="gap-1.5 border-t border-border/40 bg-secondary/30 px-3.5 py-2.5">
+          <View class="flex-row items-center justify-between gap-3">
+            <View class="min-w-0 flex-1 gap-0.5">
+              <Text class="truncate text-small text-foreground">端点地址：{url()}</Text>
+              <Text class="text-caption text-muted-foreground">工具：{tools().join("、")}</Text>
+            </View>
+            <Button testID="mcp-reverse-copy" label="复制 MCP 配置 JSON" variant="secondary" size="sm" disabled={busy()} onPress={copyConfig} />
+          </View>
         </View>
       </If>
       <If when={error()}>
-        <Text class="text-caption text-destructive">{error()}</Text>
+        <View class="border-t border-border/40 px-3.5 py-2">
+          <Text class="text-caption text-destructive">{error()}</Text>
+        </View>
       </If>
       <If when={msg()}>
-        <Text testID="mcp-reverse-msg" class="text-caption text-done">{msg()}</Text>
+        <View class="border-t border-border/40 px-3.5 py-2">
+          <Text testID="mcp-reverse-msg" class="text-caption text-done">{msg()}</Text>
+        </View>
       </If>
     </View>
   );

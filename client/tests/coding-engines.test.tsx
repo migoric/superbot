@@ -180,9 +180,10 @@ test("桌面：编程选项默认不带 codeOpts，显式选 Kimi/只读方案/�
 
   await app.press("id:open-settings-side");
   await app.waitFor("id:code-options-panel");
-  await app.waitFor("id:code-cwd-0");
   await app.press("id:code-engine-kimi");
   await app.press("id:code-mode-plan");
+  await app.press("id:code-cwd-select");
+  await app.waitFor("id:code-cwd-0");
   await app.press("id:code-cwd-0");
   await app.press("id:settings-close");
   await app.waitFor("id:settings-panel", { state: "gone" });
@@ -228,6 +229,8 @@ test("桌面：默认编程参数启动时从 superdesk 恢复，修改与重置
   await app.press("id:open-settings-side");
   await app.waitFor("id:code-options-panel");
   await app.press("id:code-engine-kimi");
+  await app.press("id:code-cwd-select");
+  await app.waitFor("id:code-cwd-auto");
   await app.press("id:code-cwd-auto");
   await app.waitUntil(
     () => fake.codeDefaults.engine === "kimi" && fake.codeDefaults.cwd === "" && fake.codeDefaults.mode === "plan",

@@ -4,6 +4,9 @@ import alert from "../assets/icons/alert.svg";
 import arrowUp from "../assets/icons/arrow-up.svg";
 import checkCircle from "../assets/icons/check-circle.svg";
 import chevronDown from "../assets/icons/chevron-down.svg";
+import chevronsUpDown from "../assets/icons/chevrons-up-down.svg";
+import infoIcon from "../assets/icons/info.svg";
+import cpuIcon from "../assets/icons/cpu.svg";
 import chevronLeft from "../assets/icons/chevron-left.svg";
 import chevronRight from "../assets/icons/chevron-right.svg";
 import circle from "../assets/icons/circle.svg";
@@ -77,6 +80,9 @@ const ICONS = {
   "arrow-up": arrowUp,
   "check-circle": checkCircle,
   "chevron-down": chevronDown,
+  "chevrons-up-down": chevronsUpDown,
+  info: infoIcon,
+  cpu: cpuIcon,
   "chevron-left": chevronLeft,
   "chevron-right": chevronRight,
   circle,

@@ -104,6 +104,8 @@ test("桌面复制配对：回环读取到完整密钥时复制标准「地址+�
   await app.waitFor("id:open-settings-side");
   await app.press("id:open-settings-side");
   await app.press("id:settings-tab-general");
+  await app.waitFor("id:settings-lan-toggle");
+  await app.press("id:settings-lan-toggle");
   await app.waitFor("id:settings-lan-copy");
   await app.press("id:settings-lan-copy");
   await app.waitUntil(() => app.clipboard() !== null && app.clipboard()!.includes("sbp_loopback_full_key_1234567890"));

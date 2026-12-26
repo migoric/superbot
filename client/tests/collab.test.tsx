@@ -24,6 +24,8 @@ test("桌面负责人：协作空间页可设置审批策略、邀请成员一�
   await app.waitFor("id:collab-tab");
   await app.waitUntil(() => app.requests().some((r) => r.url.endsWith("/collab/state")));
 
+  await app.press("id:collab-rename-info-toggle");
+  await app.waitFor("id:collab-owner-name-input");
   await app.clear("id:collab-owner-name-input");
   await app.type("id:collab-owner-name-input", "老周");
   await app.press("id:collab-policy-owner");
@@ -33,6 +35,8 @@ test("桌面负责人：协作空间页可设置审批策略、邀请成员一�
   expect(wsPatch?.body).toContain('"ownerName":"老周"');
   expect(wsPatch?.body).toContain('"approvalPolicy":"owner_only"');
 
+  await app.press("id:collab-invite-toggle");
+  await app.waitFor("id:collab-member-name-input");
   await app.type("id:collab-member-name-input", "小李");
   await app.press("id:collab-role-member");
   await app.press("id:collab-member-add");
@@ -45,11 +49,15 @@ test("桌面负责人：协作空间页可设置审批策略、邀请成员一�
   await app.waitFor("id:collab-invite-box", { state: "gone" });
   expect(app.texts()).not.toContain("sbt_fake_mb_fake_1_only_once_token_9f8e7d");
 
+  await app.press("id:collab-member-role-select-mb_fake_1");
+  await app.waitFor("id:collab-member-role-viewer-mb_fake_1");
   await app.press("id:collab-member-role-viewer-mb_fake_1");
   await app.waitUntil(() =>
     app.requests().some((r) => r.method === "PATCH" && r.url.endsWith("/collab/members/mb_fake_1") && (r.body ?? "").includes('"role":"viewer"')),
   );
 
+  await app.press("id:collab-member-more-mb_fake_1");
+  await app.waitFor("id:collab-member-rotate-mb_fake_1");
   await app.press("id:collab-member-rotate-mb_fake_1");
   await app.waitFor("text:sbt_fake_rotated_mb_fake_1_token_112233");
   expect(app.requests().some((r) => r.method === "POST" && r.url.endsWith("/collab/members/mb_fake_1/rotate"))).toBe(true);
@@ -154,6 +162,8 @@ test("桌面负责人：邀请卡片角色以真实成员为准，未开局域�
   await app.press("id:settings-tab-collab");
   await app.waitFor("id:collab-tab");
 
+  await app.press("id:collab-invite-toggle");
+  await app.waitFor("id:collab-member-name-input");
   await app.type("id:collab-member-name-input", "小只");
   await app.press("id:collab-role-viewer");
   await app.press("id:collab-member-add");
@@ -162,10 +172,14 @@ test("桌面负责人：邀请卡片角色以真实成员为准，未开局域�
   expect(app.texts()).toContain("角色：只读成员");
   expect(app.shows("id:collab-invite-url-warning")).toBe(true);
 
-  await app.press("id:collab-lan-toggle");
-  await app.waitFor("text:已开启局域网监听。本机已自动保存访问密钥；把成员令牌发给其他成员，他们用自己的令牌连接。");
-  await app.waitFor("id:collab-invite-url-warning", { state: "gone" });
+  await app.press("id:collab-invite-enable-lan");
+  await app.waitFor("id:settings-lan-toggle");
+  await app.press("id:settings-lan-toggle");
+  await app.waitFor("id:settings-lan-hint");
   expect(app.texts()).toContain("http://192.168.31.116:8788");
+  await app.press("id:settings-tab-collab");
+  await app.waitFor("id:collab-tab");
+  await app.waitFor("id:collab-invite-url-warning", { state: "gone" });
 
   await resetCollabGlobals();
 });
@@ -299,6 +313,8 @@ test("桌面负责人：成员改名撞名提示错误、改名成功后列表�
   await app.press("id:open-settings-side");
   await app.press("id:settings-tab-collab");
   await app.waitFor("id:collab-tab");
+  await app.press("id:collab-member-more-mb_an");
+  await app.waitFor("id:collab-member-rename-btn-mb_an");
   await app.press("id:collab-member-rename-btn-mb_an");
   await app.waitFor("id:collab-member-rename-input-mb_an");
   await app.clear("id:collab-member-rename-input-mb_an");

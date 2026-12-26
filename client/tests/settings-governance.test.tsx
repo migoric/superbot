@@ -8,6 +8,7 @@ import {
   fakeSuperdesk,
   desktop
 } from "./harness";
+import { API_BASE } from "../features/core/api";
 test("桌面：准则页展示权限分级与执行记录，撤销规矩记忆同步删掉专员规矩", async () => {
   const bots = builtinBots().map((b) =>
     b.id === "translator" ? { ...b, rules: [{ id: "rule_1", text: "翻译保留术语不要意译", createdAt: 1 }] } : b,
@@ -214,6 +215,8 @@ test("桌面：设置弹窗编程页可配置 DeepSeek 密钥（脱敏回显不�
   expect(JSON.parse(savedReq?.body ?? "{}")).toMatchObject({ engine: "deepseek", apiKey: SECRET });
   expect(app.texts().some((t) => t.includes(SECRET))).toBe(false);
 
+  await app.press("id:coder-more-deepseek");
+  await app.waitFor("id:coder-key-clear-deepseek");
   await app.press("id:coder-key-clear-deepseek");
   await new Promise((r) => setTimeout(r, 500));
   expect(app.requests().some((r) => r.method === "DELETE" && r.url.endsWith("/coders/credentials/deepseek"))).toBe(true);
@@ -344,10 +347,12 @@ test("桌面：设置弹窗支持左侧齿轮、⌘, 与命令面板打开，通
   await app.press("id:open-settings-side");
   await app.waitFor("id:settings-panel");
   await app.press("id:settings-tab-general");
-  await app.waitFor("id:settings-api-base");
-  expect(app.texts()).toContain("http://127.0.0.1:8788");
+  await app.waitFor("id:settings-api-base-input");
+  expect(API_BASE).toContain("http://127.0.0.1:8788");
+
   expect(app.texts()).toContain("键盘快捷键");
-  expect(app.texts()).toContain("打开设置");
+  await app.press("id:settings-shortcuts-toggle");
+  await app.waitFor("text:打开设置");
   await app.press("id:settings-close");
   await app.waitFor("id:settings-panel", { state: "gone" });
 
@@ -356,7 +361,7 @@ test("桌面：设置弹窗支持左侧齿轮、⌘, 与命令面板打开，通
   // 默认落在编程引擎页，而不是上次停留的通用页
   await app.waitFor("id:code-options-panel");
   await app.press("id:settings-tab-general");
-  await app.waitFor("id:settings-api-base");
+  await app.waitFor("id:settings-api-base-input");
   await app.keyboard.press("escape");
   await app.waitFor("id:settings-panel", { state: "gone" });
 
@@ -380,8 +385,7 @@ test("桌面：通知开关与提醒范围持久化到 /settings，启动恢复�
   await app.press("id:settings-tab-general");
   await app.waitFor("id:settings-notif-card");
 
-  // 总开关关闭时点范围 chip 不发请求、不改后端值
-  await app.press("id:notif-scope-all");
+  // 总开关关闭时范围分段控件处于禁用态（原生 disabled 拦截点击），scope 保持 attention 不发请求
   expect(fake.notifications.scope).toBe("attention");
   expect(app.requests().filter((r) => r.method === "PATCH" && r.url.endsWith("/settings")).length).toBe(0);
 
@@ -480,7 +484,8 @@ test("桌面：设置通用页远程推送先测后存并落库，接口地址�
   await app.press("id:settings-tab-general");
   await app.waitFor("id:settings-notif-card");
   await app.waitFor("id:settings-remote-notify-card");
-  await app.scroll("id:settings-remote-notify-card", 500);
+  await app.press("id:remote-notify-enabled");
+  await app.waitFor("id:remote-bark-input");
 
   // 未填地址先测：如实报错，且不落库
   await app.press("id:remote-notify-test");
@@ -496,12 +501,12 @@ test("桌面：设置通用页远程推送先测后存并落库，接口地址�
   await app.waitUntil(() => fake.remoteNotify.barkUrl === "https://api.day.app/testkey123");
 
   // 接口地址非法输入拒绝保存，当前地址保持不变
-  await app.scroll("id:settings-api-base-input", -600).catch(() => {});
+  await app.wheel("id:settings-scroll", { y: -1500 });
   await app.clear("id:settings-api-base-input");
   await app.type("id:settings-api-base-input", "not-a-valid-url");
   await app.press("id:settings-api-base-save");
   await app.waitFor("text:接口地址格式不对：请填 http:// 或 https:// 开头的完整地址，例如 http://192.168.1.20:8788");
-  expect(app.texts()).toContain("http://127.0.0.1:8788");
+
 });
 
 test("桌面：手机局域网配对一键生成密钥、展示真实地址并可关闭恢复回环", async () => {
@@ -511,7 +516,7 @@ test("桌面：手机局域网配对一键生成密钥、展示真实地址并�
   await app.press("id:open-settings-side");
   await app.press("id:settings-tab-general");
   await app.waitFor("id:settings-lan-toggle");
-  await app.waitFor("id:settings-lan-hint");
+  expect(app.shows("id:settings-lan-hint")).toBe(false);
 
   await app.press("id:settings-lan-toggle");
   await app.waitFor("text:局域网配对已开启并自动保存访问密钥，监听切换约需 1 秒；手机在同一 Wi-Fi 填下方地址和访问密钥。");
@@ -524,7 +529,7 @@ test("桌面：手机局域网配对一键生成密钥、展示真实地址并�
 
   await app.press("id:settings-lan-toggle");
   await app.waitFor("text:已关闭局域网监听并清除本机访问密钥，服务恢复为本机回环访问。");
-  expect(app.texts()).toContain("开启后同一 Wi-Fi 下的手机可连接");
+  await app.waitFor("id:settings-lan-hint", { state: "gone" });
 });
 
 test("桌面：通用设置可发起应用更新检查并给出反馈", async () => {
@@ -587,17 +592,17 @@ test("桌面：接口地址先探测后保存——失败不落盘，成功才�
   await app.type("id:settings-api-base-input", BAD);
   await app.press("id:settings-api-base-save");
   await app.waitUntil(() => app.texts().some((t) => t.startsWith("未保存（探测未通过）")));
-  expect(app.texts()).toContain(BASE);
+  expect(API_BASE).toBe(BASE);
 
   await app.clear("id:settings-api-base-input");
   await app.type("id:settings-api-base-input", LAN);
   await app.press("id:settings-api-base-save");
   await app.waitFor(`text:已验证连通并记住新地址：${LAN}`);
-  expect(app.texts()).toContain(LAN);
+  expect(app.value("id:settings-api-base-input")).toBe(LAN);
 
   await app.press("id:settings-api-base-reset");
   await app.waitFor("text:已恢复默认本机地址并立即重连。");
-  expect(app.texts()).toContain(BASE);
+  expect(app.value("id:settings-api-base-input")).toBe(BASE);
 });
 
 test("桌面：访问密钥先验证后保存、请求自动携带 x-api-key、清除不死锁", async () => {

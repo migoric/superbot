@@ -1,309 +1,105 @@
-import { effect, signal, Text, View } from "nsh";
-import { Button as BaseButton, Input } from "nsh/base";
-import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
-import { CARD, SettingsButton as Button } from "./shared";
+import { Text, View } from "nsh";
+import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
+import { CARD, ENGINE_FALLBACK, ENGINES, FIELD, GroupSection, PopSelect, Segmented, SettingRow, SettingsButton as Button } from "./shared";
 import { Icon } from "../../ui/icon";
 import { MONO } from "../../ui/foundation/type";
-import { settingsHydrated, closeCoderKeyDialog, coderCredentials, coderKeyBaseUrl, coderKeyDialogEngine, coderKeyError, coderKeyInput, coderKeyModel, coderKeySaving, coderKeyClearing, coders, codeCwd, codeDefaultsError, codeDefaultsSaving, codeEngine, codeMode, codeSummaryLabel, openCoderKeyDialog, projectOptions, removeCoderKey, resetCodeDefaults, setCodeCwd, setCodeEngine, setCodeMode, submitCoderKey } from "../state/store";
-import { FIELD, ENGINES, ENGINE_FALLBACK, ChoiceChip } from "./shared";
 import {
-  applyDiscoveredCandidate,
-  clearSavedRouterConfig,
-  discoverApplyingId,
-  discoveredCandidates,
-  discoverLoading,
-  loadDiscoveredModels,
-  loadRouterModels,
-  refreshRouterConfig,
-  routerBaseUrlInput,
-  routerConfig,
-  routerConfigError,
-  routerConfigMessage,
-  routerConfigSaving,
-  routerFallbackInput,
-  routerKeyInput,
-  routerModelInput,
-  routerProtocolInput,
-  routerModels,
-  routerModelsLoading,
-  submitRouterConfig,
-} from "../state/router-config";
-
-export function RouterModelCard() {
-  effect(() => {
-    // 放到宏任务里执行，避免 loadDiscoveredModels 读取 discoverLoading 被 effect 追踪成反复重跑
-    const timer = setTimeout(() => {
-      void refreshRouterConfig();
-      void loadDiscoveredModels(false);
-    }, 0);
-    return () => clearTimeout(timer);
-  });
-  const config = () => routerConfig();
-  const candidateModelPick = signal<Record<string, string>>({});
-  const normUrl = (u?: string) => (u ?? "").trim().replace(/\/+$/, "");
-  const setProtocol = (p: "anthropic" | "openai") => {
-    if (routerProtocolInput() === p) return;
-    routerProtocolInput.set(p);
-    routerModels.set([]);
-    if (p === "openai") {
-      if (!routerBaseUrlInput().trim() || /api\.anthropic\.com/i.test(routerBaseUrlInput())) {
-        routerBaseUrlInput.set("http://127.0.0.1:1234");
-      }
-    } else if (/127\.0\.0\.1:1234/.test(routerBaseUrlInput())) {
-      routerBaseUrlInput.set("https://api.anthropic.com");
-    }
-  };
-  return (
-    <View class={CARD} testID="router-model-card">
-      <View class="gap-1">
-        <View class="flex-row flex-wrap items-center gap-2">
-          <Text class="text-body font-semibold text-foreground">模型服务</Text>
-          <View class={`size-2 rounded-full ${config()?.configured ? "bg-done" : "bg-approval"}`} />
-          <Text class="text-caption text-muted-foreground">{config()?.configured ? `已配置 ${config()?.preview ?? ""}` : "尚未配置"}</Text>
-          <If when={config()?.sourceLabel != null}>
-            <Text class="text-caption text-faint">· {config()?.sourceLabel}</Text>
-          </If>
-          <View class="flex-1" />
-          <Button
-            testID="router-fetch-models"
-            label={routerModelsLoading() ? "读取中…" : "读取模型"}
-            variant="ghost"
-            size="sm"
-            disabled={routerModelsLoading()}
-            onPress={() => void loadRouterModels()}
-          />
-        </View>
-      </View>
-      <View class="gap-1.5">
-        <Text class="text-small font-medium text-foreground">接口协议</Text>
-        <View class="flex-row flex-wrap items-center gap-2">
-          <ChoiceChip testID="router-proto-anthropic" label="Anthropic" on={routerProtocolInput() === "anthropic"} onPress={() => setProtocol("anthropic")} />
-          <ChoiceChip testID="router-proto-openai" label="OpenAI 兼容" on={routerProtocolInput() === "openai"} onPress={() => setProtocol("openai")} />
-        </View>
-        <If when={routerProtocolInput() === "openai"}>
-          <Text class="text-caption text-muted-foreground">本机 127.0.0.1 / localhost 服务无需 API Key，也不计费用。</Text>
-        </If>
-      </View>
-      <View class="gap-1.5">
-        <Text class="text-small font-medium text-foreground">API Key</Text>
-        <Input
-          testID="router-key-input"
-          masked
-          value={routerKeyInput()}
-          onChange={({ value }) => routerKeyInput.set(value)}
-          placeholder={config()?.configured ? "留空沿用当前密钥" : routerProtocolInput() === "openai" ? "本机服务可留空免密钥；云端粘贴 API Key" : "粘贴主模型 API Key"}
-          autoComplete="off"
-          class={FIELD}
-        />
-      </View>
-      <View class="w-full flex-row items-start gap-3">
-        <View class="min-w-0 flex-1 gap-1.5">
-          <View class="h-7 w-full flex-row items-center">
-            <Text class="shrink-0 text-small font-medium text-foreground">主模型</Text>
-          </View>
-          <Input testID="router-model-input" value={routerModelInput()} onChange={({ value }) => routerModelInput.set(value)} class={FIELD} />
-        </View>
-        <View class="min-w-0 flex-1 gap-1.5">
-          <View class="h-7 w-full flex-row items-center">
-            <Text class="shrink-0 text-small font-medium text-foreground">备用模型（逗号分隔）</Text>
-          </View>
-          <Input testID="router-fallback-input" value={routerFallbackInput()} onChange={({ value }) => routerFallbackInput.set(value)} placeholder="限流或网关失败时自动切换" class={FIELD} />
-        </View>
-      </View>
-      <If when={routerModels().length > 0}>
-        <View class="flex-row flex-wrap items-center gap-2" testID="router-models-list">
-          <Each of={routerModels()} key={(m) => m}>
-            {(m, i) => (
-              <ChoiceChip
-                testID={`router-model-chip-${i()}`}
-                label={m()}
-                on={routerModelInput() === m()}
-                onPress={() => routerModelInput.set(m())}
-              />
-            )}
-          </Each>
-        </View>
-      </If>
-      <View class="gap-1.5">
-        <Text class="text-small font-medium text-foreground">接口地址</Text>
-        <Input
-          testID="router-baseurl-input"
-          value={routerBaseUrlInput()}
-          onChange={({ value }) => routerBaseUrlInput.set(value)}
-          placeholder={routerProtocolInput() === "openai" ? "http://127.0.0.1:1234 或 https://api.openai.com/v1" : "https://api.anthropic.com"}
-          autoComplete="off"
-          class={FIELD}
-        />
-      </View>
-
-      <View class="gap-2 border-t border-border/50 pt-3.5" testID="router-discover-section">
-        <View class="flex-row items-center justify-between gap-2">
-          <View class="min-w-0 flex-1 gap-0.5">
-            <Text class="text-small font-semibold text-foreground">本机配置自动发现</Text>
-            <Text class="text-caption text-muted-foreground">来自环境变量、Claude Code、Codex 与本地模型服务</Text>
-          </View>
-          <Button
-            testID="router-discover-refresh"
-            label={discoverLoading() ? "扫描中…" : "重新扫描"}
-            variant="ghost"
-            size="sm"
-            disabled={discoverLoading() || discoverApplyingId() !== null}
-            onPress={() => void loadDiscoveredModels(true)}
-          />
-        </View>
-        <If when={discoveredCandidates().length === 0 && !discoverLoading()}>
-          <Text testID="router-discover-empty" class="text-caption text-faint">
-            暂未发现可用配置，可在上方手动填写。
-          </Text>
-        </If>
-        <Each of={discoveredCandidates()} key={(c) => c.id}>
-          {(c) => (
-            <View
-              testID={`router-discovered-${c().id}`}
-              class="gap-2 border-t border-border/40 pt-2.5"
-            >
-              <View class="flex-row items-center justify-between gap-3">
-                <View class="min-w-0 flex-1 gap-0.5">
-                  <View class="flex-row flex-wrap items-center gap-2">
-                    <Text class="text-small font-medium text-foreground">{c().label}</Text>
-                    <Text class="text-caption text-faint">{c().protocol === "openai" ? "OpenAI 协议" : c().protocol === "anthropic" ? "Anthropic" : ""}</Text>
-                    <Text class="text-caption text-faint">
-                      {c().hasKey ? `密钥 ${c().keyPreview ?? ""}` : (c().keyPreview ?? "未检测到密钥")}
-                    </Text>
-                  </View>
-                  <Text class="truncate text-caption text-faint">{c().model} · {c().origin}</Text>
-                </View>
-                <If when={normUrl(c().baseUrl) === normUrl(config()?.baseUrl)}>
-                  <Text testID={`router-current-${c().id}`} class="shrink-0 text-caption text-done">当前使用</Text>
-                </If>
-                <If when={normUrl(c().baseUrl) !== normUrl(config()?.baseUrl) && c().usableForRouter}>
-                  <Button
-                    testID={`router-apply-${c().id}`}
-                    label={discoverApplyingId() === c().id ? "测试中…" : "使用"}
-                    variant="secondary"
-                    size="sm"
-                    disabled={discoverApplyingId() !== null}
-                    onPress={() => void applyDiscoveredCandidate(c().id, candidateModelPick()[c().id])}
-                  />
-                </If>
-              </View>
-              <If when={c().models && c().models!.length > 1}>
-                <View class="flex-row flex-wrap items-center gap-1.5">
-                  <Each of={c().models!.slice(0, 6)} key={(m) => m}>
-                    {(m) => (
-                      <ChoiceChip
-                        testID={`router-candidate-model-${c().id}-${m()}`}
-                        label={m().length > 24 ? `${m().slice(0, 24)}…` : m()}
-                        on={(candidateModelPick()[c().id] ?? c().model) === m()}
-                        onPress={() => candidateModelPick.set({ ...candidateModelPick(), [c().id]: m() })}
-                      />
-                    )}
-                  </Each>
-                </View>
-              </If>
-              <If when={!c().usableForRouter && c().note}>
-                <Text class="text-caption leading-relaxed text-muted-foreground">{c().note}</Text>
-              </If>
-            </View>
-          )}
-        </Each>
-      </View>
-      <If when={routerConfigError() !== null}>
-        <Text testID="router-config-error" class="text-small leading-relaxed text-destructive">{routerConfigError() ?? ""}</Text>
-      </If>
-      <If when={routerConfigMessage() !== null}>
-        <Text testID="router-config-message" class="text-small text-done">{routerConfigMessage() ?? ""}</Text>
-      </If>
-      <View class="flex-row items-center gap-2">
-        <Text class="min-w-0 flex-1 text-caption text-faint">密钥仅保存在本机，保存后立即生效</Text>
-        <If when={config()?.source === "saved"}>
-          <Button testID="router-config-clear" label="清除界面配置" variant="ghost" size="sm" disabled={routerConfigSaving()} onPress={() => void clearSavedRouterConfig()} />
-        </If>
-        <Button
-          testID="router-config-save"
-          label={routerConfigSaving() ? "正在测试…" : "测试并保存"}
-          variant="primary"
-          size="sm"
-          disabled={routerConfigSaving()}
-          onPress={() => void submitRouterConfig()}
-        />
-      </View>
-    </View>
-  );
-}
+  closeSettings,
+  closeCoderKeyDialog,
+  coderCredentials,
+  coderKeyBaseUrl,
+  coderKeyDialogEngine,
+  coderKeyError,
+  coderKeyInput,
+  coderKeyModel,
+  coderKeySaving,
+  coderKeyClearing,
+  coders,
+  codeCwd,
+  codeDefaultsError,
+  codeDefaultsSaving,
+  codeEngine,
+  codeMode,
+  codeSummaryLabel,
+  gatewayPolicy,
+  openCoderKeyDialog,
+  openGovernance,
+  projectOptions,
+  removeCoderKey,
+  resetCodeDefaults,
+  setCodeCwd,
+  setCodeEngine,
+  setCodeMode,
+  settingsHydrated,
+  submitCoderKey,
+} from "../state/store";
 
 function CodeDefaultsCard() {
-  const selectedCwdPath = () => projectOptions().find((p) => p.path === codeCwd())?.path ?? codeCwd();
+  const currentDir = () => projectOptions().find((p) => p.path === codeCwd());
+  const cwdLabel = () => (codeCwd() === "" ? "自动选择目录" : currentDir()?.name ?? codeCwd());
   return (
-    <View
-      testID="code-options-panel"
-      class="gap-4 rounded-[20px] border border-border/60 bg-card p-5"
-      style={{ boxShadow: SHADOW_CARD }}
-    >
-      <View class="flex-row items-center gap-3 border-b border-border/40 pb-3">
-        <View class="min-w-0 flex-1 gap-0.5">
-          <Text class="text-body font-semibold text-foreground">默认编程参数</Text>
-        </View>
-        <Text class={`shrink-0 text-caption ${codeDefaultsError() !== null ? "font-medium text-destructive" : "text-faint"}`}>
-          {codeDefaultsSaving() ? "保存中…" : codeDefaultsError() !== null ? "保存失败" : settingsHydrated() ? "已自动保存" : "读取中…"}
-        </Text>
-        <If when={codeSummaryLabel() !== null}>
-          <BaseButton
-            testID="code-reset-defaults"
-            onPress={resetCodeDefaults}
-            class="flex-row items-center justify-center h-7 shrink-0 rounded-lg px-2.5 transition-colors hover:bg-secondary"
-          >
-            <Text class="text-caption font-medium text-muted-foreground">恢复默认</Text>
-          </BaseButton>
-        </If>
-      </View>
-
-      <View class="flex-row flex-wrap items-center gap-2">
-        <Text class="w-[72px] shrink-0 text-small font-medium text-foreground">默认引擎</Text>
-        <Each of={ENGINES} key={(e) => e.id}>
-          {(e) => (
-            <ChoiceChip
-              testID={`code-engine-${e().id}`}
-              label={e().label}
-              on={codeEngine() === e().id}
-              onPress={() => setCodeEngine(e().id)}
-            />
-          )}
-        </Each>
-      </View>
-
-      <View class="flex-row flex-wrap items-center gap-2">
-        <Text class="w-[72px] shrink-0 text-small font-medium text-foreground">默认模式</Text>
-        <ChoiceChip testID="code-mode-edit" label="直接改" on={codeMode() === "edit"} onPress={() => setCodeMode("edit")} />
-        <ChoiceChip testID="code-mode-plan" label="只读方案" on={codeMode() === "plan"} onPress={() => setCodeMode("plan")} />
-        <Text class="text-caption text-faint">只读方案只给分析建议，不改文件</Text>
-      </View>
-
-      <View class="gap-2.5 border-t border-border/50 pt-3.5">
-        <View class="flex-row flex-wrap items-center gap-2">
-          <Text class="w-[72px] shrink-0 text-small font-medium text-foreground">默认目录</Text>
-          <ChoiceChip testID="code-cwd-auto" label="自动选目录" on={codeCwd() === ""} onPress={() => setCodeCwd("")} />
-          <Each of={projectOptions().slice(0, 7)} key={(p) => p.path}>
-            {(p, i) => (
-              <ChoiceChip
-                testID={`code-cwd-${i()}`}
-                label={p().name}
-                on={codeCwd() === p().path}
-                onPress={() => setCodeCwd(p().path)}
-              />
-            )}
-          </Each>
-        </View>
-        <If when={codeDefaultsError() !== null}>
-          <Text testID="code-defaults-error" class="text-caption text-destructive">{codeDefaultsError() ?? ""}</Text>
-        </If>
-        <If when={codeCwd() !== ""}>
-          <Text class="pl-[80px] truncate text-caption text-faint" style={{ fontFamily: MONO }}>
-            {selectedCwdPath()}
+    <GroupSection
+      title="默认编程行为"
+      cardTestID="code-options-panel"
+      action={
+        <View class="flex-row items-center gap-2">
+          <Text class={`text-caption ${codeDefaultsError() !== null ? "text-destructive" : "text-muted-foreground"}`}>
+            {codeDefaultsSaving() ? "保存中…" : codeDefaultsError() !== null ? "保存失败" : settingsHydrated() ? "已自动保存" : "读取中…"}
           </Text>
-        </If>
-      </View>
-    </View>
+          <If when={codeSummaryLabel() !== null}>
+            <Button testID="code-reset-defaults" label="恢复默认" variant="ghost" size="xs" onPress={resetCodeDefaults} />
+          </If>
+        </View>
+      }
+    >
+      <SettingRow
+        divider={false}
+        label="默认引擎"
+        ctrl={
+          <Segmented
+            items={ENGINES.map((e) => ({ id: e.id, label: e.label, testID: `code-engine-${e.id}` }))}
+            selected={codeEngine()}
+            onSelect={setCodeEngine}
+          />
+        }
+      />
+      <SettingRow
+        label="工作模式"
+        tip="只读方案只做分析与改动建议，绝不修改文件"
+        ctrl={
+          <Segmented
+            items={[
+              { id: "edit", label: "直接修改", testID: "code-mode-edit" },
+              { id: "plan", label: "只读方案", testID: "code-mode-plan" },
+            ]}
+            selected={codeMode()}
+            onSelect={(id) => setCodeMode(id as "edit" | "plan")}
+          />
+        }
+      />
+      <SettingRow
+        label="默认项目目录"
+        ctrl={
+          <PopSelect
+            testID="code-cwd-select"
+            label={cwdLabel()}
+            selectedId={codeCwd()}
+            tooltip={codeCwd() !== "" ? codeCwd() : "自动选择常用项目目录"}
+            minWidth={190}
+            items={[
+              { id: "", label: "自动选择目录", testID: "code-cwd-auto" },
+              ...projectOptions().slice(0, 20).map((p, idx) => ({ id: p.path, label: p.name, testID: `code-cwd-${idx}` })),
+            ]}
+            onSelect={(id) => setCodeCwd(id)}
+          />
+        }
+      />
+      <If when={codeDefaultsError() !== null}>
+        <View class="border-t border-border/40 px-3.5 py-2">
+          <Text testID="code-defaults-error" class="text-caption text-destructive">{codeDefaultsError() ?? ""}</Text>
+        </View>
+      </If>
+    </GroupSection>
   );
 }
 
@@ -322,66 +118,97 @@ function EngineList() {
   const readyCount = () => rows().filter((r) => r.ready).length;
 
   return (
-    <View class={CARD} testID="coder-engines-card">
-      <View class="flex-row items-baseline gap-2.5">
-        <Text class="text-body font-semibold text-foreground">引擎与密钥</Text>
-        <Text class="text-caption text-faint">{`${readyCount()} 个就绪`}</Text>
-        <View class="flex-1" />
-      </View>
-      <View class="gap-0">
-        <Each of={rows()} key={(r) => r.id}>
-          {(r, i) => {
-            const cred = () => credFor(r().id);
-            const isApi = () => r().kind === "api";
-            return (
-              <View class={`gap-1.5 py-3 ${i() === 0 ? "pt-0.5" : "border-t border-border/40"}`} testID={`coder-row-${r().id}`}>
-                <View class="flex-row items-center gap-2.5">
-                  <View class={`size-2 shrink-0 rounded-full ${r().ready ? "bg-done" : "bg-border"}`} />
-                  <Text class="text-small font-semibold text-foreground">{r().label}</Text>
-                  <Text class="text-caption text-faint">· {isApi() ? "内置 Agent" : "本机 CLI"}</Text>
-                  <If when={r().model !== null}>
-                    <Text class="text-caption text-faint" style={{ fontFamily: MONO }}>{r().model ?? ""}</Text>
-                  </If>
-                  <View class="flex-1" />
-                  {r().ready ? <Text class="text-caption font-medium text-done">已就绪</Text> : null}
-                  {isApi() ? (
-                    <Button
-                      testID={`coder-key-open-${r().id}`}
-                      label={cred()?.source === "saved" ? "更换密钥" : "配置密钥"}
-                      variant="secondary"
-                      size="sm"
-                      onPress={() => openCoderKeyDialog(r().id as "deepseek" | "kimi")}
-                    />
-                  ) : null}
-                  {cred()?.source === "saved" ? (
-                    <Button
-                      testID={`coder-key-clear-${r().id}`}
-                      label={coderKeyClearing() === r().id ? "清除中…" : "清除"}
-                      variant="ghost"
-                      size="sm"
-                      disabled={coderKeyClearing() !== null}
-                      onPress={() => void removeCoderKey(r().id as "deepseek" | "kimi")}
-                    />
-                  ) : null}
+    <GroupSection
+      title="引擎与密钥"
+      cardTestID="coder-engines-card"
+      action={<Text class="text-caption text-muted-foreground">{`${readyCount()} 个已就绪`}</Text>}
+    >
+      <Each of={rows()} key={(r) => r.id}>
+        {(r, i) => {
+          const cred = () => credFor(r().id);
+          const isApi = () => r().kind === "api";
+          const subText = () => {
+            if (cred()?.source === "saved") return `已保存密钥 ${cred()?.preview ?? ""}`;
+            if (cred()?.source === "env") return `${r().model ?? ""} · 环境变量密钥 ${cred()?.preview ?? ""}`;
+            if (isApi()) {
+              const keyPart = r().ready ? "密钥已就绪" : "未配置密钥";
+              return r().model ? `${r().model} · ${keyPart}` : keyPart;
+            }
+            return r().ready ? `${r().model ? `${r().model} · ` : ""}本机已登录订阅` : (r().note ?? "未在 PATH 找到命令");
+          };
+          return (
+            <View testID={`coder-row-${r().id}`} class={`min-h-[50px] flex-row items-center justify-between gap-3 px-3.5 py-2 ${i() === 0 ? "" : "border-t border-border/40"}`}>
+              <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
+                <View class="size-[26px] shrink-0 items-center justify-center rounded-[7px] border border-border/50 bg-secondary/70">
+                  <Icon name={isApi() ? "cpu" : "terminal"} class={`size-3.5 ${r().ready ? "tint-primary" : "tint-muted-foreground"}`} />
                 </View>
-                <Text class="pl-4 text-caption text-muted-foreground">
-                  {cred()?.source === "saved"
-                    ? `已保存密钥 ${cred()?.preview ?? ""}`
-                    : cred()?.source === "env"
-                      ? `环境变量密钥 ${cred()?.preview ?? ""}（界面保存可覆盖）`
-                      : r().ready
-                        ? "本机已安装并登录，直接调用你的订阅额度"
-                        : r().note ?? (isApi() ? "未配置 API Key，点右侧「配置密钥」即可启用（无需安装 CLI）" : "未就绪")}
-                </Text>
+                <View class="min-w-0 flex-1 gap-0.5">
+                  <View class="flex-row items-center gap-1.5">
+                    <Text class={`text-small font-medium ${r().ready ? "text-foreground" : "text-muted-foreground"}`}>{r().label}</Text>
+                    <View class={`rounded px-1.5 py-0.5 ${isApi() ? "bg-primary/10" : "bg-secondary"}`}>
+                      <Text class={`text-caption ${isApi() ? "text-primary" : "text-muted-foreground"}`}>{isApi() ? "内置" : "本机 CLI"}</Text>
+                    </View>
+                  </View>
+                  <Text class="truncate text-caption text-muted-foreground">{subText()}</Text>
+                </View>
               </View>
-            );
-          }}
-        </Each>
-      </View>
+              <View class="shrink-0 flex-row items-center gap-2">
+                {r().ready ? (
+                  <View class="flex-row items-center gap-1">
+                    <View class="size-1.5 rounded-full bg-done" />
+                    <Text class="text-caption text-done">已就绪</Text>
+                  </View>
+                ) : (
+                  <Text class="text-caption text-muted-foreground">{isApi() ? "未配置" : "未安装"}</Text>
+                )}
+                {isApi() ? (
+                  <Button
+                    testID={`coder-key-open-${r().id}`}
+                    label={cred()?.source === "saved" ? "更换密钥" : "配置密钥…"}
+                    variant="secondary"
+                    size="sm"
+                    onPress={() => openCoderKeyDialog(r().id as "deepseek" | "kimi")}
+                  />
+                ) : null}
+                <If when={cred()?.source === "saved"}>
+                  <Menu
+                    presentation="auto"
+                    placement="bottom"
+                    align="end"
+                    offset={4}
+                    popupClass="min-w-[140px] rounded-[10px] border border-border/70 bg-popover p-1 shadow-xl"
+                    trigger={
+                      <BaseButton
+                        testID={`coder-more-${r().id}`}
+                        accessibilityLabel={`${r().label} 更多操作`}
+                        class="size-7 items-center justify-center rounded-md hover:bg-secondary"
+                      >
+                        <Icon name="breeze-more" class="size-4 tint-muted-foreground" />
+                      </BaseButton>
+                    }
+                  >
+                    <MenuItem
+                      testID={`coder-key-clear-${r().id}`}
+                      destructive
+                      disabled={coderKeyClearing() !== null}
+                      onSelect={() => void removeCoderKey(r().id as "deepseek" | "kimi")}
+                      class="h-8 flex-row items-center rounded-md px-2.5 hover:bg-accent"
+                    >
+                      <Text class="text-small text-destructive">{coderKeyClearing() === r().id ? "清除中…" : "清除密钥"}</Text>
+                    </MenuItem>
+                  </Menu>
+                </If>
+              </View>
+            </View>
+          );
+        }}
+      </Each>
       <If when={coderKeyError() !== null && coderKeyDialogEngine() === null}>
-        <Text testID="coder-key-card-error" class="text-small text-destructive">{coderKeyError() ?? ""}</Text>
+        <View class="border-t border-border/40 px-3.5 py-2">
+          <Text testID="coder-key-card-error" class="text-caption text-destructive">{coderKeyError() ?? ""}</Text>
+        </View>
       </If>
-    </View>
+    </GroupSection>
   );
 }
 
@@ -394,93 +221,106 @@ function KeyEditor() {
     return e ? coderCredentials()?.[e] ?? null : null;
   };
   return (
-    <View class={CARD}>
-      <View class="gap-2">
-        <BaseButton
-          testID="coder-key-back"
-          onPress={closeCoderKeyDialog}
-          class="justify-center h-7 self-start flex-row items-center gap-1 rounded-lg px-2 transition-colors hover:bg-secondary"
-        >
-          <Icon name="breeze-chevron-left" class="size-3.5 tint-muted-foreground" />
-          <Text class="text-caption font-medium text-muted-foreground">返回引擎设置</Text>
-        </BaseButton>
-        <Text class="text-title font-semibold tracking-[-0.02em] text-foreground">{title()}</Text>
-        <Text class="text-small leading-relaxed text-muted-foreground">
-          密钥仅保存在这台 Mac 上，界面只显示尾号，保存后立即生效。
-        </Text>
-      </View>
-      <If when={cred()?.source === "saved"}>
-        <View class="rounded-xl bg-secondary/60 px-3 py-2">
-          <Text class="text-caption text-muted-foreground">当前已保存密钥 {cred()?.preview ?? ""}；密钥框留空点保存可只改模型或接口地址。</Text>
-        </View>
-      </If>
-      <If when={cred()?.source === "env"}>
-        <View class="rounded-xl bg-secondary/60 px-3 py-2">
-          <Text class="text-caption text-muted-foreground">当前环境变量已提供密钥（{cred()?.preview ?? ""}）。在这里保存会优先使用界面保存的密钥，清除后自动回退环境变量。</Text>
-        </View>
-      </If>
-      <View class="gap-1.5">
-        <Text class="text-small font-medium text-foreground">API Key</Text>
-        <Input
-          testID="coder-key-input"
-          masked
-          value={coderKeyInput()}
-          onChange={({ value }) => coderKeyInput.set(value)}
-          onSubmit={() => void submitCoderKey()}
-          submitBehavior="submit"
-          placeholder={cred()?.source === "saved" ? "留空沿用已存密钥" : "粘贴 sk-… 密钥"}
-          autoComplete="off"
-          class={FIELD}
-        />
-      </View>
-      <View class="flex-row gap-3">
-        <View class="flex-1 gap-1.5">
-          <Text class="text-small font-medium text-foreground">模型</Text>
+    <View class="gap-3">
+      <BaseButton
+        testID="coder-key-back"
+        onPress={closeCoderKeyDialog}
+        class="h-7 flex-row items-center gap-1 self-start rounded-md px-2 transition-colors hover:bg-secondary"
+      >
+        <Icon name="breeze-chevron-left" class="size-3.5 tint-muted-foreground" />
+        <Text class="text-small font-medium text-foreground">返回引擎设置</Text>
+      </BaseButton>
+      <View class={CARD}>
+        <Text class="text-body font-semibold text-foreground">{title()}</Text>
+        <If when={cred()?.source === "saved"}>
+          <View class="rounded-lg bg-secondary/60 px-3 py-2">
+            <Text class="text-caption text-muted-foreground">已保存密钥 {cred()?.preview ?? ""}；密钥框留空可只改模型或接口地址。</Text>
+          </View>
+        </If>
+        <If when={cred()?.source === "env"}>
+          <View class="rounded-lg bg-secondary/60 px-3 py-2">
+            <Text class="text-caption text-muted-foreground">环境变量已提供密钥（{cred()?.preview ?? ""}），界面保存后优先使用界面密钥。</Text>
+          </View>
+        </If>
+        <View class="gap-1.5">
+          <Text class="text-small font-medium text-foreground">API Key</Text>
           <Input
-            testID="coder-key-model"
-            value={coderKeyModel()}
-            onChange={({ value }) => coderKeyModel.set(value)}
-            placeholder={isDeepSeek() ? "deepseek-chat" : "kimi-k2.5"}
+            testID="coder-key-input"
+            masked
+            value={coderKeyInput()}
+            onChange={({ value }) => coderKeyInput.set(value)}
+            onSubmit={() => void submitCoderKey()}
+            submitBehavior="submit"
+            placeholder={cred()?.source === "saved" ? "留空沿用已存密钥" : "粘贴 sk-… 密钥"}
             autoComplete="off"
             class={FIELD}
           />
         </View>
-        <View class="flex-[1.4] gap-1.5">
-          <Text class="text-small font-medium text-foreground">接口地址（可选）</Text>
-          <Input
-            testID="coder-key-baseurl"
-            value={coderKeyBaseUrl()}
-            onChange={({ value }) => coderKeyBaseUrl.set(value)}
-            placeholder={isDeepSeek() ? "https://api.deepseek.com" : "默认 Anthropic 兼容地址"}
-            autoComplete="off"
-            class={FIELD}
-          />
+        <View class="flex-row gap-3">
+          <View class="flex-1 gap-1.5">
+            <Text class="text-small font-medium text-foreground">模型</Text>
+            <Input
+              testID="coder-key-model"
+              value={coderKeyModel()}
+              onChange={({ value }) => coderKeyModel.set(value)}
+              placeholder={isDeepSeek() ? "deepseek-chat" : "kimi-k2.5"}
+              autoComplete="off"
+              class={FIELD}
+            />
+          </View>
+          <View class="flex-[1.4] gap-1.5">
+            <Text class="text-small font-medium text-foreground">接口地址（可选）</Text>
+            <Input
+              testID="coder-key-baseurl"
+              value={coderKeyBaseUrl()}
+              onChange={({ value }) => coderKeyBaseUrl.set(value)}
+              placeholder={isDeepSeek() ? "https://api.deepseek.com" : "默认兼容地址"}
+              autoComplete="off"
+              class={FIELD}
+            />
+          </View>
         </View>
-      </View>
-      <If when={coderKeyError() !== null}>
-        <Text testID="coder-key-error" class="text-small text-destructive">{coderKeyError() ?? ""}</Text>
-      </If>
-      <View class="flex-row items-center justify-end gap-2 pt-1">
-        <Button testID="coder-key-cancel" label="取消" variant="ghost" size="sm" disabled={coderKeySaving()} onPress={closeCoderKeyDialog} />
-        <Button
-          testID="coder-key-save"
-          label={coderKeySaving() ? "保存中…" : "保存并启用"}
-          variant="primary"
-          size="sm"
-          disabled={coderKeySaving()}
-          onPress={() => void submitCoderKey()}
-        />
+        <If when={coderKeyError() !== null}>
+          <Text testID="coder-key-error" class="text-small text-destructive">{coderKeyError() ?? ""}</Text>
+        </If>
+        <View class="flex-row items-center justify-end gap-2 pt-1">
+          <Button testID="coder-key-cancel" label="取消" variant="ghost" size="sm" disabled={coderKeySaving()} onPress={closeCoderKeyDialog} />
+          <Button testID="coder-key-save" label={coderKeySaving() ? "保存中…" : "保存并启用"} variant="primary" size="sm" disabled={coderKeySaving()} onPress={() => void submitCoderKey()} />
+        </View>
       </View>
     </View>
   );
 }
 
 export function CodeTab() {
+  const trustedCount = () => gatewayPolicy()?.trust?.codeCwds?.length ?? 0;
   return (
-    <View class="gap-4 px-5 py-4">
+    <View class="gap-3.5 px-5 py-4">
       <If when={coderKeyDialogEngine() === null} else={<KeyEditor />}>
         <CodeDefaultsCard />
         <EngineList />
+        <GroupSection title="目录信任">
+          <SettingRow
+            divider={false}
+            label="编程目录免审批"
+            tip="按项目目录单独放行编程 Agent 改代码与跑命令，其余目录仍每次询问"
+            ctrl={
+              <>
+                <Text class="text-caption text-muted-foreground">{trustedCount() > 0 ? `已信任 ${trustedCount()} 个目录` : "未开启目录免审批"}</Text>
+                <Button
+                  testID="code-open-trust"
+                  label="管理目录…"
+                  variant="secondary"
+                  size="sm"
+                  onPress={() => {
+                    closeSettings();
+                    openGovernance();
+                  }}
+                />
+              </>
+            }
+          />
+        </GroupSection>
       </If>
     </View>
   );

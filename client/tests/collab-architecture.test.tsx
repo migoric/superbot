@@ -59,6 +59,8 @@ test("桌面多空间：新建空间、切换空间后看板按空间隔离且�
   expect(app.texts().some((t) => t.includes("研发空间专属任务乙"))).toBe(false);
 
   await openCollabTab(app);
+  await app.waitFor("id:collab-space-current-select");
+  await app.press("id:collab-space-current-select");
   await app.waitFor("id:collab-space-switch-sp_rd");
   await app.press("id:collab-space-switch-sp_rd");
   await app.waitFor("text:研发空间专属任务乙");
@@ -66,11 +68,15 @@ test("桌面多空间：新建空间、切换空间后看板按空间隔离且�
   expect(app.texts().some((t) => t.includes("默认空间专属任务甲"))).toBe(false);
 
   // 切回默认空间：B 空间任务消失、A 空间任务恢复
+  await app.press("id:collab-space-current-select");
+  await app.waitFor("id:collab-space-switch-default");
   await app.press("id:collab-space-switch-default");
   await app.waitFor("text:默认空间专属任务甲");
   expect(app.texts().some((t) => t.includes("研发空间专属任务乙"))).toBe(false);
 
   // 在协作页直接新建一个非默认空间
+  await app.press("id:collab-new-space-toggle");
+  await app.waitFor("id:collab-space-new-input");
   await app.type("id:collab-space-new-input", "客服小组");
   await app.press("id:collab-space-create");
   await app.waitUntil(() => fake.spaceList().some((sp) => sp.name === "客服小组"));
@@ -89,12 +95,19 @@ test("桌面负责人：成员所属空间切换与月度 token 额度保存/清
   });
   const app = await desktop(fake.routes);
   await openCollabTab(app);
+  await app.press("id:collab-member-more-mb_jia");
+  await app.waitFor("id:collab-menu-space-mb_jia");
+  await app.press("id:collab-menu-space-mb_jia");
   await app.waitFor("id:collab-member-space-sp_rd-mb_jia");
 
   await app.press("id:collab-member-space-sp_rd-mb_jia");
   await app.waitUntil(() => fake.memberList.find((m) => m.id === "mb_jia")?.spaceId === "sp_rd");
   expect(fake.memberList.find((m) => m.id === "mb_jia")?.spaceId).toBe("sp_rd");
 
+  await app.press("id:collab-member-more-mb_jia");
+  await app.waitFor("id:collab-menu-quota-mb_jia");
+  await app.press("id:collab-menu-quota-mb_jia");
+  await app.waitFor("id:collab-member-quota-input-mb_jia");
   await app.clear("id:collab-member-quota-input-mb_jia");
   await app.type("id:collab-member-quota-input-mb_jia", "50000");
   await app.press("id:collab-member-quota-save-mb_jia");

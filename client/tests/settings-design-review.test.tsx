@@ -2,37 +2,48 @@ import { expect, test } from "nsh/test";
 import { fakeSuperdesk } from "./harness";
 import { open } from "nsh/test";
 
-test("设置切页滚动归零：滚到底后切换页签，新页首卡顶部精确回到初始顶部位置", async () => {
+test("设置切页滚动归零：通用页展开表单滚到底后切换页签，模型与协作页首卡顶部精确回到初始顶部位置", async () => {
   const { routes } = fakeSuperdesk();
   const app = await open("../App.tsx", { platform: "macos", width: 1180, height: 760, network: routes as any });
   await app.waitFor("id:open-settings-side");
   await app.press("id:open-settings-side");
   await app.press("id:settings-tab-model");
   await app.waitFor("id:router-model-card");
-  const topY = app.layout("id:router-model-card")!.y;
-
-  await app.wheel("id:settings-scroll", { y: 800 });
-  expect(app.layout("id:router-model-card")!.y).toBeLessThan(topY - 100);
-
+  await new Promise((r) => setTimeout(r, 150));
+  const modelTopY = app.layout("id:router-model-card")!.y;
   await app.press("id:settings-tab-general");
   await app.waitFor("id:settings-general-first-card");
-  const generalY = app.layout("id:settings-general-first-card")!.y;
-  expect(Math.abs(generalY - topY)).toBeLessThan(1.5);
+  await new Promise((r) => setTimeout(r, 150));
+  const topY = app.layout("id:settings-general-first-card")!.y;
 
-  await app.wheel("id:settings-scroll", { y: 900 });
+  // 展开远程推送与快捷键列表，让通用页产生可滚动高度
+  await app.press("id:remote-notify-enabled");
+  await app.waitFor("id:remote-bark-input");
+  await app.press("id:settings-shortcuts-toggle");
+  await app.wheel("id:settings-scroll", { y: 1200 });
+  expect(app.layout("id:settings-general-first-card")!.y).toBeLessThan(topY - 100);
+
+  await app.press("id:settings-tab-model");
+  await app.waitFor("id:router-model-card");
+  await new Promise((r) => setTimeout(r, 250));
+  expect(Math.abs(app.layout("id:router-model-card")!.y - modelTopY)).toBeLessThan(1.5);
+
   await app.press("id:settings-tab-collab");
   await app.waitFor("id:collab-me-card");
-  const collabY = app.layout("id:collab-me-card")!.y;
-  expect(Math.abs(collabY - topY)).toBeLessThan(1.5);
+  expect(Math.abs(app.layout("id:collab-me-card")!.y - topY)).toBeLessThan(1.5);
   await app.quit();
 });
 
-test("协作邀请表单：输入框、三个角色芯片与添加按钮互不重叠且全部在可视区内（含禁用态）", async () => {
+test("协作邀请表单：默认收起，点「+ 邀请成员」展开后输入框、角色分段与生成按钮互不重叠且都在可视区内", async () => {
   const { routes } = fakeSuperdesk();
   const app = await open("../App.tsx", { platform: "macos", width: 1180, height: 760, network: routes as any });
   await app.waitFor("id:open-settings-side");
   await app.press("id:open-settings-side");
   await app.press("id:settings-tab-collab");
+  await app.waitFor("id:collab-tab");
+  expect(app.shows("id:collab-invite-form")).toBe(false);
+
+  await app.press("id:collab-invite-toggle");
   await app.waitFor("id:collab-invite-form");
   await app.waitFor("id:collab-member-add");
 
@@ -55,8 +66,26 @@ test("协作邀请表单：输入框、三个角色芯片与添加按钮互不�
     }
   }
   expect(overlaps.join(" ; ")).toBe("");
-  const inputH = app.layout("id:collab-member-name-input")!.height;
-  expect(Math.abs(inputH - app.layout("id:collab-role-member")!.height)).toBeLessThan(1);
-  expect(Math.abs(inputH - app.layout("id:collab-member-add")!.height)).toBeLessThan(1);
+  const roleH = app.layout("id:collab-role-member")!.height;
+  expect(Math.abs(app.layout("id:collab-role-viewer")!.height - roleH)).toBeLessThan(1);
+  expect(Math.abs(app.layout("id:collab-role-owner")!.height - roleH)).toBeLessThan(1);
+  await app.quit();
+});
+
+test("设置新交互：MCP 管理走面板内下钻并返回，模型页难点标签带 ⓘ 提示入口", async () => {
+  const { routes } = fakeSuperdesk();
+  const app = await open("../App.tsx", { platform: "macos", width: 1180, height: 760, network: routes as any });
+  await app.waitFor("id:open-settings-side");
+  await app.press("id:open-settings-side");
+  await app.press("id:settings-tab-model");
+  await app.waitFor("id:mcp-open-btn");
+  expect(app.shows("id:mcp-servers-card")).toBe(false);
+  await app.waitFor("id:setting-tip-备用模型");
+  await app.waitFor("id:setting-tip-单次任务 Token 上限");
+
+  await app.press("id:mcp-open-btn");
+  await app.waitFor("id:mcp-servers-card");
+  await app.press("id:mcp-back-btn");
+  await app.waitFor("id:router-model-card");
   await app.quit();
 });

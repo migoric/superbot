@@ -1876,6 +1876,13 @@ function fakeSuperdesk(seed?: {
       },
     }),
     [`GET ${BASE}/settings/remote-access`]: () => ({ body: { remoteAccess: remoteAccessDto() } }),
+    [`GET ${BASE}/mcp/servers`]: () => ({
+      body: {
+        servers: [],
+        reverse: { enabled: false, url: `${BASE}/mcp`, exposedTools: [], configJson: "{}" },
+      },
+    }),
+
     [`POST ${BASE}/settings/remote-access`]: (request: { body?: string }) => {
       const body = JSON.parse(request.body ?? "{}") as { enabled?: boolean; rotateKey?: boolean };
       remoteAccessEnabled = body.enabled === true;

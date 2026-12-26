@@ -1,5 +1,5 @@
 import { Clipboard, Notifications, Text, View, effect, keymap, openUrl, signal } from "nsh";
-import { Input, Switch } from "nsh/base";
+import { Input } from "nsh/base";
 import { shellInfo } from "nsh/updater";
 import { autoCheckUpdates, checkManualUpdate, setAutoCheckUpdates, updateState } from "../update/update-controller";
 import { edgeEnabled, setEdgeEnabled } from "../edge/edge-state";
@@ -8,12 +8,10 @@ import { formatPairingText, parsePairingText } from "../core/pairing";
 import { saveVerifiedConnection } from "../core/connection-profile";
 import { refreshCollabState } from "../state/collab";
 import { remoteNotify, remoteNotifyDirty, remoteNotifyError, remoteNotifySaving, remotePushTestOk, remotePushTestResult, remotePushTesting, saveRemoteNotify, setRemoteDraft, testRemotePush, toggleRemoteNotifyEnabled } from "../state/remote-push";
-import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
-import { CARD, SettingsButton as Button } from "./shared";
+import { GroupSection, ROW_INPUT, SettingRow, SettingsButton as Button, SettingsSwitch, Segmented, FIELD } from "./shared";
 import { Kbd } from "../../ui/kbd";
 import { MONO } from "../../ui/foundation/type";
 import { sendTestNotification, settingsHydrated, type TestNotificationResult, authError, closeSettings, connection, isCollabOwner, notificationPrefs, notificationPrefsError, notificationPrefsSaving, openGovernance, refresh, resetRefreshCaches, setNotificationEnabled, setNotificationScope, settingsOpen } from "../state/store";
-import { FIELD, ChoiceChip } from "./shared";
 
 const SHORTCUTS: Array<{ label: string; keys: string }> = [
   { label: "快捷派活", keys: keymap.label("shift+mod+space") },
@@ -34,7 +32,6 @@ export function GeneralTab() {
   const apiBaseSaving = signal(false);
   const apiBaseMsg = signal<string | null>(null);
   const apiBaseMsgOk = signal(false);
-  const currentBase = signal(API_BASE);
   const apiKeyDraft = signal(API_KEY);
   const apiKeySaving = signal(false);
   const apiKeyMsg = signal<string | null>(null);
@@ -45,6 +42,7 @@ export function GeneralTab() {
   const lanIssuedKey = signal("");
   const updateChecking = signal(false);
   const updateMessage = signal<string | null>(null);
+  const shortcutsOpen = signal(false);
 
   const checkAppUpdate = async () => {
     if (updateChecking()) return;
@@ -117,7 +115,6 @@ export function GeneralTab() {
         { base: value, key: API_KEY.trim(), saveKey: false },
         {
           onSaved: async () => {
-            currentBase.set(API_BASE);
             apiBaseDraft.set(API_BASE);
             resetRefreshCaches();
             await refresh();
@@ -221,7 +218,6 @@ export function GeneralTab() {
         return;
       }
       apiBaseDraft.set(API_BASE);
-      currentBase.set(API_BASE);
       apiKeyDraft.set(parsed.key);
       apiKeyMsgOk.set(true);
       apiKeyMsg.set(parsed.key.startsWith("sbt_") ? "已识别成员邀请配对串，按你的角色加入对应空间。" : "已从配对串自动填入地址与密钥并完成连接。");
@@ -310,418 +306,279 @@ export function GeneralTab() {
     }
   };
 
+  const lanSwitchRow = (
+    <View testID="settings-lan-card">
+      <SettingRow
+        label="允许局域网设备连接"
+        tip="开启后同一 Wi-Fi 下的手机可发现并连接这台 Mac；外网建议走 Tailscale"
+        ctrl={
+          <SettingsSwitch
+            testID="settings-lan-toggle"
+            accessibilityLabel="允许局域网设备连接开关"
+            checked={lanAccess()?.enabled ?? false}
+            disabled={lanBusy() || lanAccess() === null}
+            onChange={() => void setLanEnabled(!lanAccess()?.enabled)}
+          />
+        }
+      />
+      <If when={lanAccess()?.enabled}>
+        <SettingRow
+          label="配对地址"
+          ctrl={
+            <>
+              <Text testID="settings-lan-hint" class="max-w-[210px] truncate text-small text-foreground" style={{ fontFamily: MONO }}>
+                {lanAccess()?.urls?.[0] ?? lanAccess()?.bonjourUrl ?? apiBaseDraft()}
+              </Text>
+              <Button testID="settings-lan-fill" label="填入上方" variant="ghost" size="sm" onPress={() => apiBaseDraft.set(lanAccess()?.urls?.[0] ?? lanAccess()?.bonjourUrl ?? apiBaseDraft())} />
+              <Button testID="settings-lan-copy" label="复制配对" variant="secondary" size="sm" onPress={copyLanAddress} />
+              <Button testID="settings-lan-rotate" label="轮换密钥" variant="ghost" size="sm" disabled={lanBusy()} onPress={() => void setLanEnabled(true, true)} />
+            </>
+          }
+        />
+      </If>
+      <If when={lanMsg() !== null}>
+        <View class="border-t border-border/40 px-3.5 py-2">
+          <Text testID="settings-lan-message" class="text-caption leading-snug text-muted-foreground">{lanMsg() ?? ""}</Text>
+        </View>
+      </If>
+    </View>
+  );
+
   return (
     <View class="gap-3.5 px-5 py-4">
-      <View class={CARD} testID="settings-general-first-card">
-        <Text class="text-body font-semibold text-foreground">服务与连接</Text>
-        <View class="flex-row items-center gap-2.5 border-t border-border/40 pt-3">
-          <Text class="w-16 shrink-0 text-small text-muted-foreground">本地服务</Text>
-          <View class={`size-1.5 rounded-full ${connection() === "online" ? "bg-done" : connection() === "offline" ? "bg-failed" : "bg-faint"}`} />
-          <Text class="text-small font-medium text-foreground">{statusText()}</Text>
-          <View class="flex-1" />
-          <Button
-            testID="settings-reconnect"
-            label={syncing() ? "重连中…" : "重新连接"}
-            variant="secondary"
-            size="sm"
-            disabled={syncing()}
-            onPress={() => {
-              syncing.set(true);
-              void refresh().finally(() => syncing.set(false));
-            }}
-          />
-        </View>
-        <View class="flex-row items-center gap-2 border-t border-border/40 pt-3">
-          <Text class="w-16 shrink-0 text-small text-muted-foreground">接口地址</Text>
-          <Text testID="settings-api-base" class="min-w-0 flex-1 truncate text-small text-muted-foreground" style={{ fontFamily: MONO }}>
-            {currentBase()}
-          </Text>
-        </View>
-        <View class="flex-row items-center gap-2">
-          <View class="min-w-0 flex-1">
+      <GroupSection title="服务与设备连接" cardTestID="settings-general-first-card">
+        <View class="min-h-[38px] flex-row items-center justify-between gap-3 px-3.5 py-2">
+          <View class="min-w-0 flex-1 gap-0.5">
+            <View class="flex-row items-center gap-1.5">
+              <Text class="text-small text-foreground">接口地址</Text>
+              <View class={`size-1.5 rounded-full ${connection() === "online" ? "bg-done" : connection() === "offline" ? "bg-failed" : "bg-faint"}`} />
+              <Text class={`text-caption ${connection() === "online" ? "text-done" : "text-muted-foreground"}`}>{statusText()}</Text>
+            </View>
+          </View>
+          <View class="shrink-0 flex-row items-center gap-1.5">
             <Input
               testID="settings-api-base-input"
               value={apiBaseDraft()}
               onChange={({ value }) => apiBaseDraft.set(value)}
-              placeholder="http://127.0.0.1:8788 或局域网 IP"
-              class={FIELD}
+              placeholder="http://127.0.0.1:8788"
+              class={`${ROW_INPUT} w-[205px]`}
+              style={{ fontFamily: MONO }}
             />
+            <Button testID="settings-api-base-save" label={apiBaseSaving() ? "连接中…" : "保存"} variant="secondary" size="sm" disabled={apiBaseSaving()} onPress={() => void applyApiBase(apiBaseDraft())} />
+            <Button testID="settings-reconnect" label={syncing() ? "…" : "重连"} variant="ghost" size="sm" disabled={syncing()} onPress={() => { syncing.set(true); void refresh().finally(() => syncing.set(false)); }} />
+            <Button testID="settings-api-base-reset" label="默认" variant="ghost" size="sm" disabled={apiBaseSaving()} onPress={() => void applyApiBase(null)} />
           </View>
-          <Button
-            testID="settings-api-base-save"
-            label={apiBaseSaving() ? "连接中…" : "保存并重连"}
-            size="sm"
-            disabled={apiBaseSaving()}
-            onPress={() => void applyApiBase(apiBaseDraft())}
-          />
-          <Button
-            testID="settings-api-base-reset"
-            label="恢复默认"
-            variant="ghost"
-            size="sm"
-            disabled={apiBaseSaving()}
-            onPress={() => void applyApiBase(null)}
-          />
         </View>
-        <Text class={`text-caption ${apiBaseMsg() !== null && !apiBaseMsgOk() ? "text-destructive" : "text-faint"}`}>
-          {apiBaseMsg() ?? "保存前会先测试连接，连不上不会保存"}
-        </Text>
-
-        <View class="gap-2 border-t border-border/40 pt-3">
-          <View class="flex-row items-center gap-2">
-            <Text class="w-16 shrink-0 text-small text-muted-foreground">访问密钥</Text>
-            <View class="min-w-0 flex-1">
+        <If when={apiBaseMsg() !== null}>
+          <View class="border-t border-border/40 px-3.5 py-1.5">
+            <Text class={`text-caption ${apiBaseMsgOk() ? "text-muted-foreground" : "text-destructive"}`}>{apiBaseMsg()}</Text>
+          </View>
+        </If>
+        <SettingRow
+          label="访问密钥"
+          tip="支持负责人访问密钥或 sbt_ 开头的成员令牌；也可直接粘贴邀请配对串"
+          ctrl={
+            <>
               <Input
                 testID="settings-api-key-input"
                 masked
                 value={apiKeyDraft()}
                 onChange={({ value }) => apiKeyDraft.set(value)}
-                placeholder="支持负责人访问密钥或成员令牌"
+                placeholder="负责人密钥或 sbt_ 成员令牌"
                 autoComplete="off"
-                class={FIELD}
+                class={`${ROW_INPUT} w-[190px]`}
               />
-            </View>
-            <Button
-              testID="settings-api-key-save"
-              label={apiKeySaving() ? "验证中…" : "验证并保存"}
-              size="sm"
-              variant="secondary"
-              disabled={apiKeySaving()}
-              onPress={() => void applyApiKey(false)}
-            />
-            <Button
-              testID="settings-api-key-clear"
-              label="清除"
-              variant="ghost"
-              size="sm"
-              disabled={apiKeySaving()}
-              onPress={() => void applyApiKey(true)}
-            />
+              <Button testID="settings-api-key-save" label={apiKeySaving() ? "验证中…" : "验证"} variant="secondary" size="sm" disabled={apiKeySaving()} onPress={() => void applyApiKey(false)} />
+              <Button testID="settings-api-key-clear" label="清除" variant="ghost" size="sm" disabled={apiKeySaving()} onPress={() => void applyApiKey(true)} />
+              <Button testID="settings-pair-paste" label="粘贴配对" variant="ghost" size="sm" disabled={apiKeySaving()} onPress={() => void pastePairingString()} />
+            </>
+          }
+        />
+        <If when={apiKeyMsg() !== null}>
+          <View class="border-t border-border/40 px-3.5 py-1.5">
+            <Text class={`text-caption leading-snug ${apiKeyMsgOk() ? "text-muted-foreground" : "text-destructive"}`}>{apiKeyMsg()}</Text>
           </View>
-          <View class="flex-row items-center justify-between gap-2">
-            <Text class={`min-w-0 flex-1 text-caption ${apiKeyMsg() !== null && !apiKeyMsgOk() ? "text-destructive" : "text-faint"}`}>
-              {apiKeyMsg() ?? "成员令牌以 sbt_ 开头，或直接粘贴邀请配对串"}
-            </Text>
-            <Button
-              testID="settings-pair-paste"
-              label={apiKeySaving() ? "连接中…" : "粘贴邀请配对串"}
-              variant="ghost"
-              size="sm"
-              disabled={apiKeySaving()}
-              onPress={() => void pastePairingString()}
-            />
-          </View>
-          <If when={authError() !== null}>
-            <Text testID="settings-auth-error-hint" class="text-caption text-destructive">{`当前凭据未通过验证：${authError() ?? ""}。可重新填写成员令牌或访问密钥。`}</Text>
-          </If>
-        </View>
-      </View>
-
-      <If when={isCollabOwner()}>
-        <View class={CARD} testID="settings-lan-card">
-          <View class="flex-row items-center gap-2">
-            <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="text-body font-semibold text-foreground">手机局域网配对</Text>
-              <Text class="text-caption text-muted-foreground">
-                {lanAccess()?.enabled ? "已允许局域网设备连接（需配对密钥）" : "开启后同一 Wi-Fi 下的手机可连接"}
-              </Text>
-            </View>
-            <Button
-              testID="settings-lan-toggle"
-              label={lanBusy() ? "切换中…" : lanAccess()?.enabled ? "关闭局域网" : "开启局域网"}
-              variant={lanAccess()?.enabled ? "secondary" : "primary"}
-              size="sm"
-              disabled={lanBusy() || lanAccess() === null}
-              onPress={() => void setLanEnabled(!lanAccess()?.enabled)}
-            />
-          </View>
-          <View class="flex-row items-center gap-1.5 border-t border-border/40 pt-3">
-            <Text testID="settings-lan-hint" class="min-w-0 flex-1 truncate text-small text-foreground" style={{ fontFamily: MONO }}>
-              {lanAccess()?.urls?.[0] ?? lanAccess()?.bonjourUrl ?? "开启后自动检测本机局域网地址"}
-            </Text>
-            <Button
-              testID="settings-lan-fill"
-              label="填入上方地址"
-              variant="ghost"
-              size="sm"
-              onPress={() => apiBaseDraft.set(lanAccess()?.urls?.[0] ?? lanAccess()?.bonjourUrl ?? apiBaseDraft())}
-            />
-            <Button testID="settings-lan-copy" label="复制配对" variant="secondary" size="sm" onPress={copyLanAddress} />
-          </View>
-          <If when={lanAccess()?.enabled}>
-            <View class="flex-row items-center gap-2">
-              <Text class="min-w-0 flex-1 text-caption text-faint">外网使用建议走 Tailscale，勿直接暴露公网端口</Text>
-              <Button testID="settings-lan-rotate" label="轮换密钥" variant="ghost" size="sm" disabled={lanBusy()} onPress={() => void setLanEnabled(true, true)} />
-            </View>
-          </If>
-          <If when={lanMsg() !== null}>
-            <Text testID="settings-lan-message" class="text-caption text-muted-foreground">{lanMsg() ?? ""}</Text>
-          </If>
-        </View>
-      </If>
-
-      <View class={CARD} testID="settings-update-card">
-        <Text class="text-body font-semibold text-foreground">应用</Text>
-        <View class="flex-row items-center gap-2 border-t border-border/40 pt-3">
-          <View class="min-w-0 flex-1 flex-row items-baseline gap-2">
-            <Text class="text-small font-medium text-foreground">版本</Text>
-            <Text class="text-caption text-muted-foreground">{shellInfo().version ?? "开发运行"}</Text>
-          </View>
-          <Button
-            testID="settings-update-check"
-            label={updateChecking() ? "检查中…" : "检查更新"}
-            variant="secondary"
-            size="sm"
-            disabled={updateChecking()}
-            onPress={() => void checkAppUpdate()}
-          />
-        </View>
-        <If when={updateMessage() !== null}>
-          <Text testID="settings-update-message" class="text-caption text-muted-foreground">{updateMessage() ?? ""}</Text>
         </If>
-        <If when={updateState().phase === "ready" && updateState().notice !== null}>
-          <Text testID="settings-update-armed-note" class="text-caption text-signal">{updateState().notice ?? ""}</Text>
+        <If when={authError() !== null}>
+          <View class="border-t border-border/40 px-3.5 py-1.5">
+            <Text testID="settings-auth-error-hint" class="text-caption leading-snug text-destructive">{`当前凭据未通过验证：${authError() ?? ""}。可重新填写成员令牌或访问密钥。`}</Text>
+          </View>
         </If>
-        <View class="flex-row items-center justify-between border-t border-border/40 pt-3">
-          <Text class="text-small text-foreground">自动检查更新</Text>
-          <Switch
-            testID="settings-auto-update-switch"
-            accessibilityLabel="自动检查更新开关"
-            checked={autoCheckUpdates()}
-            onChange={() => void setAutoCheckUpdates(!autoCheckUpdates())}
-            class="shrink-0"
-            trackClass="h-[26px] w-[46px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
-            thumbClass="size-[20px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[20px]"
-            thumbStyle={{ boxShadow: "0 1px 3px rgba(0,0,0,0.2)" }}
-          />
-        </View>
-        <View class="flex-row items-center justify-between border-t border-border/40 pt-3">
-          <View class="min-w-0 flex-1 gap-0.5">
-            <Text class="text-small text-foreground">右缘常驻助手</Text>
-            <Text class="text-caption text-muted-foreground">在屏幕右缘显示快捷派活与待批入口</Text>
-          </View>
-          <Switch
-            testID="settings-edge-companion-switch"
-            accessibilityLabel="右缘常驻助手开关"
-            checked={edgeEnabled()}
-            onChange={() => void setEdgeEnabled(!edgeEnabled())}
-            class="shrink-0"
-            trackClass="h-[26px] w-[46px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
-            thumbClass="size-[20px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[20px]"
-            thumbStyle={{ boxShadow: "0 1px 3px rgba(0,0,0,0.2)" }}
-          />
-        </View>
-        <View class="flex-row items-center justify-between border-t border-border/40 pt-3">
-          <Text class="text-small text-foreground">权限放权与审批规则</Text>
-          <Button
-            testID="settings-open-governance"
-            label="打开治理页"
-            variant="ghost"
-            size="sm"
-            onPress={() => {
-              closeSettings();
-              openGovernance();
-            }}
-          />
-        </View>
-      </View>
+        <If when={isCollabOwner()}>{lanSwitchRow}</If>
+      </GroupSection>
 
-      <View class={CARD} testID="settings-notif-card">
-        <View class="flex-row items-center gap-3">
-          <View class="min-w-0 flex-1 gap-0.5">
-            <Text class="text-body font-semibold text-foreground">系统通知</Text>
-          </View>
-          <Text class={`text-caption ${notificationPrefsError() !== null ? "font-medium text-destructive" : "text-faint"}`}>
+      <GroupSection
+        title="通知与推送"
+        cardTestID="settings-notif-card"
+        action={
+          <Text class={`text-caption ${notificationPrefsError() !== null ? "text-destructive" : "text-muted-foreground"}`}>
             {notificationPrefsSaving() ? "保存中…" : notificationPrefsError() !== null ? "保存失败" : settingsHydrated() ? "已自动保存" : "读取中…"}
           </Text>
-        </View>
-
-        <View class="flex-row items-center gap-3 border-t border-border/40 pt-3">
-          <View class="min-w-0 flex-1 gap-0.5">
-            <Text class="text-small font-medium text-foreground">应用内桌面横幅</Text>
-          </View>
-          <Switch
-            testID="settings-notif-enabled"
-            accessibilityLabel="应用内桌面横幅开关"
-            checked={notificationPrefs().enabled}
-            onChange={() => setNotificationEnabled(!notificationPrefs().enabled)}
-            class="shrink-0"
-            trackClass="h-[26px] w-[46px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
-            thumbClass="size-[20px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[20px]"
-            thumbStyle={{ boxShadow: "0 1px 3px rgba(0,0,0,0.2)" }}
-          />
-        </View>
-
-        <View class={`gap-2 px-1 ${notificationPrefs().enabled ? "" : "opacity-45"}`}>
-          <Text class="text-small font-medium text-foreground">提醒范围</Text>
-          <View class="flex-row flex-wrap items-center gap-2">
-            <ChoiceChip testID="notif-scope-all" label="待批准与完成" on={notificationPrefs().scope === "all"} onPress={() => setNotificationScope("all")} />
-            <ChoiceChip testID="notif-scope-approval" label="仅待批准" on={notificationPrefs().scope === "approval"} onPress={() => setNotificationScope("approval")} />
-            <ChoiceChip testID="notif-scope-attention" label="待批准与失败" on={notificationPrefs().scope === "attention"} onPress={() => setNotificationScope("attention")} />
-          </View>
-        </View>
-
-        <View class="flex-row items-center gap-2 border-t border-border/50 pt-2.5">
-          <Text class="min-w-0 flex-1 text-caption text-muted-foreground">macOS 系统权限：{permLabel()}</Text>
-          <Button
-            testID="settings-notif-test"
-            label={testState() === "sending" ? "发送中…" : "测试通知"}
-            variant="primary"
-            size="sm"
-            disabled={testState() === "sending"}
-            onPress={() => {
-              testState.set("sending");
-              void sendTestNotification().then((r) => {
-                testState.set(r);
-                void refreshNotif();
-              });
-            }}
-          />
-          <If when={notifPerm() === "default"}>
-            <Button
-              testID="settings-notif-request"
-              label="授权通知"
-              variant="secondary"
-              size="sm"
-              onPress={() => {
-                void Notifications.requestPermission().then(() => refreshNotif()).catch(() => {});
-              }}
-            />
-          </If>
-          <If when={notifPerm() === "denied" || notifPerm() === "granted"}>
-            <Button
-              testID="settings-notif-open"
-              label={notifPerm() === "granted" ? "系统通知设置" : "去系统设置开启"}
-              variant="secondary"
-              size="sm"
-              onPress={() => {
-                void openUrl("x-apple.systempreferences:com.apple.preference.notifications").catch(() => {});
-              }}
-            />
-          </If>
-        </View>
+        }
+      >
+        <SettingRow
+          divider={false}
+          label="桌面横幅提醒"
+          sub={`macOS 系统权限：${permLabel()}`}
+          ctrl={
+            <>
+              <SettingsSwitch testID="settings-notif-enabled" accessibilityLabel="应用内桌面横幅开关" checked={notificationPrefs().enabled} onChange={() => setNotificationEnabled(!notificationPrefs().enabled)} />
+              <Button
+                testID="settings-notif-test"
+                label={testState() === "sending" ? "发送中…" : "测试"}
+                variant="secondary"
+                size="sm"
+                disabled={testState() === "sending"}
+                onPress={() => {
+                  testState.set("sending");
+                  void sendTestNotification().then((r) => { testState.set(r); void refreshNotif(); });
+                }}
+              />
+              <If when={notifPerm() === "default"}>
+                <Button testID="settings-notif-request" label="授权通知" variant="secondary" size="sm" onPress={() => { void Notifications.requestPermission().then(() => refreshNotif()).catch(() => {}); }} />
+              </If>
+              <If when={notifPerm() === "denied"}>
+                <Button testID="settings-notif-open" label="去系统设置开启" variant="secondary" size="sm" onPress={() => { void openUrl("x-apple.systempreferences:com.apple.preference.notifications").catch(() => {}); }} />
+              </If>
+              <If when={notifPerm() === "granted"}>
+                <Button testID="settings-notif-open" label="系统通知设置" variant="ghost" size="sm" onPress={() => { void openUrl("x-apple.systempreferences:com.apple.preference.notifications").catch(() => {}); }} />
+              </If>
+            </>
+          }
+        />
         <If when={testState() !== ""}>
-          <Text testID="notif-test-feedback" class={`text-caption leading-snug ${testState() === "sent" || testState() === "sending" ? "text-signal-ink" : "text-muted-foreground"}`}>
-            {testFeedback()}
-          </Text>
-        </If>
-        <If when={notificationPrefsError() !== null}>
-          <Text testID="notification-prefs-error" class="text-caption text-destructive">{notificationPrefsError() ?? ""}</Text>
-        </If>
-      </View>
-
-      <View class={CARD} testID="settings-remote-notify-card">
-        <View class="flex-row items-center gap-3">
-          <View class="min-w-0 flex-1 gap-0.5">
-            <Text class="text-body font-semibold text-foreground">远程推送</Text>
+          <View class="border-t border-border/40 px-3.5 py-1.5">
+            <Text testID="notif-test-feedback" class={`text-caption leading-snug ${testState() === "sent" || testState() === "sending" ? "text-signal-ink" : "text-muted-foreground"}`}>{testFeedback()}</Text>
           </View>
-          <Text class={`text-caption ${remoteNotifyError() !== null ? "font-medium text-destructive" : "text-faint"}`}>
-            {remoteNotifySaving() ? "保存中…" : remoteNotifyError() !== null ? "保存失败" : remoteNotifyDirty() ? "有未保存修改" : "已保存"}
-          </Text>
+        </If>
+        <SettingRow
+          label="提醒范围"
+          ctrl={
+            <Segmented
+              items={[
+                { id: "all", label: "待批准与完成", testID: "notif-scope-all" },
+                { id: "approval", label: "仅待批准", testID: "notif-scope-approval" },
+                { id: "attention", label: "待批准与失败", testID: "notif-scope-attention" },
+              ]}
+              selected={notificationPrefs().scope}
+              disabled={!notificationPrefs().enabled}
+              onSelect={(id) => setNotificationScope(id as "all" | "approval" | "attention")}
+            />
+          }
+        />
+        <View testID="settings-remote-notify-card">
+          <SettingRow
+            label="远程推送"
+            tip="支持 Bark、企业微信群机器人或通用 Webhook，关闭窗口后也能收到；开启后在此展开地址与推送时机"
+            ctrl={
+              <>
+                {remoteNotifySaving() || remoteNotifyDirty() ? (
+                  <Text class="text-caption text-muted-foreground">{remoteNotifySaving() ? "保存中…" : "未保存"}</Text>
+                ) : null}
+                <SettingsSwitch
+                  testID="remote-notify-enabled"
+                  accessibilityLabel="启用远程推送开关"
+                  checked={remoteNotify().enabled}
+                  onChange={() => void toggleRemoteNotifyEnabled(!remoteNotify().enabled)}
+                />
+              </>
+            }
+          />
+          <If when={remoteNotify().enabled}>
+            <View class="gap-2 border-t border-border/40 bg-secondary/20 px-3.5 py-2.5">
+              <Input testID="remote-bark-input" value={remoteNotify().barkUrl} onChange={({ value }) => setRemoteDraft({ barkUrl: value })} placeholder="Bark 地址：https://api.day.app/你的key" class={FIELD} />
+              <Input testID="remote-wechat-input" value={remoteNotify().wechatWebhook} onChange={({ value }) => setRemoteDraft({ wechatWebhook: value })} placeholder="企业微信群机器人 Webhook（可选）" class={FIELD} />
+              <Input testID="remote-webhook-input" value={remoteNotify().webhookUrl} onChange={({ value }) => setRemoteDraft({ webhookUrl: value })} placeholder="通用 Webhook URL，POST JSON（可选）" class={FIELD} />
+            </View>
+            <SettingRow
+              label="推送时机"
+              ctrl={
+                <Segmented
+                  items={[
+                    { id: "attention", label: "仅待批准与失败", testID: "remote-events-attention" },
+                    { id: "all", label: "包含任务完成", testID: "remote-events-all" },
+                  ]}
+                  selected={remoteNotify().events}
+                  onSelect={(id) => setRemoteDraft({ events: id as "attention" | "all" })}
+                />
+              }
+            />
+            <View class="flex-row items-center justify-end gap-2 border-t border-border/40 px-3.5 py-2">
+              <Button testID="remote-notify-test" label={remotePushTesting() ? "发送中…" : "发送测试推送"} variant="secondary" size="sm" disabled={remotePushTesting()} onPress={() => void testRemotePush(remoteNotify())} />
+              <Button testID="remote-notify-save" label={remoteNotifySaving() ? "保存中…" : "保存推送配置"} size="sm" disabled={remoteNotifySaving()} onPress={() => void saveRemoteNotify(remoteNotify())} />
+            </View>
+          </If>
+          <If when={remotePushTestResult() !== null}>
+            <View class="border-t border-border/40 px-3.5 py-2">
+              <Text testID="remote-test-feedback" class={`text-caption leading-snug ${remotePushTestOk() ? "text-done" : "text-destructive"}`}>{remotePushTestResult() ?? ""}</Text>
+            </View>
+          </If>
+          <If when={remoteNotifyError() !== null || notificationPrefsError() !== null}>
+            <View class="border-t border-border/40 px-3.5 py-2">
+              <If when={remoteNotifyError() !== null}>
+                <Text testID="remote-notify-error" class="text-caption text-destructive">{remoteNotifyError() ?? ""}</Text>
+              </If>
+              <If when={notificationPrefsError() !== null}>
+                <Text testID="notification-prefs-error" class="text-caption text-destructive">{notificationPrefsError() ?? ""}</Text>
+              </If>
+            </View>
+          </If>
         </View>
+      </GroupSection>
 
-        <View class="flex-row items-center gap-3 border-t border-border/40 pt-3">
-          <View class="min-w-0 flex-1 gap-0.5">
-            <Text class="text-small font-medium text-foreground">启用远程推送</Text>
-            <Text class="text-caption text-muted-foreground">支持 Bark 或企业微信群机器人</Text>
+      <GroupSection title="通用">
+        <SettingRow
+          divider={false}
+          label="右缘常驻助手"
+          ctrl={<SettingsSwitch testID="settings-edge-companion-switch" accessibilityLabel="右缘常驻助手开关" checked={edgeEnabled()} onChange={() => void setEdgeEnabled(!edgeEnabled())} />}
+        />
+        <SettingRow
+          label="权限放权与审批规则"
+          ctrl={
+            <>
+              <Button testID="settings-open-governance" label="打开治理页" variant="ghost" size="sm" onPress={() => { closeSettings(); openGovernance(); }} />
+            </>
+          }
+        />
+        <SettingRow
+          label="自动检查更新"
+          titleSuffix={<Text class="text-caption text-muted-foreground">v{shellInfo().version || "0.0.11"}</Text>}
+          ctrl={
+            <>
+              <Button testID="settings-update-check" label={updateChecking() ? "检查中…" : "检查更新…"} variant="secondary" size="sm" disabled={updateChecking()} onPress={() => void checkAppUpdate()} />
+              <SettingsSwitch testID="settings-auto-update-switch" accessibilityLabel="自动检查更新开关" checked={autoCheckUpdates()} onChange={() => void setAutoCheckUpdates(!autoCheckUpdates())} />
+            </>
+          }
+        />
+        <If when={updateMessage() !== null}>
+          <View class="border-t border-border/40 px-3.5 py-1.5">
+            <Text testID="settings-update-message" class="text-caption leading-snug text-muted-foreground">{updateMessage() ?? ""}</Text>
           </View>
-          <Switch
-            testID="remote-notify-enabled"
-            accessibilityLabel="启用远程推送开关"
-            checked={remoteNotify().enabled}
-            onChange={() => void toggleRemoteNotifyEnabled(!remoteNotify().enabled)}
-            class="shrink-0"
-            trackClass="h-[26px] w-[46px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
-            thumbClass="size-[20px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[20px]"
-            thumbStyle={{ boxShadow: "0 1px 3px rgba(0,0,0,0.2)" }}
-          />
-        </View>
-
-        <View class={`gap-2 ${remoteNotify().enabled ? "" : "opacity-60"}`}>
-          <Input
-            testID="remote-bark-input"
-            value={remoteNotify().barkUrl}
-            onChange={({ value }) => setRemoteDraft({ barkUrl: value })}
-            placeholder="Bark 地址：https://api.day.app/你的key"
-            class={FIELD}
-          />
-          <Input
-            testID="remote-wechat-input"
-            value={remoteNotify().wechatWebhook}
-            onChange={({ value }) => setRemoteDraft({ wechatWebhook: value })}
-            placeholder="企业微信群机器人 Webhook（可选）"
-            class={FIELD}
-          />
-          <Input
-            testID="remote-webhook-input"
-            value={remoteNotify().webhookUrl}
-            onChange={({ value }) => setRemoteDraft({ webhookUrl: value })}
-            placeholder="通用 Webhook URL，POST JSON（可选）"
-            class={FIELD}
-          />
-        </View>
-
-        <View class="flex-row flex-wrap items-center gap-2">
-          <Text class="mr-1 text-small text-muted-foreground">推送时机</Text>
-          <ChoiceChip
-            testID="remote-events-attention"
-            label="仅待批准与失败"
-            on={remoteNotify().events === "attention"}
-            onPress={() => setRemoteDraft({ events: "attention" })}
-          />
-          <ChoiceChip
-            testID="remote-events-all"
-            label="包含任务完成"
-            on={remoteNotify().events === "all"}
-            onPress={() => setRemoteDraft({ events: "all" })}
-          />
-        </View>
-        <Text class="text-caption leading-snug text-faint">
-          待审批和失败会推送；常规完成按上方提醒范围通知。
-        </Text>
-
-        <View class="flex-row items-center gap-2 border-t border-border/50 pt-2.5">
-          <Text class="min-w-0 flex-1 text-caption leading-snug text-faint">使用当前填写内容测试，无需先保存</Text>
-          <Button
-            testID="remote-notify-test"
-            label={remotePushTesting() ? "发送中…" : "发送测试推送"}
-            variant="secondary"
-            size="sm"
-            disabled={remotePushTesting()}
-            onPress={() => void testRemotePush(remoteNotify())}
-          />
-          <Button
-            testID="remote-notify-save"
-            label={remoteNotifySaving() ? "保存中…" : "保存推送配置"}
-            size="sm"
-            disabled={remoteNotifySaving()}
-            onPress={() => void saveRemoteNotify(remoteNotify())}
-          />
-        </View>
-
-        <If when={remotePushTestResult() !== null}>
-          <Text testID="remote-test-feedback" class={`text-caption leading-snug ${remotePushTestOk() ? "text-done" : "text-destructive"}`}>
-            {remotePushTestResult() ?? ""}
-          </Text>
         </If>
-        <If when={remoteNotifyError() !== null}>
-          <Text testID="remote-notify-error" class="text-caption text-destructive">{remoteNotifyError() ?? ""}</Text>
+        <If when={updateState().phase === "ready" && updateState().notice !== null}>
+          <View class="border-t border-border/40 px-3.5 py-1.5">
+            <Text testID="settings-update-armed-note" class="text-caption text-signal">{updateState().notice ?? ""}</Text>
+          </View>
         </If>
-      </View>
-
-      <View class={CARD}>
-        <Text class="text-body font-semibold text-foreground">键盘快捷键</Text>
-        <View class="flex-row flex-wrap gap-x-4 gap-y-1.5">
-          <Each of={SHORTCUTS} key={(s) => s.label}>
-            {(s) => (
-              <View class="w-[232px] flex-row items-center gap-2 py-0">
-                <Text class="min-w-0 flex-1 truncate text-small text-muted-foreground">{s().label}</Text>
-                <Kbd label={s().keys} />
-              </View>
-            )}
-          </Each>
-        </View>
-      </View>
+        <SettingRow
+          label="键盘快捷键"
+          ctrl={
+            <Button testID="settings-shortcuts-toggle" label={shortcutsOpen() ? "收起" : "查看快捷键…"} variant="secondary" size="sm" onPress={() => shortcutsOpen.set(!shortcutsOpen())} />
+          }
+        />
+        <If when={shortcutsOpen()}>
+          <View class="flex-row flex-wrap gap-x-5 gap-y-2 border-t border-border/40 bg-secondary/20 px-3.5 py-2.5">
+            <Each of={SHORTCUTS} key={(s) => s.label}>
+              {(s) => (
+                <View class="w-[270px] flex-row items-center justify-between gap-2 py-0.5">
+                  <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground">{s().label}</Text>
+                  <Kbd label={s().keys} />
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
+      </GroupSection>
     </View>
   );
 }
