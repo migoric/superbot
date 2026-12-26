@@ -1,6 +1,6 @@
 import { effect, signal, Text, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
-import { Icon } from "../../ui/icon";
+import { Icon, ToggleIcon } from "../../ui/icon";
 import { Button } from "../../ui/button";
 import { fetchTaskQueue, type TaskChangesDto } from "../core/api";
 import { rateTaskDelivery, taskRatingBusy, taskRatingMap, steerActiveTask } from "../state/rsi";
@@ -385,7 +385,7 @@ export function PhoneVerificationCard(props: { task: () => Task }) {
           onPress={() => void rateTaskDelivery(t().id, "up")}
           class={`h-9 flex-row items-center gap-1 rounded-full px-3 ${taskRatingMap()[t().id] === "up" ? "bg-primary/15" : "bg-secondary/70"}`}
         >
-          <Icon name="thumbs-up" class={`size-3.5 ${taskRatingMap()[t().id] === "up" ? "tint-primary" : "tint-muted-foreground"}`} />
+          <ToggleIcon name="thumbs-up" on={() => taskRatingMap()[t().id] === "up"} size="size-3.5" />
           <Text class="text-caption text-foreground">{taskRatingMap()[t().id] === "up" ? "已赞" : "满意"}</Text>
         </BaseButton>
         <BaseButton
@@ -393,7 +393,7 @@ export function PhoneVerificationCard(props: { task: () => Task }) {
           onPress={() => void rateTaskDelivery(t().id, "down")}
           class={`h-9 flex-row items-center gap-1 rounded-full px-3 ${taskRatingMap()[t().id] === "down" ? "bg-approval/15" : "bg-secondary/70"}`}
         >
-          <Icon name="thumbs-down" class={`size-3.5 ${taskRatingMap()[t().id] === "down" ? "tint-approval" : "tint-muted-foreground"}`} />
+          <ToggleIcon name="thumbs-down" on={() => taskRatingMap()[t().id] === "down"} size="size-3.5" activeTint="tint-approval" />
           <Text class="text-caption text-foreground">{taskRatingMap()[t().id] === "down" ? "已记" : "改进"}</Text>
         </BaseButton>
       </View>

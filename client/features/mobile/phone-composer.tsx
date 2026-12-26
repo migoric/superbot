@@ -2,7 +2,7 @@ import { Menu, MenuItem, Button as BaseButton, Input } from "nsh/base";
 import { effect, signal, Text, View } from "nsh";
 import { BotAvatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
-import { Icon } from "../../ui/icon";
+import { Icon, ToggleIcon } from "../../ui/icon";
 import { API_BASE } from "../core/api";
 import {
   attachmentChipLabel,
@@ -234,7 +234,13 @@ export function PhoneDispatchInputBar(props: { onSent?: () => void }) {
               }}
               class={`flex-row h-8 items-center justify-center gap-1 rounded-full px-3 ${deliberateMode() ? "bg-primary" : "bg-secondary/80"}`}
             >
-              <Icon name="users" class={`size-3.5 ${deliberateMode() ? "tint-primary-foreground" : "tint-muted-foreground"}`} />
+              <ToggleIcon
+                name="users"
+                on={deliberateMode}
+                size="size-3.5"
+                activeTint="tint-primary-foreground"
+                inactiveTint="tint-muted-foreground"
+              />
               <Text class={`text-caption font-medium ${deliberateMode() ? "text-primary-foreground" : "text-muted-foreground"}`}>圆桌辩论</Text>
             </BaseButton>
             <If when={castIds().length > 0}>

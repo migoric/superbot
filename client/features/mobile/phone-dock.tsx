@@ -1,7 +1,7 @@
 import { Text, View, createMotion, effect, keyboardFrame } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { BotAvatar } from "../../ui/avatar";
-import { Icon } from "../../ui/icon";
+import { Icon, ToggleIcon } from "../../ui/icon";
 import { SPRING, springRise } from "../../ui/foundation/motion";
 import { glassStyle, hapticImpact, hapticSelection } from "../../ui/foundation/native";
 import {
@@ -225,7 +225,7 @@ function PhoneDockBar() {
         }}
         class="h-12 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl"
       >
-        <Icon name={icon} class={`size-5 ${on() ? "tint-primary" : "tint-muted-foreground"}`} />
+        <ToggleIcon name={icon} on={on} />
         <Text class={`text-[10px] ${on() ? "font-bold text-primary" : "font-medium text-muted-foreground"}`}>{label}</Text>
       </BaseButton>
     );
@@ -315,7 +315,7 @@ export function PhoneSideRail() {
         }}
         class={`h-[52px] w-full flex-col items-center justify-center gap-0.5 rounded-2xl ${on() ? "bg-primary/12" : "bg-transparent"}`}
       >
-        <Icon name={icon} class={`size-5 ${on() ? "tint-primary" : "tint-muted-foreground"}`} />
+        <ToggleIcon name={icon} on={on} />
         <Text class={`text-[10px] ${on() ? "font-bold text-primary" : "font-medium text-muted-foreground"}`}>{label}</Text>
       </BaseButton>
     );

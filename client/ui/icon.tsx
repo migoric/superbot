@@ -1,4 +1,4 @@
-import { Image } from "nsh";
+import { Image, View } from "nsh";
 import activity from "../assets/icons/activity.svg";
 import alert from "../assets/icons/alert.svg";
 import arrowUp from "../assets/icons/arrow-up.svg";
@@ -151,5 +151,30 @@ export function Icon(props: { name: IconName; class?: string }) {
       src={ICONS[props.name]}
       class={`size-4 shrink-0 ${cls}${tintFix}`}
     />
+  );
+}
+
+/**
+ * 选中态切换图标（用于手机底部 Tab / 侧 Rail / 开关按钮等）：
+ * iOS 原生 <Image> 在动态修改 tint-* 类或被 <If> 缓存分支重挂时会保留旧的 tintColor。
+ * 这里让两个不同颜色的 <Image> 实例各自常驻并保持初始主题色，只切换外层 display 显隐。
+ */
+export function ToggleIcon(props: {
+  name: IconName;
+  on: () => boolean;
+  size?: string;
+  activeTint?: string;
+  inactiveTint?: string;
+}) {
+  const s = () => props.size ?? "size-5";
+  return (
+    <View class={`${s()} shrink-0`}>
+      <View class={`${s()} items-center justify-center`} style={{ display: props.on() ? "flex" : "none" }}>
+        <Icon name={props.name} class={`${s()} ${props.activeTint ?? "tint-primary"}`} />
+      </View>
+      <View class={`${s()} items-center justify-center`} style={{ display: props.on() ? "none" : "flex" }}>
+        <Icon name={props.name} class={`${s()} ${props.inactiveTint ?? "tint-muted-foreground"}`} />
+      </View>
+    </View>
   );
 }
