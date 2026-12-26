@@ -257,14 +257,14 @@ export function MarkdownBody(props: {
             <BaseButton
               testID={`${testID()}-quote-action`}
               onPress={() => quoteSelection(selectedText())}
-              class="h-7 flex-row items-center gap-1.5 rounded-full px-2.5 transition-colors hover:bg-secondary active:opacity-80"
+              class="justify-center shrink-0 h-7 flex-row items-center gap-1.5 rounded-full px-2.5 transition-colors hover:bg-secondary active:opacity-80"
             >
               <Text class="text-caption font-medium text-signal-ink">引用追问</Text>
             </BaseButton>
             <BaseButton
               testID={`${testID()}-copy-action`}
               onPress={() => doCopySelection(selectedText())}
-              class="h-7 flex-row items-center rounded-full px-2.5 transition-colors hover:bg-secondary active:opacity-80"
+              class="justify-center shrink-0 h-7 flex-row items-center rounded-full px-2.5 transition-colors hover:bg-secondary active:opacity-80"
             >
               <Text class="text-caption text-popover-foreground">复制</Text>
             </BaseButton>
@@ -289,7 +289,7 @@ export function MarkdownBody(props: {
               <BaseButton
                 testID="image-viewer-close"
                 onPress={() => viewingImage.set(null)}
-                class="h-7 rounded-lg px-2.5 transition-colors hover:bg-secondary"
+                class="flex-row items-center justify-center h-7 rounded-lg px-2.5 transition-colors hover:bg-secondary"
               >
                 <Text class="text-caption text-foreground">关闭</Text>
               </BaseButton>

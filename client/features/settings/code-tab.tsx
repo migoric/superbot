@@ -219,7 +219,7 @@ function CodeDefaultsCard() {
           <BaseButton
             testID="code-reset-defaults"
             onPress={resetCodeDefaults}
-            class="h-7 shrink-0 rounded-lg px-2.5 transition-colors hover:bg-secondary"
+            class="flex-row items-center justify-center h-7 shrink-0 rounded-lg px-2.5 transition-colors hover:bg-secondary"
           >
             <Text class="text-caption font-medium text-muted-foreground">恢复默认</Text>
           </BaseButton>
@@ -370,7 +370,7 @@ function KeyEditor() {
         <BaseButton
           testID="coder-key-back"
           onPress={closeCoderKeyDialog}
-          class="h-7 self-start flex-row items-center gap-1 rounded-lg px-2 transition-colors hover:bg-secondary"
+          class="justify-center h-7 self-start flex-row items-center gap-1 rounded-lg px-2 transition-colors hover:bg-secondary"
         >
           <Icon name="breeze-chevron-left" class="size-3.5 tint-muted-foreground" />
           <Text class="text-caption font-medium text-muted-foreground">返回引擎设置</Text>

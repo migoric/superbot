@@ -74,7 +74,7 @@ function ChipRow(props: {
               <BaseButton
                 testID={`${props.testPrefix}-${opt().id}`}
                 onPress={() => props.onPick(opt().id)}
-                class={`h-7 flex-row items-center rounded-full px-3 transition-colors duration-150 ${
+                class={`justify-center shrink-0 h-7 flex-row items-center rounded-full px-3 transition-colors duration-150 ${
                   on() ? "bg-primary" : "border border-border/60 bg-secondary/40 hover:bg-secondary"
                 }`}
               >
@@ -255,7 +255,7 @@ export function BotForm() {
                   closeBotForm();
                   openMarket();
                 }}
-                class="h-6 flex-row items-center gap-1 rounded-sm px-1 transition-colors duration-150 hover:bg-foreground/5 active:bg-selected"
+                class="justify-center h-6 flex-row items-center gap-1 rounded-sm px-1 transition-colors duration-150 hover:bg-foreground/5 active:bg-selected"
               >
                 <Icon name="breeze-store" class="size-3.5 tint-signal-ink" />
                 <Text class="text-small font-medium text-signal-ink">去助手市场挑现成的</Text>

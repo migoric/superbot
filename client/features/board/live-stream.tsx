@@ -110,7 +110,7 @@ function ThinkingChunkRow(props: { chunk: () => LiveThinkingChunkDto; showSource
           <BaseButton
             testID={`live-thinking-full-${props.chunk().id}`}
             onPress={props.onToggleFull}
-            class="rounded px-1 py-0.5 transition-colors hover:bg-secondary"
+            class="flex-row items-center justify-center rounded px-1 py-0.5 transition-colors hover:bg-secondary"
           >
             <Text class="text-caption text-signal-ink">{props.full ? "收起" : "全文"}</Text>
           </BaseButton>
@@ -181,7 +181,7 @@ export function LiveStreamPanel(props: { task: () => Task }) {
           <BaseButton
             testID="live-thinking-toggle"
             onPress={() => open.set(!open())}
-            class="flex-row items-center gap-2 rounded-lg py-0.5 text-start"
+            class="justify-center flex-row items-center gap-2 rounded-lg py-0.5 text-start"
           >
             <View class="size-2 rounded-full bg-signal animate-pulse" />
             <Text class="text-small font-semibold text-foreground">思考过程</Text>
@@ -220,7 +220,7 @@ export function LiveStreamPanel(props: { task: () => Task }) {
                   <BaseButton
                     testID="live-thinking-more"
                     onPress={() => showAllThinking.set(!showAllThinking())}
-                    class="rounded-md px-1.5 py-0.5 transition-colors hover:bg-secondary"
+                    class="flex-row items-center justify-center rounded-md px-1.5 py-0.5 transition-colors hover:bg-secondary"
                   >
                     <Text class="text-caption text-signal-ink">
                       {showAllThinking() ? "只保留最近 2 段" : `展开全部 ${thinkingList().length} 段思考`}

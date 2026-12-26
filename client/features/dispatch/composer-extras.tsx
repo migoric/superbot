@@ -27,7 +27,7 @@ export function AttachmentBar(props: { testPrefix: string }) {
                   testID={`${props.testPrefix}-remove-${a().id}`}
                   accessibilityLabel={`移除附件 ${a().name}`}
                   onPress={() => removeAttachmentItem(a().id)}
-                  class="size-4 items-center justify-center rounded hover:bg-foreground/10"
+                  class="flex-row size-4 items-center justify-center rounded hover:bg-foreground/10"
                 >
                   <Icon name="breeze-x" class="size-3 tint-muted-foreground" />
                 </BaseButton>
@@ -58,7 +58,7 @@ export function DeliberateSuggestBar(props: { source: "composer" | "quick"; plan
         <BaseButton
           testID={`${props.source}-deliberate-accept`}
           onPress={() => acceptDeliberateSuggestion(props.source)}
-          class="h-6 shrink-0 flex-row items-center rounded-md bg-primary px-2 transition-opacity hover:opacity-90"
+          class="justify-center h-6 shrink-0 flex-row items-center rounded-md bg-primary px-2 transition-opacity hover:opacity-90"
         >
           <Text class="text-caption font-medium text-primary-foreground">开圆桌</Text>
         </BaseButton>

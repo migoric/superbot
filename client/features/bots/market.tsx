@@ -35,7 +35,7 @@ function Tab(props: { id: "team" | "single"; label: string; count: number }) {
     <BaseButton
       testID={`market-tab-${props.id}`}
       onPress={() => marketTab.set(props.id)}
-      class={`h-8 flex-row items-center gap-1.5 rounded-full px-3.5 transition-colors duration-150 ${
+      class={`justify-center shrink-0 h-8 flex-row items-center gap-1.5 rounded-full px-3.5 transition-colors duration-150 ${
         on() ? "bg-card" : "hover:bg-foreground/5"
       }`}
     >
@@ -257,7 +257,7 @@ export function MarketPanel() {
               closeMarket();
               openBotForm();
             }}
-            class="h-8 shrink-0 flex-row items-center rounded-full px-3 transition-colors duration-150 hover:bg-secondary active:bg-selected"
+            class="justify-center h-8 shrink-0 flex-row items-center rounded-full px-3 transition-colors duration-150 hover:bg-secondary active:bg-selected"
           >
             <Text class="text-small font-medium text-foreground">没找到想要的？自己建一个</Text>
           </BaseButton>

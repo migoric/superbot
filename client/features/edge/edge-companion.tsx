@@ -196,7 +196,7 @@ function PattableStageAvatar(props: { pixelSize: number }) {
         testID="edge-doll-pat"
         accessibilityLabel="拍一拍专员玩偶"
         onPress={onPat}
-        class="items-center justify-center rounded-xl"
+        class="flex-row items-center justify-center rounded-xl"
       >
         <View style={{ transform: patMotion.transform }}>
           <StageAvatar pixelSize={props.pixelSize} />
@@ -452,7 +452,7 @@ export function EdgeCapsuleView(props: {
               stretchDroplet();
               props.onOpenWorkbench(counts().approval > 0);
             }}
-            class={`flex-row items-center gap-1.5 rounded-full border px-2.5 py-1.5 ${
+            class={`justify-center flex-row items-center gap-1.5 rounded-full border px-2.5 py-1.5 ${
               counts().approval > 0 ? "border-[#6e5424] bg-[#2b2314]" : "border-[#3d6e5b] bg-[#182d24]"
             }`}
           >
@@ -528,7 +528,7 @@ export function EdgeCapsuleView(props: {
                 splashDroplet();
                 props.onOpenMain();
               }}
-              class="mt-2 size-10 items-center justify-center rounded-full hover:bg-[#1d352b] transition-transform active:scale-95"
+              class="flex-row mt-2 size-10 items-center justify-center rounded-full hover:bg-[#1d352b] transition-transform active:scale-95"
             >
               <StageAvatar pixelSize={34} />
             </BaseButton>
@@ -542,7 +542,7 @@ export function EdgeCapsuleView(props: {
                 stretchDroplet();
                 props.onOpenWorkbench(false);
               }}
-              class="flex-row items-center gap-1 rounded-full px-2 py-1.5 hover:bg-[#1d352b] transition-transform active:scale-95"
+              class="justify-center flex-row items-center gap-1 rounded-full px-2 py-1.5 hover:bg-[#1d352b] transition-transform active:scale-95"
             >
               <View
                 class={`size-1.5 rounded-full ${counts().running > 0 ? "bg-[#34d399]" : "bg-[#4b675b]"}`}
@@ -563,7 +563,7 @@ export function EdgeCapsuleView(props: {
                   stretchDroplet();
                   props.onOpenWorkbench(true);
                 }}
-                class="flex-row items-center gap-1 rounded-xl px-1.5 py-1.5 hover:bg-[#1d352b] transition-transform active:scale-95"
+                class="justify-center flex-row items-center gap-1 rounded-xl px-1.5 py-1.5 hover:bg-[#1d352b] transition-transform active:scale-95"
               >
                 <TIcon
                   src={counts().approval > 0 ? alertSvg : inboxSvg}
@@ -862,7 +862,7 @@ export function EdgeWorkbenchPanel(props: {
               botMenuOpen.set(false);
               moreOpen.set(!moreOpen());
             }}
-            class="size-7 items-center justify-center rounded-full hover:bg-[#1e352b]"
+            class="flex-row size-7 items-center justify-center rounded-full hover:bg-[#1e352b]"
           >
             <Text class="text-body font-bold text-[#9ec0b1]">⋯</Text>
           </BaseButton>
@@ -870,7 +870,7 @@ export function EdgeWorkbenchPanel(props: {
             testID="edge-close-btn"
             accessibilityLabel="收起工作台"
             onPress={() => props.onClose()}
-            class="size-7 items-center justify-center rounded-full bg-[#1c3027] hover:bg-[#264538]"
+            class="flex-row size-7 items-center justify-center rounded-full bg-[#1c3027] hover:bg-[#264538]"
           >
             <TIcon src={xSvg} color="#b7d4c6" size={14} />
           </BaseButton>
@@ -907,7 +907,7 @@ export function EdgeWorkbenchPanel(props: {
               testID="edge-followup-clear"
               accessibilityLabel="取消追问上下文"
               onPress={() => edgeFollowUp.set(null)}
-              class="ml-2 px-1 text-caption text-[#8fb3a2]"
+              class="flex-row items-center justify-center ml-2 px-1 text-caption text-[#8fb3a2]"
             >
               <Text class="text-caption text-[#9ec0b1]">✕</Text>
             </BaseButton>
@@ -925,7 +925,7 @@ export function EdgeWorkbenchPanel(props: {
                 testID="edge-steer-clear"
                 accessibilityLabel="取消插话目标"
                 onPress={() => steerTarget.set(null)}
-                class="ml-2 px-1"
+                class="flex-row items-center justify-center ml-2 px-1"
               >
                 <Text class="text-caption text-[#9ec0b1]">✕</Text>
               </BaseButton>
@@ -934,14 +934,14 @@ export function EdgeWorkbenchPanel(props: {
               <BaseButton
                 testID="edge-steer-mode-now"
                 onPress={() => steerMode.set("steer")}
-                class={`rounded-md px-2 py-0.5 ${steerMode() === "steer" ? "bg-[#2b5947]" : "bg-transparent"}`}
+                class={`flex-row items-center justify-center rounded-md px-2 py-0.5 ${steerMode() === "steer" ? "bg-[#2b5947]" : "bg-transparent"}`}
               >
                 <Text class={`text-caption ${steerMode() === "steer" ? "text-[#8df0c4]" : "text-[#8fb3a2]"}`}>立即插话接管</Text>
               </BaseButton>
               <BaseButton
                 testID="edge-steer-mode-queue"
                 onPress={() => steerMode.set("queue")}
-                class={`rounded-md px-2 py-0.5 ${steerMode() === "queue" ? "bg-[#2b5947]" : "bg-transparent"}`}
+                class={`flex-row items-center justify-center rounded-md px-2 py-0.5 ${steerMode() === "queue" ? "bg-[#2b5947]" : "bg-transparent"}`}
               >
                 <Text class={`text-caption ${steerMode() === "queue" ? "text-[#8df0c4]" : "text-[#8fb3a2]"}`}>排队等它跑完</Text>
               </BaseButton>
@@ -982,7 +982,7 @@ export function EdgeWorkbenchPanel(props: {
                   moreOpen.set(false);
                   botMenuOpen.set(!botMenuOpen());
                 }}
-                class={`flex-row items-center rounded-lg px-2.5 py-1 ${
+                class={`justify-center flex-row items-center rounded-lg px-2.5 py-1 ${
                   edgeTarget() === null ? "bg-[#1a3328]" : "bg-[#1e4738]"
                 }`}
               >
@@ -996,7 +996,7 @@ export function EdgeWorkbenchPanel(props: {
                   testID="edge-clipboard-chip"
                   accessibilityLabel="切换是否附带剪贴板文本"
                   onPress={() => edgeIncludeClipboard.set(!edgeIncludeClipboard())}
-                  class={`max-w-[160px] flex-row items-center gap-1 rounded-lg px-2 py-1 ${
+                  class={`justify-center max-w-[160px] flex-row items-center gap-1 rounded-lg px-2 py-1 ${
                     edgeIncludeClipboard() ? "bg-[#1e3a2f]" : "bg-[#16241e]"
                   }`}
                 >
@@ -1011,7 +1011,7 @@ export function EdgeWorkbenchPanel(props: {
                   testID="edge-clipboard-pick"
                   accessibilityLabel="读取剪贴板作为上下文"
                   onPress={() => void readClipboardNow()}
-                  class="rounded-lg px-1.5 py-1"
+                  class="flex-row items-center justify-center rounded-lg px-1.5 py-1"
                 >
                   <Text class="text-caption text-[#6f8e7f]">＋ 剪贴板</Text>
                 </BaseButton>
@@ -1022,7 +1022,7 @@ export function EdgeWorkbenchPanel(props: {
               testID="edge-send-btn"
               accessibilityLabel="派出任务"
               onPress={() => void send()}
-              class={`size-8 shrink-0 items-center justify-center rounded-full ${
+              class={`flex-row size-8 shrink-0 items-center justify-center rounded-full ${
                 edgeSending() ? "bg-[#28654d]" : "bg-[#34d399]"
               }`}
             >
@@ -1094,7 +1094,7 @@ export function EdgeWorkbenchPanel(props: {
                       testID={`edge-running-${task().id}`}
                       accessibilityLabel={`查看正在运行的任务 ${task().customTitle || task().title}`}
                       onPress={() => props.onOpenTaskInMain(task().id)}
-                      class="w-full flex-col rounded-lg border border-[#22362d] bg-[#16241e] px-3 py-2.5 text-left"
+                      class="items-center w-full flex-col rounded-lg border border-[#22362d] bg-[#16241e] px-3 py-2.5 text-left"
                     >
                       <View class="w-full flex-row items-center gap-2.5">
                         <BotAvatar
@@ -1140,7 +1140,7 @@ export function EdgeWorkbenchPanel(props: {
                         testID={`edge-queue-btn-${task().id}`}
                         accessibilityLabel="给这个任务排队补充要求"
                         onPress={() => startSteer(task(), "queue")}
-                        class="rounded-md px-2 py-0.5 hover:bg-[#1e362c]"
+                        class="flex-row items-center justify-center rounded-md px-2 py-0.5 hover:bg-[#1e362c]"
                       >
                         <Text class="text-caption text-[#8fb3a2]">排队交代</Text>
                       </BaseButton>
@@ -1148,7 +1148,7 @@ export function EdgeWorkbenchPanel(props: {
                         testID={`edge-steer-btn-${task().id}`}
                         accessibilityLabel="立即插话接管这个任务"
                         onPress={() => startSteer(task(), "steer")}
-                        class="rounded-md bg-[#1d3b30] px-2 py-0.5"
+                        class="flex-row items-center justify-center rounded-md bg-[#1d3b30] px-2 py-0.5"
                       >
                         <Text class="text-caption font-medium text-[#8df0c4]">⚡ 插话接管</Text>
                       </BaseButton>
@@ -1188,7 +1188,7 @@ export function EdgeWorkbenchPanel(props: {
                           accessibilityLabel="拒绝此操作"
                           disabled={busy()}
                           onPress={() => void decideOne(task().id, false)}
-                          class="rounded-lg bg-[#3a3324] px-3 py-1.5"
+                          class="flex-row items-center justify-center rounded-lg bg-[#3a3324] px-3 py-1.5"
                         >
                           <Text class="text-caption font-semibold text-[#e6d7b5]">
                             {busy() && edgeDeciding()[task().id] === false ? "提交中" : "拒绝"}
@@ -1199,7 +1199,7 @@ export function EdgeWorkbenchPanel(props: {
                           accessibilityLabel="批准执行"
                           disabled={busy()}
                           onPress={() => void decideOne(task().id, true)}
-                          class="rounded-lg bg-[#34d399] px-3 py-1.5"
+                          class="flex-row items-center justify-center rounded-lg bg-[#34d399] px-3 py-1.5"
                         >
                           <Text class="text-caption font-bold text-[#042017]">
                             {busy() && edgeDeciding()[task().id] === true ? "批准中…" : "批准执行 ✓"}
@@ -1209,7 +1209,7 @@ export function EdgeWorkbenchPanel(props: {
                           testID={`edge-detail-${task().id}`}
                           accessibilityLabel="查看完整详情"
                           onPress={() => props.onOpenTaskInMain(task().id)}
-                          class="ml-auto px-1.5 py-1"
+                          class="flex-row items-center justify-center ml-auto px-1.5 py-1"
                         >
                           <Text class="text-caption text-[#cbb78e]">详情</Text>
                         </BaseButton>
@@ -1225,7 +1225,7 @@ export function EdgeWorkbenchPanel(props: {
             <View class="mt-3">
               <View class="mb-1.5 flex-row items-center justify-between">
                 <Text class="text-caption font-semibold text-[#9ab8aa]">最近完成</Text>
-                <BaseButton testID="edge-done-more" onPress={() => props.onOpenMain()} class="px-1">
+                <BaseButton testID="edge-done-more" onPress={() => props.onOpenMain()} class="flex-row items-center justify-center px-1">
                   <Text class="text-caption text-[#8fb3a2]">全部 →</Text>
                 </BaseButton>
               </View>
@@ -1238,7 +1238,7 @@ export function EdgeWorkbenchPanel(props: {
                     <View class="w-full flex-row items-center justify-between gap-2">
                       <BaseButton
                         onPress={() => props.onOpenTaskInMain(task().id)}
-                        class="min-w-0 flex-1"
+                        class="flex-row items-center min-w-0 flex-1"
                       >
                         <Text class="truncate text-small font-semibold text-[#d8efe4]">
                           {task().customTitle || task().title}
@@ -1248,7 +1248,7 @@ export function EdgeWorkbenchPanel(props: {
                         testID={`edge-followup-${task().id}`}
                         accessibilityLabel="针对这个结果追问一句"
                         onPress={() => startFollowUp(task())}
-                        class="shrink-0 rounded-md px-1.5 py-0.5"
+                        class="flex-row items-center justify-center shrink-0 rounded-md px-1.5 py-0.5"
                       >
                         <Text class="text-caption text-[#a7cbb9]">追问一句 ↗</Text>
                       </BaseButton>
@@ -1272,7 +1272,7 @@ export function EdgeWorkbenchPanel(props: {
                       edgeFollowUp.set(null);
                       inputRef()?.focus();
                     }}
-                    class="rounded-full border border-[#264738] bg-[#1a2f25] px-2.5 py-1"
+                    class="flex-row items-center justify-center rounded-full border border-[#264738] bg-[#1a2f25] px-2.5 py-1"
                   >
                     <Text class="text-caption text-[#b4d4c5]">{s().label}</Text>
                   </BaseButton>
@@ -1285,7 +1285,7 @@ export function EdgeWorkbenchPanel(props: {
         {/* 极简底部 */}
         <View class="flex-row items-center justify-between border-t border-[#213a2f] pt-2 pb-2.5">
           <Text class="text-caption text-[#6f8e7f]">Esc 收起</Text>
-          <BaseButton testID="edge-open-main-btn" onPress={() => props.onOpenMain()} class="px-1 py-0.5">
+          <BaseButton testID="edge-open-main-btn" onPress={() => props.onOpenMain()} class="flex-row items-center justify-center px-1 py-0.5">
             <Text class="text-caption font-medium text-[#6ee7b7]">主窗口 ↗</Text>
           </BaseButton>
         </View>
@@ -1346,7 +1346,7 @@ export function EdgeWorkbenchPanel(props: {
               props.onOpenMain();
               openSettings("general");
             }}
-            class="w-full rounded-xl px-3 py-2 text-left hover:bg-[#1f3d30]"
+            class="flex-row items-center w-full rounded-xl px-3 py-2 text-left hover:bg-[#1f3d30]"
           >
             <Text class="text-small text-[#d7f2e5]">通知偏好设置…</Text>
           </BaseButton>

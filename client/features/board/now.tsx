@@ -279,14 +279,14 @@ export function NowView() {
                   onPress={() => {
                     setFilter("done");
                   }}
-                  class="h-7 flex-row items-center rounded-md px-2 transition-colors hover:bg-secondary"
+                  class="justify-center h-7 flex-row items-center rounded-md px-2 transition-colors hover:bg-secondary"
                 >
                   <Text class="text-caption text-signal-ink">只看已完成</Text>
                 </BaseButton>
                 <BaseButton
                   testID="now-open-all-tasks"
                   onPress={() => setFilter("all")}
-                  class="h-7 flex-row items-center rounded-md px-2 transition-colors hover:bg-secondary"
+                  class="justify-center h-7 flex-row items-center rounded-md px-2 transition-colors hover:bg-secondary"
                 >
                   <Text class="text-caption text-signal-ink">全部任务与筛选 →</Text>
                 </BaseButton>

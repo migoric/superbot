@@ -475,7 +475,7 @@ export function GovernancePanel() {
                 <BaseButton
                   testID={`gov-view-${x().id}`}
                   onPress={() => section.set(x().id)}
-                  class={`h-8 flex-row items-center rounded-full border px-3.5 transition-colors ${
+                  class={`justify-center shrink-0 h-8 flex-row items-center rounded-full border px-3.5 transition-colors ${
                     section() === x().id
                       ? "border-primary bg-primary"
                       : "border-border/70 bg-card hover:bg-secondary"

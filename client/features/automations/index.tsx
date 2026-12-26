@@ -123,7 +123,7 @@ function ScheduleRow(props: { item: () => AutomationDto; index: number }) {
                   const id = a().lastTaskId;
                   if (id) openTaskInDesktop(id);
                 }}
-                class="rounded-md px-1.5 py-0.5 transition-colors hover:bg-secondary/60"
+                class="flex-row items-center justify-center rounded-md px-1.5 py-0.5 transition-colors hover:bg-secondary/60"
               >
                 <Text class={`text-caption ${lastTone()}`}>{lastText()}</Text>
               </BaseButton>
@@ -153,14 +153,14 @@ function ScheduleRow(props: { item: () => AutomationDto; index: number }) {
           <BaseButton
             testID={`automation-edit-${a().id}`}
             onPress={() => openAutomationEditor(a())}
-            class="h-8 items-center justify-center rounded-lg px-2.5 transition-colors hover:bg-secondary"
+            class="flex-row h-8 items-center justify-center rounded-lg px-2.5 transition-colors hover:bg-secondary"
           >
             <Text class="text-small text-muted-foreground">编辑</Text>
           </BaseButton>
           <BaseButton
             testID={`automation-runs-${a().id}`}
             onPress={() => toggleAutomationRuns(a().id)}
-            class={`h-8 items-center justify-center rounded-lg px-2 transition-colors ${runsOpen() ? "bg-secondary" : "hover:bg-secondary/70"}`}
+            class={`flex-row h-8 items-center justify-center rounded-lg px-2 transition-colors ${runsOpen() ? "bg-secondary" : "hover:bg-secondary/70"}`}
           >
             <Text class="text-small text-muted-foreground">记录</Text>
           </BaseButton>
@@ -178,7 +178,7 @@ function ScheduleRow(props: { item: () => AutomationDto; index: number }) {
             testID={`automation-delete-${a().id}`}
             accessibilityLabel="删除"
             onPress={() => void removeAutomation(a().id)}
-            class="size-8 items-center justify-center rounded-full transition-transform hover:bg-destructive/10"
+            class="flex-row size-8 items-center justify-center rounded-full transition-transform hover:bg-destructive/10"
             style={{ transitionTimingFunction: CSS_SPRING.press }}
           >
             <Icon name="breeze-x" class="size-3.5 tint-faint" />
@@ -284,7 +284,7 @@ function StructuredPanel() {
           <BaseButton
             testID="automation-bot-assistant"
             onPress={() => autoStructBotId.set(null)}
-            class={`h-7 rounded-full px-3 ${autoStructBotId() === null ? "bg-primary" : "border border-border/60 bg-secondary/40"}`}
+            class={`flex-row items-center justify-center shrink-0 h-7 rounded-full px-3 ${autoStructBotId() === null ? "bg-primary" : "border border-border/60 bg-secondary/40"}`}
           >
             <Text class={`text-small ${autoStructBotId() === null ? "text-primary-foreground" : "text-muted-foreground"}`}>中枢分工</Text>
           </BaseButton>
@@ -293,7 +293,7 @@ function StructuredPanel() {
               <BaseButton
                 testID={`automation-bot-${b().id}`}
                 onPress={() => autoStructBotId.set(b().id)}
-                class={`h-7 rounded-full px-3 ${autoStructBotId() === b().id ? "bg-primary" : "border border-border/60 bg-secondary/40"}`}
+                class={`flex-row items-center justify-center shrink-0 h-7 rounded-full px-3 ${autoStructBotId() === b().id ? "bg-primary" : "border border-border/60 bg-secondary/40"}`}
               >
                 <Text class={`text-small ${autoStructBotId() === b().id ? "text-primary-foreground" : "text-muted-foreground"}`}>{b().name}</Text>
               </BaseButton>
@@ -310,7 +310,7 @@ function StructuredPanel() {
               <BaseButton
                 testID={`automation-preset-${p().id}`}
                 onPress={() => autoStructPreset.set(p().id)}
-                class={`h-7 rounded-full px-3 ${autoStructPreset() === p().id ? "bg-primary" : "border border-border/60 bg-secondary/40"}`}
+                class={`flex-row items-center justify-center shrink-0 h-7 rounded-full px-3 ${autoStructPreset() === p().id ? "bg-primary" : "border border-border/60 bg-secondary/40"}`}
               >
                 <Text class={`text-small ${autoStructPreset() === p().id ? "text-primary-foreground" : "text-muted-foreground"}`}>{p().label}</Text>
               </BaseButton>
@@ -327,7 +327,7 @@ function StructuredPanel() {
               <BaseButton
                 testID={`automation-weekday-${w().id}`}
                 onPress={() => autoStructWeekday.set(w().id)}
-                class={`size-7 items-center justify-center rounded-full ${autoStructWeekday() === w().id ? "bg-primary" : "bg-secondary/50"}`}
+                class={`flex-row size-7 items-center justify-center rounded-full ${autoStructWeekday() === w().id ? "bg-primary" : "bg-secondary/50"}`}
               >
                 <Text class={`text-small ${autoStructWeekday() === w().id ? "text-primary-foreground" : "text-muted-foreground"}`}>{w().label}</Text>
               </BaseButton>
@@ -368,21 +368,21 @@ function StructuredPanel() {
           <BaseButton
             testID="automation-precheck-type-none"
             onPress={() => autoPrecheckType.set("none")}
-            class={`h-8 rounded-lg px-2.5 ${autoPrecheckType() === "none" ? "bg-primary" : "bg-card border border-border/60"}`}
+            class={`flex-row items-center justify-center h-8 rounded-lg px-2.5 ${autoPrecheckType() === "none" ? "bg-primary" : "bg-card border border-border/60"}`}
           >
             <Text class={`text-small ${autoPrecheckType() === "none" ? "text-primary-foreground" : "text-muted-foreground"}`}>无预检</Text>
           </BaseButton>
           <BaseButton
             testID="automation-precheck-type-command"
             onPress={() => autoPrecheckType.set("command")}
-            class={`h-8 rounded-lg px-2.5 ${autoPrecheckType() === "command" ? "bg-primary" : "bg-card border border-border/60"}`}
+            class={`flex-row items-center justify-center h-8 rounded-lg px-2.5 ${autoPrecheckType() === "command" ? "bg-primary" : "bg-card border border-border/60"}`}
           >
             <Text class={`text-small ${autoPrecheckType() === "command" ? "text-primary-foreground" : "text-muted-foreground"}`}>命令通过才跑</Text>
           </BaseButton>
           <BaseButton
             testID="automation-precheck-type-url_change"
             onPress={() => autoPrecheckType.set("url_change")}
-            class={`h-8 rounded-lg px-2.5 ${autoPrecheckType() === "url_change" ? "bg-primary" : "bg-card border border-border/60"}`}
+            class={`flex-row items-center justify-center h-8 rounded-lg px-2.5 ${autoPrecheckType() === "url_change" ? "bg-primary" : "bg-card border border-border/60"}`}
           >
             <Text class={`text-small ${autoPrecheckType() === "url_change" ? "text-primary-foreground" : "text-muted-foreground"}`}>网页变化才跑</Text>
           </BaseButton>
@@ -455,7 +455,7 @@ export function AutomationsView() {
             <BaseButton
               testID="automations-seg-schedule"
               onPress={() => seg.set("schedule")}
-              class={`h-8 flex-row items-center rounded-full border px-3.5 transition-colors ${
+              class={`justify-center shrink-0 h-8 flex-row items-center rounded-full border px-3.5 transition-colors ${
                 seg() === "schedule" ? "border-primary bg-primary" : "border-border/70 bg-card hover:bg-secondary"
               }`}
             >
@@ -464,7 +464,7 @@ export function AutomationsView() {
             <BaseButton
               testID="automations-seg-webhook"
               onPress={() => seg.set("webhook")}
-              class={`h-8 flex-row items-center rounded-full border px-3.5 transition-colors ${
+              class={`justify-center shrink-0 h-8 flex-row items-center rounded-full border px-3.5 transition-colors ${
                 seg() === "webhook" ? "border-primary bg-primary" : "border-border/70 bg-card hover:bg-secondary"
               }`}
             >
@@ -537,7 +537,7 @@ export function AutomationsView() {
                   if (autoFormOpen()) autoFormOpen.set(false);
                   else openAutomationEditor();
                 }}
-                class="h-7 flex-row items-center gap-1 rounded-lg px-2.5 transition-colors hover:bg-secondary"
+                class="justify-center h-7 flex-row items-center gap-1 rounded-lg px-2.5 transition-colors hover:bg-secondary"
               >
                 <Text class="text-small font-medium text-signal-ink">{autoFormOpen() ? "收起自定义排期" : "自定义排期 / 编辑"}</Text>
               </BaseButton>

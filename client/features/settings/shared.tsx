@@ -48,7 +48,7 @@ export function ChoiceChip(props: { testID: string; label: string; on: boolean; 
     <BaseButton
       testID={props.testID}
       onPress={props.onPress}
-      class={`h-7 shrink-0 flex-row items-center rounded-lg border px-3 transition-colors duration-150 ${
+      class={`justify-center h-7 shrink-0 flex-row items-center rounded-lg border px-3 transition-colors duration-150 ${
         props.on
           ? "border-primary bg-primary"
           : "border-border/60 bg-background/70 hover:bg-secondary"

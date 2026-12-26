@@ -372,7 +372,7 @@ export function TaskList() {
       <If when={actionError() !== null}>
         <View class="mx-3 mb-1 flex-row items-center gap-2 rounded-xl bg-destructive/10 px-3 py-2">
           <Text testID="task-action-error" class="min-w-0 flex-1 text-small text-destructive">{actionError() ?? ""}</Text>
-          <BaseButton onPress={() => actionError.set(null)} class="size-5 items-center justify-center rounded-md hover:bg-destructive/10">
+          <BaseButton onPress={() => actionError.set(null)} class="flex-row size-5 items-center justify-center rounded-md hover:bg-destructive/10">
             <Icon name="breeze-x" class="size-3 tint-destructive" />
           </BaseButton>
         </View>

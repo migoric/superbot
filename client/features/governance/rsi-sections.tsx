@@ -162,7 +162,7 @@ export function MemoryManagerCard() {
                 <BaseButton
                   testID={`memory-add-kind-${k().id}`}
                   onPress={() => newKind.set(k().id)}
-                  class={`rounded-full px-2.5 py-1 ${newKind() === k().id ? "bg-primary" : "bg-secondary/60"}`}
+                  class={`flex-row items-center justify-center rounded-full px-2.5 py-1 ${newKind() === k().id ? "bg-primary" : "bg-secondary/60"}`}
                 >
                   <Text class={`text-caption ${newKind() === k().id ? "text-primary-foreground" : "text-muted-foreground"}`}>{k().label}</Text>
                 </BaseButton>
@@ -172,7 +172,7 @@ export function MemoryManagerCard() {
           <BaseButton
             testID="memory-learn-toggle"
             onPress={() => learnOpen.set(!learnOpen())}
-            class="rounded-lg px-2 py-1 hover:bg-secondary"
+            class="flex-row items-center justify-center rounded-lg px-2 py-1 hover:bg-secondary"
           >
             <Text class="text-caption font-medium text-signal-ink">{learnOpen() ? "收起提炼" : "✨ 从一段经验提炼规矩"}</Text>
           </BaseButton>
@@ -223,7 +223,7 @@ export function MemoryManagerCard() {
             <BaseButton
               testID={`memory-filter-${k().id}`}
               onPress={() => memoryKindFilter.set(k().id)}
-              class={`h-8 rounded-full border px-2.5 ${memoryKindFilter() === k().id ? "border-primary bg-primary" : "border-border/70 bg-card"}`}
+              class={`flex-row items-center justify-center shrink-0 h-8 rounded-full border px-2.5 ${memoryKindFilter() === k().id ? "border-primary bg-primary" : "border-border/70 bg-card"}`}
             >
               <Text class={`text-caption ${memoryKindFilter() === k().id ? "text-primary-foreground" : "text-muted-foreground"}`}>{k().label}</Text>
             </BaseButton>
@@ -265,7 +265,7 @@ export function MemoryManagerCard() {
                         const next = opts[(idx + 1) % opts.length]!;
                         void updateMemoryScope(memoryKeyOf(e()), next.kind === "global" ? { kind: "global" } : { kind: "bot", id: next.id });
                       }}
-                      class="h-7 shrink-0 rounded-lg border border-border/60 bg-card px-2"
+                      class="flex-row items-center justify-center h-7 shrink-0 rounded-lg border border-border/60 bg-card px-2"
                     >
                       <Text class="text-caption text-muted-foreground">{scopeLabel(e())} ▾</Text>
                     </BaseButton>
@@ -274,7 +274,7 @@ export function MemoryManagerCard() {
                     testID={`memory-revoke-${safeKey(e().key)}`}
                     accessibilityLabel={`撤销 ${e().value}`}
                     onPress={() => void revokeMemoryEntry(e().key)}
-                    class="h-7 shrink-0 flex-row items-center rounded-lg border border-border/70 bg-card px-2.5 transition-colors hover:border-destructive/40"
+                    class="justify-center h-7 shrink-0 flex-row items-center rounded-lg border border-border/70 bg-card px-2.5 transition-colors hover:border-destructive/40"
                   >
                     <Text class="text-caption font-medium text-muted-foreground">{memoryRevoking() === e().key ? "撤销中" : "撤销"}</Text>
                   </BaseButton>
@@ -522,7 +522,7 @@ function SkillDetailEditor() {
                     const d = skillDetailData();
                     if (d) void skillAction(d.skill.id, "rollback", v().version);
                   }}
-                  class="rounded-md px-2 py-0.5 hover:bg-secondary"
+                  class="flex-row items-center justify-center rounded-md px-2 py-0.5 hover:bg-secondary"
                 >
                   <Text class="text-caption text-signal-ink">回滚到此版</Text>
                 </BaseButton>
@@ -548,12 +548,12 @@ export function SkillWorkshopCard() {
       <View class="mb-3 gap-2 rounded-xl border border-border/60 bg-background/60 p-3">
         <View class="flex-row flex-wrap items-center gap-1.5">
           <Text class="mr-1 text-caption text-faint">提炼范围：</Text>
-          <BaseButton onPress={() => botFilterId.set(undefined)} class={`rounded-full px-2.5 py-1 ${botFilterId() === undefined ? "bg-primary" : "bg-secondary/60"}`}>
+          <BaseButton onPress={() => botFilterId.set(undefined)} class={`flex-row items-center justify-center rounded-full px-2.5 py-1 ${botFilterId() === undefined ? "bg-primary" : "bg-secondary/60"}`}>
             <Text class={`text-caption ${botFilterId() === undefined ? "text-primary-foreground" : "text-muted-foreground"}`}>全部专员</Text>
           </BaseButton>
           <Each of={["research", "writer", "coder", "translator"]} key={(id) => id}>
             {(id) => (
-              <BaseButton onPress={() => botFilterId.set(id())} class={`rounded-full px-2.5 py-1 ${botFilterId() === id() ? "bg-primary" : "bg-secondary/60"}`}>
+              <BaseButton onPress={() => botFilterId.set(id())} class={`flex-row items-center justify-center rounded-full px-2.5 py-1 ${botFilterId() === id() ? "bg-primary" : "bg-secondary/60"}`}>
                 <Text class={`text-caption ${botFilterId() === id() ? "text-primary-foreground" : "text-muted-foreground"}`}>{botById(id())?.name ?? id()}</Text>
               </BaseButton>
             )}

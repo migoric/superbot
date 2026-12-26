@@ -98,7 +98,7 @@ export function QuickTrustRow(props: { task: () => Task; testID?: string }) {
                   inlineError.set(null);
                   openKey.set(cardKey());
                 }}
-                class="h-6 rounded-lg px-2 transition-colors hover:bg-approval/10"
+                class="flex-row items-center justify-center h-6 rounded-lg px-2 transition-colors hover:bg-approval/10"
               >
                 <Text class="text-caption font-medium text-signal-ink">{target()?.buttonLabel ?? ""}</Text>
               </BaseButton>

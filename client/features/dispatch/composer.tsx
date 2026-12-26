@@ -88,7 +88,7 @@ function SeatPicker() {
           <BaseButton
             testID="composer-deliberate-seats-reset"
             onPress={resetDeliberateSeats}
-            class="h-5 rounded-md px-1.5 transition-colors hover:bg-secondary"
+            class="flex-row items-center justify-center h-5 rounded-md px-1.5 transition-colors hover:bg-secondary"
           >
             <Text class="text-caption font-medium text-signal-ink">默认三席</Text>
           </BaseButton>
@@ -105,7 +105,7 @@ function SeatPicker() {
                 if (warnTimer) clearTimeout(warnTimer);
                 if (msg) warnTimer = setTimeout(() => warn.set(""), 2200);
               }}
-              class={`h-7 flex-row items-center gap-1.5 rounded-full border px-2.5 transition-colors duration-150 ${
+              class={`justify-center shrink-0 h-7 flex-row items-center gap-1.5 rounded-full border px-2.5 transition-colors duration-150 ${
                 r().on ? "border-primary/35 bg-accent" : "border-border/70 bg-background/60"
               }`}
             >
@@ -167,7 +167,7 @@ function RouteBar() {
               testID="composer-target-clear"
               accessibilityLabel="取消点名"
               onPress={() => setTargetBot(null)}
-              class="size-4 shrink-0 items-center justify-center rounded-md hover:bg-foreground/10"
+              class="flex-row size-4 shrink-0 items-center justify-center rounded-md hover:bg-foreground/10"
             >
               <Icon name="breeze-x" class="size-3 tint-muted-foreground" />
             </BaseButton>
@@ -212,7 +212,7 @@ function RouteBar() {
             testID="composer-deliberate-seats-toggle"
             accessibilityLabel="选择圆桌席位"
             onPress={() => seatsOpen.update((v) => !v)}
-            class={`h-6 shrink-0 flex-row items-center rounded-full px-2 transition-colors duration-150 ${
+            class={`justify-center h-6 shrink-0 flex-row items-center rounded-full px-2 transition-colors duration-150 ${
               seatsOpen() || deliberateBotIds() !== null ? "bg-accent" : "hover:bg-card/80"
             }`}
           >
@@ -226,7 +226,7 @@ function RouteBar() {
           testID="composer-target"
           accessibilityLabel="点名交给某位专员"
           onPress={() => pick.update((v) => !v)}
-          class={`h-6 shrink-0 flex-row items-center rounded-full px-2 transition-colors duration-150 ${
+          class={`justify-center h-6 shrink-0 flex-row items-center rounded-full px-2 transition-colors duration-150 ${
             pick() ? "bg-accent" : "hover:bg-card/80"
           }`}
         >
@@ -251,7 +251,7 @@ function RouteBar() {
                   setTargetBot(b().id);
                   pick.set(false);
                 }}
-                class={`h-7 flex-row items-center rounded-full px-2.5 transition-all ${
+                class={`justify-center shrink-0 h-7 flex-row items-center rounded-full px-2.5 transition-all ${
                   targetBotId() === b().id
                     ? "bg-primary"
                     : "border border-border/70 bg-card hover:bg-accent/50"
@@ -269,7 +269,7 @@ function RouteBar() {
               setTargetBot(null);
               pick.set(false);
             }}
-            class="h-7 flex-row items-center rounded-full px-2 transition-colors duration-150 hover:bg-card/80"
+            class="justify-center shrink-0 h-7 flex-row items-center rounded-full px-2 transition-colors duration-150 hover:bg-card/80"
           >
             <Text class="text-small text-muted-foreground">让中枢自己分</Text>
           </BaseButton>
@@ -420,7 +420,7 @@ export function Composer(props?: { compact?: boolean }) {
                 accessibilityLabel="打开快捷派活弹层"
                 tooltip={<HintTooltip text="快捷派活（⇧⌘Space）" placement="bottom" />}
                 onPress={() => openQuick()}
-                class="size-7 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:bg-secondary"
+                class="flex-row size-7 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:bg-secondary"
               >
                 <Icon name="command" class="size-3.5 tint-muted-foreground" />
               </BaseButton>
@@ -458,7 +458,7 @@ export function Composer(props?: { compact?: boolean }) {
             testID="code-active-reset"
             accessibilityLabel="恢复默认编程参数"
             onPress={resetCodeDefaults}
-            class="h-5 shrink-0 rounded-md px-1.5 transition-colors hover:bg-secondary"
+            class="flex-row items-center justify-center h-5 shrink-0 rounded-md px-1.5 transition-colors hover:bg-secondary"
           >
             <Text class="text-caption text-muted-foreground">重置</Text>
           </BaseButton>

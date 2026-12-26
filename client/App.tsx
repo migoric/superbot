@@ -306,7 +306,7 @@ function TasksWorkspace() {
                               hapticSelection();
                               botFilter.set(active() ? null : b().id);
                             }}
-                            class={`h-7 flex-row items-center rounded-md px-2 transition-all ${
+                            class={`justify-center h-7 flex-row items-center rounded-md px-2 transition-all ${
                               active() ? "bg-secondary" : "hover:bg-secondary/60"
                             }`}
                             style={{ transitionTimingFunction: CSS_SPRING.press }}

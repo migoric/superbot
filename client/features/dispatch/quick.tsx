@@ -158,7 +158,7 @@ function TargetPill() {
           testID="quick-target-clear"
           accessibilityLabel="不指定，交回中枢判断"
           onPress={() => quickTarget.set(null)}
-          class="size-5 items-center justify-center rounded-full transition-colors duration-150 hover:bg-signal/15"
+          class="flex-row size-5 items-center justify-center rounded-full transition-colors duration-150 hover:bg-signal/15"
         >
           <Icon name="breeze-x" class="size-3 tint-signal-ink" />
         </BaseButton>
@@ -181,7 +181,7 @@ function TemplateChips() {
                 quickDraft.set(tpl().prompt);
                 quickRef()?.focus();
               }}
-              class="h-8 flex-row items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 transition-colors duration-150 hover:bg-secondary/60"
+              class="justify-center h-8 flex-row items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 transition-colors duration-150 hover:bg-secondary/60"
             >
               <Text class="text-small font-medium text-foreground">{tpl().label}</Text>
               <Text class="text-caption text-faint">{tpl().prompt.slice(0, 12)}…</Text>
@@ -289,7 +289,7 @@ export function QuickPanel() {
             testID="quick-close"
             accessibilityLabel="关闭快捷派活"
             onPress={closeQuick}
-            class="size-8 items-center justify-center rounded-full transition-colors duration-150 hover:bg-secondary"
+            class="flex-row size-8 items-center justify-center rounded-full transition-colors duration-150 hover:bg-secondary"
           >
             <Icon name="breeze-x" class="size-4 tint-muted-foreground" />
           </BaseButton>
@@ -319,7 +319,7 @@ export function QuickPanel() {
                 onPress={() => {
                   void pickAndAddAttachments();
                 }}
-                class="h-8 shrink-0 flex-row items-center rounded-full px-2 transition-colors duration-150 hover:bg-secondary"
+                class="justify-center h-8 shrink-0 flex-row items-center rounded-full px-2 transition-colors duration-150 hover:bg-secondary"
               >
                 <Icon name="breeze-plus" class="size-3.5 tint-muted-foreground" />
               </BaseButton>
@@ -330,7 +330,7 @@ export function QuickPanel() {
                   deliberateMode.set(!deliberateMode());
                   previewQuickSoon(quickDraft(), quickTarget());
                 }}
-                class={`h-8 shrink-0 flex-row items-center gap-1 rounded-full px-2.5 transition-colors duration-150 ${
+                class={`justify-center h-8 shrink-0 flex-row items-center gap-1 rounded-full px-2.5 transition-colors duration-150 ${
                   deliberateMode() ? "bg-primary" : "bg-secondary/70 hover:bg-secondary"
                 }`}
               >
@@ -365,7 +365,7 @@ export function QuickPanel() {
             <BaseButton
               testID="quick-target-pick"
               onPress={() => pickOpen.update((v) => !v)}
-              class={`h-6 flex-row items-center rounded-md px-2 transition-colors ${pickOpen() ? "bg-accent" : "hover:bg-secondary"}`}
+              class={`justify-center h-6 flex-row items-center rounded-md px-2 transition-colors ${pickOpen() ? "bg-accent" : "hover:bg-secondary"}`}
             >
               <Text class="text-caption font-medium text-muted-foreground">{quickTarget() !== null ? "换人 / 取消点名" : "点名专员"}</Text>
             </BaseButton>
@@ -373,7 +373,7 @@ export function QuickPanel() {
               <BaseButton
                 testID="quick-seats-toggle"
                 onPress={() => seatsOpen.update((v) => !v)}
-                class={`h-6 flex-row items-center rounded-md px-2 transition-colors ${seatsOpen() ? "bg-accent" : "hover:bg-secondary"}`}
+                class={`justify-center h-6 flex-row items-center rounded-md px-2 transition-colors ${seatsOpen() ? "bg-accent" : "hover:bg-secondary"}`}
               >
                 <Text class="text-caption font-medium text-muted-foreground">
                   {deliberateBotIds() !== null ? `已选 ${currentDeliberateSeatIds().length} 席` : "选席位"}
@@ -388,7 +388,7 @@ export function QuickPanel() {
                   closeQuick();
                   openSettings("code");
                 }}
-                class="h-6 flex-row items-center rounded-md px-2 hover:bg-secondary"
+                class="justify-center h-6 flex-row items-center rounded-md px-2 hover:bg-secondary"
               >
                 <Text class="max-w-[230px] truncate text-caption text-faint">{`编程：${codeSummaryLabel() ?? ""}`}</Text>
               </BaseButton>
@@ -405,7 +405,7 @@ export function QuickPanel() {
                       quickTarget.set(b().id);
                       pickOpen.set(false);
                     }}
-                    class={`h-7 flex-row items-center rounded-full px-2.5 transition-all ${
+                    class={`justify-center shrink-0 h-7 flex-row items-center rounded-full px-2.5 transition-all ${
                       quickTarget() === b().id ? "bg-primary" : "border border-border/70 bg-card hover:bg-accent/50"
                     }`}
                   >
@@ -421,7 +421,7 @@ export function QuickPanel() {
                   quickTarget.set(null);
                   pickOpen.set(false);
                 }}
-                class="h-7 flex-row items-center rounded-full px-2 hover:bg-secondary/70"
+                class="justify-center shrink-0 h-7 flex-row items-center rounded-full px-2 hover:bg-secondary/70"
               >
                 <Text class="text-small text-muted-foreground">让中枢自己分</Text>
               </BaseButton>
@@ -439,7 +439,7 @@ export function QuickPanel() {
                       resetDeliberateSeats();
                       previewQuickSoon(quickDraft(), quickTarget());
                     }}
-                    class="h-5 rounded-md px-1.5 hover:bg-secondary"
+                    class="flex-row items-center justify-center h-5 rounded-md px-1.5 hover:bg-secondary"
                   >
                     <Text class="text-caption font-medium text-signal-ink">默认三席</Text>
                   </BaseButton>
@@ -456,7 +456,7 @@ export function QuickPanel() {
                           toggleDeliberateSeat(b().id);
                           previewQuickSoon(quickDraft(), quickTarget());
                         }}
-                        class={`h-7 flex-row items-center gap-1.5 rounded-full border px-2.5 ${
+                        class={`justify-center shrink-0 h-7 flex-row items-center gap-1.5 rounded-full border px-2.5 ${
                           on() ? "border-primary/35 bg-accent" : "border-border/70 bg-background/60"
                         }`}
                       >

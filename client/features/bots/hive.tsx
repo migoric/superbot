@@ -77,7 +77,7 @@ function BotCard(props: { bot: () => HiveBotDto; index: number }) {
         testID={`hive-cell-${bot().id}`}
         accessibilityLabel={`${bot().name} ${bot().role}`}
         onPress={() => focusHiveBot(selected() ? null : bot().id)}
-        class={`w-[218px] flex-col items-stretch gap-2.5 rounded-[18px] border p-4 text-left transition-all ${
+        class={`items-center w-[218px] flex-col items-stretch gap-2.5 rounded-[18px] border p-4 text-left transition-all ${
           selected()
             ? "border-foreground/20 bg-card"
             : "border-border/70 bg-card hover:border-border"
@@ -138,7 +138,7 @@ function HiveHeader() {
         <BaseButton
           testID="hive-new-bot"
           onPress={() => openBotForm()}
-          class="h-8 flex-row items-center gap-1 rounded-lg border border-border bg-card px-3 transition-colors hover:bg-secondary/60"
+          class="justify-center h-8 flex-row items-center gap-1 rounded-lg border border-border bg-card px-3 transition-colors hover:bg-secondary/60"
           style={{ transitionTimingFunction: CSS_SPRING.press }}
         >
           <Icon name="breeze-plus" class="size-3.5 tint-muted-foreground" />
@@ -148,7 +148,7 @@ function HiveHeader() {
         <BaseButton
           testID="quick-open-hive"
           onPress={() => openQuick()}
-          class="h-8 flex-row items-center rounded-lg bg-primary px-3.5 transition-transform"
+          class="justify-center h-8 flex-row items-center rounded-lg bg-primary px-3.5 transition-transform"
           style={{ transitionTimingFunction: CSS_SPRING.press }}
         >
           <Text class="text-small font-medium text-primary-foreground">快捷派活</Text>
@@ -208,7 +208,7 @@ function BotProfile(props: { bot: () => HiveBotDto }) {
               const b = botById(bot().id);
               if (b) openBotForm(b);
             }}
-            class="h-7 flex-row items-center rounded-full bg-secondary/70 px-3 transition-colors duration-150 hover:bg-secondary"
+            class="justify-center shrink-0 h-7 flex-row items-center rounded-full bg-secondary/70 px-3 transition-colors duration-150 hover:bg-secondary"
           >
             <Text class="text-small text-foreground">编辑设置</Text>
           </BaseButton>
@@ -217,7 +217,7 @@ function BotProfile(props: { bot: () => HiveBotDto }) {
           testID="hive-detail-close"
           accessibilityLabel="关闭专员详情"
           onPress={() => focusHiveBot(null)}
-          class="size-7 items-center justify-center rounded-full bg-secondary/60 transition-colors duration-150 hover:bg-secondary"
+          class="flex-row size-7 items-center justify-center rounded-full bg-secondary/60 transition-colors duration-150 hover:bg-secondary"
         >
           <Icon name="breeze-x" class="size-3.5 tint-muted-foreground" />
         </BaseButton>
@@ -297,7 +297,7 @@ function BotProfile(props: { bot: () => HiveBotDto }) {
                       <BaseButton
                         testID={`can-call-${id()}`}
                         onPress={() => focusHiveBot(id())}
-                        class="h-6 flex-row items-center rounded-full bg-card px-2 transition-colors duration-150 hover:bg-accent"
+                        class="justify-center shrink-0 h-6 flex-row items-center rounded-full bg-card px-2 transition-colors duration-150 hover:bg-accent"
                       >
                         <Text class="text-caption font-medium text-foreground">{botById(id())?.name ?? id()}</Text>
                       </BaseButton>
@@ -336,7 +336,7 @@ function BotProfile(props: { bot: () => HiveBotDto }) {
                     testID={`rule-del-${rule().id}`}
                     accessibilityLabel="删掉这条规矩"
                     onPress={() => void removeBotRule(bot().id, rule().id)}
-                    class="size-5 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:bg-foreground/10"
+                    class="flex-row size-5 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:bg-foreground/10"
                   >
                     <Icon name="breeze-x" class="size-3 tint-faint" />
                   </BaseButton>

@@ -672,7 +672,7 @@ function PhoneComposer() {
             deliberateMode.set(next);
             previewRouteSoon(draft(), targetBotId());
           }}
-          class={`h-6 flex-row items-center rounded-full px-2.5 ${deliberateMode() ? "bg-primary" : "bg-secondary/80"}`}
+          class={`justify-center shrink-0 h-6 flex-row items-center rounded-full px-2.5 ${deliberateMode() ? "bg-primary" : "bg-secondary/80"}`}
         >
           <Text class={`text-caption font-medium ${deliberateMode() ? "text-primary-foreground" : "text-muted-foreground"}`}>圆桌</Text>
         </BaseButton>
@@ -733,7 +733,7 @@ function PhoneHeader() {
           phoneSection.set("manage");
           phoneManageOpen.set(true);
         }}
-        class="size-8 items-center justify-center rounded-full bg-secondary/70"
+        class="flex-row size-8 items-center justify-center rounded-full bg-secondary/70"
       >
         <Icon name="breeze-settings" class="size-4 tint-foreground" />
       </BaseButton>
@@ -817,7 +817,7 @@ function PhoneMainNav() {
                 phoneSection.set(item().id);
                 phoneManageOpen.set(item().id === "manage");
               }}
-              class="h-12 flex-1 items-center justify-center"
+              class="flex-row h-12 flex-1 items-center justify-center"
             >
               <Text class={`text-small font-semibold ${on() ? "text-primary" : "text-muted-foreground"}`}>{item().label}</Text>
             </BaseButton>
@@ -957,7 +957,7 @@ function PhoneManage() {
               <BaseButton
                 testID={s().testID}
                 onPress={() => seg.set(s().id)}
-                class={`h-8 flex-1 items-center justify-center rounded-lg ${seg() === s().id ? "bg-card" : ""}`}
+                class={`flex-row h-8 flex-1 items-center justify-center rounded-lg ${seg() === s().id ? "bg-card" : ""}`}
               >
                 <Text class={`text-small ${seg() === s().id ? "font-semibold text-foreground" : "text-muted-foreground"}`}>{s().label}</Text>
               </BaseButton>
@@ -989,14 +989,14 @@ function PhoneManage() {
                         phoneSection.set("tasks");
                         phoneManageOpen.set(false);
                       }}
-                      class="h-8 items-center justify-center rounded-lg bg-secondary px-2.5"
+                      class="flex-row h-8 items-center justify-center rounded-lg bg-secondary px-2.5"
                     >
                       <Text class="text-small font-medium text-foreground">点名派活</Text>
                     </BaseButton>
                     <BaseButton
                       testID={`phone-bot-rules-${b().id}`}
                       onPress={() => openRulesFor.set(openRulesFor() === b().id ? null : b().id)}
-                      class="h-8 items-center justify-center rounded-lg bg-secondary px-2.5"
+                      class="flex-row h-8 items-center justify-center rounded-lg bg-secondary px-2.5"
                     >
                       <Text class="text-small text-foreground">{`规矩 ${b().rules?.length ?? 0}`}</Text>
                     </BaseButton>
@@ -1014,7 +1014,7 @@ function PhoneManage() {
                               testID={`phone-rule-del-${r().id}`}
                               accessibilityLabel={`删除规矩 ${r().text}`}
                               onPress={() => void removeBotRule(b().id, r().id)}
-                              class="h-6 items-center justify-center rounded-md px-2"
+                              class="flex-row h-6 items-center justify-center rounded-md px-2"
                             >
                               <Text class="text-caption font-medium text-destructive">删除</Text>
                             </BaseButton>
@@ -1067,14 +1067,14 @@ function PhoneManage() {
                         phoneSection.set("tasks");
                         phoneManageOpen.set(false);
                       }}
-                      class="h-7 rounded-lg bg-secondary px-2.5 items-center justify-center"
+                      class="flex-row h-7 rounded-lg bg-secondary px-2.5 items-center justify-center"
                     >
                       <Text class="text-caption font-medium text-foreground">跑一次</Text>
                     </BaseButton>
                     <BaseButton
                       testID={`phone-auto-del-${a().id}`}
                       onPress={() => void removeAutomation(a().id)}
-                      class="h-7 rounded-lg px-2.5 items-center justify-center"
+                      class="flex-row h-7 rounded-lg px-2.5 items-center justify-center"
                     >
                       <Text class="text-caption font-medium text-destructive">删除</Text>
                     </BaseButton>

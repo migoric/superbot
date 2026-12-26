@@ -73,7 +73,7 @@ export function Toolbar() {
             void spin.play({ duration: 420, keyframes: { rotate: [0, 360] } });
             void refresh();
           }}
-          class="size-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-secondary"
+          class="flex-row size-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-secondary"
         >
           <View style={spin.style}>
             <Icon name="breeze-refresh" class="size-4 tint-muted-foreground" />
@@ -87,7 +87,7 @@ export function Toolbar() {
           <BaseButton
             testID="filter-only-mine"
             onPress={() => onlyMine.set(!onlyMine())}
-            class={`h-5 flex-row items-center rounded-md px-2 transition-colors ${onlyMine() ? "bg-primary/15" : "hover:bg-secondary"}`}
+            class={`justify-center h-5 flex-row items-center rounded-md px-2 transition-colors ${onlyMine() ? "bg-primary/15" : "hover:bg-secondary"}`}
           >
             <Text class={`text-caption leading-4 ${onlyMine() ? "font-semibold text-primary" : "text-muted-foreground"}`}>我负责</Text>
           </BaseButton>
@@ -101,7 +101,7 @@ export function Toolbar() {
               <BaseButton
                 testID="archive-failed-cancel"
                 onPress={() => confirmArchive.set(false)}
-                class="h-5 items-center rounded px-1"
+                class="flex-row justify-center h-5 items-center rounded px-1"
               >
                 <Text class="text-caption text-muted-foreground">取消</Text>
               </BaseButton>
@@ -119,7 +119,7 @@ export function Toolbar() {
                 confirmArchive.set(false);
                 void archiveFailedTasks();
               }}
-              class="h-5 flex-row items-center rounded px-1.5 transition-colors hover:bg-secondary"
+              class="justify-center h-5 flex-row items-center rounded px-1.5 transition-colors hover:bg-secondary"
             >
               <Text class={`text-caption ${confirmArchive() ? "font-medium text-destructive" : "text-faint"}`}>
                 {archivingFailed() ? "归档中…" : confirmArchive() ? `确认归档 ${failedCount()} 条失败？` : `归档 ${failedCount()} 条失败`}
@@ -144,7 +144,7 @@ export function Toolbar() {
             testID="search-clear"
             accessibilityLabel="清空搜索"
             onPress={() => query.set("")}
-            class="size-5 shrink-0 items-center justify-center rounded-full hover:bg-foreground/10"
+            class="flex-row size-5 shrink-0 items-center justify-center rounded-full hover:bg-foreground/10"
           >
             <Icon name="breeze-x" class="size-3 tint-muted-foreground" />
           </BaseButton>
@@ -159,7 +159,7 @@ export function Toolbar() {
             testID="clear-bot-filter"
             accessibilityLabel="清除助手筛选"
             onPress={() => botFilter.set(null)}
-            class="size-5 items-center justify-center rounded-full hover:bg-foreground/10"
+            class="flex-row size-5 items-center justify-center rounded-full hover:bg-foreground/10"
           >
             <Icon name="breeze-x" class="size-3 tint-muted-foreground" />
           </BaseButton>

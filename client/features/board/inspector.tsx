@@ -253,7 +253,7 @@ function ApprovalCard(props: { task: () => Task }) {
 
         <If when={reasonOpen()} else={
           <View class="flex-row justify-end">
-            <BaseButton testID="reject-reason-toggle" onPress={() => reasonOpen.set(true)} class="rounded-md px-1.5 py-0.5 hover:bg-secondary/60">
+            <BaseButton testID="reject-reason-toggle" onPress={() => reasonOpen.set(true)} class="flex-row items-center justify-center rounded-md px-1.5 py-0.5 hover:bg-secondary/60">
               <Text class="text-caption text-muted-foreground">不想这么办？附修改意见退回</Text>
             </BaseButton>
           </View>
@@ -559,14 +559,14 @@ function FollowUpBar(props: { task: () => Task }) {
           <BaseButton
             testID="followup-mode-queue"
             onPress={() => { steerMode.set("queue"); steerError.set(null); }}
-            class={`flex-row items-center rounded-full border px-3 py-1 ${steerMode() === "queue" ? "border-primary bg-primary" : "border-border/70 bg-card"}`}
+            class={`justify-center flex-row items-center rounded-full border px-3 py-1 ${steerMode() === "queue" ? "border-primary bg-primary" : "border-border/70 bg-card"}`}
           >
             <Text class={`text-caption font-medium ${steerMode() === "queue" ? "text-primary-foreground" : "text-muted-foreground"}`}>排队接着说</Text>
           </BaseButton>
           <BaseButton
             testID="followup-mode-steer"
             onPress={() => { steerMode.set("steer"); steerError.set(null); }}
-            class={`flex-row items-center rounded-full border px-3 py-1 ${steerMode() === "steer" ? "border-primary bg-primary" : "border-border/70 bg-card"}`}
+            class={`justify-center flex-row items-center rounded-full border px-3 py-1 ${steerMode() === "steer" ? "border-primary bg-primary" : "border-border/70 bg-card"}`}
           >
             <Text class={`text-caption font-medium ${steerMode() === "steer" ? "text-primary-foreground" : "text-muted-foreground"}`}>立即插话接管</Text>
           </BaseButton>
@@ -584,7 +584,7 @@ function FollowUpBar(props: { task: () => Task }) {
                     testID={`followup-queue-cancel-${item().id}`}
                     accessibilityLabel="取消这条排队交代"
                     onPress={() => { void cancelQueueItem(props.task().id, item().id).then(() => refreshQueue(props.task().id)); }}
-                    class="px-2 py-0.5"
+                    class="flex-row items-center justify-center px-2 py-0.5"
                   >
                     <Text class="text-caption text-destructive">取消</Text>
                   </BaseButton>
@@ -922,7 +922,7 @@ function ChangesCard(props: { task: () => Task }) {
                       testID={`diff-reveal-${i()}`}
                       accessibilityLabel="在 Finder 中显示"
                       onPress={() => reveal(f().path)}
-                      class="h-9 shrink-0 items-center justify-center rounded-lg px-2 hover:bg-secondary"
+                      class="flex-row h-9 shrink-0 items-center justify-center rounded-lg px-2 hover:bg-secondary"
                     >
                       <Text class="text-caption text-muted-foreground">Finder</Text>
                     </BaseButton>
