@@ -160,8 +160,9 @@ export function LiveStreamPanel(props: { task: () => Task }) {
   const streamText = () => snap()?.streamText ?? "";
   const smoothAnswer = useSmoothText(streamText, 58);
   const liveAnswerScroll = signal<ScrollRef>();
+  let stickToBottom = true;
   effect(() => {
-    if (!smoothAnswer.text()) return;
+    if (!smoothAnswer.text() || !stickToBottom) return;
     liveAnswerScroll()?.scrollTo({ y: 100_000, animated: false });
   });
   const hasStreamText = () => streamText().trim().length > 0;
@@ -258,7 +259,17 @@ export function LiveStreamPanel(props: { task: () => Task }) {
               {`${streamText().length} 字`}
             </Text>
           </View>
-          <Scroll ref={liveAnswerScroll} testID="live-answer-scroll" class="h-[280px]" scrollbar={false} fadingEdgeLength={8}>
+          <Scroll
+            ref={liveAnswerScroll}
+            testID="live-answer-scroll"
+            class="h-[280px]"
+            scrollbar={false}
+            fadingEdgeLength={8}
+            onScroll={(e) => {
+              const dist = e.contentSize.height - e.size.height - e.offset.y;
+              stickToBottom = dist < 36;
+            }}
+          >
             <MarkdownBody
               testID="live-answer-markdown"
               text={smoothAnswer.text()}
