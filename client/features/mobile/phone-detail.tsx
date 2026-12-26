@@ -4,7 +4,6 @@ import { BotAvatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import { Icon } from "../../ui/icon";
 import { ProgressLine } from "../../ui/progress";
-import { surfaceAtmosphere } from "../../ui/foundation/atmosphere";
 import { glassStyle } from "../../ui/foundation/native";
 import { MarkdownBody } from "../board/markdown-body";
 import { TaskSession } from "../board/session";
@@ -310,7 +309,7 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean }) {
   const percent = () => progressOf(task());
 
   return (
-    <View class="flex-1 bg-background" style={{ backgroundImage: surfaceAtmosphere() }}>
+    <View class="flex-1 bg-transparent">
       {/* 顶栏：返回（双栏内嵌时隐藏）+ iOS 分段选择器（详情/会话）+ 44pt 更多菜单 */}
       <View class="h-12 flex-row items-center justify-between border-b border-border/40 px-3">
         <If when={!props.embedded} else={<View class="w-2" />}>

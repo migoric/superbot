@@ -7,6 +7,7 @@ import { PhoneDetail } from "./phone-detail";
 import { PhoneManage } from "./phone-manage";
 import { PhoneAutomationsPage, PhoneBotsPage } from "./phone-sections";
 import { PhoneDockArea, PhoneDispatchPanel, PhoneSideRail } from "./phone-dock";
+import { surfaceAtmosphere } from "../../ui/foundation/atmosphere";
 import { computeDuoLayout } from "./duo-model";
 import { closePhoneDispatch, openPhoneManageSubpage, phoneConnectionRequested, phoneDockOpen, phoneSection } from "./phone-state";
 
@@ -89,12 +90,13 @@ export function PhoneApp() {
   };
 
   return (
-    <View class="relative flex-1 bg-background">
-      {/* 左侧/主安全内容列：承担全部 safeArea 与键盘内边距 */}
+    // 根节点全屏铺设氛围背景（含四边 safeArea、右侧 84pt 走廊与底部 Home 区），内页一律 bg-transparent，消除安全区断层与接缝
+    <View class="relative flex-1 bg-background" style={{ backgroundImage: surfaceAtmosphere() }}>
+      {/* 左侧/主安全内容列：只约束可交互控件避开 safeArea 与键盘；sideTabs 下 safeArea.top=0 时补至少 8pt 顶部呼吸距 */}
       <View
         class="flex-1"
         style={{
-          paddingTop: sa().top,
+          paddingTop: layout().sideTabs ? Math.max(sa().top, 8) : sa().top,
           paddingBottom: sa().bottom + keyboardFrame().height,
           paddingLeft: sa().left,
           paddingRight: sa().right,

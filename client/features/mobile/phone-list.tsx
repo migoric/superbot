@@ -3,7 +3,7 @@ import { Button as BaseButton, Input } from "nsh/base";
 import { BotAvatar } from "../../ui/avatar";
 import { BrandMark } from "../../ui/brand";
 import { Icon } from "../../ui/icon";
-import { SHADOW_CARD, surfaceAtmosphere } from "../../ui/foundation/atmosphere";
+import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
 import { riseIn, waveDelay } from "../../ui/foundation/motion";
 import { hapticSelection } from "../../ui/foundation/native";
 import { ProgressLine } from "../../ui/progress";
@@ -422,49 +422,67 @@ export function PhoneWorkbench(props?: { compactHeader?: boolean }) {
   };
 
   return (
-    <View class="flex-1 bg-background" style={{ backgroundImage: surfaceAtmosphere() }}>
+    <View class="flex-1 bg-transparent">
+      {/* 沉浸式固定顶栏（不放进 Scroll）：透明背景透出壳层全屏氛围材质，滚动时操作入口与连接状态常驻 */}
+      <View class="min-h-[48px] flex-row items-center gap-1.5 px-4 pt-1">
+        <BrandMark tone="adaptive" size={24} />
+        <Text class="text-[17px] font-bold tracking-tight text-foreground">SuperBot</Text>
+        <View class="flex-1" />
+        <BaseButton
+          testID="phone-connection-open"
+          accessibilityLabel="连接 Mac 服务"
+          onPress={() => openPhoneManageSubpage("conn")}
+          class={`h-8 flex-row items-center gap-1.5 rounded-full px-2.5 ${connection() === "online" ? "bg-secondary/70" : "bg-destructive/10"}`}
+        >
+          <View class={`size-1.5 rounded-full ${connection() === "online" ? "bg-done" : connection() === "connecting" ? "bg-approval animate-pulse" : "bg-destructive"}`} />
+          <Text class={`text-[11px] font-medium ${connection() === "online" ? "text-foreground" : "text-destructive"}`}>
+            {connection() === "online" ? "Mac 已连接" : connection() === "connecting" ? "连接中" : "未连接"}
+          </Text>
+        </BaseButton>
+        <BaseButton
+          testID="phone-quick"
+          accessibilityLabel="快捷派活浮层"
+          onPress={() => openQuick()}
+          class="size-10 items-center justify-center rounded-full"
+        >
+          <Icon name="zap" class="size-5 tint-primary" />
+        </BaseButton>
+        <BaseButton
+          testID="phone-search-toggle"
+          accessibilityLabel="搜索任务"
+          onPress={() => {
+            phoneSearchOpen.set(!phoneSearchOpen());
+            if (!phoneSearchOpen()) phoneSearchQuery.set("");
+          }}
+          class="size-10 items-center justify-center rounded-full"
+        >
+          <Icon name="search" class="size-5 tint-foreground" />
+        </BaseButton>
+      </View>
+
+      {/* 搜索输入与离线提示固定在顶栏下方，不随列表滚走 */}
+      <If when={phoneSearchOpen()}>
+        <View class="px-4 pb-2 pt-1">
+          <Input
+            testID="phone-search-input"
+            value={phoneSearchQuery()}
+            onChange={({ value }) => phoneSearchQuery.set(value)}
+            placeholder="搜索任务标题或结果…"
+            class="h-10 rounded-xl border border-border/60 bg-card px-3 text-small text-foreground placeholder:text-faint"
+          />
+        </View>
+      </If>
+      <If when={connection() === "offline"}>
+        <View class="mx-4 mb-2 rounded-xl bg-destructive/10 px-3 py-2">
+          <Text class="text-xs text-destructive">{`未连接本地服务（${API_BASE}）`}</Text>
+        </View>
+      </If>
+
       <Scroll class="flex-1" fadingEdgeLength={16}>
         <View class="pb-3">
-        {/* 顶部导航栏：品牌 + 单一连接状态入口 + 快捷浮层/搜索（44pt 触控热区，去掉重复设置齿轮与厚重白圆底） */}
-        <View class="min-h-[48px] flex-row items-center gap-1.5 px-4 pt-1">
-          <BrandMark tone="adaptive" size={24} />
-          <Text class="text-[17px] font-bold tracking-tight text-foreground">SuperBot</Text>
-          <View class="flex-1" />
-          <BaseButton
-            testID="phone-connection-open"
-            accessibilityLabel="连接 Mac 服务"
-            onPress={() => openPhoneManageSubpage("conn")}
-            class={`h-8 flex-row items-center gap-1.5 rounded-full px-2.5 ${connection() === "online" ? "bg-secondary/70" : "bg-destructive/10"}`}
-          >
-            <View class={`size-1.5 rounded-full ${connection() === "online" ? "bg-done" : connection() === "connecting" ? "bg-approval animate-pulse" : "bg-destructive"}`} />
-            <Text class={`text-[11px] font-medium ${connection() === "online" ? "text-foreground" : "text-destructive"}`}>
-              {connection() === "online" ? "Mac 已连接" : connection() === "connecting" ? "连接中" : "未连接"}
-            </Text>
-          </BaseButton>
-          <BaseButton
-            testID="phone-quick"
-            accessibilityLabel="快捷派活浮层"
-            onPress={() => openQuick()}
-            class="size-10 items-center justify-center rounded-full"
-          >
-            <Icon name="zap" class="size-5 tint-primary" />
-          </BaseButton>
-          <BaseButton
-            testID="phone-search-toggle"
-            accessibilityLabel="搜索任务"
-            onPress={() => {
-              phoneSearchOpen.set(!phoneSearchOpen());
-              if (!phoneSearchOpen()) phoneSearchQuery.set("");
-            }}
-            class="size-10 items-center justify-center rounded-full"
-          >
-            <Icon name="search" class="size-5 tint-foreground" />
-          </BaseButton>
-        </View>
-
-        {/* 大标题行（紧凑头部模式只保留右侧筛选胶囊对齐） */}
+        {/* 大标题与状态一句话（滚入列表区；紧凑头部模式隐藏） */}
         <If when={!props?.compactHeader}>
-          <View class="flex-row items-end justify-between px-5 pt-2 pb-3">
+          <View class="flex-row items-end justify-between px-5 pt-1.5 pb-3">
             <View>
               <Text class="text-[28px] font-bold leading-tight tracking-tight text-foreground">工作台</Text>
               <Text class={`mt-1 text-xs ${counts().approval > 0 ? "font-medium text-approval" : "text-muted-foreground"}`}>
@@ -486,24 +504,6 @@ export function PhoneWorkbench(props?: { compactHeader?: boolean }) {
                 {phoneTodayOnly() ? "今日筛选中" : "只看今日"}
               </Text>
             </BaseButton>
-          </View>
-        </If>
-
-        <If when={phoneSearchOpen()}>
-          <View class="px-4 pb-2.5">
-            <Input
-              testID="phone-search-input"
-              value={phoneSearchQuery()}
-              onChange={({ value }) => phoneSearchQuery.set(value)}
-              placeholder="搜索任务标题或结果…"
-              class="h-10 rounded-xl border border-border/60 bg-card px-3 text-small text-foreground placeholder:text-faint"
-            />
-          </View>
-        </If>
-
-        <If when={connection() === "offline"}>
-          <View class="mx-4 mb-2.5 rounded-xl bg-destructive/10 px-3 py-2">
-            <Text class="text-xs text-destructive">{`未连接本地服务（${API_BASE}）`}</Text>
           </View>
         </If>
 

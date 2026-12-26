@@ -2,7 +2,7 @@ import { Scroll, Text, View, safeArea, windowSize } from "nsh";
 import { AlertDialog, Button as BaseButton, Menu, MenuItem, Switch } from "nsh/base";
 import { BotAvatar } from "../../ui/avatar";
 import { Icon } from "../../ui/icon";
-import { SHADOW_CARD, surfaceAtmosphere } from "../../ui/foundation/atmosphere";
+import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
 import { hapticSelection } from "../../ui/foundation/native";
 import {
   automations,
@@ -58,10 +58,10 @@ export function PhoneBotsPage() {
     tasks().filter((t) => !t.archived && t.botId === id && (t.state === "running" || t.state === "needs_approval")).length;
 
   return (
-    <View class="flex-1 bg-background" style={{ backgroundImage: surfaceAtmosphere() }}>
+    <View class="flex-1 bg-transparent">
       <Scroll class="flex-1">
         <View class="pb-4">
-          <View class="flex-row items-end justify-between px-5 pt-2 pb-3">
+          <View class="flex-row items-end justify-between px-5 pt-3 pb-3">
             <View>
               <Text class="text-[28px] font-bold tracking-tight text-foreground">专员</Text>
               <Text class="mt-1 text-caption text-muted-foreground">点卡片直接点名派活</Text>
@@ -111,10 +111,10 @@ export function PhoneBotsPage() {
 /** 自动化一级页：列表行内只保留标题、周期、Switch 与原生 … 菜单（运行/删除收进菜单并二次确认） */
 export function PhoneAutomationsPage() {
   return (
-    <View class="flex-1 bg-background" style={{ backgroundImage: surfaceAtmosphere() }}>
+    <View class="flex-1 bg-transparent">
       <Scroll class="flex-1">
         <View class="pb-4">
-          <View class="flex-row items-end justify-between px-5 pt-2 pb-3">
+          <View class="flex-row items-end justify-between px-5 pt-3 pb-3">
             <Text class="text-[28px] font-bold tracking-tight text-foreground">自动化</Text>
             <If when={automations().length > 0}>
               <Text class="text-caption text-muted-foreground">{`${automations().filter((a) => a.enabled).length} 个启用`}</Text>

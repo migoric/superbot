@@ -38,7 +38,6 @@ import {
 import { openPhoneManageSubpage, openPhoneDispatch, phoneManageSubpage, phoneSection } from "./phone-state";
 import { confirmRemoveAutomation } from "./phone-sections";
 import type { PhoneManageSubpage } from "./phone-state";
-import { surfaceAtmosphere } from "../../ui/foundation/atmosphere";
 
 /** 分组行左侧彩色圆角图标块（iOS inset 风格） */
 function IconTile(props: { icon: IconName; tint: string; bg: string }) {
@@ -541,11 +540,11 @@ export function PhoneManage() {
   const trustCount = () => gatewayPolicy()?.trust?.autoApprove.length ?? 0;
 
   return (
-    <View class="flex-1 bg-background" style={{ backgroundImage: surfaceAtmosphere() }}>
+    <View class="flex-1 bg-transparent">
       <If when={sub() !== null} else={
         <Scroll class="flex-1" fadingEdgeLength={14}>
           <View class="pb-2.5">
-          <View class="px-5 pb-3 pt-2">
+          <View class="px-5 pb-3 pt-3">
             <Text class="text-[28px] font-bold tracking-tight text-foreground">管理</Text>
           </View>
 
