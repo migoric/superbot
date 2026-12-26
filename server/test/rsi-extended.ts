@@ -259,31 +259,74 @@ async function main(): Promise<void> {
 
     let onRegistered = false;
     let finalCalls = 0;
+    const sseEncoder = new TextEncoder();
+    let releaseStream!: () => void;
+    const gate = new Promise<void>((r) => { releaseStream = r; });
+    let innerParsed = '';
     const fakeClient = {
       messages: {
-        stream: () => ({
-          on: (ev: string) => { if (ev === 'text') onRegistered = true; },
-          finalMessage: async () => {
-            finalCalls += 1;
-            return { content: [{ type: 'thinking', thinking: ' 先分析约束，再决定工具顺序 ' }, { type: 'text', text: '好' }] };
-          },
-        }),
+        stream: () => {
+          // 模拟真实 anthropic.js：在 stream() 内同步调用 fetch，边读 SSE 边消费
+          const resP = fetch('https://fake.local/v1/messages', { method: 'POST', body: '{}' });
+          const doneP = (async () => {
+            const res = await resP;
+            const reader = res.body!.getReader();
+            const dec = new TextDecoder();
+            let b = '';
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              b += dec.decode(value, { stream: true });
+              for (const line of b.split('\n')) if (line.startsWith('data:')) innerParsed += line.slice(5).trim();
+              b = b.slice(b.lastIndexOf('\n') + 1);
+            }
+          })();
+          return {
+            on: (ev: string) => { if (ev === 'text') onRegistered = true; },
+            finalMessage: async () => {
+              finalCalls += 1;
+              await Promise.all([doneP, gate]);
+              return { content: [{ type: 'thinking', thinking: '第一段思考' }, { type: 'thinking', thinking: '第二段思考' }] };
+            },
+          };
+        },
       },
     };
+    const origFetch = globalThis.fetch;
+    const mockFetchImpl = (async () => new Response(new ReadableStream({
+      async start(c) {
+        c.enqueue(sseEncoder.encode('data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"第一段思考"}}\n\n'));
+        await gate;
+        c.enqueue(sseEncoder.encode('data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"第二段思考"}}\n\n'));
+        c.close();
+      },
+    }), { status: 200, headers: { 'content-type': 'text/event-stream;charset=utf-8' } })) as typeof fetch;
+    globalThis.fetch = mockFetchImpl;
     const wrapped = wrapLiveModelClient(fakeClient, '主专员');
     const ctx = new RunContext({ runId: 'run_ls_unit' } as never);
     ctx.set('runToken', token);
-    await withRunContext(ctx, async () => {
-      const st = wrapped.messages.stream({ model: 'm', max_tokens: 100, messages: [] });
-      st.on('text', () => {});
-      const m1 = await st.finalMessage();
-      await st.finalMessage();
-      if (!Array.isArray((m1 as { content?: unknown[] }).content)) throw new Error('finalMessage 应原样返回消息');
-    });
+    try {
+      await withRunContext(ctx, async () => {
+        pushLiveText(token, '上一轮残留旁白');
+        const st = wrapped.messages.stream({ model: 'm', max_tokens: 100, messages: [] });
+        ok('stream() 返回后 globalThis.fetch 已同步恢复，不泄漏全局包装', globalThis.fetch === mockFetchImpl);
+        st.on('text', () => {});
+        // 流尚未结束（gate 未释放）时，思考增量就应实时出现在 live 快照中
+        await new Promise((r) => setTimeout(r, 30));
+        const midSnap = liveStreamFor(taskId);
+        ok('finalMessage 未返回前就能读到实时流式思考（突破 agentia 黑盒）', midSnap.thinking.some((c) => c.text.includes('第一段思考')) && midSnap.streamText === '');
+        releaseStream();
+        const m1 = await st.finalMessage();
+        await st.finalMessage();
+        if (!Array.isArray((m1 as { content?: unknown[] }).content)) throw new Error('finalMessage 应原样返回消息');
+      });
+    } finally {
+      globalThis.fetch = origFetch;
+    }
     finishLiveStep(token, stepId, true);
 
     const snap1 = liveStreamFor(taskId);
-    ok('finalMessage 落定后抽取思考块且去除首尾空白', snap1.thinking.length === 1 && snap1.thinking[0]!.text === '先分析约束，再决定工具顺序' && snap1.thinking[0]!.source === '主专员');
+    ok('finalMessage 落定后用完整思考块校准且字节流零损耗透传', snap1.thinking.length === 1 && snap1.thinking[0]!.text === '第一段思考\n\n第二段思考' && snap1.thinking[0]!.source === '主专员' && innerParsed.includes('thinking_delta'));
     ok('同一流多次 finalMessage 不重复收集思考块，且 .on 正常透传', snap1.thinking.length === 1 && finalCalls === 2 && onRegistered);
     ok('工具结束后 phase 回到 thinking（模型思考下一轮）', liveStreamFor(taskId).phase === 'thinking');
     pushLiveText(token, '这是最终回答');

@@ -7,7 +7,7 @@ import { springRise } from "../../ui/motion";
 import { fetchTaskLiveStream, type TaskLiveStreamDto } from "../core/api";
 import type { Task } from "../state/store";
 
-const POLL_MS = 900;
+const POLL_MS = 650;
 
 function isStreamingTask(t: Task): boolean {
   return t.state === "running" || t.state === "queued";
@@ -74,6 +74,7 @@ export function LiveStreamPanel(props: { task: () => Task }) {
   const { snap } = useLiveStream(props.task);
   const open = signal(true);
   const showAllThinking = signal(false);
+  const fullThinkingIds = signal<string[]>([]);
   let lastId = "";
   effect(() => {
     const id = props.task().id;
@@ -81,6 +82,7 @@ export function LiveStreamPanel(props: { task: () => Task }) {
       lastId = id;
       open.set(true);
       showAllThinking.set(false);
+      fullThinkingIds.set([]);
     }
   });
 
@@ -128,21 +130,38 @@ export function LiveStreamPanel(props: { task: () => Task }) {
               <If when={thinkingList().length === 0}>
                 <View class="flex-row items-center gap-2.5 border-l-2 border-signal/35 pl-3">
                   <Text class="text-caption leading-relaxed text-muted-foreground">
-                    模型正在推理，思考片段会在本轮模型响应落定时呈现；成稿正文会逐字实时上屏。
+                    模型正在接入推理流，思考片段马上逐段滚动到这里；成稿正文随后实时上屏。
                   </Text>
                 </View>
               </If>
               <Each of={visibleThinking()} key={(c) => c.id}>
-                {(chunk) => (
-                  <View class="gap-1 border-l-2 border-border pl-3">
-                    <If when={thinkingList().length > 1}>
-                      <Text class="text-caption text-faint" style={{ fontFamily: MONO }}>
-                        {`${chunk().source} · ${new Date(chunk().at).toLocaleTimeString("zh-CN", { hour12: false })}`}
-                      </Text>
-                    </If>
-                    <Text class="text-small leading-6 text-muted-foreground">{chunk().text}</Text>
-                  </View>
-                )}
+                {(chunk) => {
+                  const isLong = () => chunk().text.length > 600;
+                  const isFull = () => fullThinkingIds().includes(chunk().id);
+                  const display = () => (isLong() && !isFull() ? `…${chunk().text.slice(-600)}` : chunk().text);
+                  return (
+                    <View class="gap-1 border-l-2 border-border pl-3">
+                      <View class="flex-row items-center gap-2">
+                        <Text class="min-w-0 flex-1 text-caption text-faint" style={{ fontFamily: MONO }}>
+                          {thinkingList().length > 1 ? `${chunk().source} · ${new Date(chunk().at).toLocaleTimeString("zh-CN", { hour12: false })}` : chunk().source}
+                        </Text>
+                        <If when={isLong()}>
+                          <BaseButton
+                            testID={`live-thinking-full-${chunk().id}`}
+                            onPress={() => {
+                              const id = chunk().id;
+                              fullThinkingIds.set(fullThinkingIds().includes(id) ? fullThinkingIds().filter((x) => x !== id) : [...fullThinkingIds(), id]);
+                            }}
+                            class="rounded px-1 py-0.5 transition-colors hover:bg-secondary"
+                          >
+                            <Text class="text-caption text-signal-ink">{isFull() ? "收起" : "全文"}</Text>
+                          </BaseButton>
+                        </If>
+                      </View>
+                      <Text class="text-small leading-6 text-muted-foreground">{display()}</Text>
+                    </View>
+                  );
+                }}
               </Each>
               <If when={thinkingList().length > 2}>
                 <View class="flex-row">
