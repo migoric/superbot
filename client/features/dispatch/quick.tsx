@@ -3,9 +3,9 @@ import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { Button } from "../../ui/button";
 import { Icon } from "../../ui/icon";
 import { Kbd } from "../../ui/kbd";
-import { SHADOW_FLOAT } from "../../ui/foundation/atmosphere.ts";
-import { SPRING, springRise } from "../../ui/foundation/motion.ts";
-import { glassStyle } from "../../ui/foundation/native.ts";
+import { SHADOW_FLOAT } from "../../ui/foundation/atmosphere";
+import { SPRING, springRise } from "../../ui/foundation/motion";
+import { glassStyle } from "../../ui/foundation/native";
 import {
   botById,
   bots,

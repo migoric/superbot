@@ -2,9 +2,9 @@ import { effect, Scroll, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { Button } from "../../ui/button";
 import { Icon } from "../../ui/icon";
-import { MONO } from "../../ui/foundation/type.ts";
-import { CSS_SPRING, springRise } from "../../ui/foundation/motion.ts";
-import { SHADOW_CARD } from "../../ui/foundation/atmosphere.ts";
+import { MONO } from "../../ui/foundation/type";
+import { CSS_SPRING, springRise } from "../../ui/foundation/motion";
+import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
 import { Button as BaseButton } from "nsh/base";
 import {
   autoEditingId,

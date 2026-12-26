@@ -1,6 +1,6 @@
 import { effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { SHADOW_CARD } from "../../ui/foundation/atmosphere.ts";
+import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
 import { Button } from "../../ui/button";
 import { fetchAppSettings, patchAppSettings } from "../core/api";
 import { isCollabOwner } from "../state/store";

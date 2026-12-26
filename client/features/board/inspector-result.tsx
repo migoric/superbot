@@ -1,0 +1,159 @@
+/** 详情页结果区：导出/分享/反馈、计划执行横幅、交付验收与 Markdown 正文 */
+
+import { Button } from "../../ui/button";
+import { springRise } from "../../ui/foundation/motion";
+import { showToast } from "../../ui/toast";
+import { postTaskExport } from "../core/api";
+import { rateTaskDelivery, taskRatingBusy, taskRatingMap } from "../state/rsi";
+import { botById, canExecutePlan, executePlan, formatClock, formatTokens, isViewer, query, sending, type Task } from "../state/store";
+import { AgentActionCards } from "./agent-action-cards";
+import { MarkdownBody } from "./markdown-body";
+import { copied } from "./session";
+import { Clipboard, signal, Text, View } from "nsh";
+import { revealPath } from "nsh/desktop";
+
+export const exportBusy = signal(false);
+
+export async function exportMarkdownFile(taskId: string): Promise<void> {
+  if (exportBusy()) return;
+  exportBusy.set(true);
+  try {
+    const saved = await postTaskExport(taskId);
+    showToast({ kind: "success", title: `已导出 ${saved.filename}` });
+    await revealPath(saved.path).catch(() => undefined);
+  } catch (error) {
+    showToast({ kind: "error", title: error instanceof Error ? `导出失败：${error.message}` : "导出失败" });
+  } finally {
+    exportBusy.set(false);
+  }
+}
+
+export function ResultSection(props: { task: () => Task; copied: () => boolean; onCopy: () => void }) {
+  const task = () => props.task();
+  const criteria = () => task().acceptanceCriteria ?? [];
+  const verification = () => task().verification;
+  const issues = () => task().verification?.issues ?? [];
+  const bot = () => botById(task().botId);
+  const enter = springRise({ distance: 10 });
+  const share = async () => {
+    const text = `# ${task().title}\n\n${task().resultText ?? ""}\n\n—— 来自 SuperBot`;
+    await Clipboard.writeText(text).then(
+      () => showToast({ kind: "success", title: "分享文本已复制，可直接粘贴到微信、邮件或文档。" }),
+      () => showToast({ kind: "error", title: "复制分享文本失败，请重试。" }),
+    );
+  };
+  return (
+    <View
+      testID="result-section"
+      class="gap-3 rounded-2xl border border-border/60 bg-background/50 px-5 py-4"
+      style={enter.style}
+    >
+      <View class="flex-row items-center gap-1.5">
+        <Text class="min-w-0 flex-1 text-small font-semibold tracking-wide text-foreground">结果</Text>
+        <Button
+          testID="task-praise-btn"
+          icon="thumbs-up"
+          iconClass={taskRatingMap()[task().id] === "up" ? "tint-signal-ink" : "tint-muted-foreground"}
+          label={taskRatingMap()[task().id] === "up" ? "已赞" : "干得不错"}
+          variant="ghost"
+          size="xs"
+          disabled={taskRatingBusy() !== null}
+          onPress={() => void rateTaskDelivery(task().id, "up")}
+        />
+        <Button
+          testID="task-criticize-btn"
+          icon="thumbs-down"
+          iconClass={taskRatingMap()[task().id] === "down" ? "tint-signal-ink" : "tint-muted-foreground"}
+          label={taskRatingMap()[task().id] === "down" ? "已记" : "要改进"}
+          variant="ghost"
+          size="xs"
+          disabled={taskRatingBusy() !== null}
+          onPress={() => void rateTaskDelivery(task().id, "down")}
+        />
+        <Button
+          testID="export-task-markdown"
+          label={exportBusy() ? "导出中…" : "导出 .md"}
+          variant="ghost"
+          size="xs"
+          disabled={exportBusy()}
+          onPress={() => void exportMarkdownFile(task().id)}
+        />
+        <Button testID="share-task-text" label="分享文本" variant="ghost" size="xs" onPress={() => void share()} />
+        <Button
+          testID="copy-result"
+          label={props.copied() ? "已复制" : "复制"}
+          variant="ghost"
+          size="xs"
+          onPress={props.onCopy}
+        />
+      </View>
+      <If when={canExecutePlan(task()) && !isViewer()}>
+        <View testID="execute-plan-banner" class="flex-row flex-wrap items-center gap-2.5 rounded-xl border border-border bg-muted/20 px-3 py-2.5">
+          <Button
+            testID="execute-plan-button"
+            label={sending() ? "派活中…" : "按此计划执行"}
+            size="sm"
+            disabled={sending()}
+            onPress={() => void executePlan(task().id)}
+          />
+          <Text class="min-w-0 flex-1 text-caption leading-relaxed text-muted-foreground">
+            切为修改模式（edit），沿用当前目录与上下文继续落地
+          </Text>
+        </View>
+      </If>
+      <If when={task().verification || criteria().length > 0}>
+        <View testID="task-verification-card" class="gap-2 rounded-xl border border-border bg-muted/20 px-3 py-2.5">
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Text class="text-small font-semibold text-foreground">交付验收</Text>
+            <Text
+              testID="task-verification-status"
+              class={`text-caption font-medium ${verification()?.status === "passed" ? "text-signal-ink" : verification()?.status === "issues_found" ? "text-approval" : "text-muted-foreground"}`}
+            >
+              {verification()?.status === "passed"
+                ? verification()?.revised
+                  ? "✅ 已复核并自动修订"
+                  : "✅ 自检通过"
+                : verification()?.status === "issues_found"
+                  ? "⚠️ 有疑点待你确认"
+                  : "待交付自检"}
+            </Text>
+            <If when={task().deliveryLevel}>
+              <Text testID="task-delivery-level" class="text-caption text-faint">
+                {task().deliveryLevel === "L0" ? "· L0 静默归档" : task().deliveryLevel === "L2" ? "· L2 主动提醒" : "· L1 看板更新"}
+              </Text>
+            </If>
+          </View>
+          <If when={criteria().length > 0}>
+            <View class="gap-1">
+              {criteria().map((c) => (
+                <Text class="text-caption leading-snug text-muted-foreground">
+                  {`${verification()?.status === "passed" ? "✓" : "·"} ${c}`}
+                </Text>
+              ))}
+            </View>
+          </If>
+          <If when={issues().length > 0}>
+            <View class="gap-1">
+              {issues().map((issue) => (
+                <Text testID="task-verification-issue" class="text-caption leading-snug text-approval">
+                  {`⚠️ ${issue}`}
+                </Text>
+              ))}
+            </View>
+          </If>
+          <If when={Boolean(verification()?.notes)}>
+            <Text class="text-caption leading-snug text-faint">{verification()!.notes!}</Text>
+          </If>
+        </View>
+      </If>
+      <MarkdownBody testID="result-markdown" text={task().resultText} quote highlight={query()} taskCheckKey={task().id} />
+      <AgentActionCards task={task} markdown={task().resultText} />
+      <View class="flex-row items-center gap-2 pt-1">
+        <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
+          {`由 ${bot()?.name ?? "助手"} 生成 · ${formatClock(task().finishedAt ?? task().createdAt)}`}
+        </Text>
+        <Text class="shrink-0 text-caption tabular-nums text-faint">{`${formatTokens(task().tokens)} tokens`}</Text>
+      </View>
+    </View>
+  );
+}

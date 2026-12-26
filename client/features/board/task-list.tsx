@@ -4,8 +4,8 @@ import { Button as BaseButton, ContextMenu, Dialog, Input, MenuItem, MenuSeparat
 import { BotAvatar } from "../../ui/avatar";
 import { ProgressiveBlur } from "../../ui/blur";
 import { Icon } from "../../ui/icon";
-import { springRise, waveDelay } from "../../ui/foundation/motion.ts";
-import { hapticSelection } from "../../ui/foundation/native.ts";
+import { springRise, waveDelay } from "../../ui/foundation/motion";
+import { hapticSelection } from "../../ui/foundation/native";
 import { Button } from "../../ui/button";
 import {
   actionError,

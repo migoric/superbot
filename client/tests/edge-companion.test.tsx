@@ -13,11 +13,9 @@ import {
   pickEdgeApprovalTasks,
   approvalSummary,
   runningStepText,
-  activeMentionRange,
-  filterMentionCandidates,
-  mentionBotInText,
   type Rect,
 } from "../features/edge/edge-state";
+import { activeMentionRange, filterMentionCandidates, mentionBotInText } from "../features/dispatch/mention-model";
 import type { Task } from "../features/core/task-model";
 
 function runningRecord(id = "task_run_edge", title = "整理本周工作区改动"): FakeRecord {

@@ -2,8 +2,8 @@ import { platform, Text, View } from "nsh";
 import { Button as BaseButton, Tab, Tabs } from "nsh/base";
 import { BrandMark } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icon";
-import { CSS_SPRING } from "../../ui/foundation/motion.ts";
-import { hapticSelection } from "../../ui/foundation/native.ts";
+import { CSS_SPRING } from "../../ui/foundation/motion";
+import { hapticSelection } from "../../ui/foundation/native";
 import {
   connection,
   openAutomations,

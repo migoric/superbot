@@ -1,7 +1,7 @@
 import { View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { SPRING } from "./tokens";
-import { glassStyle, hapticSelection } from "../foundation/native.ts";
+import { glassStyle, hapticSelection } from "../foundation/native";
 
 /**
  * flip —— 开关旋钮跨越轨道（Liquid Glass 旋钮 + 原生弹簧）。

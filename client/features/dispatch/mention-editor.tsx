@@ -1,8 +1,7 @@
 import { computed, effect, signal, Text, View } from "nsh";
 import { Button as BaseButton, RichEditor, StarterKit, createRichEditor, defineExtension, insertMention, setSuggestionOpen, suggestion, type RichNodeJSON, type RichNodeViewProps } from "nsh/base";
 import { BotAvatar } from "../../ui/avatar";
-import { filterMentionCandidates } from "../edge/edge-state";
-import { extractMentionDoc } from "./mention-model";
+import { extractMentionDoc, filterMentionCandidates } from "./mention-model";
 
 /**
  * 真 botId 的 `@` 提及富文本编辑器（P2-1 落地）：

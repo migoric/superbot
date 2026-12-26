@@ -1,7 +1,7 @@
 import { effect, signal, Text, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
-import { MONO } from "../../ui/foundation/type.ts";
-import { SHADOW_CARD } from "../../ui/foundation/atmosphere.ts";
+import { MONO } from "../../ui/foundation/type";
+import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
 import { Button } from "../../ui/button";
 import type { MemoryKind } from "../core/api";
 import { postMemoryFact } from "../core/api";

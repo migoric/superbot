@@ -90,6 +90,24 @@ function main(): void {
   ok(!existsSync(join(CLIENT_DIR, 'ui/markdown.tsx')), 'ui/markdown.tsx 旧路径已移除（无重复实现）');
   ok(!existsSync(join(CLIENT_DIR, 'ui/task-checks.ts')), 'ui/task-checks.ts 已随正文移入 board/');
 
+  // 3b. features/ 大视图拆分后的壳文件防回弹与跨域依赖约束
+  const shellBudgets: Array<[string, number]> = [
+    ['features/mobile/phone.tsx', 450],
+    ['features/board/inspector.tsx', 450],
+    ['features/edge/edge-companion.tsx', 450],
+  ];
+  for (const [rel, maxLines] of shellBudgets) {
+    const p = join(CLIENT_DIR, rel);
+    ok(existsSync(p), `视图壳文件存在：${rel}`);
+    const n = readFileSync(p, 'utf8').split('\n').length;
+    ok(n < maxLines, `${rel} 保持薄壳（当前 ${n} 行 < ${maxLines}）`);
+  }
+  for (const rel of ['features/dispatch/composer.tsx', 'features/dispatch/mention-editor.tsx']) {
+    const text = readFileSync(join(CLIENT_DIR, rel), 'utf8');
+    ok(!text.includes('../edge/'), `${rel} 不反向依赖 edge/（@ 纯模型统一走 dispatch/mention-model.ts）`);
+  }
+  ok(!existsSync(join(CLIENT_DIR, 'features/edge/edge-state.ts')) || !readFileSync(join(CLIENT_DIR, 'features/edge/edge-state.ts'), 'utf8').includes('activeMentionRange('), '@ 候选纯函数已归位 dispatch/mention-model.ts');
+
   // 4. TypeScript 7.1 版本约束
   const pkg = JSON.parse(readFileSync(join(SERVER_ROOT, 'package.json'), 'utf8')) as { devDependencies?: Record<string, string> };
   const tsRange = pkg.devDependencies?.typescript ?? '';

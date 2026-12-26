@@ -107,7 +107,14 @@ nsh test tests/settings-governance.test.tsx --filter 主模型   # 指定文件�
 │   ├── board/                      # 任务看板与详情
 │   │   ├── now.tsx                 #   「此刻」工作台视图
 │   │   ├── task-list.tsx           #   任务列表（筛选、搜索、批量归档、置顶）
-│   │   ├── inspector.tsx           #   右侧详情面板（审批卡、协作备注、diff 卡、执行轨迹与拓扑装配）
+│   │   ├── inspector.tsx           #   右侧详情面板装配壳（TaskDetail / Inspector，编排下方各子卡片）
+│   │   ├── inspector-approval.tsx  #   审批拍板卡（命令/参数原文、外部网页风险、退回意见）
+│   │   ├── inspector-result.tsx    #   结果区（导出/分享/赞踩反馈、按此计划执行、交付验收）
+│   │   ├── inspector-followup.tsx  #   「接着交代」（引用回填、排队续派、立即插话）
+│   │   ├── inspector-changes.tsx   #   工作区改动卡（git 实测文件与原生 DiffView）
+│   │   ├── inspector-collab.tsx    #   协作卡（负责人认领/指派、实名备注）
+│   │   ├── inspector-context-budget.tsx # 上下文预算卡（占用估算与压缩备忘）
+│   │   ├── inspector-timeline.tsx  #   执行轨迹时间线行
 │   │   ├── markdown-body.tsx       #   业务 Markdown 正文（链接/选区引用/searchMatches/代码块动作/清单勾选/自定义胶囊）
 │   │   ├── task-checks.ts          #   任务清单勾选回写与 Storage 持久化（纯逻辑 + signal 缓存）
 │   │   ├── topology-model.ts      #   委派拓扑纯函数布局模型（节点坐标、贝塞尔端点，纯 TSX 不引 Rust 图引擎）
@@ -122,7 +129,7 @@ nsh test tests/settings-governance.test.tsx --filter 主模型   # 指定文件�
 │   │   └── rail.tsx                #   左侧导航栏与底部入口
 │   ├── dispatch/                   # 派活入口
 │   │   ├── composer.tsx            #   主输入框（原生 Input + @ 候选弹窗，回车发送；记录结构化 botIds）
-│   │   ├── mention-model.ts        #   @ 提及纯模型（RichEditor doc JSON → text/botIds、草稿提及裁剪）
+│   │   ├── mention-model.ts        #   @ 提及纯模型（doc JSON 提取/裁剪、光标 @ 范围与候选过滤；派活框/富文本/右缘共用）
 │   │   ├── mention-editor.tsx      #   RichEditor 真 botId 原子提及编辑器（胶囊节点、suggestion 联想；用于多行备注）
 │   │   ├── composer-extras.tsx     #   输入框辅助组件
 │   │   ├── quick.tsx               #   ⇧⌘Space 快捷派活弹窗
@@ -143,8 +150,20 @@ nsh test tests/settings-governance.test.tsx --filter 主模型   # 指定文件�
 │   │   ├── general-tab.tsx         #   通用页（服务连接、局域网配对、应用更新、访问密钥、通知、快捷键）
 │   │   ├── collab-tab.tsx          #   协作空间页（身份/空间/本月用量卡、多空间切换与 CRUD、局域网共享、默认空间设置、成员空间归属与月度额度、邀请令牌与改名/轮换/启停、所有角色可用的我的远程推送卡）
 │   │   └── shared.tsx              #   设置页共享样式与小组件
-│   └── mobile/
-│       └── phone.tsx               # 移动端壳（底部 Tab、手机任务/详情/管理/圆桌视图）
+│   ├── edge/                       # 桌面右缘常驻助手（胶囊 + 吸附工作台）
+│   │   ├── edge-companion.tsx      #   原生置顶无边框窗口宿主与几何/hover 生命周期（壳）
+│   │   ├── capsule-view.tsx        #   窄胶囊纯视图（在跑/待批读数、悬停微浮与水滴入口）
+│   │   ├── workbench-panel.tsx     #   工作台纯视图（卡内拍板、派活、插话、追问与拍一拍彩蛋）
+│   │   ├── edge-visuals.tsx        #   共用视觉小组件（三态门面头像、进度环、轻提示工具）
+│   │   └── edge-state.ts           #   右缘几何纯函数、偏好持久化与临时 UI 信号
+│   ├── update/                     # 应用远程更新（控制器、纯模型与中文更新弹窗）
+│   └── mobile/                     # 移动端（iOS / Android）按视图职责拆分，壳层只做导航与组合
+│       ├── phone.tsx               #   壳：PhoneApp、顶栏、列表容器、底部 Tab 切换
+│       ├── phone-state.ts          #   跨页签共享信号（phoneSection / phoneConnectionRequested）
+│       ├── phone-list.tsx          #   任务筛选标签、卡片（内嵌拍板与长按菜单）与步骤行
+│       ├── phone-detail.tsx        #   任务详情（审批、圆桌、协作备注、导出结果与续派）
+│       ├── phone-composer.tsx      #   底部常驻派活栏（分工预判、圆桌开关、发送）
+│       └── phone-manage.tsx        #   管理页（专员规矩、定时任务、权限放权与连接配置）
 │
 ├── ui/                             # 纯展示设计系统（根目录只放 .tsx 组件；只引用基础常量 core/task-model，零状态层/业务视图依赖）
 │   ├── foundation/                 #   纯 .ts 基础层（禁 import .tsx 组件）：atmosphere 表面光晕 / motion 弹簧令牌 / type 字体字阶 / native 触感与玻璃样式
@@ -200,7 +219,8 @@ features/core/（api.ts HTTP 客户端、protocol-types.ts 协议 DTO、task-mod
   - `ui/glass/`：Liquid Glass 底层材质族；业务按钮统一走 `ui/button.tsx` 门面，只有特殊材质形态才直接用 `ui/glass`。
   所有 `ui/` 文件不得 import `features/state` 或任何业务视图目录（最多引用 `core/task-model` 的纯类型/常量如 `STATE_META`）。业务正文渲染器 `MarkdownBody` 因绑定了追问引用、代码交给鲁班等业务回调，归属 `features/board/markdown-body.tsx`，不放 `ui/`。
 - **状态层按领域 import**：原 2500+ 行 `store.ts` 已拆成上表 8 个领域模块；`store.ts` 保留为只做 `export *` 的兼容门面。**新代码建议直接 import 对应领域模块**（如 `from "../state/dispatch-store"`），让模块边界在编辑器里一目了然。跨模块引用在函数体内使用，避免顶层立即求值形成循环依赖 TDZ。
-- **自动化门禁**：`server/test/client-architecture.ts`（随 `npm run test:server` 自动运行）断言：`ui/` 无状态层依赖且 `ui/foundation/` 不 import `.tsx` 组件、`store.ts` 保持薄门面、8 个领域模块单文件 < 900 行、`MarkdownBody` 路径唯一、服务端 `typescript` 锁定 7.1 系列且 `tsconfig.json` 声明 `types: ["node"]`。
+- **视图大文件按内聚子模块拆、壳层只做组合**：移动端（`mobile/`）、桌面详情（`board/inspector-*.tsx`）、右缘助手（`edge/`）都已拆成「薄壳 + 职责子模块」。子卡片自管自己的局部 signal，跨页签导航信号放 `phone-state.ts`，纯函数模型放 `*-model.ts`（`@` 提及的光标范围与候选过滤统一在 `dispatch/mention-model.ts`，不在 `edge/` 里反向共享）。
+- **自动化门禁**：`server/test/client-architecture.ts`（随 `npm run test:server` 自动运行）断言：`ui/` 无状态层依赖且 `ui/foundation/` 不 import `.tsx` 组件、`store.ts` 保持薄门面、8 个领域模块单文件 < 900 行、三个拆完的壳文件（`phone.tsx`、`inspector.tsx`、`edge-companion.tsx`）保持 < 450 行不回弹、`dispatch/` 不反向依赖 `edge/`、`MarkdownBody` 路径唯一、服务端 `typescript` 锁定 7.1 系列且 `tsconfig.json` 声明 `types: ["node"]`。
 
 ### 日常约定
 

@@ -1,5 +1,6 @@
 import { Text, View, effect, mount, signal } from "nsh";
-import { EdgeCapsuleView, EdgeWorkbenchPanel } from "../features/edge/edge-companion";
+import { EdgeCapsuleView } from "../features/edge/capsule-view";
+import { EdgeWorkbenchPanel } from "../features/edge/workbench-panel";
 import { edgeFollowUp, edgeHovered, edgeWorkbenchOpen, estimateCardHeight, pickEdgeApprovalTasks, pickEdgeDoneTasks, pickEdgeRunningTasks } from "../features/edge/edge-state";
 import { refresh, tasks } from "../features/state/store";
 

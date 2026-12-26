@@ -185,7 +185,7 @@ test("模型设置：Utility Model 与单次任务 token 硬顶可保存到后�
 });
 
 test("右缘玩偶彩蛋：拍一拍玩偶弹出鼓励气泡，连拍第 5 次触发祝福文案", async () => {
-  const { patQuipFor } = await import("../features/edge/edge-companion");
+  const { patQuipFor } = await import("../features/edge/edge-visuals");
   expect(patQuipFor(5)).toContain("催专员干活");
   expect(patQuipFor(1).length).toBeGreaterThan(0);
 

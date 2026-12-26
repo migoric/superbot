@@ -2,8 +2,8 @@ import { effect, List, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "../../ui/icon";
 import { MarkdownBody } from "./markdown-body";
-import { MONO } from "../../ui/foundation/type.ts";
-import { springRise } from "../../ui/foundation/motion.ts";
+import { MONO } from "../../ui/foundation/type";
+import { springRise } from "../../ui/foundation/motion";
 import { fetchTaskLiveStream, type TaskLiveStreamDto, type LiveThinkingChunkDto } from "../core/api";
 import type { Task } from "../state/store";
 

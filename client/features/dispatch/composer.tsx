@@ -5,8 +5,8 @@ import { Button } from "../../ui/button";
 import { BotAvatar } from "../../ui/avatar";
 import { Icon } from "../../ui/icon";
 import { Kbd } from "../../ui/kbd";
-import { SPRING } from "../../ui/foundation/motion.ts";
-import { activeMentionRange, filterMentionCandidates } from "../edge/edge-state";
+import { SPRING } from "../../ui/foundation/motion";
+import { activeMentionRange, filterMentionCandidates } from "./mention-model";
 import {
   openQuick,
   botById,

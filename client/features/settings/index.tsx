@@ -1,8 +1,8 @@
 import { Scroll, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
-import { SHADOW_FLOAT } from "../../ui/foundation/atmosphere.ts";
+import { SHADOW_FLOAT } from "../../ui/foundation/atmosphere";
 import { IconButton } from "../../ui/button";
-import { riseIn } from "../../ui/foundation/motion.ts";
+import { riseIn } from "../../ui/foundation/motion";
 import { closeSettings, connection, isCollabOwner, settingsOpen, settingsTab } from "../state/store";
 import { NavItem } from "./shared";
 import { CodeTab } from "./code-tab";
