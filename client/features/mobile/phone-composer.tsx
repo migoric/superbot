@@ -50,7 +50,7 @@ export function PhoneDispatchInputBar(props: { onSent?: () => void }) {
   };
 
   return (
-    <View class="gap-1 px-3">
+    <View class="w-full gap-1 px-3" style={{ alignSelf: "stretch" }}>
       <If when={offline()}>
         <Text class="px-2 text-xs text-destructive">{`未连接本地服务（${API_BASE}）`}</Text>
       </If>
@@ -75,7 +75,7 @@ export function PhoneDispatchInputBar(props: { onSent?: () => void }) {
       </If>
 
       <View
-        class="gap-2 rounded-[24px] border border-primary/15 p-2"
+        class="w-full gap-2 rounded-[24px] border border-primary/15 p-2"
         style={{
           ...glassStyle({ kind: "regular", blur: 24 }),
           boxShadow: "0 8px 24px -12px rgba(20,30,26,0.22)",

@@ -123,7 +123,7 @@ export function PhoneApp() {
             </View>
           </View>
         }>
-          <View class="w-full" style={sidePanelStyle()}>
+          <View class="w-full" style={{ ...sidePanelStyle(), alignSelf: "stretch" }}>
             <PhoneDispatchPanel />
           </View>
         </If>

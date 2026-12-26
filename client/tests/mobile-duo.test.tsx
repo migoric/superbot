@@ -141,6 +141,8 @@ test("Duo 外屏右侧竖向 Tab：Rail 避开顶部遮挡落在右走廊下半�
   await app.waitFor("id:dispatch");
   const input = app.layout("id:dispatch")!;
   expect(input.x + input.width).toBeLessThanOrEqual(382 + 1);
+  // 宽度撑满左侧主内容区（扣掉面板 px-3、卡片 p-2 与右侧派活按钮后，输入框宽应在 250pt 以上，而非按内容收缩）
+  expect(input.width).toBeGreaterThan(240);
 
   // 侧 Rail 切换 Tab 正常
   await app.press("id:phone-nav-bots");

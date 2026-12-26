@@ -42,7 +42,7 @@ function PhoneFanArea() {
   };
 
   return (
-    <View class="gap-2 px-3 pb-2">
+    <View class="w-full gap-2 px-3 pb-2" style={{ alignSelf: "stretch" }}>
       <If when={runCount() > 0 || waitCount() > 0}>
         <View class="flex-row flex-wrap items-center gap-1.5 pl-1">
           <If when={runCount() > 0}>
@@ -124,7 +124,7 @@ function PhoneCastingCard() {
     <View
       testID="phone-casting-card"
       class="mx-3 mb-1 gap-2 rounded-[22px] border border-border/60 bg-card/95 p-3"
-      style={{ boxShadow: "0 8px 22px -12px rgba(20,30,26,0.16)" }}
+      style={{ alignSelf: "stretch", boxShadow: "0 8px 22px -12px rgba(20,30,26,0.16)" }}
     >
       <View class="flex-row items-center justify-between px-1">
         <Text class="text-xs font-semibold text-primary">
@@ -272,7 +272,7 @@ export function PhoneDispatchPanel() {
   const inputActive = () => phoneInputFocused() || keyboardFrame().height > 0;
 
   return (
-    <View class="gap-1.5 bg-transparent">
+    <View class="w-full gap-1.5 bg-transparent" style={{ alignSelf: "stretch" }}>
       <If when={showInput()}>
         <If
           when={inputActive()}
