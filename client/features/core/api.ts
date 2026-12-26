@@ -293,6 +293,35 @@ export async function fetchBoard(opts?: { limit?: number; offset?: number; q?: s
 
 
 /** 真取消任务：POST /tasks/:id/cancel（终止运行中的内部循环与子进程组） */
+export interface PaletteFileItem {
+  name: string;
+  path: string;
+  isDir: boolean;
+}
+
+/** ⌘K 面板的文件联想：查后端 GET /search/files（围绕项目目录的限时限量只读搜索，1.5s 客户端超时兜底） */
+export async function searchFilesForPalette(q: string, cwd?: string): Promise<PaletteFileItem[]> {
+  const clean = q.trim();
+  if (!clean) return [];
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 1500);
+  try {
+    const params = new URLSearchParams({ q: clean });
+    if (cwd && cwd.trim()) params.set("cwd", cwd.trim());
+    const res = await apiFetch(`${API_BASE}/search/files?${params.toString()}`, {
+      headers: { accept: "application/json" },
+      signal: ctrl.signal,
+    });
+    if (!res.ok) return [];
+    const body = (await res.json()) as { files?: PaletteFileItem[] };
+    return Array.isArray(body.files) ? body.files : [];
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function postCancelTask(taskId: string): Promise<{ taskId?: string; status?: string }> {
   const res = await apiFetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/cancel`, {
     method: "POST",

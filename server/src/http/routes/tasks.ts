@@ -26,6 +26,7 @@ import { getCodingRun } from '../../coding/coding-runs.js';
 import { buildTaskMarkdown, saveTaskExport } from '../../tasks/export-backup.js';
 import { safeRelativePath } from '../../coding/git-inspect.js';
 import { taskSpaceOfRecord, isMockRecord } from '../../tasks/task-space.js';
+import { searchPaletteFiles } from '../../tasks/palette-file-search.js';
 import { toBoardSummary } from '../../protocol/conformance.js';
 
 function matchesBoardQuery(r: Record<string, unknown>, customTitle: string | undefined, q: string): boolean {
@@ -49,6 +50,23 @@ function matchesBoardQuery(r: Record<string, unknown>, customTitle: string | und
 export function createTaskRoutes(s: HttpServices): RouteDef[] {
   const { runner, trustApprover, mock: MOCK, projectRefs } = s;
   return [
+  {
+    method: 'GET',
+    pattern: '/search/files',
+    handler: async (_req, res, ctx) => {
+      const { url } = ctx;
+      const q = (url.searchParams.get('q') ?? '').trim();
+      if (!q || q.length > 120) return json(res, 200, { files: [], truncated: false });
+      const roots: string[] = [];
+      const cwdParam = (url.searchParams.get('cwd') ?? '').trim();
+      if (cwdParam) roots.push(cwdParam);
+      for (const p of projectRefs()) {
+        if (p?.path) roots.push(p.path);
+      }
+      const result = await searchPaletteFiles({ query: q, roots, maxResults: 12, budgetMs: 450, maxDepth: 4 });
+      json(res, 200, result);
+    },
+  },
   {
     method: 'GET',
     pattern: '/board',

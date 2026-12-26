@@ -1,9 +1,14 @@
-import { cleanup, createMotion, effect, Scroll, Text, View } from "nsh";
-import { Button as BaseButton, Dialog, Input } from "nsh/base";
+import { Clipboard, createMotion, effect, signal, Text, View, cleanup } from "nsh";
+import { Command, Dialog, type CommandEntry, type CommandItem, type CommandRef } from "nsh/base";
+import { revealPath } from "nsh/desktop";
 import { Icon, type IconName } from "../../ui/icon";
 import { Kbd } from "../../ui/kbd";
 import { SHADOW_FLOAT } from "../../ui/atmosphere";
 import { SPRING } from "../../ui/motion";
+import { HintTooltip } from "../../ui/tooltip";
+import { showToast } from "../../ui/toast";
+import { fetchBoard, searchFilesForPalette, type PaletteFileItem } from "../core/api";
+import { toTask, type Task } from "../core/task-model";
 import {
   botFilter,
   bots,
@@ -19,9 +24,9 @@ import {
   openMarket,
   openQuick,
   openSettings,
+  openTaskInWorkspace,
   paletteOpen,
   paletteQuery,
-  paletteRef,
   redispatch,
   selectedTask,
   sending,
@@ -32,13 +37,12 @@ import {
 } from "../state/store";
 
 /**
- * ⌘K 命令面板（Linear / Raycast 的那一块）：一个入口，键盘敲几下就到任何动作。
- * 三组：动作（派活、搜索、新建 bot、再派一次当前任务）、视图（四个过滤，带 ⌘1–4 键帽）、
- * 助手（只看某位 bot，带它手上的任务数）。
- * 输入即过滤；⏎ 执行第一项；esc / 点背景关闭（Dialog 原生行为）。
- * 遮罩是模糊的墨色（backdrop blur），面板本身再淡入下滑 6pt、98.5% 放大到 100%（280ms），
- * 打开时比 Dialog 的原生淡入更有「从上面落下来」的实体感。
- * 所有动作都调 store 里真实的同一套函数，不另起一套逻辑。
+ * ⌘K 命令面板（NSH 原生 `Command` 驱动）：
+ * - 命令/视图/助手本地过滤交给我们的 label/group/keywords 匹配（filterable=false 以便统一混入后端结果）；
+ * - 键盘 ↑↓ 高亮、⏎ 执行高亮项、Esc 先清空查询再按 onCancel 关闭面板，全部由 `Command` 原生处理；
+ * - 输入 ≥2 个字时防抖 200ms 调后端 `/board?q=`（搜全部历史任务标题/结果/输入，不限于当前已加载的 30 条）
+ *   与 `/search/files`（围绕项目目录的限时限量文件联想，仅负责人可用）；
+ * - 所有动作仍调 store 里同一套函数，不另起逻辑。
  */
 
 interface Cmd {
@@ -60,14 +64,28 @@ const HUE_DOT: Record<number, string> = {
   5: "bg-chart-5",
 };
 
+const EXTRA_KEYWORDS: Record<string, string> = {
+  quick: "kuaijie quick dispatch send",
+  dispatch: "paihuo dispatch send",
+  search: "sousuo search filter find",
+  "new-bot": "xinjian new agent zhuanyuan",
+  settings: "shezhi settings preferences",
+  "check-update": "gengxin update ota",
+  market: "shichang market bots",
+  "view-hive": "mingce hive team",
+  "view-automations": "ding shi automation cron timer",
+  "view-all": "quanbu all",
+  "view-approval": "pizhun approval pending",
+  "view-running": "jinhang running active",
+  "view-done": "jieshu done finished",
+};
+
 const VIEWS: { id: FilterId; label: string; icon: IconName; hint: string }[] = [
   { id: "all", label: "全部任务", icon: "breeze-grid", hint: "⌘1" },
   { id: "approval", label: "待批准", icon: "breeze-alert", hint: "⌘2" },
   { id: "running", label: "进行中", icon: "breeze-orbit", hint: "⌘3" },
   { id: "done", label: "已结束", icon: "breeze-check-circle", hint: "⌘4" },
 ];
-
-const GROUP_ORDER: Cmd["group"][] = ["动作", "视图", "助手"];
 
 function buildCommands(): Cmd[] {
   const list: Cmd[] = [];
@@ -235,51 +253,48 @@ function buildCommands(): Cmd[] {
   return list;
 }
 
-function filteredGroups(): { group: Cmd["group"]; items: Cmd[] }[] {
-  const q = paletteQuery().trim().toLowerCase();
-  const all = buildCommands();
-  const hit = (c: Cmd) => !q || `${c.label} ${c.group}`.toLowerCase().includes(q);
-  return GROUP_ORDER.map((g) => ({ group: g, items: all.filter((c) => c.group === g && hit(c)) })).filter(
-    (g) => g.items.length > 0,
-  );
-}
-
-function runFirst() {
-  const first = filteredGroups()[0]?.items[0];
-  if (first && !(first.id === "redispatch" && sending())) first.run();
-}
-
-function PaletteRow(props: { cmd: () => Cmd }) {
-  const cmd = () => props.cmd();
-  return (
-    <BaseButton
-      testID={`palette-${cmd().id}`}
-      onPress={() => cmd().run()}
-      class="h-10 w-full flex-row items-center gap-2.5 rounded-xl px-2.5 transition-colors duration-100 hover:bg-secondary active:bg-selected"
-    >
-      <If
-        when={cmd().dot !== undefined}
-        else={<View class="w-4 shrink-0 items-center"><Icon name={cmd().icon ?? "breeze-chevron-right"} class="size-4 tint-muted-foreground" /></View>}
-      >
-        <View class="w-4 shrink-0 items-center"><View class={`size-2 rounded-full ${cmd().dot ?? ""}`} /></View>
-      </If>
-      <Text class="min-w-0 flex-1 truncate text-small text-foreground">{cmd().label}</Text>
-      <If when={cmd().count !== undefined}>
-        <Text class="shrink-0 text-small tabular-nums text-faint">{cmd().count ?? 0}</Text>
-      </If>
-      <If when={cmd().hint !== undefined}>
-        <Kbd label={cmd().hint ?? ""} />
-      </If>
-    </BaseButton>
-  );
+function matchesLocal(c: Cmd, q: string): boolean {
+  if (!q) return true;
+  const hay = `${c.label} ${c.group} ${c.id} ${EXTRA_KEYWORDS[c.id] ?? ""}`.toLowerCase();
+  return hay.includes(q);
 }
 
 export function Palette() {
-  // 打开后把焦点交给输入框（Dialog 挂载后 ref 才就位）
+  let cmdRef: CommandRef | undefined;
+  const remoteTasks = signal<Task[]>([]);
+  const remoteFiles = signal<PaletteFileItem[]>([]);
+  const remoteLoading = signal(false);
+  let searchSeq = 0;
+
+  // 后端搜索：≥2 字时防抖 200ms 查 /board?q= 与 /search/files；查询清空或关闭即清掉远端组
   effect(() => {
-    if (!paletteOpen()) return;
-    const t = setTimeout(() => paletteRef()?.focus(), 40);
-    cleanup(() => clearTimeout(t));
+    const q = paletteQuery().trim();
+    const seq = ++searchSeq;
+    if (q.length < 2) {
+      remoteTasks.set([]);
+      remoteFiles.set([]);
+      remoteLoading.set(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      remoteLoading.set(true);
+      Promise.all([
+        fetchBoard({ q, limit: 8 })
+          .then((b) => (b.recent ?? []).map((r) => toTask(r, bots())))
+          .catch(() => [] as Task[]),
+        searchFilesForPalette(q),
+      ])
+        .then(([foundTasks, foundFiles]) => {
+          if (seq !== searchSeq) return;
+          remoteTasks.set(foundTasks);
+          remoteFiles.set(foundFiles);
+          remoteLoading.set(false);
+        })
+        .catch(() => {
+          if (seq === searchSeq) remoteLoading.set(false);
+        });
+    }, 200);
+    cleanup(() => clearTimeout(timer));
   });
 
   const pop = createMotion({
@@ -291,6 +306,106 @@ export function Palette() {
       ],
     },
   });
+
+  const localFiltered = () => {
+    const q = paletteQuery().trim().toLowerCase();
+    return buildCommands().filter((c) => matchesLocal(c, q));
+  };
+
+  // Command 需要同一 group 相邻才只画一个分组头，这里按固定顺序拼组
+  const commandItems = (): CommandItem[] => {
+    const locals = localFiltered();
+    const items: CommandItem[] = [];
+    const pushLocal = (c: Cmd) =>
+      items.push({
+        id: c.id,
+        label: c.label,
+        group: c.group,
+        disabled: c.id === "redispatch" && sending(),
+      });
+    for (const g of ["动作", "视图", "助手"] as const) {
+      for (const c of locals) if (c.group === g) pushLocal(c);
+    }
+    if (paletteQuery().trim().length >= 2) {
+      for (const t of remoteTasks()) {
+        items.push({ id: `rt-${t.id}`, label: t.title, group: "历史任务" });
+      }
+      remoteFiles().forEach((f, i) => {
+        items.push({ id: `rf-${i}`, label: f.name, group: "文件" });
+      });
+    }
+    return items;
+  };
+
+  const runById = (id: string) => {
+    if (id.startsWith("rt-")) {
+      const taskId = id.slice(3);
+      closePalette();
+      openTaskInWorkspace(taskId);
+      return;
+    }
+    if (id.startsWith("rf-")) {
+      const f = remoteFiles()[Number(id.slice(3))];
+      if (!f) return;
+      closePalette();
+      void revealPath(f.path)
+        .then(() => {
+          showToast({ kind: "success", title: `已在 Finder 中显示：${f.name}` });
+        })
+        .catch(() => {
+          void Clipboard.writeText(f.path);
+          showToast({ kind: "info", title: "已复制文件路径", description: f.path });
+        });
+      return;
+    }
+    const target = buildCommands().find((c) => c.id === id);
+    if (!target || (target.id === "redispatch" && sending())) return;
+    target.run();
+  };
+
+  const renderRow = (entry: CommandEntry) => {
+    if (entry.id.startsWith("rt-")) {
+      const t = remoteTasks().find((item) => item.id === entry.id.slice(3));
+      if (!t) return <View />;
+      return (
+        <View testID={`palette-${entry.id}`} class="min-w-0 flex-1 flex-row items-center gap-2.5">
+          <View class="w-4 shrink-0 items-center"><Icon name="breeze-clock" class="size-4 tint-muted-foreground" /></View>
+          <Text class="min-w-0 flex-1 truncate text-small text-foreground">{t.title}</Text>
+          <Text class="shrink-0 text-caption text-faint">{t.state === "done" ? "已完成" : t.state === "failed" ? "失败" : t.state === "running" ? "进行中" : "查看详情"}</Text>
+        </View>
+      );
+    }
+    if (entry.id.startsWith("rf-")) {
+      const f = remoteFiles()[Number(entry.id.slice(3))];
+      if (!f) return <View />;
+      return (
+        <View testID={`palette-${entry.id}`} class="min-w-0 flex-1 flex-row items-center gap-2.5" tooltip={<HintTooltip text={f.path} placement="right" />}>
+          <View class="w-4 shrink-0 items-center"><Icon name="breeze-grid" class="size-4 tint-signal-ink" /></View>
+          <Text class="min-w-0 flex-1 truncate text-small text-foreground">{f.name}</Text>
+          <Text class="w-44 shrink-0 truncate text-caption text-faint">{f.path}</Text>
+        </View>
+      );
+    }
+    const c = localFiltered().find((item) => item.id === entry.id);
+    if (!c) return <View />;
+    return (
+      <View testID={`palette-${c.id}`} class="min-w-0 flex-1 flex-row items-center gap-2.5">
+        <If
+          when={c.dot !== undefined}
+          else={<View class="w-4 shrink-0 items-center"><Icon name={c.icon ?? "breeze-chevron-right"} class="size-4 tint-muted-foreground" /></View>}
+        >
+          <View class="w-4 shrink-0 items-center"><View class={`size-2 rounded-full ${c.dot ?? ""}`} /></View>
+        </If>
+        <Text class="min-w-0 flex-1 truncate text-small text-foreground">{c.label}</Text>
+        <If when={c.count !== undefined}>
+          <Text class="shrink-0 text-small tabular-nums text-faint">{c.count ?? 0}</Text>
+        </If>
+        <If when={c.hint !== undefined}>
+          <Kbd label={c.hint ?? ""} />
+        </If>
+      </View>
+    );
+  };
 
   return (
     <Dialog
@@ -304,52 +419,50 @@ export function Palette() {
       class="relative mx-auto mt-[92px] w-[540px] overflow-hidden rounded-[26px] border border-border/60 bg-popover"
     >
       <View class="w-full flex-col" style={{ ...pop.style, boxShadow: SHADOW_FLOAT }}>
-
-        <View class="h-14 flex-row items-center gap-3 border-b border-border/60 px-4">
-          <Icon name="breeze-command" class="size-4 tint-signal-ink" />
-          <Input
-            ref={paletteRef}
-            testID="palette-input"
-            value={paletteQuery()}
-            onChange={({ value }) => paletteQuery.set(value)}
-            onSubmit={runFirst}
-            submitBehavior="submit"
-            placeholder="输入命令、视图或助手…"
-            class="h-11 min-w-0 flex-1 bg-transparent px-0 text-body text-foreground placeholder:text-faint"
-          />
-          <Kbd label="esc" />
-        </View>
-
-        <Scroll class="h-[352px]" fadingEdgeLength={12}>
-          <View class="p-1.5">
-            <Each of={filteredGroups()} key={(g) => g.group}>
-              {(group) => (
-                <View class="gap-0.5 pb-1.5">
-                  <View class="h-7 flex-row items-center px-2.5 pt-1">
-                    <Text class="text-caption font-semibold text-faint">{group().group}</Text>
-                  </View>
-                  <Each of={group().items} key={(c) => c.id}>
-                    {(cmd) => <PaletteRow cmd={cmd} />}
-                  </Each>
-                </View>
-              )}
-            </Each>
-
-            <If when={filteredGroups().length === 0}>
-              <View class="h-[300px] items-center justify-center gap-1.5">
-                <Text class="text-small font-medium text-foreground">没有匹配的命令</Text>
-                <Text class="text-small text-muted-foreground">换个词试试：派活、待批准、搜索、助手的名字</Text>
-              </View>
-            </If>
-          </View>
-        </Scroll>
-
-        <View class="h-9 flex-row items-center gap-3 border-t border-border/50 bg-secondary/40 px-4">
-          <Text class="min-w-0 flex-1 truncate text-caption text-faint">输入筛选 · ⏎ 执行第一项 · esc 关闭</Text>
-          <If when={filter() !== "all" || botFilter() !== null}>
-            <Text class="shrink-0 text-caption text-faint">当前视图有筛选</Text>
-          </If>
-        </View>
+        <Command
+          ref={(r) => {
+            cmdRef = r;
+          }}
+          testID="palette-input"
+          autoFocus
+          query={paletteQuery()}
+          onQueryChange={({ query }) => paletteQuery.set(query)}
+          onSelect={({ id }) => runById(id)}
+          onCancel={() => closePalette()}
+          items={commandItems()}
+          filterable={false}
+          loading={remoteLoading()}
+          placeholder="搜命令、历史任务或项目文件…"
+          accessibilityLabel="命令面板"
+          searchAccessibilityLabel="搜索命令、历史任务或项目文件"
+          searchPrefix={<Icon name="breeze-command" class="size-4 tint-signal-ink" />}
+          searchSuffix={<Kbd label="esc" />}
+          searchBarClass="h-14 flex-row items-center gap-3 border-b border-border/60 px-4"
+          searchClass="h-11 flex-1 bg-transparent px-0 text-body text-foreground placeholder:text-faint"
+          listClass="h-[352px] p-1.5"
+          itemClass="group h-10 flex-row items-center rounded-xl px-2.5 transition-colors duration-100 hover:bg-secondary focus:bg-secondary active:bg-selected"
+          groupClass="px-2.5 pt-2 pb-1 text-caption font-semibold text-faint"
+          separator={false}
+          renderItem={renderRow}
+          empty={
+            <View class="h-[300px] items-center justify-center gap-1.5">
+              <Text class="text-small font-medium text-foreground">没有匹配的命令</Text>
+              <Text class="text-small text-muted-foreground">换个词试试：派活、待批准，或输入至少 2 个字搜历史任务与文件</Text>
+            </View>
+          }
+          footer={
+            <View class="h-9 flex-row items-center gap-3 border-t border-border/50 bg-secondary/40 px-4">
+              <Text class="min-w-0 flex-1 truncate text-caption text-faint">
+                {remoteLoading()
+                  ? "正在搜索历史任务与项目文件…"
+                  : "↑↓ 选择 · ⏎ 执行 · esc 关闭 · 输入 ≥2 字搜历史任务与文件"}
+              </Text>
+              <If when={filter() !== "all" || botFilter() !== null}>
+                <Text class="shrink-0 text-caption text-faint">当前视图有筛选</Text>
+              </If>
+            </View>
+          }
+        />
       </View>
     </Dialog>
   );

@@ -156,7 +156,6 @@ export const searchRef = signal<InputRef>();
 /** ⌘K 命令面板：开关、过滤词、输入框 ref */
 export const paletteOpen = signal(false);
 export const paletteQuery = signal("");
-export const paletteRef = signal<InputRef>();
 
 // ---------------------------------------------------------------- 视图：任务 / 蜂巢
 
@@ -907,6 +906,7 @@ export function openPalette() {
 
 export function closePalette() {
   paletteOpen.set(false);
+  paletteQuery.set("");
 }
 
 export function togglePalette() {

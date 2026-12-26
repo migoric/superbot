@@ -32,7 +32,7 @@ const SENSITIVE_NAMES = new Set([
   'router-config.json', 'remote-access.json', 'collab.json', 'webhooks.json', 'settings.json', 'env.sh',
 ]);
 const SENSITIVE_DIR_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.kube', '.docker']);
-function isSensitivePath(abs: string): boolean {
+export function isSensitivePath(abs: string): boolean {
   const lower = abs.toLowerCase();
   const segs = lower.split(/[\\/]+/).filter(Boolean);
   if (segs.some((s) => SENSITIVE_DIR_SEGMENTS.has(s))) return true;
