@@ -4,10 +4,10 @@ import { Icon } from "../../ui/icon";
 import { MarkdownBody } from "../../ui/markdown";
 import { MONO } from "../../ui/type";
 import { springRise } from "../../ui/motion";
-import { fetchTaskLiveStream, type TaskLiveStreamDto } from "../core/api";
+import { fetchTaskLiveStream, type TaskLiveStreamDto, type LiveThinkingChunkDto } from "../core/api";
 import type { Task } from "../state/store";
 
-const POLL_MS = 650;
+const POLL_MS = 450;
 
 function isStreamingTask(t: Task): boolean {
   return t.state === "running" || t.state === "queued";
@@ -67,6 +67,61 @@ function phaseLabel(phase: TaskLiveStreamDto["phase"]): string {
 }
 
 /**
+ * 打字机平滑缓冲：上游网关按 ~300ms / ~30字 攒包、前端按轮询批量拿快照，
+ * 直接渲染就会「一大段一大段往外蹦」。这里把到达目标文本拆成小步按固定节拍连续吐出，
+ * 积压多时按比例加速追赶（约 10 个节拍内追平），追平后恢复细腻小步，绝不落后生成进度。
+ */
+function useSmoothText(target: () => string, tickMs: number) {
+  const shown = signal("");
+  let current = "";
+  let goal = "";
+  effect(() => {
+    const next = target();
+    goal = next;
+    if (!next || !next.startsWith(current)) {
+      current = "";
+      shown.set("");
+    }
+  });
+  effect(() => {
+    const timer = setInterval(() => {
+      if (current.length >= goal.length) return;
+      const remaining = goal.length - current.length;
+      const step = Math.max(3, Math.ceil(remaining / 10));
+      current = goal.slice(0, Math.min(goal.length, current.length + step));
+      shown.set(current);
+    }, tickMs);
+    return () => clearInterval(timer);
+  });
+  return { text: () => shown() };
+}
+
+function ThinkingChunkRow(props: { chunk: () => LiveThinkingChunkDto; showSource: boolean; full: boolean; onToggleFull: () => void }) {
+  const smooth = useSmoothText(() => props.chunk().text, 42);
+  const isLong = () => props.chunk().text.length > 600;
+  const display = () => (isLong() && !props.full ? `…${smooth.text().slice(-600)}` : smooth.text());
+  return (
+    <View class="gap-1 border-l-2 border-border pl-3">
+      <View class="flex-row items-center gap-2">
+        <Text class="min-w-0 flex-1 text-caption text-faint" style={{ fontFamily: MONO }}>
+          {props.showSource ? `${props.chunk().source} · ${new Date(props.chunk().at).toLocaleTimeString("zh-CN", { hour12: false })}` : props.chunk().source}
+        </Text>
+        <If when={isLong()}>
+          <BaseButton
+            testID={`live-thinking-full-${props.chunk().id}`}
+            onPress={props.onToggleFull}
+            class="rounded px-1 py-0.5 transition-colors hover:bg-secondary"
+          >
+            <Text class="text-caption text-signal-ink">{props.full ? "收起" : "全文"}</Text>
+          </BaseButton>
+        </If>
+      </View>
+      <Text class="text-small leading-6 text-muted-foreground">{display()}</Text>
+    </View>
+  );
+}
+
+/**
  * 运行中的信息流主角：思考过程卡 + 实时成稿卡（Markdown 流式渲染 + 呼吸光标）。
  * 终态后由 ResultSection 无缝接管正文，避免同一段内容重复展示两遍。
  */
@@ -93,6 +148,7 @@ export function LiveStreamPanel(props: { task: () => Task }) {
     return showAllThinking() ? list : list.slice(-2);
   };
   const streamText = () => snap()?.streamText ?? "";
+  const smoothAnswer = useSmoothText(streamText, 58);
   const hasStreamText = () => streamText().trim().length > 0;
   const showThinkingCard = () => live() && (thinkingList().length > 0 || snap()?.phase === "thinking" || (!hasStreamText() && snap()?.phase !== "tool"));
   const showLiveEmptyStatus = () => live() && !hasStreamText() && !showThinkingCard();
@@ -135,33 +191,17 @@ export function LiveStreamPanel(props: { task: () => Task }) {
                 </View>
               </If>
               <Each of={visibleThinking()} key={(c) => c.id}>
-                {(chunk) => {
-                  const isLong = () => chunk().text.length > 600;
-                  const isFull = () => fullThinkingIds().includes(chunk().id);
-                  const display = () => (isLong() && !isFull() ? `…${chunk().text.slice(-600)}` : chunk().text);
-                  return (
-                    <View class="gap-1 border-l-2 border-border pl-3">
-                      <View class="flex-row items-center gap-2">
-                        <Text class="min-w-0 flex-1 text-caption text-faint" style={{ fontFamily: MONO }}>
-                          {thinkingList().length > 1 ? `${chunk().source} · ${new Date(chunk().at).toLocaleTimeString("zh-CN", { hour12: false })}` : chunk().source}
-                        </Text>
-                        <If when={isLong()}>
-                          <BaseButton
-                            testID={`live-thinking-full-${chunk().id}`}
-                            onPress={() => {
-                              const id = chunk().id;
-                              fullThinkingIds.set(fullThinkingIds().includes(id) ? fullThinkingIds().filter((x) => x !== id) : [...fullThinkingIds(), id]);
-                            }}
-                            class="rounded px-1 py-0.5 transition-colors hover:bg-secondary"
-                          >
-                            <Text class="text-caption text-signal-ink">{isFull() ? "收起" : "全文"}</Text>
-                          </BaseButton>
-                        </If>
-                      </View>
-                      <Text class="text-small leading-6 text-muted-foreground">{display()}</Text>
-                    </View>
-                  );
-                }}
+                {(chunk) => (
+                  <ThinkingChunkRow
+                    chunk={chunk}
+                    showSource={thinkingList().length > 1}
+                    full={fullThinkingIds().includes(chunk().id)}
+                    onToggleFull={() => {
+                      const id = chunk().id;
+                      fullThinkingIds.set(fullThinkingIds().includes(id) ? fullThinkingIds().filter((x) => x !== id) : [...fullThinkingIds(), id]);
+                    }}
+                  />
+                )}
               </Each>
               <If when={thinkingList().length > 2}>
                 <View class="flex-row">
@@ -203,7 +243,7 @@ export function LiveStreamPanel(props: { task: () => Task }) {
               {`${streamText().length} 字`}
             </Text>
           </View>
-          <MarkdownBody testID="live-answer-markdown" text={streamText()} class="w-full text-body text-foreground" />
+          <MarkdownBody testID="live-answer-markdown" text={smoothAnswer.text()} class="w-full text-body text-foreground" />
           <View class="flex-row items-center gap-2 pt-0.5">
             <View class="h-3.5 w-1.5 rounded-full bg-signal/75 animate-pulse" />
             <Text class="text-caption text-faint">逐字生成中，落定后自动归档为结果</Text>

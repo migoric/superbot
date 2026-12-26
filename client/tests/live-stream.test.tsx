@@ -44,9 +44,10 @@ test("详情页信息流：运行中实时展示思考过程与流式成稿，�
   await app.waitFor("id:live-thinking-card");
   await app.waitFor("id:live-answer-card");
   expect(app.texts()).toContain("思考过程");
-  // 默认只展示最近 2 段思考，避免长推理把正文挤出屏幕
-  expect(app.texts()).toContain("优先引用公开基准分数，避免主观形容词堆砌。");
+  // 默认只展示最近 2 段思考（经平滑缓冲逐步吐出），避免长推理把正文挤出屏幕
+  await app.waitUntil(() => app.texts().includes("优先引用公开基准分数，避免主观形容词堆砌。"));
   expect(app.texts()).not.toContain("先确认用户要对比的维度：推理、代码、长上下文。");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("适合复杂代码任务")));
 
   // 展开全部 3 段后可读到最早一段思考
   await app.waitFor("id:live-thinking-more");
