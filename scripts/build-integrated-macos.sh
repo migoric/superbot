@@ -42,7 +42,8 @@ NSH_VERBOSE_ARGS=()
 if [ "${NSH_PACKAGE_VERBOSE:-}" = "1" ]; then
   NSH_VERBOSE_ARGS=(--verbose)
 fi
-(cd "$ROOT/client" && nsh package --target macos --sign "$IDENTITY" --out "$PKG_DIR" "${NSH_VERBOSE_ARGS[@]}" "${MAC_ARCH_ARGS[@]}")
+# bash 3.2（macOS 自带）在 set -u 下展开空数组 ${ARR[@]} 会报 unbound variable，用 + 兼容展开
+(cd "$ROOT/client" && nsh package --target macos --sign "$IDENTITY" --out "$PKG_DIR" ${NSH_VERBOSE_ARGS[@]+"${NSH_VERBOSE_ARGS[@]}"} "${MAC_ARCH_ARGS[@]}")
 
 APP_PATH="$(find "$PKG_DIR" -maxdepth 3 -name '*.app' -print | head -n 1)"
 if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then

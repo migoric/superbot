@@ -412,8 +412,8 @@ export function PhoneWorkbench(props?: { compactHeader?: boolean; topBarStyle?: 
           hapticSelection();
           phoneFilter.set(id);
         }}
-        class={`h-8 flex-1 flex-row items-center justify-center gap-1 rounded-full ${on() ? "bg-card" : "bg-transparent"}`}
-        style={on() ? { boxShadow: "0 1px 4px rgba(0,0,0,0.08)" } : undefined}
+        class={`h-8 flex-1 flex-row items-center justify-center gap-1 rounded-full border ${on() ? "border-border/60 bg-background" : "border-transparent bg-transparent"}`}
+        style={on() ? { boxShadow: "0 1px 4px rgba(0,0,0,0.10)" } : undefined}
       >
         <Text class={`text-xs ${on() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>{label}</Text>
         <If when={count > 0}>
@@ -596,27 +596,39 @@ export function PhoneWorkbench(props?: { compactHeader?: boolean; topBarStyle?: 
           </View>
         </If>
 
-        {/* 进行中分组 */}
+        {/* 进行中分组：默认预览前 5 条可一键查看全部；切到「在跑」筛选时展示全部匹配任务 */}
         <If when={showGroup("running") && running().length > 0}>
           <View class="gap-2.5 px-4 pb-3">
             <View class="flex-row items-center justify-between px-1">
               <Text class="text-xs font-semibold text-muted-foreground">{`进行中 · ${running().length}`}</Text>
             </View>
-            <Each of={running().slice(0, 5)} key={(t) => t.id}>
+            <Each of={phoneFilter() === "running" ? running() : running().slice(0, 5)} key={(t) => t.id}>
               {(t, index) => <RunningCard task={t} index={index()} />}
             </Each>
+            <If when={phoneFilter() !== "running" && running().length > 5}>
+              <BaseButton testID="phone-show-all-running" onPress={() => phoneFilter.set("running")} class="h-8 items-center justify-center rounded-lg bg-secondary/50">
+                <Text class="text-caption font-medium text-primary">{`查看全部 ${running().length} 条进行中任务 →`}</Text>
+              </BaseButton>
+            </If>
           </View>
         </If>
 
-        {/* 已结束分组 */}
+        {/* 已结束分组：标题展示真实总数而非截取条数；切到「已结束」或「只看今日」展示全部 */}
         <If when={showGroup("done") && done().length > 0}>
           <View class="gap-2 px-4 pb-3">
             <View class="flex-row items-center justify-between px-1">
-              <Text class="text-xs font-semibold text-muted-foreground">{phoneTodayOnly() ? "今日完成" : `最近已结束 · ${Math.min(done().length, 6)}`}</Text>
+              <Text class="text-xs font-semibold text-muted-foreground">
+                {phoneTodayOnly() ? `今日完成 · ${done().length}` : `最近已结束 · 共 ${done().length} 条`}
+              </Text>
             </View>
-            <Each of={done().slice(0, 6)} key={(t) => t.id}>
+            <Each of={phoneFilter() === "done" || phoneTodayOnly() ? done() : done().slice(0, 6)} key={(t) => t.id}>
               {(t) => <DoneRow task={t} />}
             </Each>
+            <If when={phoneFilter() !== "done" && !phoneTodayOnly() && done().length > 6}>
+              <BaseButton testID="phone-show-all-done" onPress={() => phoneFilter.set("done")} class="h-9 items-center justify-center rounded-xl bg-secondary/50">
+                <Text class="text-caption font-medium text-primary">{`查看全部 ${done().length} 条已结束任务 →`}</Text>
+              </BaseButton>
+            </If>
           </View>
         </If>
         </View>
