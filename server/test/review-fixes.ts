@@ -31,7 +31,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // ---------- 1. 纯函数：上下文拼接 ----------
 {
   const recs = [
-    { taskId: 't1', createdAt: 100, spec: { messages: [{ role: 'user', content: '@小研 查一下 A' }] }, result: { finalText: 'A 的结论' } },
+    { taskId: 't1', createdAt: 100, spec: { messages: [{ role: 'user', content: '@知微 查一下 A' }] }, result: { finalText: 'A 的结论' } },
     { taskId: 't2', createdAt: 200, spec: { messages: [{ role: 'user', content: '那 B 呢' }], options: { blackboard: { contextId: 't1' } } }, result: { finalText: 'B 的补充' } },
     { taskId: 't3', createdAt: 300, spec: { messages: [{ role: 'user', content: '无关任务' }] }, result: { finalText: '无关结果' } },
     { taskId: 't4', createdAt: 400, spec: { messages: [{ role: 'user', content: '还在跑' }], options: { blackboard: { contextId: 't1' } } }, result: {} },

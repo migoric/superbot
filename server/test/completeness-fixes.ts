@@ -123,7 +123,7 @@ const T0 = new Date('2026-12-23T10:00:00').getTime();
   console.log('✓ 只读工具护栏：正常读取可用，.env/passwd/SSRF 被拦截');
 }
 
-// ---------- 6. HTTP 集成：mock 服务（meta/search/cancel/automation CRUD）+ 非 mock 小操拦截 ----------
+// ---------- 6. HTTP 集成：mock 服务（meta/search/cancel/automation CRUD）+ 非 mock 妙手拦截 ----------
 async function runHttpServer(mockMode: boolean, extraEnv: Record<string, string> = {}) {
   const port = await freePort();
   const dir = mkdtempSync(join(tmpdir(), 'sb-cf-'));
@@ -248,7 +248,7 @@ async function call(base: string, path: string, method = 'GET', body?: unknown) 
     rmSync(s.dir, { recursive: true, force: true });
   }
 
-  // 非 mock 且显式关闭桥（SUPERDESK_AX_BRIDGE=0）：小操点名 409 拦截（不发任何模型请求），监听地址绑定 127.0.0.1
+  // 非 mock 且显式关闭桥（SUPERDESK_AX_BRIDGE=0）：妙手点名 409 拦截（不发任何模型请求），监听地址绑定 127.0.0.1
   const s2 = await runHttpServer(false, { SUPERDESK_AX_BRIDGE: '0' });
   try {
     const r = await call(s2.base, '/dispatch', 'POST', { botId: 'ops', task: '帮我点开设置' });
@@ -256,7 +256,7 @@ async function call(base: string, path: string, method = 'GET', body?: unknown) 
     assert.equal(r.body.code, 'OPS_BRIDGE_UNAVAILABLE');
     const netOut = (await import('node:child_process')).execSync(`lsof -nP -iTCP:${s2.port} -sTCP:LISTEN`, { encoding: 'utf8' });
     assert.ok(netOut.includes('127.0.0.1:') || netOut.includes('localhost:'), `必须只监听回环：${netOut}`);
-    console.log('✓ 非 mock 且桥关闭时小操保护性拒绝，端口仅绑定 127.0.0.1');
+    console.log('✓ 非 mock 且桥关闭时妙手保护性拒绝，端口仅绑定 127.0.0.1');
   } finally {
     await stopChild(s2.child);
     rmSync(s2.dir, { recursive: true, force: true });

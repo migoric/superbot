@@ -64,7 +64,7 @@ try {
     const st = await bridge.snapshot('TextEdit');
     const ta = st.items.find((i) => i.role === 'AXTextArea');
     assert.ok(ta, 'TextEdit 窗口应包含 AXTextArea');
-    const text = `小操写入成功：蓝莓 7391 (${process.pid})`;
+    const text = `妙手写入成功：蓝莓 7391 (${process.pid})`;
     const wr = await bridge.setText(ta!.id, text);
     assert.equal(wr.ok, true, `setText 失败：${wr.error ?? ''}`);
     await sleep(300);

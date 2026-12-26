@@ -224,7 +224,7 @@ async function main(): Promise<void> {
     // 5. bot 定义：读名单 → 新建 → 持久化（重启后还在）→ 校验拒绝
     const beforeBots = (await api('/bots')).bots as Array<Record<string, unknown>>;
     checks.push([
-      'GET /bots 列出 5 个内置 bot（小研/小墨/小翻/小操/小码）',
+      'GET /bots 列出 5 个内置 bot（知微/主笔/信雅/妙手/鲁班）',
       beforeBots.length === 5 &&
         beforeBots.every((b) => b.builtin === true) &&
         beforeBots.some((b) => b.id === 'coder' && b.kind === 'code') &&
@@ -250,9 +250,9 @@ async function main(): Promise<void> {
     checks.push(['自建 ops bot 被拒绝（需审批闸的能力不能自建）', typeof opsTry.error === 'string']);
     const codeTry = await api('/bots', {
       method: 'POST',
-      body: JSON.stringify({ name: '小码二号', brief: '想自己改代码', kind: 'code' }),
+      body: JSON.stringify({ name: '鲁班二号', brief: '想自己改代码', kind: 'code' }),
     });
-    checks.push(['自建 code bot 被拒绝（固定是内置小码）', typeof codeTry.error === 'string' && codeTry.error.includes('小码')]);
+    checks.push(['自建 code bot 被拒绝（固定是内置鲁班）', typeof codeTry.error === 'string' && codeTry.error.includes('鲁班')]);
     const health = await api('/healthz');
     checks.push(['/healthz 带上 bot 数', health.bots === 6]);
 
@@ -462,7 +462,7 @@ async function main(): Promise<void> {
       '多 agent：两次交办与回报都进了 trace 与 finalText',
       multiTrace.includes('tu_research') &&
         multiTrace.includes('tu_writer') &&
-        String((multiDone.result as Record<string, unknown>)?.finalText ?? '').includes('小墨'),
+        String((multiDone.result as Record<string, unknown>)?.finalText ?? '').includes('主笔'),
     ]);
 
     // 5.9 路由预判（/route，不调模型）+ 快捷起手式（/suggestions）
@@ -472,15 +472,15 @@ async function main(): Promise<void> {
     });
     const rmSteps = (routeMulti.steps ?? []) as Array<Record<string, unknown>>;
     checks.push([
-      '/route 预判多专员：小研 → 小墨，0 次批准',
+      '/route 预判多专员：知微 → 主笔，0 次批准',
       rmSteps.length === 2 && rmSteps[0].botId === 'research' && rmSteps[1].botId === 'writer' && routeMulti.approvals === 0 && routeMulti.intent === 'multi',
     ]);
     const routeOps = await api('/route', { method: 'POST', body: JSON.stringify({ task: '帮我打开邮件写一封测试邮件' }) });
     const roSteps = (routeOps.steps ?? []) as Array<Record<string, unknown>>;
-    checks.push(['/route 预判小操并标明需要 1 次批准', roSteps[0]?.botId === 'ops' && routeOps.approvals === 1 && routeOps.intent === 'ops']);
+    checks.push(['/route 预判妙手并标明需要 1 次批准', roSteps[0]?.botId === 'ops' && routeOps.approvals === 1 && routeOps.intent === 'ops']);
     const routeTrans = await api('/route', { method: 'POST', body: JSON.stringify({ task: '把这句话翻译成英文' }) });
     checks.push([
-      '/route 预判翻译交给小翻',
+      '/route 预判翻译交给信雅',
       routeTrans.intent === 'translate' && ((routeTrans.steps as Array<Record<string, unknown>>)[0]?.botId === 'translator'),
     ]);
     const routeSwarm = await api('/route', {
@@ -489,7 +489,7 @@ async function main(): Promise<void> {
     });
     const rsSteps = (routeSwarm.steps ?? []) as Array<Record<string, unknown>>;
     checks.push([
-      '/route 预判并行调研（两路小研）',
+      '/route 预判并行调研（两路知微）',
       routeSwarm.intent === 'swarm' && rsSteps.length === 2 && rsSteps.every((s) => s.botId === 'research'),
     ]);
     const routeDirect = await api('/route', {
@@ -508,7 +508,7 @@ async function main(): Promise<void> {
       suggT.length >= 5 && suggT.every((t) => typeof t.label === 'string' && typeof t.prompt === 'string') && suggR.some((r) => String(r.title).includes('周报')),
     ]);
 
-    // 5.10 小翻（translator）+ 点名派活（botId 绕过关键词）+ 蜂群并行（一次 turn 两路 researcher）
+    // 5.10 信雅（translator）+ 点名派活（botId 绕过关键词）+ 蜂群并行（一次 turn 两路 researcher）
     const trDispatch = await api('/dispatch', {
       method: 'POST',
       body: JSON.stringify({ task: '把“今天天气不错”翻译成地道的英文', source: 'verify' }),
@@ -516,12 +516,12 @@ async function main(): Promise<void> {
     const trDone = await waitForStatus(trDispatch.taskId as string, 'succeeded');
     const trFull = await api(`/tasks/${trDispatch.taskId}?full=1`);
     checks.push([
-      '翻译任务由小翻（translator）在独立上下文执行',
+      '翻译任务由信雅（translator）在独立上下文执行',
       JSON.stringify(trFull).includes('"subagent":"translator"') && JSON.stringify(trFull).includes('tu_translate'),
     ]);
     checks.push([
       '译文回到 finalText',
-      String((trDone.result as Record<string, unknown>)?.finalText ?? '').includes('小翻翻译'),
+      String((trDone.result as Record<string, unknown>)?.finalText ?? '').includes('信雅翻译'),
     ]);
     const directDispatch = await api('/dispatch', {
       method: 'POST',
@@ -530,7 +530,7 @@ async function main(): Promise<void> {
     const directDone = await waitForStatus(directDispatch.taskId as string, 'succeeded');
     const directFull = await api(`/tasks/${directDispatch.taskId}?full=1`);
     checks.push([
-      '点名 botId 绕过关键词，文本不含「翻译」也走小翻，标题保持原样',
+      '点名 botId 绕过关键词，文本不含「翻译」也走信雅，标题保持原样',
       JSON.stringify(directFull).includes('tu_translate') && JSON.stringify(directDone).includes('把这句话换个说法：今天心情很好'),
     ]);
     const delDispatch = await api('/dispatch', {
@@ -564,7 +564,7 @@ async function main(): Promise<void> {
     const hTrans = hb.find((b) => b.id === 'translator');
     const hRouter = hb.find((b) => b.id === 'assistant');
     checks.push([
-      '/hive 第一位是小助（调度台），带 5 位内置 + 自建专员',
+      '/hive 第一位是中枢（调度台），带 5 位内置 + 自建专员',
       hRouter?.kind === 'router' &&
         hb.some((b) => b.id === 'translator') &&
         hb.some((b) => b.id === newBot.id) &&
@@ -581,7 +581,7 @@ async function main(): Promise<void> {
         hbs(hb.find((b) => b.id === newBot.id)),
     ]);
     checks.push([
-      '/hive 统计归到真正动手的专员（小研 / 小翻 / 小助）',
+      '/hive 统计归到真正动手的专员（知微 / 信雅 / 中枢）',
       Number((hResearch?.stats as Record<string, unknown>)?.total) >= 2 &&
         Number((hTrans?.stats as Record<string, unknown>)?.done) >= 2 &&
         Number((hRouter?.stats as Record<string, unknown>)?.total) >= 1,
@@ -591,7 +591,7 @@ async function main(): Promise<void> {
       Number(hs.total) >= 7 && Number(hs.tokensTotal) > 0 && typeof hs.costTotal === 'number' && hs.idle !== undefined,
     ]);
 
-    // 5.12 长期规矩（「以后……」自动沉淀；手动加 / 删；@ 点名；小助自己的规矩）
+    // 5.12 长期规矩（「以后……」自动沉淀；手动加 / 删；@ 点名；中枢自己的规矩）
     const ruleDisp = await api('/dispatch', {
       method: 'POST',
       body: JSON.stringify({ task: '以后翻译都保留术语，不要意译', source: 'verify' }),
@@ -599,19 +599,19 @@ async function main(): Promise<void> {
     const ruleInfo = (ruleDisp.rule ?? {}) as Record<string, unknown>;
     const ruleDone = await waitForStatus(ruleDisp.taskId as string, 'succeeded');
     checks.push([
-      '「以后……」被记成小翻的长期规矩，并回一句确认',
+      '「以后……」被记成信雅的长期规矩，并回一句确认',
       ruleInfo.botId === 'translator' &&
         ruleInfo.text === '翻译都保留术语，不要意译' &&
         String((ruleDone.result as Record<string, unknown>)?.finalText ?? '').includes('记下了'),
     ]);
     const ruleMention = await api('/dispatch', {
       method: 'POST',
-      body: JSON.stringify({ task: '@小墨 以后周报都控制在 300 字以内', source: 'verify' }),
+      body: JSON.stringify({ task: '@主笔 以后周报都控制在 300 字以内', source: 'verify' }),
     });
     const ruleMentionInfo = (ruleMention.rule ?? {}) as Record<string, unknown>;
     await waitForStatus(ruleMention.taskId as string, 'succeeded');
     checks.push([
-      '@ 点名 + 「以后……」记到被点名的小墨名下',
+      '@ 点名 + 「以后……」记到被点名的主笔名下',
       ruleMentionInfo.botId === 'writer' && ruleMentionInfo.text === '周报都控制在 300 字以内',
     ]);
     const ruleAssistant = await api('/dispatch', {
@@ -620,7 +620,7 @@ async function main(): Promise<void> {
     });
     const ruleAssistantInfo = (ruleAssistant.rule ?? {}) as Record<string, unknown>;
     await waitForStatus(ruleAssistant.taskId as string, 'succeeded');
-    checks.push(['泛泛的「记住……」算小助自己的规矩', ruleAssistantInfo.botId === 'assistant']);
+    checks.push(['泛泛的「记住……」算中枢自己的规矩', ruleAssistantInfo.botId === 'assistant']);
     const addedRule = await api('/bots/research/rules', {
       method: 'POST',
       body: JSON.stringify({ text: '引用数据要给出来源链接' }),
@@ -628,7 +628,7 @@ async function main(): Promise<void> {
     const addedRuleId = (addedRule.rule as Record<string, unknown>)?.id as string;
     const botsWithRule = (await api('/bots')).bots as Array<Record<string, unknown>>;
     const researchRuleTexts = ((botsWithRule.find((b) => b.id === 'research')?.rules ?? []) as Array<Record<string, unknown>>).map((r) => r.text);
-    checks.push(['POST /bots/:id/rules 给小研加一条规矩', typeof addedRuleId === 'string' && researchRuleTexts.includes('引用数据要给出来源链接')]);
+    checks.push(['POST /bots/:id/rules 给知微加一条规矩', typeof addedRuleId === 'string' && researchRuleTexts.includes('引用数据要给出来源链接')]);
     const delRule = await api(`/bots/research/rules/${addedRuleId}`, { method: 'DELETE' });
     const botsAfterDel = (await api('/bots')).bots as Array<Record<string, unknown>>;
     const researchRuleTexts2 = ((botsAfterDel.find((b) => b.id === 'research')?.rules ?? []) as Array<Record<string, unknown>>).map((r) => r.text);
@@ -714,8 +714,8 @@ async function main(): Promise<void> {
     const autoRunDone = await waitForStatus(autoRun.taskId as string, 'succeeded');
     const autoAfterRun = (autoRun.automation ?? {}) as Record<string, unknown>;
     checks.push([
-      '立即跑一次：按标题派活（小墨汇总），并记下 lastTaskId',
-      String((autoRunDone.result as Record<string, unknown>)?.finalText ?? '').includes('小墨') &&
+      '立即跑一次：按标题派活（主笔汇总），并记下 lastTaskId',
+      String((autoRunDone.result as Record<string, unknown>)?.finalText ?? '').includes('主笔') &&
         autoAfterRun.lastTaskId === autoRun.taskId &&
         Number(autoAfterRun.lastRunAt) > 0,
     ]);
@@ -728,7 +728,7 @@ async function main(): Promise<void> {
     // 5.15 /route 认规矩 / 自动化 / @ 点名 + 开工查重 + @ 点名派活绕过关键词
     const routeRule = await api('/route', { method: 'POST', body: JSON.stringify({ task: '以后翻译都保留术语' }) });
     checks.push([
-      '/route 认「以后……」：记成小翻的长期规矩',
+      '/route 认「以后……」：记成信雅的长期规矩',
       routeRule.intent === 'rule' &&
         (routeRule.rule as Record<string, unknown>)?.botId === 'translator' &&
         String(routeRule.summary).includes('长期规矩'),
@@ -743,18 +743,18 @@ async function main(): Promise<void> {
         (routeAuto.automation as Record<string, unknown>)?.human === '每天 09:00' &&
         (routeAuto.automation as Record<string, unknown>)?.task === '把昨天的工作区改动汇总成几句话发给我',
     ]);
-    const routeAt = await api('/route', { method: 'POST', body: JSON.stringify({ task: '@小翻 把这句话换个说法：今天心情很好' }) });
+    const routeAt = await api('/route', { method: 'POST', body: JSON.stringify({ task: '@信雅 把这句话换个说法：今天心情很好' }) });
     checks.push([
-      '/route 认 @ 点名：直接出小翻的单人计划',
+      '/route 认 @ 点名：直接出信雅的单人计划',
       routeAt.intent === 'direct' && ((routeAt.steps ?? []) as Array<Record<string, unknown>>)[0]?.botId === 'translator',
     ]);
     const atDispatch = await api('/dispatch', {
       method: 'POST',
-      body: JSON.stringify({ task: '@小翻 把这句话换个说法：今天心情很好', source: 'verify' }),
+      body: JSON.stringify({ task: '@信雅 把这句话换个说法：今天心情很好', source: 'verify' }),
     });
     const atDone = await waitForStatus(atDispatch.taskId as string, 'succeeded');
     const atFull = await api(`/tasks/${atDispatch.taskId}?full=1`);
-    checks.push(['文本里 @小翻 也能点名（不传 botId 也走小翻）', JSON.stringify(atFull).includes('tu_translate') && JSON.stringify(atDone).includes('把这句话换个说法')]);
+    checks.push(['文本里 @信雅 也能点名（不传 botId 也走信雅）', JSON.stringify(atFull).includes('tu_translate') && JSON.stringify(atDone).includes('把这句话换个说法')]);
     // 开工查重：先挂起一条，再用很像的话问 /route
     const dupDispatch = await api('/dispatch', {
       method: 'POST',
@@ -774,7 +774,7 @@ async function main(): Promise<void> {
     const hTrans2 = hb2.find((b) => b.id === 'translator');
     const hRouter2 = hb2.find((b) => b.id === 'assistant');
     checks.push([
-      '/hive 带上长期规矩与助手设置（小翻的规矩、小选的设置 / 可以调用、小助的规矩）',
+      '/hive 带上长期规矩与助手设置（信雅的规矩、小选的设置 / 可以调用、中枢的规矩）',
       ((hTrans2?.rules ?? []) as Array<Record<string, unknown>>).some((r) => r.text === '翻译都保留术语，不要意译') &&
         ((hRouter2?.rules ?? []) as Array<Record<string, unknown>>).some((r) => r.text === '拿不准的先问我') &&
         hLead?.effort === 'xhigh' &&

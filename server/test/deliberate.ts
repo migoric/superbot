@@ -107,7 +107,7 @@ const partialFail = await runRoundtable({
   topic: '容错测试议题',
   callModel: async (input) => {
     failSeq++;
-    if (failSeq === 2) throw new Error('模拟小墨网络超时');
+    if (failSeq === 2) throw new Error('模拟主笔网络超时');
     return { text: `正常回复 ${failSeq}`, usage: { inputTokens: 10, outputTokens: 5 } };
   },
 });
