@@ -1,7 +1,7 @@
 import { effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
-import { Button } from "../../ui/button";
+import { CARD, SettingsButton as Button } from "./shared";
 import { fetchAppSettings, patchAppSettings } from "../core/api";
 import { isCollabOwner } from "../state/store";
 import { routerConfig } from "../state/router-config";
@@ -11,10 +11,10 @@ import { McpReverseCard, McpServersCard } from "./mcp-cards";
 function MemberModelCard() {
   const cfg = () => routerConfig();
   return (
-    <View testID="model-member-readonly" class="gap-3 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
+    <View testID="model-member-readonly" class={CARD}>
       <Text class="text-body font-semibold text-foreground">当前主模型（只读）</Text>
       <If when={cfg()} else={<Text class="text-small text-muted-foreground">正在读取模型配置…</Text>}>
-        <View class="gap-1.5 rounded-xl bg-secondary/40 p-3.5">
+        <View class="gap-1.5 border-t border-border/40 pt-2.5">
           <Text class="text-small text-foreground">模型：{cfg()?.model || "未配置"}</Text>
           <Text class="text-caption text-muted-foreground">接口地址：{cfg()?.baseUrl || "默认"}</Text>
           <Text class="text-caption text-faint">密钥：{cfg()?.preview ?? "未配置"}（{cfg()?.sourceLabel ?? "本机配置"}）</Text>
@@ -52,7 +52,7 @@ function UtilityGuardCard() {
       .finally(() => saving.set(false));
   };
   return (
-    <View testID="utility-guard-card" class="gap-3 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
+    <View testID="utility-guard-card" class={CARD}>
       <View class="gap-1">
         <Text class="text-body font-semibold text-foreground">后台模型与用量上限</Text>
       </View>
@@ -87,7 +87,7 @@ function UtilityGuardCard() {
 /** 「模型」独立页签：所有角色都能看懂当前大脑；负责人可改，成员只读不撞墙 */
 export function ModelTab() {
   return (
-    <View class="gap-4 px-6 py-5">
+    <View class="gap-4 px-5 py-4">
       <If when={isCollabOwner()} else={<MemberModelCard />}>
         <RouterModelCard />
         <UtilityGuardCard />

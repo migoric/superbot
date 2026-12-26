@@ -1,7 +1,7 @@
 import { Clipboard, Text, View, effect, signal } from "nsh";
 import { Input } from "nsh/base";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
-import { Button } from "../../ui/button";
+import { CARD, SettingsButton as Button } from "./shared";
 import type { McpServerDto } from "../core/api";
 import {
   createMcpServerApi,
@@ -179,7 +179,7 @@ export function McpServersCard() {
   };
 
   return (
-    <View testID="mcp-servers-card" class="gap-4 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
+    <View testID="mcp-servers-card" class={CARD}>
       <View class="flex-row items-start justify-between gap-3">
         <View class="min-w-0 flex-1 gap-1">
           <Text class="text-body font-semibold text-foreground">MCP 连接器</Text>
@@ -192,7 +192,7 @@ export function McpServersCard() {
         <View class="gap-2">
           <Each of={servers()} key={(s) => s.id}>
             {(s) => (
-              <View testID={`mcp-item-${s().id}`} class="gap-2 rounded-xl border border-border/45 bg-background/70 p-3">
+              <View testID={`mcp-item-${s().id}`} class="gap-2 border-t border-border/40 pt-3">
                 <View class="flex-row items-center justify-between gap-3">
                   <View class="min-w-0 flex-1 gap-0.5">
                     <View class="flex-row flex-wrap items-center gap-2">
@@ -300,7 +300,7 @@ export function McpServersCard() {
             </View>
           }
         >
-          <View class="gap-2.5 rounded-xl border border-border/40 bg-secondary/20 p-3.5">
+          <View class="gap-2.5 border-t border-border/40 pt-3">
             <Text class="text-caption text-muted-foreground">粘贴 Claude Desktop / Cursor 的 mcpServers JSON</Text>
             <Input
               testID="mcp-import-json-input"
@@ -376,7 +376,7 @@ export function McpReverseCard() {
   };
 
   return (
-    <View testID="mcp-reverse-card" class="gap-3 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
+    <View testID="mcp-reverse-card" class={CARD}>
       <View class="flex-row items-start justify-between gap-3">
         <View class="min-w-0 flex-1 gap-1">
           <Text class="text-body font-semibold text-foreground">开放给外部 Agent（MCP 服务）</Text>
@@ -392,7 +392,7 @@ export function McpReverseCard() {
         />
       </View>
       <If when={enabled()}>
-        <View class="gap-1.5 rounded-xl bg-secondary/40 p-3">
+        <View class="gap-1 border-t border-border/40 pt-3">
           <Text class="text-small text-foreground">端点地址：{url()}</Text>
           <Text class="text-caption text-faint">工具：{tools().join("、")}</Text>
         </View>

@@ -9,7 +9,7 @@ import { saveVerifiedConnection } from "../core/connection-profile";
 import { refreshCollabState } from "../state/collab";
 import { remoteNotify, remoteNotifyDirty, remoteNotifyError, remoteNotifySaving, remotePushTestOk, remotePushTestResult, remotePushTesting, saveRemoteNotify, setRemoteDraft, testRemotePush, toggleRemoteNotifyEnabled } from "../state/remote-push";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
-import { Button } from "../../ui/button";
+import { CARD, SettingsButton as Button } from "./shared";
 import { Kbd } from "../../ui/kbd";
 import { MONO } from "../../ui/foundation/type";
 import { sendTestNotification, settingsHydrated, type TestNotificationResult, authError, closeSettings, connection, isCollabOwner, notificationPrefs, notificationPrefsError, notificationPrefsSaving, openGovernance, refresh, resetRefreshCaches, setNotificationEnabled, setNotificationScope, settingsOpen } from "../state/store";
@@ -311,7 +311,7 @@ export function GeneralTab() {
   };
 
   return (
-    <View class="gap-3.5 px-6 py-4">
+    <View class="gap-3.5 px-5 py-4">
       <View class="gap-2.5 rounded-[20px] border border-border/60 bg-card p-4" style={{ boxShadow: SHADOW_CARD }}>
         <Text class="text-body font-semibold text-foreground">服务连接</Text>
         <View class="flex-row items-center gap-2.5 border-b border-border/50 pb-2.5">
@@ -337,7 +337,7 @@ export function GeneralTab() {
             {currentBase()}
           </Text>
         </View>
-        <View class="gap-1.5 rounded-xl bg-background/50 px-3 py-2">
+        <View class="gap-1.5 border-t border-border/40 pt-2.5">
           <View class="flex-row items-center gap-2">
             <View class="min-w-0 flex-1">
               <Input
@@ -412,12 +412,13 @@ export function GeneralTab() {
           </View>
           </If>
         </View>
-        <View class="gap-1.5 rounded-xl bg-background/50 px-3 py-2">
+        <View class="gap-1.5 border-t border-border/40 pt-2.5">
           <View class="flex-row items-center gap-2">
             <Text class="w-24 shrink-0 text-small text-muted-foreground">访问密钥</Text>
             <View class="min-w-0 flex-1">
               <Input
                 testID="settings-api-key-input"
+                masked
                 value={apiKeyDraft()}
                 onChange={({ value }) => apiKeyDraft.set(value)}
                 placeholder="可选：后端配置 API_KEY 后在此填写"
@@ -477,7 +478,7 @@ export function GeneralTab() {
               onPress={() => void checkAppUpdate()}
             />
           </View>
-          <View class="flex-row items-center gap-3 rounded-xl bg-background/50 px-3 py-2">
+          <View class="flex-row items-center gap-3 border-t border-border/40 pt-3">
             <View class="min-w-0 flex-1 gap-0.5">
               <Text class="text-caption font-medium text-foreground">自动检查更新</Text>
             </View>
@@ -495,7 +496,7 @@ export function GeneralTab() {
           <If when={updateMessage() !== null}>
             <Text testID="settings-update-message" class="text-caption text-muted-foreground">{updateMessage() ?? ""}</Text>
           </If>
-          <View class="flex-row items-center gap-3 rounded-xl bg-background/50 px-3 py-2">
+          <View class="flex-row items-center gap-3 border-t border-border/40 pt-3">
             <View class="min-w-0 flex-1 gap-0.5">
               <Text class="text-caption font-medium text-foreground">右缘常驻助手</Text>
               <Text class="text-caption text-muted-foreground">在屏幕右缘显示快捷派活与待批入口</Text>
@@ -530,7 +531,7 @@ export function GeneralTab() {
         </View>
       </View>
 
-      <View class="gap-3 rounded-[20px] border border-border/60 bg-card p-4" style={{ boxShadow: SHADOW_CARD }} testID="settings-notif-card">
+      <View class={CARD} testID="settings-notif-card">
         <View class="flex-row items-center gap-3">
           <View class="min-w-0 flex-1 gap-0.5">
             <Text class="text-body font-semibold text-foreground">系统通知</Text>
@@ -540,7 +541,7 @@ export function GeneralTab() {
           </Text>
         </View>
 
-        <View class="flex-row items-center gap-3 rounded-xl bg-background/50 px-3 py-2.5">
+        <View class="flex-row items-center gap-3 border-t border-border/40 pt-3">
           <View class="min-w-0 flex-1 gap-0.5">
             <Text class="text-small font-medium text-foreground">应用内桌面横幅</Text>
           </View>
@@ -614,7 +615,7 @@ export function GeneralTab() {
         </If>
       </View>
 
-      <View class="gap-3 rounded-[20px] border border-border/60 bg-card p-4" style={{ boxShadow: SHADOW_CARD }} testID="settings-remote-notify-card">
+      <View class={CARD} testID="settings-remote-notify-card">
         <View class="flex-row items-center gap-3">
           <View class="min-w-0 flex-1 gap-0.5">
             <Text class="text-body font-semibold text-foreground">远程推送</Text>
@@ -624,7 +625,7 @@ export function GeneralTab() {
           </Text>
         </View>
 
-        <View class="flex-row items-center gap-3 rounded-xl bg-background/50 px-3 py-2.5">
+        <View class="flex-row items-center gap-3 border-t border-border/40 pt-3">
           <View class="min-w-0 flex-1 gap-0.5">
             <Text class="text-small font-medium text-foreground">启用远程推送</Text>
             <Text class="text-caption text-muted-foreground">支持 Bark 或企业微信群机器人</Text>

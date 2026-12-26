@@ -10,13 +10,7 @@ import { ModelTab } from "./model-tab";
 import { GeneralTab } from "./general-tab";
 import { CollabTab } from "./collab-tab";
 
-/**
- * 设置弹窗（macOS 系统设置式双栏面板）：
- * 左侧导航（编程引擎 / 通用 / 协作空间），右侧分组卡片。
- * 把原先塞在派活框里的引擎/模式/目录面板与准则页的密钥卡收拢到这里；
- * 密钥配置用面板内下钻页而不是叠一层 Dialog，层级干净。
- */
-
+/** 设置弹窗：macOS 系统设置式双栏（侧栏 bg-sidebar + 白色标题栏 + 浅灰画布上的白分组卡） */
 export function SettingsPanel() {
   const pop = riseIn({ distance: 8, duration: 300 });
   const title = () => (settingsTab() === "model" ? "模型" : settingsTab() === "code" ? "编程引擎" : settingsTab() === "collab" ? "协作空间" : "通用");
@@ -27,18 +21,18 @@ export function SettingsPanel() {
       onOpenChange={(e) => {
         if (!e.open) closeSettings();
       }}
-      backdropClass="bg-black/30"
+      backdropClass="bg-black/25"
       accessibilityLabel="设置"
-      class="relative m-auto w-[780px] max-w-[95%]"
+      class="relative m-auto w-[860px] max-w-[94%]"
     >
       <View
         testID="settings-panel"
-        class="h-[576px] w-full flex-row overflow-hidden rounded-[26px] border border-border/60 bg-popover"
+        class="h-[624px] w-full flex-row overflow-hidden rounded-[14px] border border-border/80 bg-background"
         style={{ ...pop.style, boxShadow: SHADOW_FLOAT }}
       >
-        <View class="w-[198px] shrink-0 flex-col border-r border-border/60 bg-secondary/40 px-3 pb-4 pt-5">
-          <Text class="px-2.5 pb-3 text-title font-semibold tracking-[-0.02em] text-foreground">设置</Text>
-          <View class="gap-1">
+        <View class="w-[196px] shrink-0 flex-col border-r border-border/60 bg-sidebar px-2.5 pb-3.5 pt-4">
+          <Text class="px-2.5 pb-3 text-subhead font-semibold tracking-[-0.01em] text-foreground">设置</Text>
+          <View class="gap-0.5">
             <NavItem id="model" label="模型" icon="breeze-spark" />
             <If when={isCollabOwner()}>
               <NavItem id="code" label="编程引擎" icon="terminal" />
@@ -55,33 +49,34 @@ export function SettingsPanel() {
         </View>
 
         <View class="min-w-0 flex-1 flex-col">
-          <View class="h-[58px] shrink-0 flex-row items-center gap-3 border-b border-border/60 px-6">
-            <View class="min-w-0 flex-1">
-              <Text class="text-title font-semibold tracking-[-0.02em] text-popover-foreground">{title()}</Text>
-            </View>
+          <View class="h-[50px] shrink-0 flex-row items-center justify-between border-b border-border/60 bg-card px-5">
+            <Text class="text-body font-semibold tracking-[-0.01em] text-card-foreground">{title()}</Text>
             <IconButton testID="settings-close" icon="x" label="关闭设置" size="sm" onPress={closeSettings} />
           </View>
-          <Scroll testID="settings-scroll" class="min-h-0 flex-1" fadingEdgeLength={10}>
-            <If
-              when={settingsTab() === "model"}
-              else={
-                <If
-                  when={settingsTab() === "code"}
-                  else={
-                    <If when={settingsTab() === "collab"} else={<GeneralTab />}>
-                      <CollabTab />
-                    </If>
-                  }
-                >
-                  <If when={isCollabOwner()} else={<View testID="code-owner-only" class="p-6 text-small text-muted-foreground"><Text class="text-small text-muted-foreground">编程引擎与编程密钥仅负责人可配置。</Text></View>}>
-                    <CodeTab />
-                  </If>
-                </If>
-              }
-            >
-              <ModelTab />
+          <View class="min-h-0 flex-1 bg-background">
+            <If when={settingsTab() === "model"}>
+              <Scroll testID="settings-scroll" class="h-full" fadingEdgeLength={8}>
+                <ModelTab />
+              </Scroll>
             </If>
-          </Scroll>
+            <If when={settingsTab() === "code"}>
+              <Scroll testID="settings-scroll" class="h-full" fadingEdgeLength={8}>
+                <If when={isCollabOwner()} else={<View testID="code-owner-only" class="p-6"><Text class="text-small text-muted-foreground">编程引擎与编程密钥仅负责人可配置。</Text></View>}>
+                  <CodeTab />
+                </If>
+              </Scroll>
+            </If>
+            <If when={settingsTab() === "general"}>
+              <Scroll testID="settings-scroll" class="h-full" fadingEdgeLength={8}>
+                <GeneralTab />
+              </Scroll>
+            </If>
+            <If when={settingsTab() === "collab"}>
+              <Scroll testID="settings-scroll" class="h-full" fadingEdgeLength={8}>
+                <CollabTab />
+              </Scroll>
+            </If>
+          </View>
         </View>
       </View>
     </Dialog>

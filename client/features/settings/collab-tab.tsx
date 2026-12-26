@@ -3,7 +3,7 @@ import { formatMemberInviteText } from "../core/pairing";
 import { Input } from "nsh/base";
 import { fetchRemoteAccess, setApiKey, updateRemoteAccess, type ApprovalPolicy, type MemberRole, type PublicMemberDto, type RemoteAccessDto } from "../core/api";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
-import { Button } from "../../ui/button";
+import { CARD, SettingsButton as Button } from "./shared";
 import {
   activeSpaceId,
   addCollabMemberAction,
@@ -279,7 +279,7 @@ export function CollabTab() {
       </If>
 
       {/* 当前身份 */}
-      <View testID="collab-me-card" class="gap-3 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
+      <View testID="collab-me-card" class={CARD}>
         <View class="flex-row items-center gap-2">
           <Text class="text-body font-semibold text-foreground">当前身份</Text>
           <View class="flex-1" />
@@ -310,7 +310,7 @@ export function CollabTab() {
       </View>
 
       {/* 工作空间（多空间隔离）切换与空间管理 */}
-      <View testID="collab-spaces-card" class="gap-3 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
+      <View testID="collab-spaces-card" class={CARD}>
         <View class="gap-1">
           <Text class="text-body font-semibold text-foreground">工作空间</Text>
           <Text class="text-caption leading-relaxed text-muted-foreground">
@@ -422,7 +422,7 @@ export function CollabTab() {
 
       {/* 局域网共享入口（仅负责人可见可配） */}
       <If when={isCollabOwner()}>
-        <View class="gap-3 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
+        <View class={CARD}>
           <View class="flex-row items-center gap-3">
             <View class="min-w-0 flex-1 gap-1">
               <Text class="text-body font-semibold text-foreground">局域网共享入口</Text>
@@ -454,7 +454,7 @@ export function CollabTab() {
 
       {/* 空间设置 */}
       <If when={isCollabOwner()}>
-        <View class="gap-3.5 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
+        <View class={CARD}>
           <View class="gap-1">
             <Text class="text-body font-semibold text-foreground">默认空间名称与全局负责人（非默认空间审批策略在上方卡片单独设置）</Text>
             <Text class="text-caption leading-relaxed text-muted-foreground">实名会显示在审批记录、任务认领人和协作备注里。</Text>
@@ -489,7 +489,7 @@ export function CollabTab() {
 
       {/* 成员邀请 */}
       <If when={isCollabOwner()}>
-        <View class="gap-3.5 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
+        <View class={CARD}>
           <View class="gap-1">
             <Text class="text-body font-semibold text-foreground">成员与邀请</Text>
             <Text class="text-caption leading-relaxed text-muted-foreground">
@@ -708,7 +708,7 @@ export function CollabTab() {
       </If>
 
       {/* 我的远程推送（所有角色均可配置本人通道） */}
-      <View testID="collab-my-push-card" class="gap-3.5 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
+      <View testID="collab-my-push-card" class={CARD}>
         <View class="gap-1">
           <Text class="text-body font-semibold text-foreground">我的远程推送</Text>
           <Text class="text-caption leading-relaxed text-muted-foreground">

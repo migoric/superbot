@@ -1,7 +1,7 @@
 import { effect, signal, Text, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
-import { Button } from "../../ui/button";
+import { CARD, SettingsButton as Button } from "./shared";
 import { Icon } from "../../ui/icon";
 import { MONO } from "../../ui/foundation/type";
 import { settingsHydrated, closeCoderKeyDialog, coderCredentials, coderKeyBaseUrl, coderKeyDialogEngine, coderKeyError, coderKeyInput, coderKeyModel, coderKeySaving, coderKeyClearing, coders, codeCwd, codeDefaultsError, codeDefaultsSaving, codeEngine, codeMode, codeSummaryLabel, openCoderKeyDialog, projectOptions, removeCoderKey, resetCodeDefaults, setCodeCwd, setCodeEngine, setCodeMode, submitCoderKey } from "../state/store";
@@ -54,7 +54,7 @@ export function RouterModelCard() {
     }
   };
   return (
-    <View class="gap-4 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }} testID="router-model-card">
+    <View class={CARD} testID="router-model-card">
       <View class="gap-1">
         <View class="flex-row flex-wrap items-center gap-2">
           <Text class="text-body font-semibold text-foreground">模型服务</Text>
@@ -63,6 +63,15 @@ export function RouterModelCard() {
           <If when={config()?.sourceLabel != null}>
             <Text class="text-caption text-faint">· {config()?.sourceLabel}</Text>
           </If>
+          <View class="flex-1" />
+          <Button
+            testID="router-fetch-models"
+            label={routerModelsLoading() ? "读取中…" : "读取模型"}
+            variant="ghost"
+            size="sm"
+            disabled={routerModelsLoading()}
+            onPress={() => void loadRouterModels()}
+          />
         </View>
       </View>
       <View class="gap-1.5">
@@ -89,17 +98,8 @@ export function RouterModelCard() {
       </View>
       <View class="w-full flex-row items-start gap-3">
         <View class="min-w-0 flex-1 gap-1.5">
-          <View class="h-7 w-full flex-row items-center justify-between gap-2">
+          <View class="h-7 w-full flex-row items-center">
             <Text class="shrink-0 text-small font-medium text-foreground">主模型</Text>
-            <Button
-              testID="router-fetch-models"
-              label={routerModelsLoading() ? "读取中…" : "读取模型"}
-              variant="ghost"
-              size="sm"
-              class="shrink-0"
-              disabled={routerModelsLoading()}
-              onPress={() => void loadRouterModels()}
-            />
           </View>
           <Input testID="router-model-input" value={routerModelInput()} onChange={({ value }) => routerModelInput.set(value)} class={FIELD} />
         </View>
@@ -136,7 +136,7 @@ export function RouterModelCard() {
         />
       </View>
 
-      <View class="gap-2.5 rounded-2xl border border-border/50 bg-secondary/30 p-3.5" testID="router-discover-section">
+      <View class="gap-2 border-t border-border/50 pt-3.5" testID="router-discover-section">
         <View class="flex-row items-center justify-between gap-2">
           <View class="min-w-0 flex-1 gap-0.5">
             <Text class="text-small font-semibold text-foreground">本机配置自动发现</Text>
@@ -160,7 +160,7 @@ export function RouterModelCard() {
           {(c) => (
             <View
               testID={`router-discovered-${c().id}`}
-              class="gap-2 rounded-xl border border-border/40 bg-background/70 p-3"
+              class="gap-2 border-t border-border/40 pt-2.5"
             >
               <View class="flex-row items-center justify-between gap-3">
                 <View class="min-w-0 flex-1 gap-0.5">
@@ -171,8 +171,7 @@ export function RouterModelCard() {
                       {c().hasKey ? `密钥 ${c().keyPreview ?? ""}` : (c().keyPreview ?? "未检测到密钥")}
                     </Text>
                   </View>
-                  <Text class="text-caption text-muted-foreground">{c().origin}</Text>
-                  <Text class="text-caption text-faint">{c().baseUrl} · {c().model}</Text>
+                  <Text class="truncate text-caption text-faint">{c().model} · {c().origin}</Text>
                 </View>
                 <If when={normUrl(c().baseUrl) === normUrl(config()?.baseUrl)}>
                   <Text testID={`router-current-${c().id}`} class="shrink-0 text-caption text-done">当前使用</Text>
@@ -241,7 +240,7 @@ function CodeDefaultsCard() {
       class="gap-4 rounded-[20px] border border-border/60 bg-card p-5"
       style={{ boxShadow: SHADOW_CARD }}
     >
-      <View class="flex-row items-center gap-3 border-b border-border/60 pb-3.5">
+      <View class="flex-row items-center gap-3 border-b border-border/40 pb-3">
         <View class="min-w-0 flex-1 gap-0.5">
           <Text class="text-body font-semibold text-foreground">默认编程参数</Text>
         </View>
@@ -323,25 +322,23 @@ function EngineList() {
   const readyCount = () => rows().filter((r) => r.ready).length;
 
   return (
-    <View class="gap-3 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }} testID="coder-engines-card">
+    <View class={CARD} testID="coder-engines-card">
       <View class="flex-row items-baseline gap-2.5">
         <Text class="text-body font-semibold text-foreground">引擎与密钥</Text>
         <Text class="text-caption text-faint">{`${readyCount()} 个就绪`}</Text>
         <View class="flex-1" />
       </View>
-      <View class="gap-2.5">
+      <View class="gap-0">
         <Each of={rows()} key={(r) => r.id}>
-          {(r) => {
+          {(r, i) => {
             const cred = () => credFor(r().id);
             const isApi = () => r().kind === "api";
             return (
-              <View class="gap-2 rounded-2xl border border-border/60 bg-background/40 px-4 py-3" testID={`coder-row-${r().id}`}>
+              <View class={`gap-1.5 py-3 ${i() === 0 ? "pt-0.5" : "border-t border-border/40"}`} testID={`coder-row-${r().id}`}>
                 <View class="flex-row items-center gap-2.5">
                   <View class={`size-2 shrink-0 rounded-full ${r().ready ? "bg-done" : "bg-border"}`} />
                   <Text class="text-small font-semibold text-foreground">{r().label}</Text>
-                  <View class="rounded-md bg-secondary/80 px-1.5 py-0.5">
-                    <Text class="text-caption text-muted-foreground">{isApi() ? "内置 Agent" : "本机 CLI"}</Text>
-                  </View>
+                  <Text class="text-caption text-faint">· {isApi() ? "内置 Agent" : "本机 CLI"}</Text>
                   <If when={r().model !== null}>
                     <Text class="text-caption text-faint" style={{ fontFamily: MONO }}>{r().model ?? ""}</Text>
                   </If>
@@ -367,7 +364,7 @@ function EngineList() {
                     />
                   ) : null}
                 </View>
-                <Text class="pl-[18px] text-caption leading-relaxed text-muted-foreground">
+                <Text class="pl-4 text-caption text-muted-foreground">
                   {cred()?.source === "saved"
                     ? `已保存密钥 ${cred()?.preview ?? ""}`
                     : cred()?.source === "env"
@@ -397,7 +394,7 @@ function KeyEditor() {
     return e ? coderCredentials()?.[e] ?? null : null;
   };
   return (
-    <View class="w-full gap-4 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
+    <View class={CARD}>
       <View class="gap-2">
         <BaseButton
           testID="coder-key-back"
@@ -480,7 +477,7 @@ function KeyEditor() {
 
 export function CodeTab() {
   return (
-    <View class="gap-4 px-6 py-5">
+    <View class="gap-4 px-5 py-4">
       <If when={coderKeyDialogEngine() === null} else={<KeyEditor />}>
         <CodeDefaultsCard />
         <EngineList />
