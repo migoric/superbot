@@ -288,10 +288,12 @@ function BotProfile(props: { bot: () => HiveBotDto; panelW: () => number }) {
           </Each>
         </View>
         <If when={bot().tools.length > 0}>
-          <View class="flex-row flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border/40 pt-2">
+          <View class="flex-row flex-wrap items-center gap-1.5 border-t border-border/40 pt-2">
             <Each of={bot().tools} key={(t) => t}>
               {(tool) => (
-                <Text class="text-[11px] text-faint" style={{ fontFamily: MONO }}>{tool()}</Text>
+                <View class="rounded bg-secondary/55 px-1.5 py-0.5">
+                  <Text class="text-[10.5px] leading-3.5 text-muted-foreground" style={{ fontFamily: MONO }}>{tool()}</Text>
+                </View>
               )}
             </Each>
           </View>

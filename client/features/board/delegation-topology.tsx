@@ -1,4 +1,4 @@
-import { Canvas, Text, View } from "nsh";
+import { Canvas, Text, View, signal } from "nsh";
 import type { Bot, Task } from "../core/task-model";
 import { BotAvatar } from "../../ui/avatar";
 import { buildDelegationTopology, type TopoNodeState } from "./topology-model";
@@ -38,7 +38,9 @@ export function DelegationTopology(props: {
   panelW?: () => number;
   onInspectSession?: (sessionId: string) => void;
 }) {
-  const model = () => buildDelegationTopology(props.task(), props.bots(), props.panelW?.() ?? 640);
+  // 量容器自身内宽（外层 px-8 与本卡 px-4 已扣除），避免直接拿 panelW 导致右侧节点溢出卡片
+  const innerW = signal(Math.max(280, (props.panelW?.() ?? 680) - 98));
+  const model = () => buildDelegationTopology(props.task(), props.bots(), innerW());
 
   return (
     <If when={model().show}>
@@ -49,7 +51,14 @@ export function DelegationTopology(props: {
             {model().overflow > 0 ? `${model().nodes.length - 1} 个会话 · 另 ${model().overflow} 段已折叠` : `${model().nodes.length - 1} 个专员会话`}
           </Text>
         </View>
-        <View class="relative w-full" style={{ height: model().height }}>
+        <View
+          class="relative w-full"
+          style={{ height: model().height }}
+          onLayout={(e) => {
+            const w = Math.round(e.bounds.size.width);
+            if (w >= 240 && Math.abs(innerW() - w) > 1) innerW.set(w);
+          }}
+        >
           <Canvas
             style={{ position: "absolute", left: 0, top: 0, width: model().width, height: model().height, pointerEvents: "none" }}
             draw={(cx) => {

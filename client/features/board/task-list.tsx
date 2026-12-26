@@ -3,7 +3,6 @@ import type { MenuButtonItem } from "nsh/base";
 import { Button as BaseButton, ContextMenu, Dialog, Input, MenuItem, MenuSeparator } from "nsh/base";
 import botanicalSpotImg from "../../assets/illustrations/botanical-spot.png";
 import { BotAvatar } from "../../ui/avatar";
-import { ProgressiveBlur } from "../../ui/blur";
 import { Icon } from "../../ui/icon";
 import { springRise, waveDelay } from "../../ui/foundation/motion";
 import { hapticSelection } from "../../ui/foundation/native";
@@ -388,7 +387,6 @@ export function TaskList() {
           </If>
         </View>
       </Scroll>
-      <ProgressiveBlur radius={14} height={26} edge="top" />
       <RenameDialog />
     </View>
   );

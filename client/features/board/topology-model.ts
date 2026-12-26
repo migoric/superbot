@@ -78,14 +78,15 @@ export function buildDelegationTopology(
   const rootH = 62;
   const gapX = 12;
   const gapY = 10;
-  const leftReserve = rootW + 36;
-  const availForCards = Math.max(140, W - leftReserve);
+  const leftReserve = rootW + 40;
+  const rightMargin = 4;
+  const availForCards = Math.max(140, W - leftReserve - rightMargin);
   const cardW = Math.max(140, Math.floor((availForCards - (cols - 1) * gapX) / cols));
   const cardH = 64;
 
   const rows = Math.ceil(shownSessions.length / cols);
   const H = Math.max(84, rows * cardH + (rows - 1) * gapY + 16);
-  const startX = Math.max(leftReserve, W - cols * cardW - (cols - 1) * gapX);
+  const startX = Math.max(leftReserve, W - rightMargin - cols * cardW - (cols - 1) * gapX);
 
   const rootBot = bots.find((b) => b.id === task.botId);
   const rootNode: TopoNode = {

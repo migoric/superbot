@@ -145,6 +145,17 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
     detailScrollOffset.set(0);
     detailScroll()?.scrollTo({ y: 0, animated: false });
   });
+  // 切到会话模式时从头读会话，不沿用文档锚点的滚动位置（跳回文档由 jumpTab 负责定位）
+  let lastMode = detailMode();
+  effect(() => {
+    const m = detailMode();
+    if (m === lastMode) return;
+    lastMode = m;
+    if (m === "session") {
+      detailScrollOffset.set(0);
+      detailScroll()?.scrollTo({ y: 0, animated: false });
+    }
+  });
 
   const jumpTab = (id: DetailTabId) => {
     if (detailMode() !== "doc" || detailTab() !== id) hapticSelection();
