@@ -3,8 +3,8 @@ import { Command, Dialog, type CommandEntry, type CommandItem, type CommandRef }
 import { revealPath } from "nsh/desktop";
 import { Icon, type IconName } from "../../ui/icon";
 import { Kbd } from "../../ui/kbd";
-import { SHADOW_FLOAT } from "../../ui/atmosphere";
-import { SPRING } from "../../ui/motion";
+import { SHADOW_FLOAT } from "../../ui/foundation/atmosphere.ts";
+import { SPRING } from "../../ui/foundation/motion.ts";
 import { HintTooltip } from "../../ui/tooltip";
 import { showToast } from "../../ui/toast";
 import { fetchBoard, searchFilesForPalette, type PaletteFileItem } from "../core/api";

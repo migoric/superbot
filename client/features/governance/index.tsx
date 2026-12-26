@@ -1,8 +1,8 @@
 import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
 import { revealPath } from "nsh/desktop";
 import { Button as BaseButton, Input, Switch } from "nsh/base";
-import { MONO } from "../../ui/type";
-import { SHADOW_CARD } from "../../ui/atmosphere";
+import { MONO } from "../../ui/foundation/type.ts";
+import { SHADOW_CARD } from "../../ui/foundation/atmosphere.ts";
 import { Button } from "../../ui/button";
 import { Icon } from "../../ui/icon";
 import {

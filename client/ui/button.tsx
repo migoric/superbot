@@ -7,7 +7,12 @@ import {
 } from "./glass/index";
 
 /**
- * 按钮门面（v26）：保留原有 API 签名，内部委托给玻璃组件。
+ * 公共按钮入口（业务代码统一从这里 import Button / IconButton）：
+ * 本文件不实现视觉细节，只做参数门面并委托给 ./glass（Liquid Glass 材质族）。
+ * 分工约定：
+ * - ui/ 根目录 *.tsx：业务直接使用的通用组件；
+ * - ui/glass/：玻璃材质底层组件与材质参数（含 GlassCard/GlassTabs 等可选材质件）；
+ * - ui/foundation/：纯 .ts 设计令牌、动效与原生能力封装（不依赖任何 .tsx 组件）。
  *
  * 全仓 16 处 <Button> + 2 处 <IconButton> 调用点零改动即获得 liquid-glass 的 press 语义：
  * 按下时玻璃体向外膨胀（scale 1.06）再弹回，spring(620,36) 过冲 4% / 380ms。

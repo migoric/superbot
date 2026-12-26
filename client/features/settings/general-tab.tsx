@@ -5,10 +5,10 @@ import { autoCheckUpdates, checkManualUpdate, setAutoCheckUpdates, updateState }
 import { edgeEnabled, setEdgeEnabled } from "../edge/edge-state";
 import { API_BASE, API_KEY, DEFAULT_API_BASE, fetchRemoteAccess, isValidApiBase, probeBackend, setApiBase, setApiKey, updateRemoteAccess, type RemoteAccessDto } from "../core/api";
 import { remoteNotify, remoteNotifyDirty, remoteNotifyError, remoteNotifySaving, remotePushTestOk, remotePushTestResult, remotePushTesting, saveRemoteNotify, setRemoteDraft, testRemotePush, toggleRemoteNotifyEnabled } from "../state/remote-push";
-import { SHADOW_CARD } from "../../ui/atmosphere";
+import { SHADOW_CARD } from "../../ui/foundation/atmosphere.ts";
 import { Button } from "../../ui/button";
 import { Kbd } from "../../ui/kbd";
-import { MONO } from "../../ui/type";
+import { MONO } from "../../ui/foundation/type.ts";
 import { sendTestNotification, settingsHydrated, type TestNotificationResult, authError, closeSettings, connection, isCollabOwner, notificationPrefs, notificationPrefsError, notificationPrefsSaving, openGovernance, refresh, resetRefreshCaches, setNotificationEnabled, setNotificationScope, settingsOpen } from "../state/store";
 import { FIELD, ChoiceChip } from "./shared";
 

@@ -4,8 +4,8 @@ import type { HiveBotDto } from "../core/api";
 import { BotAvatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import { Icon } from "../../ui/icon";
-import { CSS_SPRING, slideIn, springRise } from "../../ui/motion";
-import { SHADOW_CARD } from "../../ui/atmosphere";
+import { CSS_SPRING, slideIn, springRise } from "../../ui/foundation/motion.ts";
+import { SHADOW_CARD } from "../../ui/foundation/atmosphere.ts";
 import {
   botById,
   elapsed,

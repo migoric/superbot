@@ -1,8 +1,8 @@
 import { createMotion, Text, View, signal } from "nsh";
 import { Button as BaseButton, Input, Tab, Tabs } from "nsh/base";
 import { Icon } from "../../ui/icon";
-import { CSS_SPRING } from "../../ui/motion";
-import { hapticSelection } from "../../ui/native";
+import { CSS_SPRING } from "../../ui/foundation/motion.ts";
+import { hapticSelection } from "../../ui/foundation/native.ts";
 import { archivingFailed, archiveFailedTasks, botById, botFilter, collabState, filter, isViewer, query, refresh, searchRef, setFilter, tasks, visibleTasks, type FilterId } from "../state/store";
 import { onlyMine } from "./task-list";
 

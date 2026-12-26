@@ -22,9 +22,9 @@ import copySvg from "../../assets/icons/copy.svg";
 import refreshSvg from "../../assets/icons/refresh.svg";
 import inboxSvg from "../../assets/icons/inbox.svg";
 import alertSvg from "../../assets/icons/breeze-alert.svg";
-import { SHADOW_FLOAT } from "../../ui/atmosphere";
+import { SHADOW_FLOAT } from "../../ui/foundation/atmosphere.ts";
 import { BotAvatar } from "../../ui/avatar";
-import { SPRING } from "../../ui/motion";
+import { SPRING } from "../../ui/foundation/motion.ts";
 import { steerActiveTask } from "../state/rsi";
 
 type SvgAsset = Parameters<typeof Image>[0]["src"];

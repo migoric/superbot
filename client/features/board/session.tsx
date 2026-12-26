@@ -2,12 +2,12 @@ import { Clipboard, createAnimatedValue, createMotion, effect, platform, signal,
 import { BotAvatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import { StatusBadge } from "../../ui/badge";
-import { MONO } from "../../ui/type";
+import { MONO } from "../../ui/foundation/type.ts";
 import { MarkdownBody } from "./markdown-body";
 import { LiveStreamPanel } from "./live-stream";
-import { SETTLE } from "../../ui/atmosphere";
-import { enterSpec, riseIn, waveDelay } from "../../ui/motion";
-import { glassStyle, hapticSelection } from "../../ui/native";
+import { SETTLE } from "../../ui/foundation/atmosphere.ts";
+import { enterSpec, riseIn, waveDelay } from "../../ui/foundation/motion.ts";
+import { glassStyle, hapticSelection } from "../../ui/foundation/native.ts";
 import {
   approve,
   botById,

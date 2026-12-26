@@ -1,7 +1,7 @@
 import { Text } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon, type IconName } from "../icon";
-import { hapticImpact } from "../native";
+import { hapticImpact } from "../foundation/native.ts";
 import { GLASS_SIZE, SPRING } from "./tokens";
 
 /**

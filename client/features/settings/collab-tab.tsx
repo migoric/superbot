@@ -1,7 +1,7 @@
 import { Clipboard, Text, View, effect, signal } from "nsh";
 import { Input } from "nsh/base";
 import { fetchRemoteAccess, setApiKey, updateRemoteAccess, type ApprovalPolicy, type MemberRole, type PublicMemberDto, type RemoteAccessDto } from "../core/api";
-import { SHADOW_CARD } from "../../ui/atmosphere";
+import { SHADOW_CARD } from "../../ui/foundation/atmosphere.ts";
 import { Button } from "../../ui/button";
 import {
   activeSpaceId,

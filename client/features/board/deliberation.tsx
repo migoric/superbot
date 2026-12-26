@@ -3,7 +3,7 @@ import type { DeliberationRoundDto, DeliberationSpeechDto } from "../core/api";
 import { BotAvatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import { MarkdownBody } from "./markdown-body";
-import { springRise } from "../../ui/motion";
+import { springRise } from "../../ui/foundation/motion.ts";
 import { copyText, copied } from "./session";
 import { continueTask, followUpError, followUpSending, type BotMood, type Task } from "../state/store";
 

@@ -3,8 +3,8 @@ import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { BotAvatar } from "../../ui/avatar";
 import { Button, IconButton } from "../../ui/button";
 import { Icon } from "../../ui/icon";
-import { SETTLE, SHADOW_CARD, SHADOW_FLOAT } from "../../ui/atmosphere";
-import { SPRING } from "../../ui/motion";
+import { SETTLE, SHADOW_CARD, SHADOW_FLOAT } from "../../ui/foundation/atmosphere.ts";
+import { SPRING } from "../../ui/foundation/motion.ts";
 import {
   closeMarket,
   installMarketItem,

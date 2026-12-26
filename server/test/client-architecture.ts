@@ -1,6 +1,7 @@
 /**
  * 前端架构与工具链门禁（由 scripts/run-tests.mjs 自动发现并在独立子进程运行）：
  * 1. ui/ 为纯展示组件层：不依赖业务状态层 features/state，也不依赖任何 feature 视图目录；
+ *    其中 ui/foundation/ 只放纯 .ts 令牌/动效/原生封装，不 import 任何 .tsx 组件；
  * 2. 状态层按领域拆分：store.ts 只做 re-export 门面（禁止重新长回上帝文件），8 个领域模块存在且单文件不超过 900 行；
  * 3. 业务 Markdown 正文唯一归属 features/board/markdown-body.tsx（不在 ui/ 留同名副本）；
  * 4. TypeScript 工具链锁定 7.1 主版本系列。
@@ -43,6 +44,22 @@ function main(): void {
     }
   }
   ok(true, 'ui/ 不依赖 features/state 或业务视图目录');
+
+  // 1b. ui/foundation/ 纯 .ts 基础层约束
+  const foundationDir = join(CLIENT_DIR, 'ui/foundation');
+  ok(existsSync(foundationDir), 'ui/foundation/ 目录存在（收纳纯 .ts 令牌与工具）');
+  const foundationFiles = walkFiles(foundationDir);
+  ok(foundationFiles.length >= 4, `ui/foundation/ 收纳基础文件（${foundationFiles.length} 个）`);
+  for (const file of foundationFiles) {
+    ok(file.endsWith('.ts'), `foundation 下只放纯 .ts 文件：${relative(CLIENT_DIR, file)}`);
+    const text = readFileSync(file, 'utf8');
+    const specs = [...text.matchAll(/(?:import|export)\s[^;]*?from\s+["']([^"']+)["']/g)].map((m) => m[1]!);
+    for (const spec of specs) {
+      ok(!spec.includes('features/'), `${file} 不得依赖 features（发现 ${spec}）`);
+      const resolvedTsx = join(dirname(file), spec + '.tsx');
+      ok(!existsSync(resolvedTsx), `foundation 文件 ${file} 不得 import .tsx 组件（发现 ${spec}）`);
+    }
+  }
 
   // 2. 状态层领域模块与门面约束
   const stateDir = join(CLIENT_DIR, 'features/state');

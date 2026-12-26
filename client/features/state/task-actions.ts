@@ -5,7 +5,7 @@ import { taskFromRecord } from "./board-store";
  */
 import { computed, effect, signal, Notifications, type InputRef } from "nsh";
 import { platform } from "nsh";
-import { hapticNotify } from "../../ui/native";
+import { hapticNotify } from "../../ui/foundation/native.ts";
 import { dismissToast, showToast } from "../../ui/toast";
 import { edgeEnabled, edgeFocusTaskId, edgePresentNonce, edgeWorkbenchOpen } from "../edge/edge-state";
 import { attachmentsPayload, clearAttachments } from "../core/attachments";

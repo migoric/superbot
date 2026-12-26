@@ -4,10 +4,10 @@
  */
 import { Scroll, Text, View } from "nsh";
 import { Dialog, Switch } from "nsh/base";
-import { SHADOW_FLOAT } from "../../ui/atmosphere";
+import { SHADOW_FLOAT } from "../../ui/foundation/atmosphere.ts";
 import { Button } from "../../ui/button";
 import { MarkdownBody } from "../board/markdown-body";
-import { riseIn } from "../../ui/motion";
+import { riseIn } from "../../ui/foundation/motion.ts";
 import { ProgressLine } from "../../ui/progress";
 import { formatBytes, updateProgressPercent } from "./update-model";
 import {

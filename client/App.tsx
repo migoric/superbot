@@ -32,9 +32,9 @@ import { TaskList } from "./features/board/task-list";
 import { Toolbar } from "./features/board/toolbar";
 import { Button } from "./ui/button";
 import { Toaster } from "./ui/toast";
-import { SHADOW_CARD } from "./ui/atmosphere";
-import { CSS_SPRING, SPRING } from "./ui/motion";
-import { glassStyle, hapticImpact, hapticSelection } from "./ui/native";
+import { SHADOW_CARD } from "./ui/foundation/atmosphere.ts";
+import { CSS_SPRING, SPRING } from "./ui/foundation/motion.ts";
+import { glassStyle, hapticImpact, hapticSelection } from "./ui/foundation/native.ts";
 import {
   bindNotificationPress,
   botFilter,

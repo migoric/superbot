@@ -5,9 +5,9 @@ import { QuickTrustRow } from "./quick-trust";
 import { BotAvatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import { Icon } from "../../ui/icon";
-import { MONO } from "../../ui/type";
-import { CSS_SPRING, springRise } from "../../ui/motion";
-import { SHADOW_CARD } from "../../ui/atmosphere";
+import { MONO } from "../../ui/foundation/type.ts";
+import { CSS_SPRING, springRise } from "../../ui/foundation/motion.ts";
+import { SHADOW_CARD } from "../../ui/foundation/atmosphere.ts";
 import {
   approve,
   botById,

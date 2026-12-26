@@ -60,7 +60,7 @@ nsh test tests/settings-governance.test.tsx --filter 主模型   # 指定文件�
                       │ superdesk 本地后端服务      │
                       └────────────────────────────┘
 
-  ui/  纯原子设计系统（按钮、玻璃材质、图标、头像帧动画、Markdown、弹簧动效），不 import 任何 features 模块。
+  ui/  纯展示设计系统（根目录 *.tsx 通用组件 + glass/ 玻璃材质族 + foundation/ 纯 .ts 令牌与工具），不 import 任何 features 模块。
 ```
 
 ### 关键设计约束
@@ -146,13 +146,15 @@ nsh test tests/settings-governance.test.tsx --filter 主模型   # 指定文件�
 │   └── mobile/
 │       └── phone.tsx               # 移动端壳（底部 Tab、手机任务/详情/管理/圆桌视图）
 │
-├── ui/                             # 纯展示设计系统（只引用基础常量 core/task-model，零状态层/业务视图依赖）
-│   ├── glass/                      #   Liquid Glass 材质组件族
+├── ui/                             # 纯展示设计系统（根目录只放 .tsx 组件；只引用基础常量 core/task-model，零状态层/业务视图依赖）
+│   ├── foundation/                 #   纯 .ts 基础层（禁 import .tsx 组件）：atmosphere 表面光晕 / motion 弹簧令牌 / type 字体字阶 / native 触感与玻璃样式
+│   ├── glass/                      #   Liquid Glass 底层材质族（被 button.tsx 委托；业务普通按钮不直接引这里）
+│   ├── button.tsx                  #   业务公共按钮门面 Button / IconButton（内部委托 glass/）
 │   ├── avatar.tsx                  #   角色帧动画头像
 │   ├── icon.tsx                    #   图标注册表（唯一引用 assets/icons 的地方）
 │   ├── image-viewer.tsx            #   支持缩放/平移的图片预览弹窗
 │   ├── toast.tsx                   #   统一 ToastManager + ToastStack 通知（支持主/次动作按钮与 updateToast）
-│   └── …                           #   button / badge / blur / motion / native / progress / tooltip 等
+│   └── …                           #   badge / blur / brand / kbd / paper-grain / progress / tooltip 等 .tsx 组件
 │
 ├── assets/
 │   ├── avatars/                    # 7 组角色 × 4 状态的原生动画帧图（PNG）
@@ -192,9 +194,13 @@ features/state/<domain>-store.ts（按领域拆分的响应式状态与 actions�
 features/core/（api.ts HTTP 客户端、protocol-types.ts 协议 DTO、task-model.ts 纯模型）
 ```
 
-- **`ui/` 是纯展示层**：只放通用组件与设计 token，不得 import `features/state` 或任何业务视图目录（最多引用 `core/task-model` 的纯类型/常量如 `STATE_META`）。业务正文渲染器 `MarkdownBody` 因绑定了追问引用、代码交给鲁班等业务回调，归属 `features/board/markdown-body.tsx`，不放 `ui/`。
+- **`ui/` 是纯展示层，内部分三层**（组件数量不多，刻意不为 button/icon 再建 `primitives/` 深目录）：
+  - 根目录 `*.tsx`：业务直接 import 的通用组件（按钮、图标、头像、徽章、Toast 等），保持平铺、好找；
+  - `ui/foundation/`：纯 `.ts` 设计令牌、弹簧参数、表面光晕与触感/原生样式工具，**禁止 import 任何 `.tsx` 组件**（单向被组件引用）；
+  - `ui/glass/`：Liquid Glass 底层材质族；业务按钮统一走 `ui/button.tsx` 门面，只有特殊材质形态才直接用 `ui/glass`。
+  所有 `ui/` 文件不得 import `features/state` 或任何业务视图目录（最多引用 `core/task-model` 的纯类型/常量如 `STATE_META`）。业务正文渲染器 `MarkdownBody` 因绑定了追问引用、代码交给鲁班等业务回调，归属 `features/board/markdown-body.tsx`，不放 `ui/`。
 - **状态层按领域 import**：原 2500+ 行 `store.ts` 已拆成上表 8 个领域模块；`store.ts` 保留为只做 `export *` 的兼容门面。**新代码建议直接 import 对应领域模块**（如 `from "../state/dispatch-store"`），让模块边界在编辑器里一目了然。跨模块引用在函数体内使用，避免顶层立即求值形成循环依赖 TDZ。
-- **自动化门禁**：`server/test/client-architecture.ts`（随 `npm run test:server` 自动运行）断言：`ui/` 无状态层依赖、`store.ts` 保持薄门面、8 个领域模块单文件 < 900 行、`MarkdownBody` 路径唯一、服务端 `typescript` 锁定 7.1 系列且 `tsconfig.json` 声明 `types: ["node"]`。
+- **自动化门禁**：`server/test/client-architecture.ts`（随 `npm run test:server` 自动运行）断言：`ui/` 无状态层依赖且 `ui/foundation/` 不 import `.tsx` 组件、`store.ts` 保持薄门面、8 个领域模块单文件 < 900 行、`MarkdownBody` 路径唯一、服务端 `typescript` 锁定 7.1 系列且 `tsconfig.json` 声明 `types: ["node"]`。
 
 ### 日常约定
 

@@ -1,9 +1,9 @@
 import { effect, Text, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
-import { SHADOW_CARD } from "../../ui/atmosphere";
+import { SHADOW_CARD } from "../../ui/foundation/atmosphere.ts";
 import { Button } from "../../ui/button";
 import { Icon } from "../../ui/icon";
-import { MONO } from "../../ui/type";
+import { MONO } from "../../ui/foundation/type.ts";
 import { settingsHydrated, closeCoderKeyDialog, coderCredentials, coderKeyBaseUrl, coderKeyDialogEngine, coderKeyError, coderKeyInput, coderKeyModel, coderKeySaving, coderKeyClearing, coders, codeCwd, codeDefaultsError, codeDefaultsSaving, codeEngine, codeMode, codeSummaryLabel, openCoderKeyDialog, projectOptions, removeCoderKey, resetCodeDefaults, setCodeCwd, setCodeEngine, setCodeMode, submitCoderKey } from "../state/store";
 import { FIELD, ENGINES, ENGINE_FALLBACK, ChoiceChip } from "./shared";
 import {

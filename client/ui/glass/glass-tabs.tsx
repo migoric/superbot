@@ -1,6 +1,6 @@
 import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { glassStyle, hapticSelection } from "../native";
+import { glassStyle, hapticSelection } from "../foundation/native.ts";
 import { SPRING } from "./tokens";
 
 /**
