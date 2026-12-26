@@ -77,8 +77,8 @@ export function RouterModelCard() {
       <View class="gap-1.5">
         <Text class="text-small font-medium text-foreground">接口协议</Text>
         <View class="flex-row flex-wrap items-center gap-2">
-          <ChoiceChip testID="router-proto-anthropic" label="Anthropic（/v1/messages）" on={routerProtocolInput() === "anthropic"} onPress={() => setProtocol("anthropic")} />
-          <ChoiceChip testID="router-proto-openai" label="OpenAI 兼容（/v1/chat/completions）" on={routerProtocolInput() === "openai"} onPress={() => setProtocol("openai")} />
+          <ChoiceChip testID="router-proto-anthropic" label="Anthropic" on={routerProtocolInput() === "anthropic"} onPress={() => setProtocol("anthropic")} />
+          <ChoiceChip testID="router-proto-openai" label="OpenAI 兼容" on={routerProtocolInput() === "openai"} onPress={() => setProtocol("openai")} />
         </View>
         <If when={routerProtocolInput() === "openai"}>
           <Text class="text-caption text-muted-foreground">本机 127.0.0.1 / localhost 服务无需 API Key，也不计费用。</Text>
@@ -283,7 +283,7 @@ function CodeDefaultsCard() {
         <View class="flex-row flex-wrap items-center gap-2">
           <Text class="w-[72px] shrink-0 text-small font-medium text-foreground">默认目录</Text>
           <ChoiceChip testID="code-cwd-auto" label="自动选目录" on={codeCwd() === ""} onPress={() => setCodeCwd("")} />
-          <Each of={projectOptions().slice(0, 12)} key={(p) => p.path}>
+          <Each of={projectOptions().slice(0, 7)} key={(p) => p.path}>
             {(p, i) => (
               <ChoiceChip
                 testID={`code-cwd-${i()}`}

@@ -246,7 +246,7 @@ export function McpServersCard() {
       <View class="flex-row items-center gap-2">
         <Button
           testID="mcp-add-toggle"
-          label={formOpen() ? "收起添加表单" : "+ 添加 MCP 服务"}
+          label={formOpen() ? "收起添加表单" : "添加 MCP 服务"}
           variant="secondary"
           size="sm"
           onPress={() => formOpen.set(!formOpen())}
@@ -261,7 +261,7 @@ export function McpServersCard() {
         <If
           when={importMode()}
           else={
-            <View class="gap-3 rounded-xl border border-border/40 bg-secondary/20 p-3.5">
+            <View class="gap-3 border-t border-border/40 pt-3">
               <View class="flex-row flex-wrap items-center gap-2">
                 <Text class="text-small font-medium text-foreground">连接方式</Text>
                 <ChoiceChip testID="mcp-transport-stdio" label="本机命令（stdio）" on={transport() === "stdio"} onPress={() => transport.set("stdio")} />
@@ -288,11 +288,10 @@ export function McpServersCard() {
                 <Input testID="mcp-headers-input" value={headersInput()} onChange={({ value }) => headersInput.set(value)} placeholder="请求头（可选）：如 Authorization=Bearer xxx，或 JSON 对象" class={FIELD} />
               ) : null}
               <View class="flex-row items-center justify-between gap-3">
-                <Button
+                <ChoiceChip
                   testID="mcp-approval-toggle"
-                  label={approvalInput() ? "✓ 调用前需我批准（挂起审批）" : "调用前免审批（点按开启审批）"}
-                  variant={approvalInput() ? "secondary" : "ghost"}
-                  size="sm"
+                  label="调用前需我批准"
+                  on={approvalInput()}
                   onPress={() => approvalInput.set(!approvalInput())}
                 />
                 <Button testID="mcp-submit-btn" label={busyId() === "create" ? "连接测试中…" : "保存并连接"} variant="primary" size="sm" disabled={busyId() !== null} onPress={addServer} />

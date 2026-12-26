@@ -1,4 +1,4 @@
-import { Scroll, Text, View } from "nsh";
+import { createAnimatedValue, effect, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { Dialog } from "nsh/base";
 import { SHADOW_FLOAT } from "../../ui/foundation/atmosphere";
 import { IconButton } from "../../ui/button";
@@ -13,6 +13,16 @@ import { CollabTab } from "./collab-tab";
 /** 设置弹窗：macOS 系统设置式双栏（侧栏 bg-sidebar + 白色标题栏 + 浅灰画布上的白分组卡） */
 export function SettingsPanel() {
   const pop = riseIn({ distance: 8, duration: 300 });
+  const settingsScroll = signal<ScrollRef>();
+  const settingsScrollOffset = createAnimatedValue(0);
+  effect(() => {
+    settingsTab();
+    settingsOpen();
+    settingsScrollOffset.set(0);
+    settingsScroll()?.scrollTo({ y: 0, animated: false });
+    const timer = setTimeout(() => settingsScroll()?.scrollTo({ y: 0, animated: false }), 0);
+    return () => clearTimeout(timer);
+  });
   const title = () => (settingsTab() === "model" ? "模型" : settingsTab() === "code" ? "编程引擎" : settingsTab() === "collab" ? "协作空间" : "通用");
   return (
     <Dialog
@@ -53,30 +63,22 @@ export function SettingsPanel() {
             <Text class="text-body font-semibold tracking-[-0.01em] text-card-foreground">{title()}</Text>
             <IconButton testID="settings-close" icon="x" label="关闭设置" size="sm" onPress={closeSettings} />
           </View>
-          <View class="min-h-0 flex-1 bg-background">
+          <Scroll ref={settingsScroll} testID="settings-scroll" class="min-h-0 flex-1 bg-background" fadingEdgeLength={8} scrollValue={settingsScrollOffset}>
             <If when={settingsTab() === "model"}>
-              <Scroll testID="settings-scroll" class="h-full" fadingEdgeLength={8}>
-                <ModelTab />
-              </Scroll>
+              <ModelTab />
             </If>
             <If when={settingsTab() === "code"}>
-              <Scroll testID="settings-scroll" class="h-full" fadingEdgeLength={8}>
-                <If when={isCollabOwner()} else={<View testID="code-owner-only" class="p-6"><Text class="text-small text-muted-foreground">编程引擎与编程密钥仅负责人可配置。</Text></View>}>
-                  <CodeTab />
-                </If>
-              </Scroll>
+              <If when={isCollabOwner()} else={<View testID="code-owner-only" class="p-6"><Text class="text-small text-muted-foreground">编程引擎与编程密钥仅负责人可配置。</Text></View>}>
+                <CodeTab />
+              </If>
             </If>
             <If when={settingsTab() === "general"}>
-              <Scroll testID="settings-scroll" class="h-full" fadingEdgeLength={8}>
-                <GeneralTab />
-              </Scroll>
+              <GeneralTab />
             </If>
             <If when={settingsTab() === "collab"}>
-              <Scroll testID="settings-scroll" class="h-full" fadingEdgeLength={8}>
-                <CollabTab />
-              </Scroll>
+              <CollabTab />
             </If>
-          </View>
+          </Scroll>
         </View>
       </View>
     </Dialog>

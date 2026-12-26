@@ -1,7 +1,7 @@
 import { effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
-import { CARD, SettingsButton as Button } from "./shared";
+import { CARD, FIELD, SettingsButton as Button } from "./shared";
 import { fetchAppSettings, patchAppSettings } from "../core/api";
 import { isCollabOwner } from "../state/store";
 import { routerConfig } from "../state/router-config";
@@ -56,25 +56,27 @@ function UtilityGuardCard() {
       <View class="gap-1">
         <Text class="text-body font-semibold text-foreground">后台模型与用量上限</Text>
       </View>
-      <View class="gap-1.5">
-        <Text class="text-caption text-muted-foreground">后台整理用的模型（可选，留空则不额外调用模型）</Text>
-        <Input
-          testID="utility-model-input"
-          value={utilModel()}
-          onChange={({ value }) => utilModel.set(value)}
-          placeholder="留空 = 后台自动任务不额外调用模型"
-          class="h-9 rounded-xl border border-border/70 bg-background px-3 text-small text-foreground placeholder:text-faint"
-        />
-      </View>
-      <View class="gap-1.5">
-        <Text class="text-caption text-muted-foreground">单次任务 token 上限（含子任务，留空为默认）</Text>
-        <Input
-          testID="max-run-tokens-input"
-          value={maxTokens()}
-          onChange={({ value }) => maxTokens.set(value)}
-          placeholder="500000"
-          class="h-9 rounded-xl border border-border/70 bg-background px-3 text-small text-foreground placeholder:text-faint"
-        />
+      <View class="w-full flex-row items-start gap-3">
+        <View class="min-w-0 flex-1 gap-1.5">
+          <Text class="text-small font-medium text-foreground">后台整理模型（可选）</Text>
+          <Input
+            testID="utility-model-input"
+            value={utilModel()}
+            onChange={({ value }) => utilModel.set(value)}
+            placeholder="如 kimi-k2.5-flash，留空走规则"
+            class={FIELD}
+          />
+        </View>
+        <View class="min-w-0 flex-1 gap-1.5">
+          <Text class="text-small font-medium text-foreground">单次任务 token 上限</Text>
+          <Input
+            testID="max-run-tokens-input"
+            value={maxTokens()}
+            onChange={({ value }) => maxTokens.set(value)}
+            placeholder="默认 500000"
+            class={FIELD}
+          />
+        </View>
       </View>
       <View class="flex-row items-center justify-between">
         <Text testID="utility-save-msg" class="min-w-0 flex-1 text-caption text-signal-ink">{msg() ?? ""}</Text>

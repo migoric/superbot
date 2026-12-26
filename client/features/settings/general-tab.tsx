@@ -312,11 +312,11 @@ export function GeneralTab() {
 
   return (
     <View class="gap-3.5 px-5 py-4">
-      <View class="gap-2.5 rounded-[20px] border border-border/60 bg-card p-4" style={{ boxShadow: SHADOW_CARD }}>
-        <Text class="text-body font-semibold text-foreground">服务连接</Text>
-        <View class="flex-row items-center gap-2.5 border-b border-border/50 pb-2.5">
-          <Text class="w-24 text-small text-muted-foreground">本地服务</Text>
-          <View class={`size-2 rounded-full ${connection() === "online" ? "bg-done" : connection() === "offline" ? "bg-failed" : "bg-faint"}`} />
+      <View class={CARD} testID="settings-general-first-card">
+        <Text class="text-body font-semibold text-foreground">服务与连接</Text>
+        <View class="flex-row items-center gap-2.5 border-t border-border/40 pt-3">
+          <Text class="w-16 shrink-0 text-small text-muted-foreground">本地服务</Text>
+          <View class={`size-1.5 rounded-full ${connection() === "online" ? "bg-done" : connection() === "offline" ? "bg-failed" : "bg-faint"}`} />
           <Text class="text-small font-medium text-foreground">{statusText()}</Text>
           <View class="flex-1" />
           <Button
@@ -331,193 +331,188 @@ export function GeneralTab() {
             }}
           />
         </View>
-        <View class="flex-row items-center gap-2.5">
-          <Text class="w-24 shrink-0 text-small text-muted-foreground">接口地址</Text>
-          <Text testID="settings-api-base" class="min-w-0 flex-1 truncate text-caption text-muted-foreground" style={{ fontFamily: MONO }}>
+        <View class="flex-row items-center gap-2 border-t border-border/40 pt-3">
+          <Text class="w-16 shrink-0 text-small text-muted-foreground">接口地址</Text>
+          <Text testID="settings-api-base" class="min-w-0 flex-1 truncate text-small text-muted-foreground" style={{ fontFamily: MONO }}>
             {currentBase()}
           </Text>
         </View>
-        <View class="gap-1.5 border-t border-border/40 pt-2.5">
-          <View class="flex-row items-center gap-2">
-            <View class="min-w-0 flex-1">
-              <Input
-                testID="settings-api-base-input"
-                value={apiBaseDraft()}
-                onChange={({ value }) => apiBaseDraft.set(value)}
-                placeholder="http://127.0.0.1:8788 或局域网 IP"
-                class={FIELD}
-              />
-            </View>
-            <View class="shrink-0 flex-row items-center gap-1.5">
-              <Button
-                testID="settings-api-base-save"
-                label={apiBaseSaving() ? "连接中…" : "保存并重连"}
-                size="sm"
-                disabled={apiBaseSaving()}
-                onPress={() => void applyApiBase(apiBaseDraft())}
-              />
-              <Button
-                testID="settings-api-base-reset"
-                label="恢复默认"
-                variant="ghost"
-                size="sm"
-                disabled={apiBaseSaving()}
-                onPress={() => void applyApiBase(null)}
-              />
-            </View>
+        <View class="flex-row items-center gap-2">
+          <View class="min-w-0 flex-1">
+            <Input
+              testID="settings-api-base-input"
+              value={apiBaseDraft()}
+              onChange={({ value }) => apiBaseDraft.set(value)}
+              placeholder="http://127.0.0.1:8788 或局域网 IP"
+              class={FIELD}
+            />
           </View>
-          <Text class={`text-caption leading-snug ${apiBaseMsg() !== null && !apiBaseMsgOk() ? "text-destructive" : "text-faint"}`}>
-            {apiBaseMsg() ?? "保存前会先测试连接，连不上不会保存"}
-          </Text>
-          <If when={isCollabOwner()}>
-          <View class="gap-2 border-t border-border/50 pt-2.5" testID="settings-lan-card">
-            <View class="flex-row items-center gap-2">
-              <View class="min-w-0 flex-1 gap-0.5">
-                <Text class="text-small font-medium text-foreground">手机局域网配对</Text>
-                <Text class="text-caption text-muted-foreground">
-                  {lanAccess()?.enabled ? "已允许局域网设备连接（需配对密钥）" : "开启后同一 Wi-Fi 下的手机可连接"}
-                </Text>
-              </View>
-              <Button
-                testID="settings-lan-toggle"
-                label={lanBusy() ? "切换中…" : lanAccess()?.enabled ? "关闭局域网" : "开启局域网"}
-                variant={lanAccess()?.enabled ? "secondary" : "primary"}
-                size="sm"
-                disabled={lanBusy() || lanAccess() === null}
-                onPress={() => void setLanEnabled(!lanAccess()?.enabled)}
-              />
-            </View>
-            <View class="flex-row items-center gap-2">
-              <Text testID="settings-lan-hint" class="min-w-0 flex-1 truncate text-caption text-muted-foreground" style={{ fontFamily: MONO }}>
-                {lanAccess()?.urls?.[0] ?? lanAccess()?.bonjourUrl ?? "开启后自动检测本机局域网地址"}
-              </Text>
-              <Button
-                testID="settings-lan-fill"
-                label="填入"
-                variant="ghost"
-                size="sm"
-                onPress={() => apiBaseDraft.set(lanAccess()?.urls?.[0] ?? lanAccess()?.bonjourUrl ?? apiBaseDraft())}
-              />
-              <Button testID="settings-lan-copy" label="复制配对" variant="ghost" size="sm" onPress={copyLanAddress} />
-            </View>
-            <If when={lanAccess()?.enabled}>
-              <View class="flex-row items-center gap-2">
-                <Text class="min-w-0 flex-1 text-caption text-faint">外网使用建议走 Tailscale，勿直接暴露公网端口</Text>
-                <Button testID="settings-lan-rotate" label="轮换密钥" variant="ghost" size="sm" disabled={lanBusy()} onPress={() => void setLanEnabled(true, true)} />
-              </View>
-            </If>
-            <If when={lanMsg() !== null}>
-              <Text testID="settings-lan-message" class="text-caption leading-snug text-muted-foreground">{lanMsg() ?? ""}</Text>
-            </If>
-          </View>
-          </If>
+          <Button
+            testID="settings-api-base-save"
+            label={apiBaseSaving() ? "连接中…" : "保存并重连"}
+            size="sm"
+            disabled={apiBaseSaving()}
+            onPress={() => void applyApiBase(apiBaseDraft())}
+          />
+          <Button
+            testID="settings-api-base-reset"
+            label="恢复默认"
+            variant="ghost"
+            size="sm"
+            disabled={apiBaseSaving()}
+            onPress={() => void applyApiBase(null)}
+          />
         </View>
-        <View class="gap-1.5 border-t border-border/40 pt-2.5">
+        <Text class={`text-caption ${apiBaseMsg() !== null && !apiBaseMsgOk() ? "text-destructive" : "text-faint"}`}>
+          {apiBaseMsg() ?? "保存前会先测试连接，连不上不会保存"}
+        </Text>
+
+        <View class="gap-2 border-t border-border/40 pt-3">
           <View class="flex-row items-center gap-2">
-            <Text class="w-24 shrink-0 text-small text-muted-foreground">访问密钥</Text>
+            <Text class="w-16 shrink-0 text-small text-muted-foreground">访问密钥</Text>
             <View class="min-w-0 flex-1">
               <Input
                 testID="settings-api-key-input"
                 masked
                 value={apiKeyDraft()}
                 onChange={({ value }) => apiKeyDraft.set(value)}
-                placeholder="可选：后端配置 API_KEY 后在此填写"
+                placeholder="支持负责人访问密钥或成员令牌"
                 autoComplete="off"
                 class={FIELD}
               />
             </View>
-            <View class="shrink-0 flex-row items-center gap-1.5">
-              <Button
-                testID="settings-api-key-save"
-                label={apiKeySaving() ? "验证中…" : "验证并保存"}
-                size="sm"
-                variant="secondary"
-                disabled={apiKeySaving()}
-                onPress={() => void applyApiKey(false)}
-              />
-              <Button
-                testID="settings-api-key-clear"
-                label="清除"
-                variant="ghost"
-                size="sm"
-                disabled={apiKeySaving()}
-                onPress={() => void applyApiKey(true)}
-              />
-            </View>
+            <Button
+              testID="settings-api-key-save"
+              label={apiKeySaving() ? "验证中…" : "验证并保存"}
+              size="sm"
+              variant="secondary"
+              disabled={apiKeySaving()}
+              onPress={() => void applyApiKey(false)}
+            />
+            <Button
+              testID="settings-api-key-clear"
+              label="清除"
+              variant="ghost"
+              size="sm"
+              disabled={apiKeySaving()}
+              onPress={() => void applyApiKey(true)}
+            />
           </View>
-          <Text class={`text-caption leading-snug ${apiKeyMsg() !== null && !apiKeyMsgOk() ? "text-destructive" : "text-faint"}`}>
-            {apiKeyMsg() ?? "支持负责人访问密钥或成员令牌（sbt_…）"}
-          </Text>
-          <If when={authError() !== null}>
-            <Text testID="settings-auth-error-hint" class="text-caption leading-snug text-destructive">{`当前凭据未通过验证：${authError() ?? ""}。可重新填写成员令牌或访问密钥。`}</Text>
-          </If>
-          <View class="flex-row items-center justify-between pt-0.5">
-            <Text class="text-caption text-faint">有负责人发来的邀请配对串？直接粘贴</Text>
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class={`min-w-0 flex-1 text-caption ${apiKeyMsg() !== null && !apiKeyMsgOk() ? "text-destructive" : "text-faint"}`}>
+              {apiKeyMsg() ?? "成员令牌以 sbt_ 开头，或直接粘贴邀请配对串"}
+            </Text>
             <Button
               testID="settings-pair-paste"
               label={apiKeySaving() ? "连接中…" : "粘贴邀请配对串"}
-              variant="secondary"
-              size="xs"
+              variant="ghost"
+              size="sm"
               disabled={apiKeySaving()}
               onPress={() => void pastePairingString()}
             />
           </View>
+          <If when={authError() !== null}>
+            <Text testID="settings-auth-error-hint" class="text-caption text-destructive">{`当前凭据未通过验证：${authError() ?? ""}。可重新填写成员令牌或访问密钥。`}</Text>
+          </If>
         </View>
-        <View class="gap-2.5 border-t border-border/50 pt-2.5" testID="settings-update-card">
+      </View>
+
+      <If when={isCollabOwner()}>
+        <View class={CARD} testID="settings-lan-card">
           <View class="flex-row items-center gap-2">
             <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="text-small font-medium text-foreground">应用更新</Text>
-              <Text class="text-caption text-muted-foreground">当前版本 {shellInfo().version ?? "开发运行"}</Text>
+              <Text class="text-body font-semibold text-foreground">手机局域网配对</Text>
+              <Text class="text-caption text-muted-foreground">
+                {lanAccess()?.enabled ? "已允许局域网设备连接（需配对密钥）" : "开启后同一 Wi-Fi 下的手机可连接"}
+              </Text>
             </View>
             <Button
-              testID="settings-update-check"
-              label={updateChecking() ? "检查中…" : "检查更新"}
-              variant="secondary"
+              testID="settings-lan-toggle"
+              label={lanBusy() ? "切换中…" : lanAccess()?.enabled ? "关闭局域网" : "开启局域网"}
+              variant={lanAccess()?.enabled ? "secondary" : "primary"}
               size="sm"
-              disabled={updateChecking()}
-              onPress={() => void checkAppUpdate()}
+              disabled={lanBusy() || lanAccess() === null}
+              onPress={() => void setLanEnabled(!lanAccess()?.enabled)}
             />
           </View>
-          <View class="flex-row items-center gap-3 border-t border-border/40 pt-3">
-            <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="text-caption font-medium text-foreground">自动检查更新</Text>
+          <View class="flex-row items-center gap-1.5 border-t border-border/40 pt-3">
+            <Text testID="settings-lan-hint" class="min-w-0 flex-1 truncate text-small text-foreground" style={{ fontFamily: MONO }}>
+              {lanAccess()?.urls?.[0] ?? lanAccess()?.bonjourUrl ?? "开启后自动检测本机局域网地址"}
+            </Text>
+            <Button
+              testID="settings-lan-fill"
+              label="填入上方地址"
+              variant="ghost"
+              size="sm"
+              onPress={() => apiBaseDraft.set(lanAccess()?.urls?.[0] ?? lanAccess()?.bonjourUrl ?? apiBaseDraft())}
+            />
+            <Button testID="settings-lan-copy" label="复制配对" variant="secondary" size="sm" onPress={copyLanAddress} />
+          </View>
+          <If when={lanAccess()?.enabled}>
+            <View class="flex-row items-center gap-2">
+              <Text class="min-w-0 flex-1 text-caption text-faint">外网使用建议走 Tailscale，勿直接暴露公网端口</Text>
+              <Button testID="settings-lan-rotate" label="轮换密钥" variant="ghost" size="sm" disabled={lanBusy()} onPress={() => void setLanEnabled(true, true)} />
             </View>
-            <Switch
-              testID="settings-auto-update-switch"
-              accessibilityLabel="自动检查更新开关"
-              checked={autoCheckUpdates()}
-              onChange={() => void setAutoCheckUpdates(!autoCheckUpdates())}
-              class="shrink-0"
-              trackClass="h-[26px] w-[46px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
-              thumbClass="size-[20px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[20px]"
-              thumbStyle={{ boxShadow: "0 1px 3px rgba(0,0,0,0.2)" }}
-            />
-          </View>
-          <If when={updateMessage() !== null}>
-            <Text testID="settings-update-message" class="text-caption text-muted-foreground">{updateMessage() ?? ""}</Text>
           </If>
-          <View class="flex-row items-center gap-3 border-t border-border/40 pt-3">
-            <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="text-caption font-medium text-foreground">右缘常驻助手</Text>
-              <Text class="text-caption text-muted-foreground">在屏幕右缘显示快捷派活与待批入口</Text>
-            </View>
-            <Switch
-              testID="settings-edge-companion-switch"
-              accessibilityLabel="右缘常驻助手开关"
-              checked={edgeEnabled()}
-              onChange={() => void setEdgeEnabled(!edgeEnabled())}
-              class="shrink-0"
-              trackClass="h-[26px] w-[46px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
-              thumbClass="size-[20px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[20px]"
-              thumbStyle={{ boxShadow: "0 1px 3px rgba(0,0,0,0.2)" }}
-            />
-          </View>
-          <If when={updateState().phase === "ready" && updateState().notice !== null}>
-            <Text testID="settings-update-armed-note" class="text-caption text-signal">{updateState().notice ?? ""}</Text>
+          <If when={lanMsg() !== null}>
+            <Text testID="settings-lan-message" class="text-caption text-muted-foreground">{lanMsg() ?? ""}</Text>
           </If>
         </View>
-        <View class="flex-row items-center border-t border-border/50 pt-2.5">
-          <Text class="min-w-0 flex-1 text-caption text-muted-foreground">权限放权与审批规则</Text>
+      </If>
+
+      <View class={CARD} testID="settings-update-card">
+        <Text class="text-body font-semibold text-foreground">应用</Text>
+        <View class="flex-row items-center gap-2 border-t border-border/40 pt-3">
+          <View class="min-w-0 flex-1 flex-row items-baseline gap-2">
+            <Text class="text-small font-medium text-foreground">版本</Text>
+            <Text class="text-caption text-muted-foreground">{shellInfo().version ?? "开发运行"}</Text>
+          </View>
+          <Button
+            testID="settings-update-check"
+            label={updateChecking() ? "检查中…" : "检查更新"}
+            variant="secondary"
+            size="sm"
+            disabled={updateChecking()}
+            onPress={() => void checkAppUpdate()}
+          />
+        </View>
+        <If when={updateMessage() !== null}>
+          <Text testID="settings-update-message" class="text-caption text-muted-foreground">{updateMessage() ?? ""}</Text>
+        </If>
+        <If when={updateState().phase === "ready" && updateState().notice !== null}>
+          <Text testID="settings-update-armed-note" class="text-caption text-signal">{updateState().notice ?? ""}</Text>
+        </If>
+        <View class="flex-row items-center justify-between border-t border-border/40 pt-3">
+          <Text class="text-small text-foreground">自动检查更新</Text>
+          <Switch
+            testID="settings-auto-update-switch"
+            accessibilityLabel="自动检查更新开关"
+            checked={autoCheckUpdates()}
+            onChange={() => void setAutoCheckUpdates(!autoCheckUpdates())}
+            class="shrink-0"
+            trackClass="h-[26px] w-[46px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
+            thumbClass="size-[20px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[20px]"
+            thumbStyle={{ boxShadow: "0 1px 3px rgba(0,0,0,0.2)" }}
+          />
+        </View>
+        <View class="flex-row items-center justify-between border-t border-border/40 pt-3">
+          <View class="min-w-0 flex-1 gap-0.5">
+            <Text class="text-small text-foreground">右缘常驻助手</Text>
+            <Text class="text-caption text-muted-foreground">在屏幕右缘显示快捷派活与待批入口</Text>
+          </View>
+          <Switch
+            testID="settings-edge-companion-switch"
+            accessibilityLabel="右缘常驻助手开关"
+            checked={edgeEnabled()}
+            onChange={() => void setEdgeEnabled(!edgeEnabled())}
+            class="shrink-0"
+            trackClass="h-[26px] w-[46px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
+            thumbClass="size-[20px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[20px]"
+            thumbStyle={{ boxShadow: "0 1px 3px rgba(0,0,0,0.2)" }}
+          />
+        </View>
+        <View class="flex-row items-center justify-between border-t border-border/40 pt-3">
+          <Text class="text-small text-foreground">权限放权与审批规则</Text>
           <Button
             testID="settings-open-governance"
             label="打开治理页"
@@ -670,13 +665,13 @@ export function GeneralTab() {
           <Text class="mr-1 text-small text-muted-foreground">推送时机</Text>
           <ChoiceChip
             testID="remote-events-attention"
-            label="L2 仅待批准与失败"
+            label="仅待批准与失败"
             on={remoteNotify().events === "attention"}
             onPress={() => setRemoteDraft({ events: "attention" })}
           />
           <ChoiceChip
             testID="remote-events-all"
-            label="L2 含完成也推"
+            label="包含任务完成"
             on={remoteNotify().events === "all"}
             onPress={() => setRemoteDraft({ events: "all" })}
           />
@@ -714,7 +709,7 @@ export function GeneralTab() {
         </If>
       </View>
 
-      <View class="gap-2.5 rounded-[20px] border border-border/60 bg-card p-4" style={{ boxShadow: SHADOW_CARD }}>
+      <View class={CARD}>
         <Text class="text-body font-semibold text-foreground">键盘快捷键</Text>
         <View class="flex-row flex-wrap gap-x-4 gap-y-1.5">
           <Each of={SHORTCUTS} key={(s) => s.label}>

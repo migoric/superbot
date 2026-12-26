@@ -4,11 +4,11 @@ import { Icon, type IconName } from "../../ui/icon";
 import { settingsTab, isCollabOwner } from "../state/store";
 
 /** 原生 macOS 设置分组卡：12px 小圆角、极细边、白底（铺在浅灰画布上自然分层，不叠厚阴影） */
-export const CARD = "gap-3.5 rounded-xl border border-border/60 bg-card p-4";
+export const CARD = "gap-3 rounded-[10px] border border-border/60 bg-card p-4";
 
 /** 设置表单输入框：32pt 高、8px 圆角、浅底细边，聚焦时才提亮边框 */
 export const FIELD =
-  "h-8 w-full rounded-lg border border-input/60 bg-background/80 px-2.5 text-small text-foreground transition-colors duration-150 placeholder:text-faint focus:border-primary/50 focus:bg-card";
+  "h-8 w-full rounded-[7px] border border-input/60 bg-background/80 px-2.5 text-small text-foreground transition-colors duration-150 placeholder:text-faint focus:border-primary/50 focus:bg-card";
 
 export const ENGINES: { id: string; label: string }[] = [
   { id: "auto", label: "自动" },
@@ -52,12 +52,12 @@ export function ChoiceChip(props: { testID: string; label: string; on: boolean; 
     <BaseButton
       testID={props.testID}
       onPress={props.onPress}
-      class={`h-7 shrink-0 flex-row items-center justify-center border px-2.5 transition-colors duration-150 ${
+      class={`h-8 shrink-0 flex-row items-center justify-center border px-3 transition-colors duration-150 ${
         props.on ? "border-primary/35 bg-primary/10" : "border-border/80 bg-card hover:bg-secondary/70"
       }`}
       style={{ borderRadius: 6 }}
     >
-      <Text class={`text-small font-medium ${props.on ? "text-primary font-semibold" : "text-muted-foreground"}`}>
+      <Text class={`text-small font-medium ${props.on ? "text-primary font-medium" : "text-muted-foreground"}`}>
         {props.label}
       </Text>
     </BaseButton>
@@ -79,16 +79,15 @@ export function SettingsButton(props: {
 }) {
   const variant = () => props.variant ?? "primary";
   const disabled = () => props.disabled ?? false;
-  const sizeCls = () =>
-    props.size === "xs" ? "h-6 px-2 text-caption"
-    : props.size === "md" || props.size === "lg" ? "h-8 px-3 text-small"
-    : "h-7 px-2.5 text-caption";
+  const sizeCls = () => (props.size === "xs" ? "h-6 px-2" : "h-8 px-3");
+  const textSize = () => (props.size === "xs" ? "text-caption" : "text-small");
   const surface = () =>
-    variant() === "primary" ? "bg-primary hover:opacity-95"
+    disabled() ? (variant() === "ghost" ? "hover:bg-foreground/[0.04]" : "border border-border/60 bg-secondary")
+    : variant() === "primary" ? "bg-primary hover:opacity-95"
     : variant() === "secondary" ? "border border-border bg-card hover:bg-secondary/70"
     : variant() === "danger" ? "hover:bg-destructive/10"
     : "hover:bg-foreground/[0.06]";
-  const textCls = () =>
+  const textColor = () =>
     disabled() ? "text-muted-foreground"
     : variant() === "primary" ? "text-primary-foreground"
     : variant() === "danger" ? "text-destructive"
@@ -100,11 +99,11 @@ export function SettingsButton(props: {
       accessibilityLabel={props.accessibilityLabel}
       disabled={props.disabled}
       onPress={() => { if (!disabled()) props.onPress(); }}
-      class={`shrink-0 flex-row items-center justify-center gap-1 font-medium transition-opacity duration-150 ${sizeCls()} ${surface()} ${disabled() ? "opacity-50" : ""} ${props.class ?? ""}`}
-      style={{ borderRadius: 6 }}
+      class={`shrink-0 flex-row items-center justify-center gap-1.5 font-medium ${sizeCls()} ${surface()} ${props.class ?? ""}`}
+      style={{ borderRadius: 6, opacity: disabled() ? 0.85 : 1 }}
     >
       {props.icon ? <Icon name={props.icon} class={`size-3.5 ${props.iconClass ?? ""}`} /> : null}
-      <Text class={textCls()}>{props.label}</Text>
+      <Text class={`${textSize()} font-medium ${textColor()}`}>{props.label}</Text>
     </BaseButton>
   );
 }
