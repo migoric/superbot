@@ -1,4 +1,5 @@
 import { TextView } from "nsh/base";
+import type { JSX } from "nsh";
 
 /**
  * AI 产出的正文统一走 NSH 原生 TextView 渲染 Markdown：
@@ -11,6 +12,8 @@ import { TextView } from "nsh/base";
  * 父组件（如每秒 tick 的列表）重渲染时不会触发 TextView 重新解析 Markdown。
  */
 const MARKDOWN_OPTIONS = { preserveLineBreaks: true, html: false };
+// 流式模式：半截 ** / 反引号 / 链接自动按闭合渲染，只重绘变化的块（NSH TextView 原生能力）
+const STREAM_MARKDOWN_OPTIONS = { preserveLineBreaks: true, html: false, streaming: true };
 const CODE_BLOCK_ACTIONS = [{ id: "copy", label: "复制代码" }];
 const MARKDOWN_CLASSES = {
   paragraph: "leading-[1.8]",
@@ -23,16 +26,17 @@ const MARKDOWN_CLASSES = {
   codeBlockCode: "text-[12.5px]",
 };
 
-export function MarkdownBody(props: { text: string | null | undefined; testID?: string; class?: string }) {
+export function MarkdownBody(props: { text: string | null | undefined; testID?: string; class?: string; streaming?: boolean; streamingCaret?: JSX.Element }) {
   return (
     <TextView
       testID={props.testID}
       markdown={props.text ?? ""}
-      options={MARKDOWN_OPTIONS}
+      options={props.streaming ? STREAM_MARKDOWN_OPTIONS : MARKDOWN_OPTIONS}
       selectable
       codeBlockActions={CODE_BLOCK_ACTIONS}
       class={props.class ?? "w-full text-[14px] text-foreground"}
       classes={MARKDOWN_CLASSES}
+      {...(props.streamingCaret !== undefined ? { streamingCaret: props.streamingCaret } : {})}
     />
   );
 }

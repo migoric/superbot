@@ -1,4 +1,5 @@
-import { effect, signal, Text, View } from "nsh";
+import { effect, signal, Scroll, Text, View } from "nsh";
+import type { ScrollRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "../../ui/icon";
 import { MarkdownBody } from "../../ui/markdown";
@@ -101,7 +102,7 @@ function ThinkingChunkRow(props: { chunk: () => LiveThinkingChunkDto; showSource
   const isLong = () => props.chunk().text.length > 600;
   const display = () => (isLong() && !props.full ? `…${smooth.text().slice(-600)}` : smooth.text());
   return (
-    <View class="gap-1 border-l-2 border-border pl-3">
+    <View class="gap-1.5 border-l-2 border-border pl-3">
       <View class="flex-row items-center gap-2">
         <Text class="min-w-0 flex-1 text-caption text-faint" style={{ fontFamily: MONO }}>
           {props.showSource ? `${props.chunk().source} · ${new Date(props.chunk().at).toLocaleTimeString("zh-CN", { hour12: false })}` : props.chunk().source}
@@ -116,7 +117,16 @@ function ThinkingChunkRow(props: { chunk: () => LiveThinkingChunkDto; showSource
           </BaseButton>
         </If>
       </View>
-      <Text class="text-small leading-6 text-muted-foreground">{display()}</Text>
+      <If
+        when={props.full}
+        else={
+          <View class="h-[120px] flex-col justify-end overflow-hidden" testID={`live-thinking-tail-${props.chunk().id}`}>
+            <Text class="text-small leading-6 text-muted-foreground">{display()}</Text>
+          </View>
+        }
+      >
+        <Text class="text-small leading-6 text-muted-foreground">{props.chunk().text}</Text>
+      </If>
     </View>
   );
 }
@@ -149,6 +159,11 @@ export function LiveStreamPanel(props: { task: () => Task }) {
   };
   const streamText = () => snap()?.streamText ?? "";
   const smoothAnswer = useSmoothText(streamText, 58);
+  const liveAnswerScroll = signal<ScrollRef>();
+  effect(() => {
+    if (!smoothAnswer.text()) return;
+    liveAnswerScroll()?.scrollTo({ y: 100_000, animated: false });
+  });
   const hasStreamText = () => streamText().trim().length > 0;
   const showThinkingCard = () => live() && (thinkingList().length > 0 || snap()?.phase === "thinking" || (!hasStreamText() && snap()?.phase !== "tool"));
   const showLiveEmptyStatus = () => live() && !hasStreamText() && !showThinkingCard();
@@ -243,11 +258,15 @@ export function LiveStreamPanel(props: { task: () => Task }) {
               {`${streamText().length} 字`}
             </Text>
           </View>
-          <MarkdownBody testID="live-answer-markdown" text={smoothAnswer.text()} class="w-full text-body text-foreground" />
-          <View class="flex-row items-center gap-2 pt-0.5">
-            <View class="h-3.5 w-1.5 rounded-full bg-signal/75 animate-pulse" />
-            <Text class="text-caption text-faint">逐字生成中，落定后自动归档为结果</Text>
-          </View>
+          <Scroll ref={liveAnswerScroll} testID="live-answer-scroll" class="h-[280px]" scrollbar={false} fadingEdgeLength={8}>
+            <MarkdownBody
+              testID="live-answer-markdown"
+              text={smoothAnswer.text()}
+              streaming
+              streamingCaret={<View class="h-3.5 w-1.5 rounded-full bg-signal animate-pulse" />}
+              class="w-full text-body text-foreground"
+            />
+          </Scroll>
         </View>
       </If>
     </View>

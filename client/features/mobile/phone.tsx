@@ -43,7 +43,7 @@ import {
   setTargetBot,
   toggleAutomation,
   togglePinTask,
-  botMood,
+  taskMood,
   composerRef,
   connection,
   counts,
@@ -223,7 +223,7 @@ function PhoneCard(props: { task: () => Task; index: number }) {
         class="gap-1.5 px-4 pb-2.5 pt-3 transition-colors duration-150 active:bg-selected"
       >
         <View class="flex-row items-center gap-2">
-          <BotAvatar hue={bot()?.hue ?? 1} mood={botMood(task().botId)} name={bot()?.name} size="sm" />
+          <BotAvatar hue={bot()?.hue ?? 1} mood={taskMood(task())} name={bot()?.name} size="sm" />
           <Text class="text-small font-medium text-foreground">{bot()?.name}</Text>
           <Text class="text-xs text-faint">{bot()?.role}</Text>
           <View class="flex-1" />
@@ -368,7 +368,7 @@ function PhoneDetail(props: { task: () => Task }) {
         <If when={detailMode() === "doc"}>
           <View class="gap-4 p-4 pb-6" style={body.style}>
             <View class="flex-row items-center gap-2">
-              <BotAvatar hue={bot()?.hue ?? 1} mood={botMood(task().botId)} name={bot()?.name} size="lg" />
+              <BotAvatar hue={bot()?.hue ?? 1} mood={taskMood(task())} name={bot()?.name} size="lg" />
               <View class="flex-1">
                 <Text class="text-body font-medium text-foreground">{bot()?.name}</Text>
                 <Text class="text-xs text-muted-foreground">{bot()?.role}</Text>

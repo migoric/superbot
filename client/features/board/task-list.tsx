@@ -15,7 +15,7 @@ import {
   collabState,
   isViewer,
   botFilter,
-  botMood,
+  taskMood,
   cancelTask,
   closeRenameTask,
   connection,
@@ -134,7 +134,7 @@ function TaskRow(props: { task: () => Task; index: number }) {
       >
         <BotAvatar
           hue={bot()?.hue ?? 1}
-          mood={botMood(task().botId)}
+          mood={taskMood(task())}
           name={bot()?.name}
           botId={bot()?.id}
           size="sm"

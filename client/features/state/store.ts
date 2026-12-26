@@ -1055,6 +1055,14 @@ export function botById(id: string): Bot | undefined {
   return bots().find((b) => b.id === id);
 }
 
+/** 单条任务对应的头像状态：只由本任务的 state 决定，绝不被同一专员的其它在跑任务串扰 */
+export function taskMood(task: { state: string; cancelled?: boolean }): BotMood {
+  if (task.state === "needs_approval") return "waiting";
+  if (task.state === "running" || task.state === "queued") return "working";
+  if (task.state === "failed" && !task.cancelled) return "failed";
+  return "idle";
+}
+
 export function botMood(botId: string): BotMood {
   const mine = tasks().filter((t) => t.botId === botId);
   if (mine.some((t) => t.state === "needs_approval")) return "waiting";

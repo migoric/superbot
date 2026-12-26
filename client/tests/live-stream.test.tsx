@@ -1,5 +1,6 @@
 import { expect, test } from "nsh/test";
 import { BASE, fakeSuperdesk, doneRecord, desktop, type FakeRecord } from "./harness";
+import { taskMood } from "../features/state/store";
 
 function runningRecord(id: string, title: string): FakeRecord {
   return {
@@ -28,7 +29,7 @@ test("详情页信息流：运行中实时展示思考过程与流式成稿，�
           thinking: [
             { id: "th_1", source: "主专员", text: "先确认用户要对比的维度：推理、代码、长上下文。", at: Date.now() },
             { id: "th_2", source: "主专员", text: "优先引用公开基准分数，避免主观形容词堆砌。", at: Date.now() + 1 },
-            { id: "th_3", source: "主专员", text: "最后交叉核对上下文窗口参数。", at: Date.now() + 2 },
+            { id: "th_3", source: "主专员", text: "最后交叉核对上下文窗口参数。" + "细节校验。".repeat(160), at: Date.now() + 2 },
           ],
           updatedAt: Date.now(),
         },
@@ -43,6 +44,9 @@ test("详情页信息流：运行中实时展示思考过程与流式成稿，�
 
   await app.waitFor("id:live-thinking-card");
   await app.waitFor("id:live-answer-card");
+  await app.waitUntil(() => app.layout("id:live-thinking-tail-th_3") !== undefined);
+  expect(Math.round(app.layout("id:live-thinking-tail-th_3")!.height)).toBe(120);
+  expect(Math.round(app.layout("id:live-answer-scroll")!.height)).toBe(280);
   expect(app.texts()).toContain("思考过程");
   // 默认只展示最近 2 段思考（经平滑缓冲逐步吐出），避免长推理把正文挤出屏幕
   await app.waitUntil(() => app.texts().includes("优先引用公开基准分数，避免主观形容词堆砌。"));
@@ -53,6 +57,7 @@ test("详情页信息流：运行中实时展示思考过程与流式成稿，�
   await app.waitFor("id:live-thinking-more");
   await app.press("id:live-thinking-more");
   await app.waitUntil(() => app.texts().some((t) => t.includes("先确认用户要对比的维度")));
+  expect(Math.round(app.layout("id:live-thinking-tail-th_3")!.height)).toBe(120);
 
   // 思考折叠后正文不再展示
   await app.press("id:live-thinking-toggle");
@@ -80,4 +85,13 @@ test("详情页层级：已完成任务的结果区位于执行轨迹与协作�
   const resultBox = app.layout("id:result-section");
   const collabBox = app.layout("id:task-collab-card");
   if (resultBox && collabBox) expect(resultBox.y).toBeLessThan(collabBox.y);
+});
+
+test("头像状态按任务隔离：已完成/失败/取消/待批/在跑互不串扰，也不被同 bot 其他在跑任务影响", () => {
+  expect(taskMood({ state: "running" })).toBe("working");
+  expect(taskMood({ state: "queued" })).toBe("working");
+  expect(taskMood({ state: "needs_approval" })).toBe("waiting");
+  expect(taskMood({ state: "failed" })).toBe("failed");
+  expect(taskMood({ state: "failed", cancelled: true })).toBe("idle");
+  expect(taskMood({ state: "done" })).toBe("idle");
 });

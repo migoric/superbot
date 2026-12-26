@@ -11,7 +11,7 @@ import { SHADOW_CARD } from "../../ui/atmosphere";
 import {
   approve,
   botById,
-  botMood,
+  taskMood,
   connection,
   draft,
   elapsed,
@@ -130,7 +130,7 @@ function ActiveCard(props: { task: () => Task; index: number }) {
       style={{ ...enter.style, boxShadow: SHADOW_CARD }}
     >
       <View class="flex-row items-center gap-3">
-        <BotAvatar hue={bot()?.hue ?? 1} mood={botMood(task().botId)} name={bot()?.name} size="md" />
+        <BotAvatar hue={bot()?.hue ?? 1} mood={taskMood(task())} name={bot()?.name} size="md" />
         <View class="min-w-0 flex-1 gap-1">
           <View
             testID={`now-task-${task().id}`}

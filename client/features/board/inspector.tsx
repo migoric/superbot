@@ -31,7 +31,7 @@ import {
   openRenameTask,
   rejectWithReason,
   botFilter,
-  botMood,
+  taskMood,
   closeDetail,
   prepareRedispatchEdit,
   detailMode,
@@ -1071,7 +1071,7 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
               <View class="gap-6">
                 <View>
                   <View class="flex-row items-center gap-2">
-                    <BotAvatar hue={bot()?.hue ?? 1} mood={botMood(task().botId)} name={bot()?.name} botId={bot()?.id} size="sm" />
+                    <BotAvatar hue={bot()?.hue ?? 1} mood={taskMood(task())} name={bot()?.name} botId={bot()?.id} size="sm" />
                     <Text class="shrink-0 text-small font-semibold text-foreground">{bot()?.name}</Text>
                     <Text class="truncate text-small text-muted-foreground">{bot()?.role}</Text>
                     <View class="flex-1" />
