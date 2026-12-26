@@ -252,7 +252,7 @@ function TasksWorkspace() {
         class="shrink-0 flex-col overflow-hidden rounded-[18px] border border-border/70 bg-card"
         style={{ boxShadow: SHADOW_CARD, width: leftW() }}
       >
-        <Composer />
+        <Composer compact />
         <Toolbar />
         <TaskList />
         <View class="shrink-0 gap-2 border-t border-border/60 px-3.5 py-2.5">

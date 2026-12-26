@@ -321,7 +321,7 @@ function Empty() {
       <View class="items-center px-6 py-14" style={enter.style}>
         <Text class="text-body font-semibold text-foreground">{searching() ? "没有匹配的任务" : "这里还没有任务"}</Text>
         <Text class="mt-1.5 text-center text-small leading-relaxed text-muted-foreground">
-          {onlyMine() && !query().trim() ? "「我负责」筛选开启中，还没有指派给你的任务" : searching() ? "换个关键词，或者清空搜索" : "在上面的输入框派一个活，它会出现在这里"}
+          {onlyMine() && !query().trim() ? "「我负责」筛选开启中，还没有指派给你的任务" : searching() ? "换个关键词，或者清空搜索" : "在上面输入一句话，或点右上角「快捷派活」，它就会出现在这里"}
         </Text>
       </View>
     </If>

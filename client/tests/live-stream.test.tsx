@@ -95,3 +95,13 @@ test("头像状态按任务隔离：已完成/失败/取消/待批/在跑互不�
   expect(taskMood({ state: "failed", cancelled: true })).toBe("idle");
   expect(taskMood({ state: "done" })).toBe("idle");
 });
+
+test("任务窄列表紧凑派活条：保留快捷输入与图标入口，⌘ 按钮一键拉起快捷派活弹层", async () => {
+  const { routes } = fakeSuperdesk({ records: [] });
+  const app = await desktop(routes);
+  await app.waitFor("id:dispatch");
+  expect(app.shows("id:composer-attach")).toBe(true);
+  expect(app.shows("id:composer-deliberate")).toBe(true);
+  await app.press("id:composer-open-quick");
+  await app.waitFor("id:quick-close");
+});

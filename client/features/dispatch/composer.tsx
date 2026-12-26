@@ -5,6 +5,7 @@ import { Icon } from "../../ui/icon";
 import { Kbd } from "../../ui/kbd";
 import { SPRING } from "../../ui/motion";
 import {
+  openQuick,
   botById,
   bots,
   codeSummaryLabel,
@@ -330,7 +331,8 @@ function SendButton(props: { sending: () => boolean; label: () => string; onPres
   );
 }
 
-export function Composer() {
+export function Composer(props?: { compact?: boolean }) {
+  const compact = () => props?.compact === true;
   const target = () => targetBotId();
   const hasDraft = () => draft().trim().length > 0;
   const open = () => hasDraft() || target() !== null || deliberateMode();
@@ -349,13 +351,13 @@ export function Composer() {
     previewRouteSoon(draft(), target());
   });
   return (
-    <View class="shrink-0 px-4 pb-3 pt-3.5" onFileDrop={handleComposerDrop}>
+    <View class={compact() ? "shrink-0 px-3 pb-2 pt-2.5" : "shrink-0 px-4 pb-3 pt-3.5"} onFileDrop={handleComposerDrop}>
       <If when={dispatchError() !== null}>
         <View class="mb-2 rounded-lg bg-destructive/10 px-3 py-2">
           <Text testID="dispatch-error" class="text-small leading-snug text-destructive">{dispatchError() ?? ""}</Text>
         </View>
       </If>
-      <View class="flex-row items-center gap-2 rounded-xl border border-border bg-background/60 px-3 py-1.5 transition-colors duration-150 focus-within:border-signal/45 focus-within:bg-card">
+      <View class={`flex-row items-center ${compact() ? "gap-1" : "gap-2"} rounded-xl border border-border bg-background/60 ${compact() ? "px-2.5 py-1" : "px-3 py-1.5"} transition-colors duration-150 focus-within:border-signal/45 focus-within:bg-card`}>
         <Input
           ref={composerRef}
           testID="dispatch"
@@ -371,8 +373,8 @@ export function Composer() {
           }}
           submitBehavior="submit"
           returnKeyType="send"
-          placeholder={deliberateMode() ? "抛出想争论清楚的议题…" : "说一句话，交给你的团队…"}
-          class="h-9 min-w-0 flex-1 bg-transparent px-0 text-body text-foreground placeholder:text-faint"
+          placeholder={deliberateMode() ? (compact() ? "抛出议题…" : "抛出想争论清楚的议题…") : (compact() ? "说一句话，交给团队…" : "说一句话，交给你的团队…")}
+          class={`${compact() ? "h-8 text-small" : "h-9 text-body"} min-w-0 flex-1 bg-transparent px-0 text-foreground placeholder:text-faint`}
         />
         <BaseButton
           testID="composer-attach"
@@ -380,10 +382,12 @@ export function Composer() {
           onPress={() => {
             void pickAndAddAttachments();
           }}
-          class="h-7 shrink-0 flex-row items-center gap-1 rounded-full px-2 transition-colors duration-150 hover:bg-secondary"
+          class={compact() ? "size-7 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:bg-secondary" : "h-7 shrink-0 flex-row items-center gap-1 rounded-full px-2 transition-colors duration-150 hover:bg-secondary"}
         >
-          <Icon name="breeze-plus" class="size-3 tint-muted-foreground" />
-          <Text class="text-caption font-medium text-muted-foreground">附文件</Text>
+          <Icon name="breeze-plus" class={compact() ? "size-3.5 tint-muted-foreground" : "size-3 tint-muted-foreground"} />
+          <If when={!compact()}>
+            <Text class="text-caption font-medium text-muted-foreground">附文件</Text>
+          </If>
         </BaseButton>
         <BaseButton
           testID="composer-deliberate"
@@ -393,16 +397,34 @@ export function Composer() {
             deliberateMode.set(next);
             previewRouteSoon(draft(), targetBotId());
           }}
-          class={`h-7 shrink-0 flex-row items-center gap-1 rounded-full px-2.5 transition-colors duration-150 ${
-            deliberateMode() ? "bg-primary" : "bg-secondary/60 hover:bg-secondary"
-          }`}
+          class={compact()
+            ? `size-7 shrink-0 items-center justify-center rounded-full transition-colors duration-150 ${deliberateMode() ? "bg-primary" : "hover:bg-secondary"}`
+            : `h-7 shrink-0 flex-row items-center gap-1 rounded-full px-2.5 transition-colors duration-150 ${deliberateMode() ? "bg-primary" : "bg-secondary/60 hover:bg-secondary"}`}
         >
-          <Icon name="sparkles" class={`size-3 ${deliberateMode() ? "tint-primary-foreground" : "tint-muted-foreground"}`} />
-          <Text class={`text-caption font-medium ${deliberateMode() ? "text-primary-foreground" : "text-muted-foreground"}`}>
-            圆桌
-          </Text>
+          <Icon name="sparkles" class={`${compact() ? "size-3.5" : "size-3"} ${deliberateMode() ? "tint-primary-foreground" : "tint-muted-foreground"}`} />
+          <If when={!compact()}>
+            <Text class={`text-caption font-medium ${deliberateMode() ? "text-primary-foreground" : "text-muted-foreground"}`}>
+              圆桌
+            </Text>
+          </If>
         </BaseButton>
-        <If when={hasDraft()} else={<Kbd label="↵" />}>
+        <If
+          when={hasDraft()}
+          else={
+            compact() ? (
+              <BaseButton
+                testID="composer-open-quick"
+                accessibilityLabel="打开快捷派活弹层"
+                onPress={() => openQuick()}
+                class="size-7 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:bg-secondary"
+              >
+                <Icon name="command" class="size-3.5 tint-muted-foreground" />
+              </BaseButton>
+            ) : (
+              <Kbd label="↵" />
+            )
+          }
+        >
           <SendButton sending={sending} label={sendLabel} onPress={() => void dispatch()} />
         </If>
       </View>
