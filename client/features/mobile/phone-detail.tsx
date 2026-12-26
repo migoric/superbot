@@ -278,23 +278,25 @@ function PhoneFollowUp(props: { task: () => Task }) {
   );
 }
 
-export function PhoneDetail(props: { task: () => Task }) {
+export function PhoneDetail(props: { task: () => Task; embedded?: boolean }) {
   const task = () => props.task();
   const bot = () => botById(task().botId);
   const percent = () => progressOf(task());
 
   return (
     <View class="flex-1 bg-background" style={{ backgroundImage: surfaceAtmosphere() }}>
-      {/* 顶栏：返回 + 详情/会话切换 + 更多 */}
+      {/* 顶栏：返回（双栏内嵌时隐藏）+ 详情/会话切换 + 更多 */}
       <View class="h-11 flex-row items-center gap-2 border-b border-border/50 px-3">
-        <View
-          testID="phone-back"
-          onPress={() => detailOpen.set(false)}
-          class="h-9 flex-row items-center gap-0.5 rounded-xl pe-2.5 active:bg-secondary/60"
-        >
-          <Icon name="chevron-left" class="size-5 tint-foreground" />
-          <Text class="text-small font-medium text-foreground">返回</Text>
-        </View>
+        <If when={!props.embedded}>
+          <View
+            testID="phone-back"
+            onPress={() => detailOpen.set(false)}
+            class="h-9 flex-row items-center gap-0.5 rounded-xl pe-2.5 active:bg-secondary/60"
+          >
+            <Icon name="chevron-left" class="size-5 tint-foreground" />
+            <Text class="text-small font-medium text-foreground">返回</Text>
+          </View>
+        </If>
         <View class="flex-1 flex-row items-center justify-center gap-1.5">
           <BaseButton
             testID="detail-mode-doc"
