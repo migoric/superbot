@@ -1,14 +1,35 @@
+import { Image, Scroll, Text, View, createAnimatedValue, createMotion, effect, signal, type ScrollRef, type ViewRef } from "nsh";
+import { Button as BaseButton } from "nsh/base";
+import botanicalSpotImg from "../../assets/illustrations/botanical-spot.png";
 import { BotAvatar } from "../../ui/avatar";
 import { StatusBadge } from "../../ui/badge";
 import { Button } from "../../ui/button";
-import { springRise } from "../../ui/foundation/motion";
-import { hapticSelection } from "../../ui/foundation/native";
-import { MONO } from "../../ui/foundation/type";
 import { Icon } from "../../ui/icon";
-import { Kbd } from "../../ui/kbd";
-import { PaperGrain } from "../../ui/paper-grain";
+import { MONO } from "../../ui/foundation/type";
+import { springRise } from "../../ui/foundation/motion";
+import { HintTooltip } from "../../ui/tooltip";
 import { ProgressLine } from "../../ui/progress";
-import { approve, botById, botFilter, bots, canApproveTask, cancelTask, closeDetail, detailMode, elapsed, formatClock, formatTokens, isTaskActive, isViewer, openRenameTask, prepareRedispatchEdit, progressOf, redispatch, reject, selectedTask, setDetailMode, taskCancelling, taskCode, taskMood, toggleArchiveTask, togglePinTask, view, type Task } from "../state/store";
+import { hapticSelection } from "../../ui/foundation/native";
+import {
+  botById,
+  botFilter,
+  bots,
+  detailMode,
+  detailTab,
+  elapsed,
+  formatClock,
+  formatTokens,
+  isTaskActive,
+  isViewer,
+  progressOf,
+  selectedId,
+  selectedTask,
+  setDetailMode,
+  taskCode,
+  taskMood,
+  type DetailTabId,
+  type Task,
+} from "../state/store";
 import { DelegationTopology } from "./delegation-topology";
 import { RoundtablePanel } from "./deliberation";
 import { ApprovalCard } from "./inspector-approval";
@@ -16,30 +37,23 @@ import { ChangesCard } from "./inspector-changes";
 import { CollabSection } from "./inspector-collab";
 import { ContextBudgetCard } from "./inspector-context-budget";
 import { FollowUpBar } from "./inspector-followup";
-import { exportBusy, exportMarkdownFile, ResultSection } from "./inspector-result";
+import { ResultSection } from "./inspector-result";
 import { TimelineRow, type RailStep } from "./inspector-timeline";
 import { LiveStreamPanel } from "./live-stream";
 import { TaskAgentOpsPanel } from "./inspector-ops";
-import { copied, copyText, FailureBlock, ModeSwitch, TaskSession } from "./session";
-import { createAnimatedValue, effect, Scroll, signal, Text, View, type ScrollRef } from "nsh";
-import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
+import { copied, copyText, FailureBlock, TaskSession } from "./session";
+import { DetailTopBar } from "./inspector-topbar";
 
-/**
- * 详情画布（v32「清风」）：白瓷浮板上的阅读与决策页。
- * 动线：任务归属与标题 → 四枚软色指标胶囊 + 青碧进度条 → 待你拍板（审批前置，最先看见）→ 步骤时间线 → 结果。
- */
+/** 详情画布（v3）：原生分段锚点 + 连续纸面文档 + Scroll 外常驻追问坞 */
 
 const detailScroll = signal<ScrollRef>();
 
 const MORE_MENU_POPUP =
-  "min-w-[200px] origin-top-right rounded-2xl border border-border/60 bg-popover/85 p-1.5 shadow-xl transition-[opacity,transform] duration-150 ease-out";
-
+  "min-w-[200px] origin-top-right rounded-[12px] border border-border/60 bg-popover/95 p-1.5 shadow-xl transition-[opacity,transform] duration-150 ease-out";
 const MORE_MENU_START = "opacity-0 -translate-y-1 scale-[0.98]";
-
 const MORE_MENU_END = "opacity-0 scale-[0.98]";
-
 const MORE_MENU_ITEM =
-  "h-8 flex-row items-center gap-2 rounded-xl px-2.5 text-small text-foreground transition-colors duration-100 hover:bg-accent focus:bg-accent active:bg-selected";
+  "h-8 flex-row items-center gap-2 rounded-lg px-2.5 text-small text-foreground transition-colors duration-100 hover:bg-accent focus:bg-accent active:bg-selected";
 
 /** 完整任务原文折叠块：短标题负责扫读，原始指令与约束放在这里随时展开核对 */
 export function OriginalPromptDisclosure(props: { text?: string; title: string; compact?: boolean }) {
@@ -48,17 +62,16 @@ export function OriginalPromptDisclosure(props: { text?: string; title: string; 
   const showToggle = () => full().length > 0 && full() !== props.title.trim();
   return (
     <If when={showToggle()}>
-      <View class="mt-2 gap-1.5" testID="task-original-prompt-box">
+      <View class="mt-1.5 gap-1.5" testID="task-original-prompt-box">
         <BaseButton
           testID="task-original-prompt-toggle"
           onPress={() => open.set(!open())}
-          class="h-6 flex-row items-center gap-1 self-start rounded-md px-1.5 hover:bg-secondary/60"
+          class="h-6 flex-row items-center gap-1 self-start rounded-md px-1 hover:bg-secondary/70"
         >
-          <Icon name={open() ? "chevron-down" : "chevron-right"} class="size-3 tint-muted-foreground" />
-          <Text class="text-caption font-medium text-muted-foreground">{open() ? "收起任务原文" : "查看任务原文"}</Text>
+          <Text class="text-caption font-medium text-muted-foreground">{open() ? "收起原始指令" : "查看原始指令 ›"}</Text>
         </BaseButton>
         <If when={open()}>
-          <View class={`rounded-xl border border-border/50 bg-secondary/25 ${props.compact ? "px-3 py-2.5" : "px-3.5 py-3"}`}>
+          <View class={`rounded-[10px] border border-border/50 bg-secondary/25 ${props.compact ? "px-3 py-2" : "px-3.5 py-2.5"}`}>
             <Text testID="task-original-prompt-text" class={`select-text ${props.compact ? "text-caption" : "text-small"} leading-relaxed text-foreground`}>{full()}</Text>
           </View>
         </If>
@@ -67,10 +80,21 @@ export function OriginalPromptDisclosure(props: { text?: string; title: string; 
   );
 }
 
+function SectionHeading(props: { title: string; meta?: string }) {
+  return (
+    <View class="mb-2.5 flex-row items-baseline justify-between border-b border-border/45 pb-1.5">
+      <Text class="text-small font-semibold text-foreground">{props.title}</Text>
+      <If when={props.meta !== undefined}>
+        <Text class="text-caption tabular-nums text-faint">{props.meta ?? ""}</Text>
+      </If>
+    </View>
+  );
+}
+
 export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
   const task = () => props.task();
   const panelW = () => props.panelW?.() ?? 760;
-  const compact = () => panelW() < 560;
+  const compact = () => panelW() < 680;
   const bot = () => botById(task().botId);
   const running = () => task().state === "running";
   const queued = () => task().state === "queued";
@@ -81,9 +105,27 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
   };
   const hasResult = () => task().resultText !== null && task().resultText !== "";
 
-  // 入场只落位一次；切换任务不再把整屏打回 opacity 0 重播，避免旧内容淡出与列表行延迟叠出「元素停留」
+  // 连续文档内的四个分区锚点 ref：顶部四段点击后原生 reveal 平滑滚动定位
+  const anchors: Partial<Record<DetailTabId, ViewRef>> = {};
+
   const body = springRise({ distance: 8, preset: "snappy" });
-  // 顶栏随滚动交叉淡入紧凑标题（官方 CollapsingHeader 范式：scrollValue + interpolate 在 UI 线程推进，不走 JS onScroll）
+  const pat = createMotion({});
+  const patQuip = signal<string | null>(null);
+  let patTimer: ReturnType<typeof setTimeout> | null = null;
+  const patDoll = () => {
+    void pat.play({
+      spring: { stiffness: 320, damping: 16, mass: 0.7 },
+      keyframes: [
+        { rotate: 0, scale: 1 },
+        { rotate: -9, scale: 1.08 },
+        { rotate: 5, scale: 1.02 },
+        { rotate: 0, scale: 1 },
+      ],
+    });
+    patQuip.set(task().state === "running" ? "在忙，马上好" : task().state === "needs_approval" ? "就等你拍板啦" : "在呢");
+    if (patTimer) clearTimeout(patTimer);
+    patTimer = setTimeout(() => patQuip.set(null), 1600);
+  };
   const detailScrollOffset = createAnimatedValue(0);
   const compactTitleOpacity = detailScrollOffset.interpolate({
     inputRange: [8, 56],
@@ -104,261 +146,140 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
     detailScroll()?.scrollTo({ y: 0, animated: false });
   });
 
-  // 自绘下拉菜单（NSH Menu + MenuItem + Icon）：原生 MenuButton 在桌面端不渲染任何菜单图标，改用项目 Icon 库保证一致精致。
-
-  const onMoreSelect = ({ id }: { id: string }) => {
-    if (id === "approve") approve(task().id);
-    else if (id === "reject") reject(task().id);
-    else if (id === "redispatch") void redispatch(task().id);
-    else if (id === "redispatch-edit") void prepareRedispatchEdit(task().id);
-    else if (id === "cancel") void cancelTask(task().id);
-    else if (id === "pin") void togglePinTask(task().id);
-    else if (id === "rename") openRenameTask(task().id);
-    else if (id === "archive") void toggleArchiveTask(task().id);
-    else if (id === "copy-result" && task().resultText) copyText(task().resultText ?? "");
-    else if (id === "export-md") void exportMarkdownFile(task().id);
-    else if (id === "filter-bot") {
-      hapticSelection();
-      botFilter.set(botFilter() === task().botId ? null : task().botId);
-      if (view() !== "tasks") view.set("tasks");
-    }
+  const jumpTab = (id: DetailTabId) => {
+    if (detailMode() !== "doc" || detailTab() !== id) hapticSelection();
+    setDetailMode("doc");
+    detailTab.set(id);
+    setTimeout(() => {
+      if (id === "result") detailScroll()?.scrollTo({ y: 0, animated: true });
+      else anchors[id]?.reveal({ vertical: "start", animated: true });
+    }, 30);
   };
 
   return (
-    <View class="min-h-0 flex-1 bg-card">
-      <View class={`h-[52px] shrink-0 flex-row items-center gap-2.5 border-b border-border/60 ${compact() ? "px-4" : "px-6"}`}>
-        <View
-          testID="back-to-now"
-          onPress={() => closeDetail()}
-          class="h-7 flex-row items-center gap-0.5 rounded-md pe-2 transition-colors hover:bg-secondary"
-        >
-          <Icon name="breeze-chevron-left" class="size-3.5 tint-muted-foreground" />
-          <Text class="text-small text-muted-foreground">返回</Text>
-        </View>
-        <Text class="shrink-0 text-caption tabular-nums text-faint" style={{ fontFamily: MONO }}>
-          {taskCode(task().id)}
-        </Text>
-        <View class="relative h-full min-w-0 flex-1 justify-center">
-          <View class="w-full" style={{ opacity: metaOpacity }}>
-            <Text class="truncate text-caption tabular-nums text-faint">
-              {`${formatClock(task().createdAt)} 创建`}
-            </Text>
-          </View>
-          <View
-            testID="detail-compact-title"
-            class="absolute left-0 right-0 flex-row items-center"
-            style={{ opacity: compactTitleOpacity, pointerEvents: "none" }}
-          >
-            <Text class="min-w-0 flex-1 truncate text-small font-medium text-foreground" style={{ numberOfLines: 1 }}>
-              {task().title}
-            </Text>
-          </View>
-        </View>
-        <If when={isTaskActive(task()) && !isViewer()}>
-          <Button
-            testID="task-cancel-detail"
-            label={taskCancelling() === task().id ? "取消中…" : "取消任务"}
-            variant="ghost"
-            size="sm"
-            disabled={taskCancelling() !== null}
-            onPress={() => void cancelTask(task().id)}
-          />
-        </If>
-        <ModeSwitch />
-        <Menu
-          placement="bottom"
-          align="end"
-          offset={6}
-          popupClass={MORE_MENU_POPUP}
-          popupMacos={{ backdrop: { material: "menu", blending: "behindWindow", state: "active" } }}
-          popupStartingClass={MORE_MENU_START}
-          popupEndingClass={MORE_MENU_END}
-          trigger={
-            <BaseButton
-              testID="task-more"
-              accessibilityLabel="更多任务操作"
-              class="size-8 flex-row items-center justify-center rounded-full border border-border/60 bg-secondary/45 transition-transform active:scale-95"
-            >
-              <Icon name="breeze-more" class="size-4 tint-foreground" />
-            </BaseButton>
-          }
-        >
-          <If when={task().state === "needs_approval" && canApproveTask(task())}>
-            <MenuItem testID="more-approve" class={MORE_MENU_ITEM} onSelect={() => onMoreSelect({ id: "approve" })}>
-              <Icon name="check" class="size-3.5 tint-foreground" />
-              <Text>批准任务</Text>
-            </MenuItem>
-            <MenuItem testID="more-reject" class={`${MORE_MENU_ITEM} text-destructive`} destructive onSelect={() => onMoreSelect({ id: "reject" })}>
-              <Icon name="x" class="size-3.5 tint-destructive" />
-              <Text class="text-destructive">拒绝任务</Text>
-            </MenuItem>
-            <MenuSeparator class="mx-2 my-1 h-px bg-border/70" />
-          </If>
-          <If when={task().state === "failed" && !isViewer()}>
-            <MenuItem testID="more-redispatch" class={MORE_MENU_ITEM} onSelect={() => onMoreSelect({ id: "redispatch" })}>
-              <Icon name="refresh" class="size-3.5 tint-muted-foreground" />
-              <Text>再派一次</Text>
-            </MenuItem>
-          </If>
-          <If when={!isTaskActive(task()) && !isViewer()}>
-            <MenuItem testID="more-redispatch-edit" class={MORE_MENU_ITEM} onSelect={() => onMoreSelect({ id: "redispatch-edit" })}>
-              <Icon name="square-pen" class="size-3.5 tint-muted-foreground" />
-              <Text>编辑后重派…</Text>
-            </MenuItem>
-          </If>
-          <If when={isTaskActive(task()) && !isViewer()}>
-            <MenuItem testID="more-cancel" class={`${MORE_MENU_ITEM} text-destructive`} destructive onSelect={() => onMoreSelect({ id: "cancel" })}>
-              <Icon name="x" class="size-3.5 tint-destructive" />
-              <Text class="text-destructive">取消任务</Text>
-            </MenuItem>
-          </If>
-          <If when={!isViewer()}>
-            <If when={!isTaskActive(task()) || task().state === "failed" || task().state === "needs_approval"}>
-              <MenuSeparator class="mx-2 my-1 h-px bg-border/70" />
-            </If>
-            <MenuItem testID="more-pin" class={MORE_MENU_ITEM} onSelect={() => onMoreSelect({ id: "pin" })}>
-              <Icon name="pin" class="size-3.5 tint-muted-foreground" />
-              <Text>{task().pinned ? "取消置顶" : "置顶"}</Text>
-            </MenuItem>
-            <MenuItem testID="more-rename" class={MORE_MENU_ITEM} onSelect={() => onMoreSelect({ id: "rename" })}>
-              <Icon name="pencil" class="size-3.5 tint-muted-foreground" />
-              <Text>重命名</Text>
-            </MenuItem>
-            <MenuItem testID="more-archive" class={MORE_MENU_ITEM} onSelect={() => onMoreSelect({ id: "archive" })}>
-              <Icon name="archive" class="size-3.5 tint-muted-foreground" />
-              <Text>{task().archived ? "取消归档" : "归档"}</Text>
-            </MenuItem>
-            <MenuSeparator class="mx-2 my-1 h-px bg-border/70" />
-          </If>
-          <MenuItem testID="more-copy-result" class={`${MORE_MENU_ITEM} disabled:opacity-45`} disabled={!task().resultText} onSelect={() => onMoreSelect({ id: "copy-result" })}>
-            <Icon name="copy" class="size-3.5 tint-muted-foreground" />
-            <Text>复制结果</Text>
-          </MenuItem>
-          <MenuItem testID="more-export-md" class={`${MORE_MENU_ITEM} disabled:opacity-45`} disabled={exportBusy()} onSelect={() => onMoreSelect({ id: "export-md" })}>
-            <Icon name="download" class="size-3.5 tint-muted-foreground" />
-            <Text>{exportBusy() ? "导出中…" : "导出 Markdown 成品"}</Text>
-          </MenuItem>
-          <MenuItem testID="more-filter-bot" class={MORE_MENU_ITEM} onSelect={() => onMoreSelect({ id: "filter-bot" })}>
-            <Icon name="user" class="size-3.5 tint-muted-foreground" />
-            <Text>{bot()?.name ? `只看 ${bot()!.name}` : "筛选这位专员"}</Text>
-          </MenuItem>
-        </Menu>
-      </View>
-
-      <Scroll testID="detail-scroll" ref={detailScroll} class="min-h-0 flex-1" fadingEdgeLength={12} scrollValue={detailScrollOffset}>
-        <View class={`${compact() ? "px-4" : "px-8"} pb-16 pt-5`} style={body.style}>
-          <View testID="detail-column" class="mx-auto w-full" style={{ maxWidth: panelW() >= 1280 ? 1040 : 920 }}>
-            <If when={detailMode() === "doc"}>
-              <View class="gap-6">
-                <View>
+    <View class="min-h-0 flex-1 flex-col bg-card">
+      <DetailTopBar
+        task={task}
+        panelW={panelW}
+        compactTitleOpacity={compactTitleOpacity}
+        metaOpacity={metaOpacity}
+        onJumpTab={jumpTab}
+      />
+      <Scroll testID="detail-scroll" ref={detailScroll} class="min-h-0 flex-1" fadingEdgeLength={10} scrollValue={detailScrollOffset}>
+        <View class={`${compact() ? "px-4" : "px-8"} pb-10 pt-5`} style={body.style}>
+          <View testID="detail-column" class="mx-auto w-full" style={{ maxWidth: panelW() >= 1280 ? 1040 : 1000 }}>
+            <If when={detailMode() === "session"} else={
+              <View class="gap-7">
+                {/* 标题与元信息 */}
+                <View ref={(r: ViewRef) => { anchors.result = r; }}>
                   <View class="flex-row items-center gap-2">
-                    <BotAvatar hue={bot()?.hue ?? 1} mood={taskMood(task())} name={bot()?.name} botId={bot()?.id} size="sm" />
-                    <Text class="shrink-0 text-small font-semibold text-foreground">{bot()?.name}</Text>
-                    <Text class="truncate text-small text-muted-foreground">{bot()?.role}</Text>
+                    <BaseButton onPress={patDoll} tooltip={<HintTooltip text="拍一拍" placement="bottom" />} class="shrink-0 items-center justify-center">
+                      <View style={pat.style}>
+                        <BotAvatar hue={bot()?.hue ?? 1} mood={taskMood(task())} name={bot()?.name} botId={bot()?.id} pixelSize={32} />
+                      </View>
+                    </BaseButton>
+                    <Text class="shrink-0 text-[13px] font-semibold text-foreground">{bot()?.name}</Text>
+                    <Text class="shrink-0 text-caption text-faint">·</Text>
+                    <Text class="truncate text-caption text-muted-foreground">{bot()?.role ?? ""}</Text>
+                    <If when={patQuip() !== null}>
+                      <Text class="shrink-0 text-caption text-primary">{patQuip() ?? ""}</Text>
+                    </If>
                     <View class="flex-1" />
                     <StatusBadge state={task().state} pulse={running()} cancelled={task().cancelled === true} />
                   </View>
-
                   <Text
-                    class={`mt-3 font-semibold leading-[1.32] tracking-[-0.02em] text-foreground ${task().title.length > 40 ? "text-[20px]" : "text-[24px]"}`}
+                    class={`mt-2.5 font-semibold leading-[1.32] tracking-[-0.02em] text-foreground ${task().title.length > 40 ? "text-[20px]" : "text-[23px]"}`}
                     style={{ numberOfLines: 3 }}
                   >
                     {task().title}
                   </Text>
-                  <OriginalPromptDisclosure text={task().taskText} title={task().title} />
-
-                  <View class="mt-3.5 flex-row flex-wrap items-center gap-x-4 gap-y-1">
+                  <View class="mt-2 flex-row flex-wrap items-center gap-x-3 gap-y-1">
                     <Text class="text-caption tabular-nums text-muted-foreground" style={{ fontFamily: MONO }}>
-                      {`${elapsed(task())} 用时`}
+                      {`用时 ${elapsed(task())}`}
                     </Text>
                     <If when={task().steps.length > 0}>
-                      <Text class="text-caption tabular-nums text-faint">
-                        {`· 进度 ${percent()}%`}
-                      </Text>
+                      <Text class="text-caption tabular-nums text-faint">{`· 进度 ${percent()}%`}</Text>
                     </If>
-                    <Text class="text-caption tabular-nums text-faint">
-                      {`· ${formatTokens(task().tokens)} tokens`}
-                    </Text>
+                    <Text class="text-caption tabular-nums text-faint">{`· ${formatTokens(task().tokens)} tokens`}</Text>
                     <If when={task().cost > 0}>
                       <Text class="text-caption tabular-nums text-faint">{`· $${task().cost.toFixed(4)}`}</Text>
                     </If>
                   </View>
+                  <OriginalPromptDisclosure text={task().taskText} title={task().title} />
                   <If when={task().steps.length > 0 && (running() || queued())}>
                     <View class="mt-2.5">
                       <ProgressLine percent={percent} live={() => running() || queued()} />
                     </View>
                   </If>
+                  <If when={task().suspendedReason === "timer"}>
+                    <View class="mt-3 flex-row items-center gap-2 rounded-[8px] bg-secondary/50 px-3 py-2">
+                      <Icon name="clock" class="size-3.5 tint-muted-foreground" />
+                      <Text class="min-w-0 flex-1 text-caption text-muted-foreground">定时睡眠中：到点自动叫醒，也可在下方「过程」区投递事件提前叫醒。</Text>
+                    </View>
+                  </If>
                 </View>
 
-                {/* 审批前置：最需要用户拍板的事放在指标带正下方 */}
+                {/* 拍板与异常优先 */}
                 <If when={task().state === "needs_approval"}>
                   <ApprovalCard task={task} />
                 </If>
-
                 <If when={task().state === "failed"}>
                   <FailureBlock task={task} />
                 </If>
-
                 <If when={task().deliberation !== undefined}>
                   <RoundtablePanel task={task} />
                 </If>
 
-                <If when={task().deliberation === undefined}>
-                  <View class="gap-5">
-                    <If when={running() || queued()}>
-                      <LiveStreamPanel task={task} />
-                    </If>
-
-                    <If when={hasResult()}>
-                      <ResultSection task={task} copied={copied} onCopy={() => copyText(task().resultText ?? "")} />
-                    </If>
-
-                    <TaskAgentOpsPanel task={task} />
-
-                    <If when={!isViewer()}>
-                      <FollowUpBar task={task} />
-                    </If>
-                  </View>
+                {/* 结果锚点：已交付正文 */}
+                <If when={task().deliberation === undefined && hasResult()}>
+                  <ResultSection task={task} copied={copied} onCopy={() => copyText(task().resultText ?? "")} />
                 </If>
 
-                <DelegationTopology task={task} bots={() => bots()} panelW={panelW} onInspectSession={() => setDetailMode("session")} />
-                <If when={task().deliberation === undefined && task().steps.length > 0}>
-                  <View class="rounded-2xl border border-border/45 bg-secondary/10 px-4 py-3.5">
-                    <View class="mb-1.5 flex-row items-baseline gap-2">
-                      <Text class="text-small font-semibold text-foreground">执行轨迹</Text>
-                      <Text class="text-caption tabular-nums text-faint">{`${task().steps.filter((s) => s.state === "done").length}/${task().steps.length}`}</Text>
+                {/* 过程锚点：在跑实时流 / 拓扑 / 轨迹 / 归因上下文 */}
+                <View class="gap-5" ref={(r: ViewRef) => { anchors.process = r; }}>
+                  <SectionHeading title="过程" meta={task().steps.length > 0 ? `${task().steps.filter((s) => s.state === "done").length}/${task().steps.length} 步` : undefined} />
+                  <If when={task().deliberation === undefined && (running() || queued())}>
+                    <LiveStreamPanel task={task} />
+                  </If>
+                  <DelegationTopology task={task} bots={() => bots()} panelW={panelW} onInspectSession={() => setDetailMode("session")} />
+                  <If when={task().deliberation === undefined && task().steps.length > 0}>
+                    <View class="gap-1">
+                      <View class="mb-1 flex-row items-center justify-between">
+                        <Text class="text-caption font-medium text-muted-foreground">执行轨迹</Text>
+                        <Text class="text-caption tabular-nums text-faint">{`${task().steps.filter((s) => s.state === "done").length}/${task().steps.length}`}</Text>
+                      </View>
+                      <Each of={steps()} key={(s) => s.id}>
+                        {(step, index) => <TimelineRow step={step} index={index()} />}
+                      </Each>
                     </View>
-                    <Each of={steps()} key={(s) => s.id}>
-                      {(step, index) => <TimelineRow step={step} index={index()} />}
-                    </Each>
-                  </View>
-                </If>
+                  </If>
+                  <TaskAgentOpsPanel task={task} />
+                  <If when={(task().deliberation === undefined || task().deliberation?.status === "succeeded") && !isViewer()}>
+                    <ContextBudgetCard task={task} />
+                  </If>
+                </View>
 
-                <ChangesCard task={task} />
+                {/* 变更锚点 */}
+                <View ref={(r: ViewRef) => { anchors.changes = r; }}>
+                  <ChangesCard task={task} />
+                </View>
 
-                <If when={(task().deliberation === undefined || task().deliberation?.status === "succeeded") && !isViewer()}>
-                  <ContextBudgetCard task={task} />
-                </If>
-
-                <CollabSection task={task} />
+                {/* 协作锚点：保持在正文最后，满足 live/result 在协作上方的层级测试 */}
+                <View ref={(r: ViewRef) => { anchors.collab = r; }}>
+                  <CollabSection task={task} />
+                </View>
               </View>
-            </If>
-
-            <If when={detailMode() === "session"}>
+            }>
               <TaskSession task={task} />
             </If>
           </View>
         </View>
       </Scroll>
-    </View>
-  );
-}
 
-function KeyHint(props: { keys: string; label: string }) {
-  return (
-    <View class="flex-row items-center gap-1.5 rounded-full bg-secondary/60 px-2.5 py-1">
-      <Kbd label={props.keys} />
-      <Text class="text-small text-muted-foreground">{props.label}</Text>
+      {/* 常驻追问坞：挂在 Scroll 外，切会话模式/锚点/滚动都不卸载，草稿按任务保留 */}
+      <If when={!isViewer()}>
+        <FollowUpBar task={task} />
+      </If>
     </View>
   );
 }
@@ -366,19 +287,11 @@ function KeyHint(props: { keys: string; label: string }) {
 function EmptyInspector() {
   const enter = springRise({ distance: 8 });
   return (
-    <View class="relative flex-1 items-center justify-center overflow-hidden px-10" style={enter.style}>
-      <PaperGrain />
-      <View class="relative w-full max-w-[360px] items-center px-8 py-10">
-        <Icon name="breeze-spark" class="size-5 tint-faint" />
-        <Text class="mt-3 text-title font-semibold tracking-[-0.02em] text-foreground">挑一件事细看</Text>
-        <Text class="mt-2 text-center text-small leading-relaxed text-muted-foreground">
-          点左边任意一条任务，这里会摊开它的步骤、审批与最终结果。
-        </Text>
-        <View class="mt-6 flex-row items-center gap-2">
-          <KeyHint keys="⌘K" label="命令" />
-          <KeyHint keys="⌘F" label="搜索" />
-          <KeyHint keys="⌘⏎" label="批准" />
-        </View>
+    <View class="relative flex-1 items-center justify-center bg-card px-10" style={enter.style}>
+      <View class="w-full max-w-[320px] items-center">
+        <Image src={botanicalSpotImg} style={{ width: 152, height: 152, objectFit: "contain" }} />
+        <Text class="mt-1 text-title font-semibold tracking-[-0.02em] text-foreground">挑一单看看</Text>
+        <Text class="mt-2 text-center text-small leading-relaxed text-muted-foreground">点左侧任意任务，查看它的结果、过程与改动。</Text>
       </View>
     </View>
   );
@@ -388,13 +301,22 @@ export function Inspector() {
   const panelW = signal(760);
   return (
     <View
-      class="min-w-0 flex-1 bg-card"
+      class="min-w-0 flex-1 flex-col bg-card"
       onLayout={(e) => {
         const w = e.bounds.size.width;
         if (w > 0 && Math.abs(panelW() - w) > 0.5) panelW.set(w);
       }}
     >
-      <If when={selectedTask()} else={<EmptyInspector />}>
+      <If
+        when={selectedTask()}
+        else={
+          <If when={selectedId() !== null} else={<EmptyInspector />}>
+            <View class="flex-1 items-center justify-center">
+              <Text class="text-small text-muted-foreground">正在读取这条任务的详情…</Text>
+            </View>
+          </If>
+        }
+      >
         {(task) => <TaskDetail task={task} panelW={panelW} />}
       </If>
     </View>

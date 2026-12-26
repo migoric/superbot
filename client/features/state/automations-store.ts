@@ -90,7 +90,11 @@ export async function createAutomation(): Promise<void> {
 
 /** 立即跑一次：POST /automations/:id/run → 选中新任务、回到任务工作区看它展开 */
 
+export const runningAutomationId = signal<string | null>(null);
+
 export async function runAutomationNow(id: string): Promise<void> {
+  if (runningAutomationId() !== null) return;
+  runningAutomationId.set(id);
   try {
     const res = await postAutomationRun(id);
     view.set("tasks");
@@ -101,6 +105,8 @@ export async function runAutomationNow(id: string): Promise<void> {
     await Promise.all([refresh(), refreshAutomationsNow()]);
   } catch (e) {
     automationError.set(messageOf(e));
+  } finally {
+    runningAutomationId.set(null);
   }
 }
 

@@ -575,7 +575,7 @@ test("桌面：自检有疑点的任务明确展示疑点列表与 L1 标识", a
   const texts = app.texts();
   expect(texts).toContain("有疑点待你确认");
   expect(texts).toContain("· L1 看板更新");
-  expect(texts).toContain("⚠️ 字数要求「20 字以内」");
+  expect(texts).toContain("字数要求「20 字以内」");
 });
 
 

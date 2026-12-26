@@ -4,7 +4,6 @@ import { HintTooltip } from "../../ui/tooltip";
 import { Button } from "../../ui/button";
 import { BotAvatar } from "../../ui/avatar";
 import { Icon } from "../../ui/icon";
-import { Kbd } from "../../ui/kbd";
 import { SPRING } from "../../ui/foundation/motion";
 import { activeMentionRange, filterMentionCandidates } from "./mention-model";
 import {
@@ -34,7 +33,7 @@ import {
   type Bot,
 } from "../state/store";
 import type { RouteStepDto } from "../core/api";
-import { handleComposerDrop, handleComposerPaste, pickAndAddAttachments } from "../core/attachments";
+import { draftAttachments, handleComposerDrop, handleComposerPaste, pickAndAddAttachments } from "../core/attachments";
 import { AttachmentBar, DeliberateSuggestBar } from "./composer-extras";
 
 /**
@@ -61,14 +60,14 @@ function SpecialLine() {
 function StepChip(props: { step: () => RouteStepDto; arrow: () => boolean }) {
   return (
     <View class="flex-row items-center gap-1.5">
-      <View class="h-6 flex-row items-center gap-1 rounded-full border border-border/60 bg-card px-2">
+      <View class="h-5 flex-row items-center gap-1">
         <Text class="text-small font-medium leading-4 text-foreground">{props.step().name}</Text>
         <If when={props.step().needsApproval}>
           <View class="size-1.5 rounded-full bg-approval" />
         </If>
       </View>
       <If when={props.arrow()}>
-        <Text class="text-caption text-muted-foreground">→</Text>
+        <Text class="text-caption text-faint">→</Text>
       </If>
     </View>
   );
@@ -330,7 +329,7 @@ function SendButton(props: { sending: () => boolean; label: () => string; onPres
   });
   return (
     <View style={pop.style}>
-      <Button testID="composer-send" label={props.label()} onPress={props.onPress} disabled={props.sending()} size="sm" class="h-8 rounded-xl px-3" />
+      <Button testID="composer-send" label={props.label()} onPress={props.onPress} disabled={props.sending()} size="sm" class="h-7 rounded-[8px] px-2.5 text-small" />
     </View>
   );
 }
@@ -339,7 +338,7 @@ export function Composer(props?: { compact?: boolean }) {
   const compact = () => props?.compact === true;
   const target = () => targetBotId();
   const hasDraft = () => draft().trim().length > 0;
-  const open = () => hasDraft() || target() !== null || deliberateMode();
+  const open = () => hasDraft() || target() !== null || deliberateMode() || draftAttachments().length > 0;
 
   // 主派活框 `@` 点名联想：复用右缘同一套纯函数（排除 email/URL 的 @），Backspace/移动光标自动重算
   const mentionCaret = signal(draft().length);
@@ -414,7 +413,8 @@ export function Composer(props?: { compact?: boolean }) {
           <Text testID="dispatch-error" class="text-small leading-snug text-destructive">{dispatchError() ?? ""}</Text>
         </View>
       </If>
-      <View class={`flex-row items-center ${compact() ? "gap-1" : "gap-2"} rounded-xl border border-border bg-background/60 ${compact() ? "px-2.5 py-1" : "px-3 py-1.5"} transition-colors duration-150 focus-within:border-signal/45 focus-within:bg-card`}>
+      <View class={`flex-row items-center gap-2 rounded-[10px] border ${compact() ? "border-border/80 bg-card" : "border-border/70 bg-card"} ${compact() ? "h-10 px-2.5" : "h-11 px-3"} transition-colors duration-150 focus-within:border-primary/45`}>
+        <Icon name="breeze-spark" class="size-3.5 shrink-0 tint-primary" />
         <Input
           ref={composerRef}
           testID="dispatch"
@@ -440,23 +440,20 @@ export function Composer(props?: { compact?: boolean }) {
           }}
           submitBehavior="submit"
           returnKeyType="send"
-          placeholder={deliberateMode() ? (compact() ? "抛出议题…" : "抛出想争论清楚的议题…") : (compact() ? "说一句话，交给团队…" : "说一句话，交给你的团队…（输入 @ 点名专员）")}
-          class={`${compact() ? "h-8 text-small" : "h-9 text-body"} min-w-0 flex-1 bg-transparent px-0 text-foreground placeholder:text-faint`}
+          placeholder={deliberateMode() ? (compact() ? "抛出议题…" : "抛出想争论清楚的议题…") : (compact() ? "交给团队一件事…" : "此刻想派个什么活？说一句话就行…（输入 @ 点名专员）")}
+          class={`${compact() ? "h-9 text-[12.5px]" : "h-10 text-body"} min-w-0 flex-1 bg-transparent px-0 text-foreground placeholder:text-faint`}
         />
-        <BaseButton
-          testID="composer-attach"
-          accessibilityLabel="添加附件文件"
-          tooltip={<HintTooltip text="添加附件文件" placement="bottom" />}
-          onPress={() => {
-            void pickAndAddAttachments();
-          }}
-          class={compact() ? "size-7 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:bg-secondary" : "h-7 shrink-0 flex-row items-center gap-1 rounded-full px-2 transition-colors duration-150 hover:bg-secondary"}
-        >
-          <Icon name="breeze-plus" class={compact() ? "size-3.5 tint-muted-foreground" : "size-3 tint-muted-foreground"} />
-          <If when={!compact()}>
-            <Text class="text-caption font-medium text-muted-foreground">附文件</Text>
-          </If>
-        </BaseButton>
+        <If when={compact()}>
+          <BaseButton
+            testID="composer-open-quick"
+            accessibilityLabel="打开快捷派活弹层"
+            tooltip={<HintTooltip text="快捷派活（⇧⌘Space）" placement="bottom" />}
+            onPress={() => openQuick()}
+            class="flex-row size-7 shrink-0 items-center justify-center rounded-md transition-colors duration-150 hover:bg-secondary"
+          >
+            <Icon name="command" class="size-3.5 tint-muted-foreground" />
+          </BaseButton>
+        </If>
         <BaseButton
           testID="composer-deliberate"
           accessibilityLabel="圆桌探讨开关"
@@ -466,35 +463,22 @@ export function Composer(props?: { compact?: boolean }) {
             deliberateMode.set(next);
             previewRouteSoon(draft(), targetBotId());
           }}
-          class={compact()
-            ? `size-7 shrink-0 items-center justify-center rounded-full transition-colors duration-150 ${deliberateMode() ? "bg-primary" : "hover:bg-secondary"}`
-            : `h-7 shrink-0 flex-row items-center gap-1 rounded-full px-2.5 transition-colors duration-150 ${deliberateMode() ? "bg-primary" : "bg-secondary/60 hover:bg-secondary"}`}
+          class={`size-7 shrink-0 items-center justify-center rounded-md transition-colors duration-150 ${deliberateMode() ? "bg-primary" : "hover:bg-secondary"}`}
         >
-          <Icon name="sparkles" class={`${compact() ? "size-3.5" : "size-3"} ${deliberateMode() ? "tint-primary-foreground" : "tint-muted-foreground"}`} />
-          <If when={!compact()}>
-            <Text class={`text-caption font-medium ${deliberateMode() ? "text-primary-foreground" : "text-muted-foreground"}`}>
-              圆桌
-            </Text>
-          </If>
+          <Icon name="sparkles" class={`size-3.5 ${deliberateMode() ? "tint-primary-foreground" : "tint-muted-foreground"}`} />
         </BaseButton>
-        <If
-          when={hasDraft()}
-          else={
-            compact() ? (
-              <BaseButton
-                testID="composer-open-quick"
-                accessibilityLabel="打开快捷派活弹层"
-                tooltip={<HintTooltip text="快捷派活（⇧⌘Space）" placement="bottom" />}
-                onPress={() => openQuick()}
-                class="flex-row size-7 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:bg-secondary"
-              >
-                <Icon name="command" class="size-3.5 tint-muted-foreground" />
-              </BaseButton>
-            ) : (
-              <Kbd label="↵" />
-            )
-          }
+        <BaseButton
+          testID="composer-attach"
+          accessibilityLabel="添加附件文件"
+          tooltip={<HintTooltip text="添加附件文件" placement="bottom" />}
+          onPress={() => {
+            void pickAndAddAttachments();
+          }}
+          class="size-7 shrink-0 items-center justify-center rounded-md transition-colors duration-150 hover:bg-secondary"
         >
+          <Icon name="breeze-plus" class="size-4 tint-muted-foreground" />
+        </BaseButton>
+        <If when={hasDraft()}>
           <SendButton sending={sending} label={sendLabel} onPress={() => void dispatch()} />
         </If>
       </View>

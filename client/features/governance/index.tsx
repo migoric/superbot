@@ -45,19 +45,16 @@ const DECISION_LABEL: Record<string, string> = {
   record: "记录",
 };
 
-function SectionCard(props: { label: string; note: string; testID?: string; children?: ReturnType<typeof View> }) {
+function SectionCard(props: { label: string; note?: string; testID?: string; children?: ReturnType<typeof View> }) {
   return (
-    <View
-      testID={props.testID}
-      class="rounded-[22px] border border-border/50 bg-card p-5"
-      style={{ boxShadow: SHADOW_CARD }}
-    >
-      <View class="mb-4 flex-row flex-wrap items-baseline gap-2.5 border-b border-border/60 pb-3">
-        <Text class="text-body font-semibold text-foreground">{props.label}</Text>
-        <View class="flex-1" />
-        <Text class="text-caption text-faint">{props.note}</Text>
+    <View testID={props.testID} class="overflow-hidden rounded-[10px] border border-border/60 bg-card">
+      <View class="flex-row items-center justify-between gap-3 border-b border-border/45 px-4 py-2.5">
+        <Text class="text-[12.5px] font-semibold text-foreground">{props.label}</Text>
+        <If when={props.note !== undefined}>
+          <Text class="text-caption text-faint">{props.note ?? ""}</Text>
+        </If>
       </View>
-      {props.children}
+      <View class="p-4">{props.children}</View>
     </View>
   );
 }
@@ -76,64 +73,56 @@ export function trustCwdTestKey(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9_-]/g, "_");
 }
 
-function ToolTrustRow(props: { item: () => TrustCandidateDto }) {
+function tempMinutesLeft(p: GatewayPolicyDto | null, tool: string): number {
+  const tg = (p?.trust as { tempGrants?: Record<string, number> } | undefined)?.tempGrants;
+  const exp = tg?.[tool];
+  if (typeof exp !== "number" || exp <= Date.now()) return 0;
+  return Math.max(1, Math.ceil((exp - Date.now()) / 60000));
+}
+
+const TOOL_CN: Record<string, string> = {
+  screen_click: "点击屏幕元素",
+  screen_set_text: "向输入框写入文本",
+};
+
+function ToolTrustRow(props: { item: () => TrustCandidateDto; first?: boolean }) {
   const t = props.item;
   const open = () => trustConfirmTool() === t().name;
   const busy = () => trustSaving() === t().name;
+  const cn = () => TOOL_CN[t().name] ?? t().label;
+  const tempMin = () => tempMinutesLeft(gatewayPolicy(), t().name);
   return (
-    <View
-      testID={`trust-row-${t().name}`}
-      class={`gap-3 rounded-2xl border px-4 py-3.5 transition-colors ${t().autoApprove ? "border-signal/35 bg-accent/45" : "border-border/55 bg-secondary/25"}`}
-    >
-      <View class="flex-row items-center gap-4">
-        <View class="min-w-0 flex-1 gap-1">
-          <View class="flex-row flex-wrap items-center gap-2">
-            <Text class="text-small font-semibold text-foreground">{t().label}</Text>
-            <Text class="text-caption text-faint" style={{ fontFamily: MONO }}>{t().name}</Text>
-            <If when={t().autoApprove}>
-              <View class="rounded-full bg-accent px-2 py-0.5">
-                <Text class="text-caption font-medium text-signal-ink">{busy() ? "收回中…" : "免审批中"}</Text>
-              </View>
-            </If>
-          </View>
-          <Text class="text-caption leading-snug text-muted-foreground">{t().description}</Text>
+    <View testID={`trust-row-${t().name}`} class={`px-4 py-3 ${props.first ? "" : "border-t border-border/40"}`}>
+      <View class="flex-row items-center gap-3">
+        <View class="min-w-0 flex-1 flex-row items-baseline gap-2">
+          <Text class="text-[13px] text-foreground">{cn()}</Text>
+          <Text class="text-[11px] text-faint" style={{ fontFamily: MONO }}>{t().name}</Text>
         </View>
-        <Switch
-          testID={`trust-toggle-${t().name}`}
-          accessibilityLabel={t().autoApprove ? `收回${t().label}免审批` : `开启${t().label}免审批`}
-          checked={t().autoApprove}
-          onChange={() => requestTrustToggle(t().name, t().autoApprove)}
-          class="shrink-0"
-          trackClass="h-[26px] w-[46px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
-          thumbClass="size-[20px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[20px]"
-          thumbStyle={{ boxShadow: "0 1px 3px rgba(0,0,0,0.2)" }}
-        />
+        <View class="shrink-0 flex-row items-center gap-3">
+          <Text class={`text-caption ${tempMin() > 0 ? "text-approval font-medium" : "text-muted-foreground"}`}>
+            {tempMin() > 0 ? `限时免批 · 剩 ${tempMin()} 分钟` : t().autoApprove ? (busy() ? "收回中…" : "免审批") : ""}
+          </Text>
+          <Switch
+            testID={`trust-toggle-${t().name}`}
+            accessibilityLabel={t().autoApprove ? `收回${cn()}免审批` : `开启${cn()}免审批`}
+            checked={t().autoApprove}
+            disabled={!isCollabOwner()}
+            onChange={() => requestTrustToggle(t().name, t().autoApprove)}
+            class="shrink-0"
+            trackClass="h-[24px] w-[42px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
+            thumbClass="size-[18px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[18px]"
+            thumbStyle={{ boxShadow: "0 1px 2px rgba(0,0,0,0.18)" }}
+          />
+        </View>
       </View>
 
       <If when={open()}>
-        <View class="gap-2.5 rounded-xl border border-approval/35 bg-card px-3.5 py-3" testID={`trust-confirm-card-${t().name}`}>
+        <View class="mt-2.5 gap-2 rounded-[10px] border border-approval/35 bg-[#fdf8ee] px-3 py-2.5" testID={`trust-confirm-card-${t().name}`}>
           <Text class="text-small font-semibold text-foreground">确认开启「{t().label}」免审批？</Text>
-          <Text class="text-small leading-relaxed text-muted-foreground">{t().warning}</Text>
-          <Text class="text-caption leading-relaxed text-faint">
-            开启后，正在等这批工具审批的任务也会立即接着跑。每次自动批准都会写进下方执行记录，详情里标注「放权自动批准」。随时可拨回开关收回。
-          </Text>
+          <Text class="text-caption leading-relaxed text-muted-foreground">{t().warning}</Text>
           <View class="flex-row items-center justify-end gap-2 pt-0.5">
-            <Button
-              testID={`trust-cancel-${t().name}`}
-              label="再想想"
-              variant="ghost"
-              size="sm"
-              disabled={busy()}
-              onPress={() => cancelTrustConfirm()}
-            />
-            <Button
-              testID={`trust-confirm-${t().name}`}
-              label={busy() ? "开启中…" : "确认放权"}
-              variant="primary"
-              size="sm"
-              disabled={trustSaving() !== null}
-              onPress={() => void confirmTrustEnable(t().name)}
-            />
+            <Button testID={`trust-cancel-${t().name}`} label="再想想" variant="ghost" size="sm" disabled={busy()} onPress={() => cancelTrustConfirm()} />
+            <Button testID={`trust-confirm-${t().name}`} label={busy() ? "开启中…" : "确认放权"} variant="primary" size="sm" disabled={trustSaving() !== null} onPress={() => void confirmTrustEnable(t().name)} />
           </View>
         </View>
       </If>
@@ -141,7 +130,7 @@ function ToolTrustRow(props: { item: () => TrustCandidateDto }) {
   );
 }
 
-function CodeDirTrustCard(props: { item: () => TrustCandidateDto; projects: () => Array<{ name: string; path: string }> }) {
+function CodeDirTrustCard(props: { item: () => TrustCandidateDto; projects: () => Array<{ name: string; path: string }>; first?: boolean }) {
   const t = props.item;
   const expanded = signal(false);
   const cwds = () => t().cwds ?? [];
@@ -149,129 +138,92 @@ function CodeDirTrustCard(props: { item: () => TrustCandidateDto; projects: () =
     const out: Array<{ name: string; path: string }> = [];
     const seen = new Set<string>();
     for (const p of props.projects()) {
-      if (!seen.has(p.path)) {
-        seen.add(p.path);
-        out.push({ name: p.name, path: p.path });
-      }
+      if (!seen.has(p.path)) { seen.add(p.path); out.push({ name: p.name, path: p.path }); }
     }
     for (const cwd of cwds()) {
-      if (!seen.has(cwd)) {
-        seen.add(cwd);
-        out.push({ name: cwd.split("/").filter(Boolean).pop() ?? cwd, path: cwd });
-      }
+      if (!seen.has(cwd)) { seen.add(cwd); out.push({ name: cwd.split("/").filter(Boolean).pop() ?? cwd, path: cwd }); }
     }
     return out;
   };
-  const summary = () => {
-    if (cwds().length === 0) return "尚未放权任何项目目录。点右侧「项目目录」勾选要免审批的目录。";
-    const names = cwds().map((p) => p.split("/").filter(Boolean).pop() ?? p);
-    const shown = names.slice(0, 4).join("、");
-    return `已放权目录：${shown}${names.length > 4 ? ` 等 ${names.length} 个` : ""}`;
-  };
 
   return (
-    <View
-      testID={`trust-row-${t().name}`}
-      class={`gap-3 rounded-2xl border px-4 py-3.5 transition-colors ${cwds().length > 0 ? "border-signal/35 bg-accent/45" : "border-border/55 bg-secondary/25"}`}
-    >
-      <View class="gap-1">
-        <View class="flex-row flex-wrap items-center gap-2">
-          <Text class="text-small font-semibold text-foreground">{t().label}</Text>
-          <Text class="text-caption text-faint" style={{ fontFamily: MONO }}>{t().name}</Text>
-          <If when={cwds().length > 0}>
-            <View class="rounded-full bg-accent px-2 py-0.5">
-              <Text class="text-caption font-medium text-signal-ink">已放权 {cwds().length} 个目录</Text>
-            </View>
-          </If>
+    <View testID={`trust-row-${t().name}`} class={`px-4 py-3 ${props.first ? "" : "border-t border-border/40"}`}>
+      <View class="flex-row items-center justify-between gap-3">
+        <View class="min-w-0 flex-1 flex-row items-baseline gap-2">
+          <Text class="text-[13px] text-foreground">编程引擎改文件</Text>
+          <Text class="text-[11px] text-faint" style={{ fontFamily: MONO }}>{t().name}</Text>
         </View>
-        <Text class="text-caption leading-snug text-muted-foreground">
-          按项目目录精确放权：只对勾选目录本身生效，子目录与其他目录里的编程任务（Claude Code / Codex / Kimi / DeepSeek）仍然每次问你。
-        </Text>
-      </View>
-
-      <View class="flex-row items-center gap-3 rounded-xl bg-card/85 px-3.5 py-2.5">
-        <Text class={`min-w-0 flex-1 truncate text-caption ${cwds().length > 0 ? "text-signal-ink" : "text-faint"}`}>{summary()}</Text>
-        <Button
-          testID="trust-code-expand"
-          label={expanded() ? "收起目录" : `项目目录（${dirList().length}）`}
-          variant="secondary"
-          size="xs"
-          onPress={() => expanded.set(!expanded())}
-        />
+        <View class="shrink-0 flex-row items-center gap-3">
+          <If when={cwds().length > 0} else={
+            <Text class="text-caption text-faint">按目录放权</Text>
+          }>
+            <Text class="text-caption text-muted-foreground">{`已放权 ${cwds().length} 个目录`}</Text>
+          </If>
+          <BaseButton
+            testID="trust-code-expand"
+            onPress={() => expanded.set(!expanded())}
+            class="h-7 flex-row items-center rounded-md px-2 hover:bg-secondary"
+          >
+            <Text class="text-caption font-medium text-primary">{expanded() ? "收起目录" : "管理目录 ›"}</Text>
+          </BaseButton>
+        </View>
       </View>
 
       <If when={expanded()}>
-      <View class="gap-2" testID="trust-code-dirs">
-        <Each of={dirList()} key={(d) => d.path}>
-          {(d) => {
-            const on = () => cwds().includes(d().path);
-            const key = () => trustCwdTestKey(d().path);
-            const confirmOpen = () => trustConfirmCwd() === d().path;
-            const busy = () => trustSaving() === `code_agent:${d().path}`;
-            return (
-              <View class={`rounded-xl border px-3.5 py-2.5 ${confirmOpen() || on() ? "border-signal/25 bg-card" : "border-border/45 bg-card/80"}`}>
-                <View class="flex-row items-center gap-3">
-                  <View class="min-w-0 flex-1 gap-0.5">
-                    <Text class="text-small font-medium text-foreground">{d().name}</Text>
-                    <Text class="truncate text-caption text-faint" style={{ fontFamily: MONO }}>{d().path}</Text>
-                  </View>
-                  <Switch
-                    testID={`trust-cwd-toggle-${key()}`}
-                    accessibilityLabel={on() ? `收回 ${d().name} 的编程任务免审批` : `开启 ${d().name} 的编程任务免审批`}
-                    checked={on()}
-                    onChange={() => requestCodeCwdToggle(d().path, on())}
-                    class="shrink-0"
-                    trackClass="h-[26px] w-[46px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
-                    thumbClass="size-[20px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[20px]"
-                    thumbStyle={{ boxShadow: "0 1px 3px rgba(0,0,0,0.2)" }}
-                  />
-                </View>
-
-                <If when={confirmOpen()}>
-                  <View class="mt-2.5 gap-2 rounded-lg border border-approval/35 bg-secondary/40 p-3" testID={`trust-cwd-card-${key()}`}>
-                    <Text class="text-small font-semibold text-foreground">只对「{d().name}」开启编程任务免审批？</Text>
-                    <Text class="text-caption leading-relaxed text-muted-foreground">
-                      仅当调用的工作目录精确等于下面这个目录时才自动批准，其他目录与它的子目录仍然逐次问你：
-                    </Text>
-                    <Text class="text-caption text-signal-ink" style={{ fontFamily: MONO }}>{d().path}</Text>
-                    <Text class="text-caption leading-relaxed text-faint">{t().warning}正在等审批的同目录任务也会立即接着跑。</Text>
-                    <View class="flex-row items-center justify-end gap-2 pt-0.5">
-                      <Button
-                        testID={`trust-cwd-cancel-${key()}`}
-                        label="再想想"
-                        variant="ghost"
-                        size="sm"
-                        disabled={busy()}
-                        onPress={() => cancelTrustConfirm()}
-                      />
-                      <Button
-                        testID={`trust-cwd-confirm-${key()}`}
-                        label={busy() ? "开启中…" : "确认放权"}
-                        variant="primary"
-                        size="sm"
-                        disabled={trustSaving() !== null}
-                        onPress={() => void confirmCodeCwdEnable(d().path)}
-                      />
+        <View class="mt-2.5 gap-1 rounded-[10px] bg-secondary/35 p-2" testID="trust-code-dirs">
+          <Each of={dirList()} key={(d) => d.path}>
+            {(d) => {
+              const on = () => cwds().includes(d().path);
+              const key = () => trustCwdTestKey(d().path);
+              const confirmOpen = () => trustConfirmCwd() === d().path;
+              const busy = () => trustSaving() === `code_agent:${d().path}`;
+              return (
+                <View class="rounded-[8px] bg-card px-3 py-2">
+                  <View class="flex-row items-center gap-3">
+                    <View class="min-w-0 flex-1 gap-0.5">
+                      <Text class="text-small font-medium text-foreground">{d().name}</Text>
+                      <Text class="truncate text-caption text-faint" style={{ fontFamily: MONO }}>{d().path}</Text>
                     </View>
+                    <Switch
+                      testID={`trust-cwd-toggle-${key()}`}
+                      accessibilityLabel={on() ? `收回 ${d().name} 的编程任务免审批` : `开启 ${d().name} 的编程任务免审批`}
+                      checked={on()}
+                      disabled={!isCollabOwner()}
+                      onChange={() => requestCodeCwdToggle(d().path, on())}
+                      class="shrink-0"
+                      trackClass="h-[24px] w-[42px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
+                      thumbClass="size-[18px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[18px]"
+                      thumbStyle={{ boxShadow: "0 1px 2px rgba(0,0,0,0.18)" }}
+                    />
                   </View>
-                </If>
-              </View>
-            );
-          }}
-        </Each>
-        <If when={dirList().length === 0}>
-          <Text class="text-caption text-faint">本机暂未扫到可选的项目目录，稍后再打开准则页刷新。</Text>
-        </If>
-      </View>
+                  <If when={confirmOpen()}>
+                    <View class="mt-2 gap-2 rounded-lg bg-secondary/50 p-2.5" testID={`trust-cwd-card-${key()}`}>
+                      <Text class="text-small font-semibold text-foreground">只对「{d().name}」开启编程任务免审批？</Text>
+                      <Text class="text-caption text-foreground" style={{ fontFamily: MONO }}>{d().path}</Text>
+                      <Text class="text-caption leading-relaxed text-muted-foreground">{t().warning}仅精确匹配该目录本身生效，子目录仍逐次问你。</Text>
+                      <View class="flex-row items-center justify-end gap-2">
+                        <Button testID={`trust-cwd-cancel-${key()}`} label="再想想" variant="ghost" size="sm" disabled={busy()} onPress={() => cancelTrustConfirm()} />
+                        <Button testID={`trust-cwd-confirm-${key()}`} label={busy() ? "开启中…" : "确认放权"} variant="primary" size="sm" disabled={trustSaving() !== null} onPress={() => void confirmCodeCwdEnable(d().path)} />
+                      </View>
+                    </View>
+                  </If>
+                </View>
+              );
+            }}
+          </Each>
+          <If when={dirList().length === 0}>
+            <Text class="px-2 py-1 text-caption text-faint">本机暂未扫到可选的项目目录。</Text>
+          </If>
+        </View>
       </If>
     </View>
   );
 }
 
-function TrustCandidateRow(props: { item: () => TrustCandidateDto; projects: () => Array<{ name: string; path: string }> }) {
+function TrustCandidateRow(props: { item: () => TrustCandidateDto; projects: () => Array<{ name: string; path: string }>; first?: boolean }) {
   return (
-    <If when={props.item().name === "code_agent"} else={<ToolTrustRow item={props.item} />}>
-      <CodeDirTrustCard item={props.item} projects={props.projects} />
+    <If when={props.item().name === "code_agent"} else={<ToolTrustRow item={props.item} first={props.first} />}>
+      <CodeDirTrustCard item={props.item} projects={props.projects} first={props.first} />
     </If>
   );
 }
@@ -279,67 +231,72 @@ function TrustCandidateRow(props: { item: () => TrustCandidateDto; projects: () 
 function GatewaySection(props: { policy: () => GatewayPolicyDto | null }) {
   const p = () => props.policy();
   const candidates = () => p()?.trust?.candidates ?? [];
-  const enabledCount = () => p()?.trust?.autoApprove.length ?? 0;
+  const nonCodeTools = () => (p()?.trust?.autoApprove ?? []).filter((x) => x !== "code_agent").length;
+  const levelsOpen = signal(false);
   return (
-    <SectionCard testID="gov-gateway" label="工具权限分级" note="默认逐项批准 · 放权需亲手确认">
-      <If when={p() !== null}>
-        <View class="gap-5">
-          <View class="gap-4">
-            <View class="flex-row flex-wrap gap-1.5">
-              <Each of={(p()?.tools ?? []).slice()} key={(t) => t.name}>
-                {(t) => <ToolChip name={t().name} level={t().level} />}
-              </Each>
+    <View class="gap-4">
+      <View testID="gov-gateway" class="gap-3">
+        <View class="flex-row items-center justify-between px-1">
+          <View class="flex-row items-center gap-1.5">
+            <Text class="text-[12.5px] font-semibold text-foreground">工具权限分级</Text>
+            <Icon name="info" class="size-3.5 tint-faint" />
+          </View>
+          <Text class={`text-caption ${nonCodeTools() > 0 ? "text-muted-foreground" : "text-faint"}`}>
+            {nonCodeTools() > 0 ? `已放权 ${nonCodeTools()} 项` : "当前全部需要人工批准"}
+          </Text>
+        </View>
+
+        <If when={p() !== null}>
+          <View class="overflow-hidden rounded-[10px] border border-border/60 bg-card">
+            <Each of={candidates().slice()} key={(c) => c.name}>
+              {(c, i) => <TrustCandidateRow item={c} projects={() => p()?.trust?.projects ?? []} first={i() === 0} />}
+            </Each>
+            <View class="flex-row items-center justify-between border-t border-border/40 px-4 py-3">
+              <Text class="text-[13px] text-foreground">只读与检索工具（L0 / L1）</Text>
+              <View class="flex-row items-center gap-3">
+                <Text class="text-caption text-faint">默认自动放行</Text>
+                <BaseButton onPress={() => levelsOpen.set(!levelsOpen())} class="h-7 rounded-md px-2 hover:bg-secondary">
+                  <Text class="text-caption font-medium text-primary">{levelsOpen() ? "收起清单" : "L0–L3 分级清单 ›"}</Text>
+                </BaseButton>
+              </View>
             </View>
-            <View class="gap-2 rounded-2xl bg-secondary/40 px-3.5 py-3">
-              <Each of={Object.entries(p()?.levels ?? {}).slice()} key={(row) => row[0]}>
+          </View>
+
+          <If when={levelsOpen()}>
+            <View class="gap-2.5 rounded-[10px] border border-border/60 bg-card px-4 py-3">
+              <Text class="text-small font-semibold text-foreground">工具权限分级</Text>
+              <Each of={Object.entries(p()?.levels ?? {})} key={(row) => row[0]}>
                 {(row) => (
-                  <View class="flex-row items-center gap-3">
-                    <Text class={`w-6 text-caption font-semibold ${LEVEL_TEXT[row()[0]] ?? "text-foreground"}`} style={{ fontFamily: MONO }}>{row()[0]}</Text>
-                    <Text class="min-w-0 flex-1 text-small leading-snug text-muted-foreground">{row()[1]}</Text>
+                  <View class="flex-row items-start gap-3">
+                    <Text class="w-6 text-caption font-semibold text-muted-foreground" style={{ fontFamily: MONO }}>{row()[0]}</Text>
+                    <Text class="min-w-0 flex-1 text-small text-muted-foreground">{row()[1]}</Text>
                   </View>
                 )}
               </Each>
-            </View>
-          </View>
-
-          <View class="gap-3 border-t border-border/50 pt-4" testID="trust-section">
-            <View class="flex-row items-center gap-3">
-              <Text class="text-body font-semibold text-foreground">按工具免审批放权</Text>
-              <View class="flex-1" />
-              <Text class={`text-caption font-medium ${enabledCount() > 0 ? "text-signal-ink" : "text-faint"}`}>
-                {enabledCount() > 0 ? `已放权 ${enabledCount()} 项` : "当前全部需要人工批准"}
-              </Text>
-            </View>
-            <Text class="text-caption leading-relaxed text-muted-foreground">
-              只有你亲手开启并确认的工具类型才会自动执行；其余工具一律逐次等你批准。放权设置保存在本机，重启服务依然有效。
-            </Text>
-
-            <If when={p()?.trust !== undefined}>
-              <View class="gap-2.5">
-                <Each of={candidates().slice()} key={(c) => c.name}>
-                  {(c) => <TrustCandidateRow item={c} projects={() => p()?.trust?.projects ?? []} />}
+              <View class="flex-row flex-wrap gap-1.5 border-t border-border/40 pt-2">
+                <Each of={(p()?.tools ?? []).slice()} key={(t) => t.name}>
+                  {(t) => <ToolChip name={t().name} level={t().level} />}
                 </Each>
               </View>
-            </If>
-            <If when={p()?.trust === undefined}>
-              <Text class="text-small text-faint">当前连接的本地服务还没有放权接口，重启升级到最新服务后即可在这里逐项放权。</Text>
-            </If>
-
-            <If when={governanceError() !== null}>
-              <Text testID="trust-error" class="text-small text-destructive">{governanceError() ?? ""}</Text>
-            </If>
-          </View>
-        </View>
-      </If>
-      <If when={p() === null}>
-        <If when={governanceLoadError() !== null} else={<Text class="text-small text-faint">正在读取权限配置；若一直空白，请确认本地服务已升级到当前版本。</Text>}>
-          <View class="flex-row items-center gap-3">
-            <Text class="min-w-0 flex-1 text-small text-muted-foreground">权限配置加载失败，请检查服务连接后重试。</Text>
-            <Button testID="gateway-load-retry" label="重试" variant="secondary" size="xs" onPress={() => void refreshGovernance()} />
-          </View>
+            </View>
+          </If>
+          <Text class="px-1 text-caption leading-relaxed text-faint">终端命令（bash）不在全局免批清单，通过上方目录精确放权或逐次批准管理；开启免批会弹出影响面确认。</Text>
         </If>
-      </If>
-    </SectionCard>
+
+        <If when={p() === null}>
+          <If when={governanceLoadError() !== null} else={<Text class="text-small text-faint">正在读取权限配置…</Text>}>
+            <View class="flex-row items-center gap-3">
+              <Text class="min-w-0 flex-1 text-small text-muted-foreground">权限配置加载失败，请检查服务连接后重试。</Text>
+              <Button testID="gateway-load-retry" label="重试" variant="secondary" size="xs" onPress={() => void refreshGovernance()} />
+            </View>
+          </If>
+        </If>
+        <If when={governanceError() !== null}>
+          <Text testID="trust-error" class="text-small text-destructive">{governanceError() ?? ""}</Text>
+        </If>
+      </View>
+      <CoderEnginesEntry />
+    </View>
   );
 }
 
@@ -388,15 +345,12 @@ function AuditSection(props: { data: () => AuditDto | null }) {
 
 function CoderEnginesEntry() {
   return (
-    <View class="flex-row items-center gap-3.5 rounded-[20px] border border-border/50 bg-card px-5 py-4" style={{ boxShadow: SHADOW_CARD }}>
-      <View class="size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10">
-        <Icon name="terminal" class="size-[18px] tint-primary" />
+    <View class="flex-row items-center justify-between gap-3 rounded-[10px] border border-border/60 bg-card px-4 py-3">
+      <Text class="text-small font-medium text-foreground">编程引擎与 API 密钥</Text>
+      <View class="flex-row items-center gap-2.5">
+        <Text class="text-caption text-faint">已收进设置统一管理</Text>
+        <Button testID="governance-open-settings" label="打开设置 ›" variant="ghost" size="sm" onPress={() => openSettings("code")} />
       </View>
-      <View class="min-w-0 flex-1 gap-0.5">
-        <Text class="text-small font-semibold text-foreground">编程引擎与 API 密钥</Text>
-        <Text class="text-caption text-muted-foreground">默认引擎、工作目录与 DeepSeek / Kimi 密钥已收进设置弹窗统一管理</Text>
-      </View>
-      <Button testID="governance-open-settings" label="打开设置" variant="secondary" size="sm" onPress={() => openSettings("code")} />
     </View>
   );
 }
@@ -442,7 +396,7 @@ function DataBackupCard() {
     }
   };
   return (
-    <View class="gap-2 rounded-[20px] border border-border/50 bg-card px-5 py-4" style={{ boxShadow: SHADOW_CARD }} testID="data-backup-card">
+    <View class="gap-2 rounded-[10px] border border-border/60 bg-card px-4 py-3.5" testID="data-backup-card">
       <View class="flex-row items-center gap-3.5">
         <View class="min-w-0 flex-1 gap-0.5">
           <Text class="text-small font-semibold text-foreground">任务与偏好数据备份</Text>
@@ -490,46 +444,38 @@ const GOV_SECTIONS: Array<{ id: GovSectionId; label: string; hint: string }> = [
 ];
 
 export function GovernancePanel() {
-  // 默认只展开「权限放权」一个分区，不再一次铺满「全部」大长页；分区切换时按需刷新数据
   const section = signal<GovSectionId>("trust");
-  const activeHint = () => GOV_SECTIONS.find((s) => s.id === section())?.hint ?? "";
   effect(() => {
     connection();
     section();
     void refreshGovernanceAll();
   });
   return (
-    <Scroll class="min-h-0 flex-1 bg-transparent" testID="governance-scroll">
-      <View class="mx-auto w-full max-w-[880px] gap-4 px-8 pb-14 pt-5">
-        <View class="mb-1 gap-2">
-          <Text class="text-caption text-faint">治理 · {activeHint()}</Text>
-          <Text class="text-hero font-semibold tracking-[-0.03em] text-foreground">治理</Text>
-          <Text class="text-body leading-relaxed text-muted-foreground">
-            管好放权边界、长期规矩与记忆、专员手艺进化，以及每一次拍板的真实记录。
-          </Text>
-        </View>
-        <If when={isCollabOwner()}>
-          <View class="flex-row flex-wrap items-center gap-2 pb-1">
+    <Scroll class="min-h-0 flex-1 bg-background" testID="governance-scroll">
+      <View class="mx-auto w-full max-w-[920px] gap-4 px-8 pb-14 pt-4">
+        <View class="flex-row flex-wrap items-center justify-between gap-3">
+          <View class="flex-row flex-wrap items-center rounded-[8px] bg-secondary p-0.5">
             <Each of={GOV_SECTIONS} key={(x) => x.id}>
               {(x) => (
                 <BaseButton
                   testID={`gov-view-${x().id}`}
                   onPress={() => section.set(x().id)}
-                  class={`justify-center shrink-0 h-8 flex-row items-center rounded-full border px-3.5 transition-colors ${
-                    section() === x().id
-                      ? "border-primary bg-primary"
-                      : "border-border/70 bg-card hover:bg-secondary"
-                  }`}
+                  class={`h-7 flex-row items-center justify-center rounded-md px-3 transition-colors ${section() === x().id ? "bg-card" : ""}`}
                 >
-                  <Text class={`text-small font-medium ${section() === x().id ? "text-primary-foreground" : "text-foreground"}`}>
-                    {x().label}
-                  </Text>
+                  <Text class={`text-small leading-4 ${section() === x().id ? "font-semibold text-foreground" : "text-muted-foreground"}`}>{x().label}</Text>
                 </BaseButton>
               )}
             </Each>
           </View>
+          <View class="flex-row items-center gap-2">
+            <View class="size-1.5 rounded-full bg-primary" />
+            <Text class="text-caption text-faint">{isCollabOwner() ? "仅空间负责人可修改放权" : "成员只读"}</Text>
+          </View>
+        </View>
+
+        <If when={isCollabOwner()}>
           <If when={governanceLoadError() !== null}>
-            <View testID="gov-load-error" class="flex-row items-center gap-3 rounded-xl border border-approval/30 bg-approval/[0.07] px-3.5 py-2.5">
+            <View testID="gov-load-error" class="flex-row items-center gap-3 rounded-[10px] border border-approval/30 bg-approval/[0.07] px-3.5 py-2.5">
               <Text class="min-w-0 flex-1 text-caption leading-snug text-foreground">{governanceLoadError() ?? ""}</Text>
               <Button testID="gov-load-retry" label="重试" variant="secondary" size="xs" onPress={() => void refreshGovernanceAll()} />
             </View>
@@ -537,7 +483,6 @@ export function GovernancePanel() {
           <View class="gap-4">
             <If when={section() === "trust"}>
               <GatewaySection policy={gatewayPolicy} />
-              <CoderEnginesEntry />
             </If>
             <If when={section() === "memory"}>
               <MemoryManagerCard />
@@ -549,16 +494,14 @@ export function GovernancePanel() {
               <ExternalSessionsCard />
             </If>
             <If when={section() === "audit"}>
-              <AuditSection data={auditData} />
               <DataBackupCard />
+              <AuditSection data={auditData} />
             </If>
           </View>
         </If>
         <If when={!isCollabOwner()}>
-          <View testID="governance-owner-only-hint" class="rounded-xl border border-border/60 bg-secondary/40 px-4 py-3">
-            <Text class="text-small leading-relaxed text-muted-foreground">
-              全量审计记录、长期记忆与全局放权仅空间负责人可查看和管理；你仍可浏览任务、认领跟进并添加协作备注。
-            </Text>
+          <View testID="governance-owner-only-hint" class="rounded-[10px] border border-border/60 bg-card px-4 py-3">
+            <Text class="text-small leading-relaxed text-muted-foreground">全量审计记录、长期记忆与全局放权仅空间负责人可查看和管理；你仍可浏览任务、认领跟进并添加协作备注。</Text>
           </View>
         </If>
       </View>

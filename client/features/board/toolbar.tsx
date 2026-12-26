@@ -1,20 +1,22 @@
 import { createMotion, Text, View, signal } from "nsh";
-import { Button as BaseButton, Input, Tab, Tabs } from "nsh/base";
+import { Button as BaseButton, Input } from "nsh/base";
 import { Icon } from "../../ui/icon";
 import { CSS_SPRING } from "../../ui/foundation/motion";
 import { hapticSelection } from "../../ui/foundation/native";
-import { archivingFailed, archiveFailedTasks, botById, botFilter, collabState, filter, isViewer, query, refresh, searchRef, setFilter, tasks, visibleTasks, type FilterId } from "../state/store";
+import { HintTooltip } from "../../ui/tooltip";
+import { archivingFailed, archiveFailedTasks, botFilter, collabState, filter, isViewer, query, refresh, searchRef, setFilter, tasks, visibleTasks, type FilterId } from "../state/store";
 import { onlyMine } from "./task-list";
 
 /**
- * 筛选与搜索（v32「清风」）：原生 Tabs 弹簧滑动的白瓷分段胶囊 + 柔雾圆角搜索框。
+ * 筛选与搜索（v3）：纸感纯文字标签 + 细墨下划线，下方浅灰搜索槽与安静计数行。
+ * 保留 filter-* / search / filter-only-mine / archive-failed-btn / refresh 全部测试契约。
  */
 
 const FILTERS: { id: FilterId; label: string }[] = [
   { id: "all", label: "全部" },
   { id: "approval", label: "待批" },
   { id: "running", label: "进行" },
-  { id: "done", label: "结束" },
+  { id: "done", label: "已结束" },
   { id: "archived", label: "归档" },
 ];
 
@@ -31,68 +33,97 @@ export function Toolbar() {
     const n = onlyMine() ? listMineCount() : visibleTasks().length;
     return query().trim() ? `${n} 个结果` : `${n} 个任务`;
   };
+  const approvalCount = () => tasks().filter((t) => !t.archived && t.state === "needs_approval").length;
 
   return (
-    <View class="shrink-0 px-4 pb-2.5">
-      <View class="flex-row items-center gap-2">
-        <Tabs
-          orientation="horizontal"
-          accessibilityLabel="任务筛选"
-          class="h-8 min-w-0 flex-1 flex-row items-center rounded-lg bg-secondary p-0.5"
-          indicatorClass="inset-y-0.5 rounded-md bg-card"
-          indicatorStyle={{ boxShadow: "0 1px 2px rgba(22, 28, 25, 0.08)" }}
-        >
+    <View class="shrink-0">
+      {/* 下划线文字筛选条 */}
+      <View class="h-[34px] flex-row items-center justify-between border-b border-border/50 px-3.5">
+        <View class="h-full flex-row items-center gap-4">
           <Each of={FILTERS} key={(f) => f.id}>
             {(f) => {
               const on = () => filter() === f().id && botFilter() === null;
               return (
-                <Tab
+                <BaseButton
                   testID={`filter-${f().id}`}
-                  selected={on()}
                   onPress={() => {
                     hapticSelection();
                     botFilter.set(null);
                     setFilter(f().id);
                   }}
-                  class="h-7 flex-1 flex-row items-center justify-center rounded-md"
-                  style={{ transitionTimingFunction: CSS_SPRING.press }}
+                  class="relative h-full flex-row items-center justify-center gap-1 transition-opacity hover:opacity-80"
                 >
-                  <Text class={`text-small leading-4 ${on() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
+                  <Text class={`text-[12.5px] leading-4 ${on() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                     {f().label}
                   </Text>
-                </Tab>
+                  <If when={f().id === "approval" && approvalCount() > 0}>
+                    <Text class="text-[11px] font-semibold tabular-nums leading-4 text-approval">{approvalCount()}</Text>
+                  </If>
+                  <If when={on()}>
+                    <View class="absolute bottom-0 left-1/2 h-[2.5px] w-4 -translate-x-1/2 rounded-[2px] bg-primary" />
+                  </If>
+                </BaseButton>
               );
             }}
           </Each>
-        </Tabs>
-
+        </View>
         <BaseButton
           testID="refresh"
           accessibilityLabel="刷新看板"
+          tooltip={<HintTooltip text="刷新看板" placement="bottom" />}
           onPress={() => {
             void spin.play({ duration: 420, keyframes: { rotate: [0, 360] } });
             void refresh();
           }}
-          class="flex-row size-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-secondary"
+          class="size-7 shrink-0 flex-row items-center justify-center rounded-md hover:bg-secondary"
+          style={{ transitionTimingFunction: CSS_SPRING.press }}
         >
           <View style={spin.style}>
-            <Icon name="breeze-refresh" class="size-4 tint-muted-foreground" />
+            <Icon name="breeze-refresh" class="size-3.5 tint-muted-foreground" />
           </View>
         </BaseButton>
       </View>
 
-      <View class="mt-2 flex-row items-center justify-between gap-2 px-0.5">
+      {/* 搜索槽 + 我负责 */}
+      <View class="flex-row items-center gap-2 px-3 pb-2 pt-2">
+        <View class="h-8 min-w-0 flex-1 flex-row items-center gap-2 rounded-[8px] bg-secondary/80 px-2.5">
+          <Icon name="breeze-search" class="size-3.5 shrink-0 tint-faint" />
+          <Input
+            ref={searchRef}
+            testID="search"
+            value={query()}
+            onChange={({ value }) => query.set(value)}
+            placeholder="搜索任务、正文或专员"
+            class="h-8 min-w-0 flex-1 bg-transparent px-0 text-[12px] text-foreground placeholder:text-faint"
+          />
+          <If when={query().length > 0}>
+            <BaseButton
+              testID="search-clear"
+              accessibilityLabel="清空搜索"
+              onPress={() => query.set("")}
+              class="size-5 shrink-0 flex-row items-center justify-center rounded-full hover:bg-foreground/10"
+            >
+              <Icon name="breeze-x" class="size-3 tint-muted-foreground" />
+            </BaseButton>
+          </If>
+        </View>
+        <BaseButton
+          testID="filter-only-mine"
+          onPress={() => onlyMine.set(!onlyMine())}
+          class={`h-8 shrink-0 flex-row items-center justify-center rounded-[8px] px-2 transition-colors ${onlyMine() ? "bg-selected" : "hover:bg-secondary"}`}
+        >
+          <Text class={`text-caption leading-4 ${onlyMine() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>我负责</Text>
+        </BaseButton>
+      </View>
+
+      {/* 计数与批量归档小字行：满足计数与失败归档断言，视觉收敛为一行弱字 */}
+      <View class="min-h-5 flex-row items-center justify-between gap-2 px-4 pb-1">
         <View class="flex-row items-center gap-2">
-          <Text class="text-caption tabular-nums text-faint">{count()}</Text>
-          <BaseButton
-            testID="filter-only-mine"
-            onPress={() => onlyMine.set(!onlyMine())}
-            class={`justify-center h-5 flex-row items-center rounded-md px-2 transition-colors ${onlyMine() ? "bg-primary/15" : "hover:bg-secondary"}`}
-          >
-            <Text class={`text-caption leading-4 ${onlyMine() ? "font-semibold text-primary" : "text-muted-foreground"}`}>我负责</Text>
-          </BaseButton>
-          <If when={filter() !== "all" || botFilter() !== null || onlyMine()}>
-            <Text class="text-caption text-muted-foreground">· 筛选中</Text>
+          <Text class="text-[11px] tabular-nums text-faint">{count()}</Text>
+          <If when={botFilter() !== null}>
+            <BaseButton testID="clear-bot-filter" onPress={() => botFilter.set(null)} class="flex-row items-center gap-1 rounded px-1 hover:bg-secondary">
+              <Text class="text-[11px] text-muted-foreground">{`只看专员（点清除）`}</Text>
+            </BaseButton>
           </If>
         </View>
         <If when={failedCount() > 0 && !isViewer()}>
@@ -101,9 +132,9 @@ export function Toolbar() {
               <BaseButton
                 testID="archive-failed-cancel"
                 onPress={() => confirmArchive.set(false)}
-                class="flex-row justify-center h-5 items-center rounded px-1"
+                class="h-5 flex-row items-center rounded px-1"
               >
-                <Text class="text-caption text-muted-foreground">取消</Text>
+                <Text class="text-[11px] text-muted-foreground">取消</Text>
               </BaseButton>
             </If>
             <BaseButton
@@ -119,52 +150,15 @@ export function Toolbar() {
                 confirmArchive.set(false);
                 void archiveFailedTasks();
               }}
-              class="justify-center h-5 flex-row items-center rounded px-1.5 transition-colors hover:bg-secondary"
+              class="h-5 flex-row items-center rounded px-1 hover:bg-secondary"
             >
-              <Text class={`text-caption ${confirmArchive() ? "font-medium text-destructive" : "text-faint"}`}>
+              <Text class={`text-[11px] ${confirmArchive() ? "font-medium text-destructive" : "text-faint"}`}>
                 {archivingFailed() ? "归档中…" : confirmArchive() ? `确认归档 ${failedCount()} 条失败？` : `归档 ${failedCount()} 条失败`}
               </Text>
             </BaseButton>
           </View>
         </If>
       </View>
-
-      <View class="mt-1.5 h-8 w-full flex-row items-center gap-2 rounded-lg border border-border/60 bg-transparent px-2.5 transition-colors duration-150 focus-within:border-signal/40 focus-within:bg-background/50">
-        <Icon name="breeze-search" class="size-3.5 shrink-0 tint-muted-foreground" />
-        <Input
-          ref={searchRef}
-          testID="search"
-          value={query()}
-          onChange={({ value }) => query.set(value)}
-          placeholder="搜索"
-          class="h-8 min-w-0 flex-1 bg-transparent px-0 text-small text-foreground placeholder:text-faint"
-        />
-        <If when={query().length > 0}>
-          <BaseButton
-            testID="search-clear"
-            accessibilityLabel="清空搜索"
-            onPress={() => query.set("")}
-            class="flex-row size-5 shrink-0 items-center justify-center rounded-full hover:bg-foreground/10"
-          >
-            <Icon name="breeze-x" class="size-3 tint-muted-foreground" />
-          </BaseButton>
-        </If>
-      </View>
-
-      <If when={botFilter() !== null}>
-        <View class="flex-row items-center gap-2 pt-2">
-          <Text class="text-caption text-muted-foreground">只看专员</Text>
-          <Text class="text-caption font-semibold text-signal-ink">{botById(botFilter() ?? "")?.name ?? ""}</Text>
-          <BaseButton
-            testID="clear-bot-filter"
-            accessibilityLabel="清除助手筛选"
-            onPress={() => botFilter.set(null)}
-            class="flex-row size-5 items-center justify-center rounded-full hover:bg-foreground/10"
-          >
-            <Icon name="breeze-x" class="size-3 tint-muted-foreground" />
-          </BaseButton>
-        </View>
-      </If>
     </View>
   );
 }

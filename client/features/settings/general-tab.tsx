@@ -20,7 +20,10 @@ const SHORTCUTS: Array<{ label: string; keys: string }> = [
   { label: "聚焦派活框", keys: keymap.label("mod+shift+k") },
   { label: "搜索任务", keys: keymap.label("mod+f") },
   { label: "筛选全部 / 待批 / 进行 / 结束", keys: `${keymap.label("mod+1")}–4` },
-  { label: "批准当前任务", keys: keymap.label("mod+enter") },
+  { label: "切换五个主页面", keys: `${keymap.label("alt+1")}–5` },
+  { label: "上一项 / 下一项任务", keys: `${keymap.label("alt+up")} / ${keymap.label("alt+down")}` },
+  { label: "返回上一处 / 收起详情", keys: keymap.label("mod+[") },
+  { label: "批准当前任务（含此刻）", keys: keymap.label("mod+enter") },
   { label: "拒绝当前任务", keys: keymap.label("mod+backspace") },
 ];
 

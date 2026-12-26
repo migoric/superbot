@@ -278,9 +278,13 @@ export async function prepareRedispatchEdit(id: string): Promise<void> {
 }
 
 
+/** 正在提交审批决定的任务 id（按钮可据此显示处理中并防连点） */
+export const decisionBusyId = signal<string | null>(null);
+
 async function decide(id: string, allow: boolean, reason?: string): Promise<boolean> {
   const task = tasks().find((t) => t.id === id);
   if (!task || task.pending.length === 0) return false;
+  if (decisionBusyId() === id) return false;
   if (isViewer()) {
     const msg = "只读成员不能审批任务，可在任务详情里添加协作备注";
     syncError.set(msg);
@@ -296,6 +300,7 @@ async function decide(id: string, allow: boolean, reason?: string): Promise<bool
   actionError.set(null);
   const decisions: Record<string, boolean> = {};
   for (const p of task.pending) decisions[p.id] = allow;
+  decisionBusyId.set(id);
   try {
     await postDecision(id, decisions, HOST_PHONE ? "phone" : "mac", reason);
     hapticNotify(allow ? "success" : "warning");
@@ -313,6 +318,8 @@ async function decide(id: string, allow: boolean, reason?: string): Promise<bool
     syncError.set(messageOf(e));
     actionError.set(messageOf(e));
     return false;
+  } finally {
+    decisionBusyId.set(null);
   }
 }
 

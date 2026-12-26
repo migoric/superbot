@@ -1,6 +1,7 @@
-import { Scroll, Text, View, signal } from "nsh";
+import { Image, Scroll, Text, View } from "nsh";
 import type { MenuButtonItem } from "nsh/base";
 import { Button as BaseButton, ContextMenu, Dialog, Input, MenuItem, MenuSeparator } from "nsh/base";
+import botanicalSpotImg from "../../assets/illustrations/botanical-spot.png";
 import { BotAvatar } from "../../ui/avatar";
 import { ProgressiveBlur } from "../../ui/blur";
 import { Icon } from "../../ui/icon";
@@ -20,10 +21,12 @@ import {
   closeRenameTask,
   connection,
   elapsed,
+  formatClock,
   isTaskActive,
   openRenameTask,
   openTaskInDesktop,
   hasMoreOlder,
+  onlyMine,
   loadOlderTasks,
   query,
   redispatch,
@@ -62,8 +65,8 @@ const MENU_END = "opacity-0 scale-[0.98]";
 const MENU_ITEM =
   "h-8 flex-row items-center gap-2 rounded-xl px-2.5 text-small text-foreground transition-colors duration-100 hover:bg-accent focus:bg-accent active:bg-selected";
 
-/** 「我负责」本地筛选：跨列表视图保留开关状态 */
-export const onlyMine = signal(false);
+/** 「我负责」筛选信号统一由 board-store 持有；此处再导出兼容旧 import 路径 */
+export { onlyMine };
 
 const listBaseTasks = (): Task[] => {
   const mine = onlyMine();
@@ -121,15 +124,15 @@ function TaskRow(props: { task: () => Task; index: number }) {
   };
 
   const row = (
-    <View class="px-2.5 pb-0.5" style={enter.style}>
+    <View class="px-2 py-0.5" style={enter.style}>
       <BaseButton
         testID={`task-${task().id}`}
         onPress={() => {
           if (!selected()) hapticSelection();
           selectTask(task().id);
         }}
-        class={`w-full flex-row items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors duration-150 ${
-          selected() ? "bg-selected" : "hover:bg-secondary/70"
+        class={`w-full flex-row items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 ${
+          selected() ? "bg-selected" : "hover:bg-secondary/60"
         }`}
       >
         <BotAvatar
@@ -137,61 +140,53 @@ function TaskRow(props: { task: () => Task; index: number }) {
           mood={taskMood(task())}
           name={bot()?.name}
           botId={bot()?.id}
-          size="sm"
+          pixelSize={34}
         />
-        <View class="min-w-0 flex-1 gap-1">
+        <View class="min-w-0 flex-1 gap-0.5">
           <Text
-            class={`truncate text-body leading-5 ${selected() ? "font-semibold" : "font-medium"} text-foreground`}
+            class={`truncate text-[12.8px] leading-[18px] ${selected() ? "font-semibold" : "font-medium"} text-foreground`}
             style={{ numberOfLines: 1 }}
           >
             {task().title}
           </Text>
-          <View class="flex-row items-center gap-1.5">
-            <Text class="shrink-0 text-caption leading-4 text-muted-foreground">{bot()?.name ?? "中枢"}</Text>
-            <Text class="shrink-0 text-caption leading-4 text-faint">·</Text>
+          <View class="flex-row items-center gap-1">
             <If when={task().pinned === true}>
-              <Text class="shrink-0 text-[10px] font-medium leading-4 text-signal-ink">置顶</Text>
-              <Text class="shrink-0 text-caption leading-4 text-faint">·</Text>
+              <Text class="shrink-0 text-[10px] leading-4 text-muted-foreground">置顶</Text>
+              <Text class="shrink-0 text-[11px] leading-4 text-faint">·</Text>
             </If>
-            <If when={task().source === "automation"}>
-              <View class="shrink-0 rounded bg-signal/10 px-1.5 py-px">
-                <Text class="text-[10px] font-medium leading-4 text-signal-ink">定时</Text>
-              </View>
+            <Text class="shrink-0 text-[11px] leading-4 text-muted-foreground">{bot()?.name ?? "中枢"}</Text>
+            <If when={task().source === "automation" || task().taskSource === "automation"}>
+              <Text class="shrink-0 text-[11px] leading-4 text-faint">· 定时</Text>
             </If>
             <If when={(task().collab?.assigneeName ?? "") !== ""}>
-              <View class="shrink-0 rounded bg-primary/10 px-1.5 py-px">
-                <Text testID={`task-assignee-badge-${task().id}`} class="text-[10px] font-medium leading-4 text-primary">{task().collab?.assigneeName ?? ""}</Text>
-              </View>
+              <Text testID={`task-assignee-badge-${task().id}`} class="shrink-0 text-[11px] leading-4 text-muted-foreground">
+                {`· ${task().collab?.assigneeName ?? ""}`}
+              </Text>
             </If>
             <If when={(task().collab?.notesCount ?? 0) > 0}>
-              <Text testID={`task-notes-badge-${task().id}`} class="shrink-0 text-[10px] leading-4 text-muted-foreground">{`备注 ${task().collab?.notesCount ?? 0}`}</Text>
+              <Text testID={`task-notes-badge-${task().id}`} class="shrink-0 text-[11px] leading-4 text-faint">{`· 备注 ${task().collab?.notesCount ?? 0}`}</Text>
             </If>
             <Text
-              class={`min-w-0 flex-1 truncate text-caption leading-4 ${task().state === "failed" ? "text-muted-foreground" : "text-faint"}`}
+              class="min-w-0 flex-1 truncate text-[11px] leading-4 text-faint"
               style={{ numberOfLines: 1 }}
             >
-              {summaryOf(task())}
+              {`· ${summaryOf(task())}`}
             </Text>
           </View>
         </View>
 
         <View class="shrink-0 flex-row items-center gap-1.5">
-          <If
-            when={waiting()}
-            else={
-              <View class="flex-row items-center gap-1.5">
-                <If when={task().state === "failed"}>
-                  <View class={`size-1.5 rounded-full ${task().cancelled ? "bg-faint" : "bg-failed"}`} />
-                </If>
-                <Text class="text-caption tabular-nums leading-4 text-faint">{elapsed(task())}</Text>
-              </View>
-            }
-          >
-            <View class="flex-row items-center gap-1">
-              <View class="size-1.5 rounded-full bg-approval" />
-              <Text class="text-caption font-medium leading-4 text-approval">待批</Text>
-            </View>
+          <If when={task().state === "failed"}>
+            <View class={`size-1.5 rounded-full ${task().cancelled ? "bg-faint" : "bg-failed"}`} />
           </If>
+          <If when={waiting()}>
+            <View class="size-1.5 rounded-full bg-approval" />
+          </If>
+          <Text class="text-[11px] tabular-nums leading-4 text-faint">
+            {task().state === "done" || task().state === "failed"
+              ? formatClock(task().finishedAt ?? task().createdAt)
+              : elapsed(task())}
+          </Text>
         </View>
       </BaseButton>
     </View>
@@ -271,17 +266,18 @@ function TaskRow(props: { task: () => Task; index: number }) {
 
 function Section(props: { id: string; title: string; match: (t: Task) => boolean }) {
   const rows = () => listBaseTasks().filter(props.match);
-  const amber = () => props.id === "approval";
+  const dotColor = () => (props.id === "approval" ? "bg-approval" : props.id === "running" ? "bg-primary" : "");
   return (
     <If when={rows().length > 0}>
-      <View class="pt-3.5">
-        <View class="h-6 flex-row items-center gap-1.5 px-4 pb-1">
-          <Text class={`shrink-0 text-caption font-medium ${amber() ? "text-approval" : "text-muted-foreground"}`}>
-            {props.title}
-          </Text>
-          <Text class="shrink-0 text-caption tabular-nums text-faint">
-            {rows().length}
-          </Text>
+      <View class="pt-2.5">
+        <View class="h-6 flex-row items-center justify-between px-4 pb-0.5">
+          <View class="flex-row items-center gap-1.5">
+            <If when={props.id !== "ended"}>
+              <View class={`size-1.5 rounded-full ${dotColor()}`} />
+            </If>
+            <Text class="shrink-0 text-[11px] font-semibold text-muted-foreground">{props.title}</Text>
+          </View>
+          <Text class="shrink-0 text-[11px] tabular-nums text-faint">{rows().length}</Text>
         </View>
         <View>
           <Each of={rows()} key={(t) => t.id}>
@@ -318,8 +314,9 @@ function Empty() {
   const enter = springRise({ distance: 6 });
   return (
     <If when={listBaseTasks().length === 0 && connection() !== "connecting"}>
-      <View class="items-center px-6 py-14" style={enter.style}>
-        <Text class="text-body font-semibold text-foreground">{searching() ? "没有匹配的任务" : "这里还没有任务"}</Text>
+      <View class="items-center px-6 py-10" style={enter.style}>
+        <Image src={botanicalSpotImg} style={{ width: 112, height: 112, objectFit: "contain" }} />
+        <Text class="mt-1 text-body font-semibold text-foreground">{searching() ? "没有匹配的任务" : "这里还没有任务"}</Text>
         <Text class="mt-1.5 text-center text-small leading-relaxed text-muted-foreground">
           {onlyMine() && !query().trim() ? "「我负责」筛选开启中，还没有指派给你的任务" : searching() ? "换个关键词，或者清空搜索" : "在上面输入一句话，或点右上角「快捷派活」，它就会出现在这里"}
         </Text>

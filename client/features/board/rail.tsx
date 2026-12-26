@@ -1,4 +1,4 @@
-import { platform, Text, View } from "nsh";
+import { createMotion, platform, Text, View } from "nsh";
 import { Button as BaseButton, Tab, Tabs } from "nsh/base";
 import { BrandMark } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icon";
@@ -48,28 +48,38 @@ export function Rail() {
       <Tabs
         orientation="vertical"
         accessibilityLabel="主导航"
-        class="w-full flex-col items-stretch gap-0.5 px-2.5"
-        indicatorClass="inset-x-2.5 rounded-xl bg-card"
-        indicatorStyle={{ boxShadow: "0 1px 3px rgba(22, 28, 25, 0.08), 0 0 0 1px rgba(22, 28, 25, 0.03)" }}
+        class="w-full flex-col items-stretch gap-1 px-2.5"
+        indicatorClass="inset-x-2.5 rounded-[10px] bg-selected"
       >
         <Each of={ITEMS} key={(item) => item.id}>
           {(item) => {
             const active = () => view() === item().id;
+            const iconScale = createMotion({});
             return (
               <Tab
                 testID={item().testID}
                 selected={active()}
                 onPress={() => {
                   if (!active()) hapticSelection();
+                  void iconScale.play({
+                    spring: { stiffness: 380, damping: 24, mass: 0.8 },
+                    keyframes: [
+                      { scale: 1 },
+                      { scale: 1.14 },
+                      { scale: 1 },
+                    ],
+                  });
                   item().go();
                 }}
-                class="h-[52px] w-full flex-col items-center justify-center gap-1 rounded-xl transition-transform"
+                class="h-[50px] w-full flex-col items-center justify-center gap-1 rounded-[10px] transition-transform active:scale-95"
                 style={{ transitionTimingFunction: CSS_SPRING.press }}
               >
-                <Icon
-                  name={item().icon}
-                  class={`size-[19px] ${active() ? "tint-foreground" : "tint-muted-foreground"}`}
-                />
+                <View style={iconScale.style}>
+                  <Icon
+                    name={item().icon}
+                    class={`size-[19px] ${active() ? "tint-primary" : "tint-muted-foreground"}`}
+                  />
+                </View>
                 <Text
                   class={`text-[11px] leading-4 ${
                     active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"

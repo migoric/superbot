@@ -34,7 +34,6 @@ import { Button } from "./ui/button";
 import { BotAvatar } from "./ui/avatar";
 import { Icon } from "./ui/icon";
 import { Toaster } from "./ui/toast";
-import { SHADOW_CARD } from "./ui/foundation/atmosphere";
 import { CSS_SPRING, SPRING } from "./ui/foundation/motion";
 import { hapticImpact, hapticSelection } from "./ui/foundation/native";
 import {
@@ -162,9 +161,9 @@ function showMain() {
 }
 
 const SECTION_NAME: Record<string, string> = {
-  tasks: "全部任务",
+  tasks: "任务",
   now: "此刻",
-  hive: "专员团队",
+  hive: "专员",
   automations: "自动化",
   governance: "治理",
 };
@@ -185,10 +184,10 @@ function ContextAction(props: {
       }}
       class={`h-8 flex-row items-center justify-center px-3.5 transition-all ${
         kind() === "primary"
-          ? "rounded-full bg-primary hover:opacity-95"
+          ? "rounded-[8px] bg-primary hover:opacity-95"
           : kind() === "outline"
-            ? "rounded-lg border border-border bg-card hover:bg-secondary/70"
-            : "rounded-lg hover:bg-foreground/[0.05]"
+            ? "rounded-[8px] border border-border/80 bg-card hover:bg-secondary/70"
+            : "rounded-[8px] hover:bg-foreground/[0.05]"
       }`}
       style={{ transitionTimingFunction: CSS_SPRING.press }}
     >
@@ -224,7 +223,7 @@ function ContextBar() {
           testID="quick-open-top"
           accessibilityLabel="快捷派活（⇧⌘Space）"
           onPress={() => openQuick()}
-          class="size-8 flex-row items-center justify-center rounded-full hover:bg-foreground/[0.06] active:scale-95"
+          class="size-8 flex-row items-center justify-center rounded-[8px] transition-transform hover:bg-secondary active:scale-95"
         >
           <Icon name="zap" class="size-4 tint-muted-foreground" />
         </BaseButton>
@@ -260,7 +259,7 @@ function TasksWorkspace() {
   return (
     <View
       testID="tasks-workspace"
-      class="min-h-0 flex-1 flex-row px-5 pb-5 pt-0.5"
+      class="min-h-0 flex-1 flex-row bg-card"
       onLayout={(e) => {
         const w = e.bounds.size.width;
         if (w > 0 && Math.abs(wsW() - w) > 0.5) wsW.set(w);
@@ -269,7 +268,7 @@ function TasksWorkspace() {
       <ResizablePanelGroup
         axis="horizontal"
         class="min-h-0 flex-1"
-        handleClass="bg-transparent transition-colors group-hover:bg-signal/15 group-active:bg-signal/30"
+        handleClass="w-[1px] bg-border/60 transition-colors group-hover:bg-primary/40 group-active:bg-primary/60"
         handleAccessibilityLabel="拖动调整任务列表宽度"
         onResize={({ sizes }) => {
           const first = sizes[0];
@@ -279,18 +278,14 @@ function TasksWorkspace() {
           void Storage.setItem(LEFT_PANE_WIDTH_KEY, String(rounded)).catch(() => undefined);
         }}
       >
-        <ResizablePanel size={leftW()} minSize={284} maxSize={480} fixed class="h-full">
-          <View
-            testID="task-list-pane"
-            class="h-full w-full flex-col overflow-hidden rounded-[18px] border border-border/70 bg-card"
-            style={{ boxShadow: SHADOW_CARD }}
-          >
+        <ResizablePanel size={leftW()} minSize={284} maxSize={420} fixed class="h-full">
+          <View testID="task-list-pane" class="h-full w-full flex-col bg-card">
             <Composer compact />
             <Toolbar />
             <TaskList />
-            <View class="shrink-0 gap-1.5 border-t border-border/60 px-3 py-2.5">
-              <View class="flex-row items-center justify-between px-1">
-                <Text class="text-[10px] font-medium leading-3 text-faint">按专员筛选</Text>
+            <View class="shrink-0 gap-1 border-t border-border/50 px-2.5 py-2">
+              <View class="flex-row items-center justify-between px-1.5">
+                <Text class="text-[10px] leading-3 text-faint">按专员筛选</Text>
                 <If when={botFilter() !== null}>
                   <BaseButton testID="roster-filter-clear" onPress={() => botFilter.set(null)} class="h-4 px-1">
                     <Text class="text-[10px] leading-3 text-primary">取消筛选</Text>
@@ -306,7 +301,7 @@ function TasksWorkspace() {
                         placement="top"
                         offset={8}
                         openDelay={350}
-                        popupClass="w-56 rounded-2xl border border-border bg-popover p-3.5 shadow-xl"
+                        popupClass="w-56 rounded-[12px] border border-border bg-popover p-3"
                         trigger={
                           <BaseButton
                             testID={`roster-filter-${b().id}`}
@@ -314,29 +309,26 @@ function TasksWorkspace() {
                               hapticSelection();
                               botFilter.set(active() ? null : b().id);
                             }}
-                            class={`justify-center h-7 flex-row items-center gap-1 rounded-full border px-1.5 transition-all ${
-                              active() ? "border-primary/35 bg-primary/12" : "border-transparent hover:bg-secondary/70"
+                            class={`h-6 flex-row items-center gap-1 rounded-md px-1.5 transition-colors ${
+                              active() ? "bg-selected" : "hover:bg-secondary/70"
                             }`}
                             style={{ transitionTimingFunction: CSS_SPRING.press }}
                           >
-                            <View class="size-4 items-center justify-center rounded-full overflow-hidden">
-                              <BotAvatar hue={b().hue} mood="idle" name={b().name} botId={b().id} pixelSize={16} />
-                            </View>
-                            <Text class={`text-caption leading-4 ${active() ? "font-semibold text-primary" : "font-medium text-muted-foreground"}`}>
+                            <BotAvatar hue={b().hue} mood="idle" name={b().name} botId={b().id} pixelSize={16} />
+                            <Text class={`text-[11px] leading-4 ${active() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
                               {b().name}
                             </Text>
                           </BaseButton>
                         }
                       >
-                        <View class="w-full gap-1.5">
+                        <View class="w-full gap-1">
                           <View class="flex-row items-center justify-between">
                             <Text class="text-small font-semibold text-popover-foreground">{b().name}</Text>
-                            <Text class="text-caption text-signal-ink">
+                            <Text class="text-caption text-muted-foreground">
                               {activeCountOf(b().id) > 0 ? `${activeCountOf(b().id)} 单在办` : "空闲"}
                             </Text>
                           </View>
                           <Text class="text-caption leading-4 text-muted-foreground">{b().role || "团队专员"}</Text>
-                          <Text class="text-caption leading-4 text-faint">点击只看它的任务，再点一次恢复全部</Text>
                         </View>
                       </HoverCard>
                     );
@@ -344,18 +336,14 @@ function TasksWorkspace() {
                 </Each>
               </View>
               <If when={coderHint() !== null}>
-                <Text testID="coder-hint" class="text-caption leading-4 text-approval">{coderHint() ?? ""}</Text>
+                <Text testID="coder-hint" class="px-1.5 text-caption leading-4 text-approval">{coderHint() ?? ""}</Text>
               </If>
             </View>
           </View>
         </ResizablePanel>
 
         <ResizablePanel minSize={420} class="h-full">
-          <View
-            testID="inspector-pane"
-            class="h-full w-full flex-col overflow-hidden rounded-[18px] border border-border/70 bg-card"
-            style={{ boxShadow: SHADOW_CARD }}
-          >
+          <View testID="inspector-pane" class="h-full w-full flex-col bg-card">
             <Inspector />
           </View>
         </ResizablePanel>

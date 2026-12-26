@@ -39,6 +39,7 @@ import users from "../assets/icons/users.svg";
 import calendar from "../assets/icons/calendar.svg";
 import sliders from "../assets/icons/sliders.svg";
 import mic from "../assets/icons/mic.svg";
+import play from "../assets/icons/play.svg";
 import wifi from "../assets/icons/wifi.svg";
 import breeze_grid from "../assets/icons/breeze-grid.svg";
 import breeze_spark from "../assets/icons/breeze-spark.svg";
@@ -115,6 +116,7 @@ const ICONS = {
   calendar,
   sliders,
   mic,
+  play,
   wifi,
   "breeze-grid": breeze_grid,
   "breeze-spark": breeze_spark,

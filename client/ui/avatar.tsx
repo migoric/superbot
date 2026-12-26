@@ -146,7 +146,9 @@ export function BotAvatar(props: {
       ? "bg-approval"
       : props.mood === "failed"
         ? "bg-failed"
-        : "";
+        : props.mood === "working"
+          ? "bg-primary"
+          : "";
 
   return (
     <View
@@ -158,24 +160,11 @@ export function BotAvatar(props: {
         filter: `drop-shadow(0 ${Math.max(2, Math.round(px() * 0.09))}px ${Math.max(4, Math.round(px() * 0.16))}px rgba(18, 34, 29, 0.14))`,
       }}
     >
-      <If when={ident().custom}>
-        <View
-          class="absolute rounded-full"
-          style={{
-            width: px() * 0.82,
-            height: px() * 0.82,
-            borderRadius: px(),
-            backgroundColor: `${ident().color}14`,
-            borderWidth: 1.5,
-            borderColor: `${ident().color}66`,
-          }}
-        />
-      </If>
       <Image src={src()} style={{ width: px(), height: px() }} />
       <If when={dot() !== ""}>
         <View
-          class={`absolute bottom-0 right-0 size-2 rounded-full border-[1.5px] border-card ${dot()}`}
-          style={{ pointerEvents: "none" }}
+          class={`absolute bottom-0 right-0 rounded-full border-[1.5px] border-card ${dot()}`}
+          style={{ width: px() >= 40 ? 9 : 8, height: px() >= 40 ? 9 : 8, pointerEvents: "none" }}
         />
       </If>
     </View>

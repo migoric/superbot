@@ -76,6 +76,9 @@ export const botFilter = signal<string | null>(null);
 
 export const selectedId = signal<string | null>(null);
 
+/** 「我负责」筛选：提升到 store 层，跨页打开任务时可正确判断目标是否会被它挡住 */
+export const onlyMine = signal(false);
+
 export const query = signal("");
 /** 手机端：列表 / 详情两个页面 */
 
@@ -474,15 +477,30 @@ export function visibleTasks(): Task[] {
   );
 }
 
-/** 选中的任务；它被筛掉时退回到列表里的第一条，详情永远说的是屏幕上看得见的任务。 */
+/** 在全量缓存（看板、归档缓存、远端搜索、详情缓存）里按 id 解析任务，绝不因当前筛选挡住就串成别的任务 */
+function findTaskAnywhere(id: string): Task | undefined {
+  const direct = tasks().find((t) => t.id === id) ?? archivedCache().find((t) => t.id === id);
+  if (direct) return direct;
+  const remote = remoteSearchRecords().find((r) => r.taskId === id);
+  if (remote) return taskFromRecord(remote);
+  const rec = taskDetails()[id];
+  return rec ? taskFromRecord(rec) : undefined;
+}
 
+/**
+ * 选中的任务：
+ * - 显式指定了 selectedId 时只解析该 id（归档 / 未翻页 / 搜索外的任务也能打开，找不到不静默回退成列表第一条）；
+ * - selectedId 为 null 且未主动收起详情时，才按列表第一条做初始兜底。
+ */
 export function selectedTask(): Task | undefined {
   if (detailDismissed()) return undefined;
-  const list = visibleTasks();
   const id = selectedId();
-  const base = list.find((t) => t.id === id) ?? list[0];
-  if (!base) return undefined;
-  return withDetail(base);
+  if (id !== null) {
+    const found = findTaskAnywhere(id);
+    return found ? withDetail(found) : undefined;
+  }
+  const first = visibleTasks()[0];
+  return first ? withDetail(first) : undefined;
 }
 
 /** 把 /tasks/:id 拉到的完整详情（trace 推导出的 steps/sessions、deliberation）合并进列表项，列表最新状态优先 */
@@ -660,6 +678,7 @@ registerBoardExports({
   loadOlderTasks,
   loadTaskDetail,
   messageOf,
+  onlyMine,
   query,
   refresh,
   refreshAutomationsNow,
