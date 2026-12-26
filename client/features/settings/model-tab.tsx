@@ -6,6 +6,7 @@ import { fetchAppSettings, patchAppSettings } from "../core/api";
 import { isCollabOwner } from "../state/store";
 import { routerConfig } from "../state/router-config";
 import { RouterModelCard } from "./code-tab";
+import { McpReverseCard, McpServersCard } from "./mcp-cards";
 
 function MemberModelCard() {
   const cfg = () => routerConfig();
@@ -95,6 +96,8 @@ export function ModelTab() {
       <If when={isCollabOwner()} else={<MemberModelCard />}>
         <RouterModelCard />
         <UtilityGuardCard />
+        <McpServersCard />
+        <McpReverseCard />
       </If>
     </View>
   );

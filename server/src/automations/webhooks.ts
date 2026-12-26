@@ -20,6 +20,7 @@ interface WebhookEntry {
   lastTriggeredAt: number | null;
   lastTaskId: string | null;
   triggerCount: number;
+  targetTaskId?: string;
 }
 
 export interface WebhookDto {
@@ -35,6 +36,7 @@ export interface WebhookDto {
   lastTaskId: string | null;
   triggerCount: number;
   path: string;
+  targetTaskId?: string;
 }
 
 let memoryEntries: WebhookEntry[] = [];
@@ -84,6 +86,7 @@ function dto(entry: WebhookEntry): WebhookDto {
     lastTaskId: entry.lastTaskId,
     triggerCount: entry.triggerCount,
     path: `/hooks/${entry.id}`,
+    ...(entry.targetTaskId ? { targetTaskId: entry.targetTaskId } : {}),
   };
 }
 
@@ -106,9 +109,10 @@ export function findWebhookDto(id: string): WebhookDto | undefined {
 
 export function createWebhook(input: Record<string, unknown>): { webhook: WebhookDto; token: string } {
   const name = cleanString(input.name, 80);
-  const task = cleanString(input.task, 2000);
+  const targetTaskId = cleanString(input.targetTaskId, 160);
+  const task = cleanString(input.task, 2000) || (targetTaskId ? `处理外部回调事件（投递到挂起任务 ${targetTaskId}）` : '');
   if (name.length < 2) throw new Error('请给 Webhook 起一个至少 2 个字的名字');
-  if (task.length < 2) throw new Error('请填写收到事件后要执行的任务');
+  if (task.length < 2) throw new Error('请填写收到事件后要执行的任务（或在「投递给挂起任务」模式确认任务 ID）');
   const botId = cleanString(input.botId, 80) || null;
   const spaceId = cleanString(input.spaceId, 80) || 'default';
   const token = newToken();
@@ -125,6 +129,7 @@ export function createWebhook(input: Record<string, unknown>): { webhook: Webhoo
     lastTriggeredAt: null,
     lastTaskId: null,
     triggerCount: 0,
+    ...(targetTaskId ? { targetTaskId } : {}),
   };
   writeAll([entry, ...readAll()]);
   return { webhook: dto(entry), token };
@@ -142,6 +147,9 @@ export function updateWebhook(id: string, input: Record<string, unknown>): Webho
     botId: input.botId === undefined ? current.botId : cleanString(input.botId, 80) || null,
     spaceId: input.spaceId === undefined ? (current.spaceId || 'default') : cleanString(input.spaceId, 80) || 'default',
     enabled: typeof input.enabled === 'boolean' ? input.enabled : current.enabled,
+    ...(input.targetTaskId === undefined
+      ? (current.targetTaskId ? { targetTaskId: current.targetTaskId } : {})
+      : (cleanString(input.targetTaskId, 160) ? { targetTaskId: cleanString(input.targetTaskId, 160) } : {})),
   };
   if (next.name.length < 2) throw new Error('名字至少 2 个字');
   if (next.task.length < 2) throw new Error('任务说明不能为空');

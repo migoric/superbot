@@ -7,7 +7,11 @@
  * 3. 复核/修订任何一步超时或网关报错都降级为规则自检结果，绝不让「验收」把原本能交付的任务拖挂。
  * 4. MOCK 模式只跑确定性规则自检（不调外部模型、不改写 finalText），保证门禁测试确定性。
  */
+import type { JsonSchema } from '@migor/agentia';
 import { currentPrimaryModel, fallbackModelsFor } from '../router/model-chain.js';
+import { createConfiguredModelClient, localModelPriceOverride, textModelFromClient } from '../router/model-client-factory.js';
+import { currentRouterApiKey, getRouterConfigStatus } from '../settings/router-config.js';
+import { completeStructured } from './structured-complete.js';
 import { researchGroundingIssues, type GroundingSignals } from './evidence.js';
 
 export type VerificationStatus = 'passed' | 'issues_found' | 'skipped' | 'unverified';
@@ -217,17 +221,32 @@ export function anthropicTextModel(): TextCallModel {
   };
 }
 
+const CRITIC_RESULT_SCHEMA: JsonSchema = {
+  type: 'object',
+  properties: {
+    pass: { type: 'boolean' },
+    issues: { type: 'array', maxItems: 5, items: { type: 'string' } },
+    note: { type: 'string' },
+  },
+  required: ['pass', 'issues', 'note'],
+  additionalProperties: false,
+};
+
+function normalizeCriticObject(parsed: { pass?: unknown; issues?: unknown; note?: unknown; summary?: unknown }): { pass: boolean; issues: string[]; note: string } | undefined {
+  if (typeof parsed.pass !== 'boolean') return undefined;
+  const issues = Array.isArray(parsed.issues)
+    ? parsed.issues.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((s) => s.trim().slice(0, 160)).slice(0, 5)
+    : [];
+  const noteRaw = typeof parsed.note === 'string' ? parsed.note : typeof parsed.summary === 'string' ? parsed.summary : '';
+  return { pass: parsed.pass, issues, note: noteRaw.slice(0, 200) };
+}
+
 function parseCriticJson(raw: string): { pass: boolean; issues: string[]; note: string } | undefined {
   const match = raw.match(/\{[\s\S]*\}/);
   if (!match) return undefined;
   try {
     const parsed = JSON.parse(match[0]) as { pass?: unknown; issues?: unknown; note?: unknown; summary?: unknown };
-    if (typeof parsed.pass !== 'boolean') return undefined;
-    const issues = Array.isArray(parsed.issues)
-      ? parsed.issues.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((s) => s.trim().slice(0, 160)).slice(0, 5)
-      : [];
-    const noteRaw = typeof parsed.note === 'string' ? parsed.note : typeof parsed.summary === 'string' ? parsed.summary : '';
-    return { pass: parsed.pass, issues, note: noteRaw.slice(0, 200) };
+    return normalizeCriticObject(parsed);
   } catch {
     return undefined;
   }
@@ -340,8 +359,16 @@ export async function verifyDelivery(
     );
   }
 
-  const callModel = deps.callModel ?? anthropicTextModel();
-  const model = deps.modelName || process.env.SUPERDESK_VERIFIER_MODEL?.trim() || fallbackModelsFor(currentPrimaryModel())[0] || currentPrimaryModel();
+  const routerCfg = getRouterConfigStatus();
+  const routerKey = currentRouterApiKey();
+  // 默认生产路径按当前主模型协议（Anthropic 或 OpenAI）构造 client；测试注入 callModel 时保持原有字符串契约
+  const defaultTextCallModel = textModelFromClient(createConfiguredModelClient({
+    protocol: routerCfg.protocol,
+    baseURL: routerCfg.baseUrl,
+    ...(routerKey ? { apiKey: routerKey } : {}),
+  }));
+  const callModel = deps.callModel ?? defaultTextCallModel;
+  const model = deps.modelName || process.env.SUPERDESK_VERIFIER_MODEL?.trim() || (routerCfg.protocol === 'anthropic' ? fallbackModelsFor(currentPrimaryModel())[0] || currentPrimaryModel() : currentPrimaryModel());
   const toolNames = input.toolNames ?? [];
   const sideEffect = toolNames.some((t) => SIDE_EFFECT_TOOLS.has(t));
   const evidenceBlock = input.evidenceText
@@ -351,32 +378,50 @@ export async function verifyDelivery(
     : '';
 
   try {
-    const criticRaw = await callModel({
-      model,
-      timeoutMs: 25_000,
-      maxTokens: 700,
-      ...(input.signal ? { signal: input.signal } : {}),
-      system:
-        '你是严格的交付验收员。根据交付判据、用户原话、实际执行工具与工具真实返回的证据摘录核对交付正文。' +
-        '若用户要求查资料/读文件/核网页，正文中的关键事实、数字、结论必须能在证据摘录或子代理报告里找到支撑；' +
-        '证据显示抓取失败、检索无结果而正文未如实说明、或正文编造了证据里不存在的精确数字与出处时，判 pass:false。' +
-        '若用户只是要求纯写作/翻译/润色且未要求查证，不要苛求外部证据。不要苛求判据之外的锦上添花。' +
-        '只输出 JSON：{"pass":true或false,"issues":["具体问题"],"note":"一句话总结"}',
-      prompt: [
-        `【用户原始要求】\n${taskText}`,
-        `【交付判据】\n${criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}`,
-        `【本轮实际调用的工具】\n${toolNames.length > 0 ? toolNames.join('、') : '（无工具调用，纯文本回复）'}`,
-        ...(evidenceBlock ? [evidenceBlock] : []),
-        `【交付正文】\n${finalText.slice(0, 16_000)}`,
-        ...(input.planMode
-          ? [
-              '【任务模式说明】本轮是只读方案（plan）任务：用户要求「不要改文件」指本轮执行不改盘；正文列出未来若要落地需要新增/修改哪些文件是方案的正常内容，绝不能因此判「与用户要求冲突」或「未执行修改」。另工具返回在证据摘录中可能因长度被截断（截断不代表未发生），方案中的合理步骤展开若与已给证据方向一致，不要仅因细节落在摘录截断区外就判编造；明显虚构不存在的文件或函数仍应指出。',
-            ]
-          : []),
-      ].join('\n\n'),
-    });
+    const criticPrompt = [
+      `【用户原始要求】\n${taskText}`,
+      `【交付判据】\n${criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}`,
+      `【本轮实际调用的工具】\n${toolNames.length > 0 ? toolNames.join('、') : '（无工具调用，纯文本回复）'}`,
+      ...(evidenceBlock ? [evidenceBlock] : []),
+      `【交付正文】\n${finalText.slice(0, 16_000)}`,
+      ...(input.planMode
+        ? [
+            '【任务模式说明】本轮是只读方案（plan）任务：用户要求「不要改文件」指本轮执行不改盘；正文列出未来若要落地需要新增/修改哪些文件是方案的正常内容，绝不能因此判「与用户要求冲突」或「未执行修改」。另工具返回在证据摘录中可能因长度被截断（截断不代表未发生），方案中的合理步骤展开若与已给证据方向一致，不要仅因细节落在摘录截断区外就判编造；明显虚构不存在的文件或函数仍应指出。',
+          ]
+        : []),
+    ].join('\n\n');
+    const criticSystem =
+      '你是严格的交付验收员。根据交付判据、用户原话、实际执行工具与工具真实返回的证据摘录核对交付正文。' +
+      '若用户要求查资料/读文件/核网页，正文中的关键事实、数字、结论必须能在证据摘录或子代理报告里找到支撑；' +
+      '证据显示抓取失败、检索无结果而正文未如实说明、或正文编造了证据里不存在的精确数字与出处时，判 pass:false。' +
+      '若用户只是要求纯写作/翻译/润色且未要求查证，不要苛求外部证据。不要苛求判据之外的锦上添花。';
 
-    const critic = parseCriticJson(criticRaw);
+    // 生产默认走 resultSchema 结构化提交（schema 强校验）；显式传入 callModel 的测试/自定义路径走原字符串解析
+    const critic = deps.callModel
+      ? parseCriticJson(await callModel({
+          model,
+          timeoutMs: 25_000,
+          maxTokens: 700,
+          ...(input.signal ? { signal: input.signal } : {}),
+          system: `${criticSystem}只输出 JSON：{"pass":true或false,"issues":["具体问题"],"note":"一句话总结"}`,
+          prompt: criticPrompt,
+        }))
+      : await (async () => {
+          const typed = await completeStructured<{ pass: boolean; issues: string[]; note: string }>({
+            system: `${criticSystem}完成后调用 submit_result 提交结果（pass、issues 数组、note 一句话总结）。`,
+            prompt: criticPrompt,
+            model,
+            schema: CRITIC_RESULT_SCHEMA,
+            protocol: routerCfg.protocol,
+            baseURL: routerCfg.baseUrl,
+            ...(routerKey ? { apiKey: routerKey } : {}),
+            maxTokens: 700,
+            timeoutMs: 25_000,
+            priceOverrides: localModelPriceOverride(routerCfg.baseUrl, model),
+            ...(input.signal ? { signal: input.signal } : {}),
+          });
+          return typed ? normalizeCriticObject(typed) : undefined;
+        })();
     if (!critic) {
       return finish(
         { status: detIssues.length > 0 ? 'issues_found' : 'unverified', mode: 'rules', criteria, issues: detIssues, notes: '模型复核返回格式异常，未完成模型复核；仅确定性规则未发现硬伤，请人工过目' },
@@ -398,7 +443,7 @@ export async function verifyDelivery(
     if (canAutoRevise) {
       try {
         const revisedRaw = await callModel({
-          model: currentPrimaryModel(),
+          model: deps.modelName || currentPrimaryModel(),
           timeoutMs: 35_000,
           maxTokens: 4096,
           ...(input.signal ? { signal: input.signal } : {}),

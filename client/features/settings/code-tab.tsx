@@ -1,4 +1,4 @@
-import { effect, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
 import { Button } from "../../ui/button";
@@ -23,6 +23,7 @@ import {
   routerFallbackInput,
   routerKeyInput,
   routerModelInput,
+  routerProtocolInput,
   routerModels,
   routerModelsLoading,
   submitRouterConfig,
@@ -38,7 +39,20 @@ export function RouterModelCard() {
     return () => clearTimeout(timer);
   });
   const config = () => routerConfig();
+  const candidateModelPick = signal<Record<string, string>>({});
   const normUrl = (u?: string) => (u ?? "").trim().replace(/\/+$/, "");
+  const setProtocol = (p: "anthropic" | "openai") => {
+    if (routerProtocolInput() === p) return;
+    routerProtocolInput.set(p);
+    routerModels.set([]);
+    if (p === "openai") {
+      if (!routerBaseUrlInput().trim() || /api\.anthropic\.com/i.test(routerBaseUrlInput())) {
+        routerBaseUrlInput.set("http://127.0.0.1:1234");
+      }
+    } else if (/127\.0\.0\.1:1234/.test(routerBaseUrlInput())) {
+      routerBaseUrlInput.set("https://api.anthropic.com");
+    }
+  };
   return (
     <View class="gap-4 rounded-[20px] border border-border/60 bg-card p-5" style={{ boxShadow: SHADOW_CARD }} testID="router-model-card">
       <View class="gap-1">
@@ -51,8 +65,18 @@ export function RouterModelCard() {
           </If>
         </View>
         <Text class="text-caption leading-relaxed text-muted-foreground">
-          负责理解你的一句话并分派专员。使用 Anthropic 兼容接口；保存前会真实测试，失败不会覆盖当前可用配置。
+          负责理解你的一句话并分派专员。支持 Anthropic 与 OpenAI 兼容接口（含本机 LM Studio / Ollama / vLLM）；保存前会真实测试，失败不会覆盖当前可用配置。
         </Text>
+      </View>
+      <View class="gap-1.5">
+        <Text class="text-small font-medium text-foreground">接口协议</Text>
+        <View class="flex-row flex-wrap items-center gap-2">
+          <ChoiceChip testID="router-proto-anthropic" label="Anthropic（/v1/messages）" on={routerProtocolInput() === "anthropic"} onPress={() => setProtocol("anthropic")} />
+          <ChoiceChip testID="router-proto-openai" label="OpenAI 兼容（/v1/chat/completions）" on={routerProtocolInput() === "openai"} onPress={() => setProtocol("openai")} />
+        </View>
+        <If when={routerProtocolInput() === "openai"}>
+          <Text class="text-caption text-muted-foreground">本机回环地址（127.0.0.1 / localhost）的 OpenAI 服务可免 API Key；本地模型按 0 成本计入价格表，预算仍由 token 硬顶兜底。</Text>
+        </If>
       </View>
       <View class="gap-1.5">
         <Text class="text-small font-medium text-foreground">API Key</Text>
@@ -61,7 +85,7 @@ export function RouterModelCard() {
           masked
           value={routerKeyInput()}
           onChange={({ value }) => routerKeyInput.set(value)}
-          placeholder={config()?.configured ? "留空沿用当前密钥" : "粘贴主模型 API Key"}
+          placeholder={config()?.configured ? "留空沿用当前密钥" : routerProtocolInput() === "openai" ? "本机服务可留空免密钥；云端粘贴 API Key" : "粘贴主模型 API Key"}
           autoComplete="off"
           class={FIELD}
         />
@@ -104,7 +128,7 @@ export function RouterModelCard() {
         </View>
       </If>
       <View class="gap-1.5">
-        <Text class="text-small font-medium text-foreground">Anthropic 兼容接口地址</Text>
+        <Text class="text-small font-medium text-foreground">{routerProtocolInput() === "openai" ? "OpenAI 兼容接口地址（根地址或 /v1 均可）" : "Anthropic 兼容接口地址"}</Text>
         <Input
           testID="router-baseurl-input"
           value={routerBaseUrlInput()}
@@ -147,6 +171,7 @@ export function RouterModelCard() {
                 <View class="min-w-0 flex-1 gap-0.5">
                   <View class="flex-row flex-wrap items-center gap-2">
                     <Text class="text-small font-medium text-foreground">{c().label}</Text>
+                    <Text class="text-caption text-faint">{c().protocol === "openai" ? "OpenAI 协议" : c().protocol === "anthropic" ? "Anthropic" : ""}</Text>
                     <Text class="text-caption text-faint">
                       {c().hasKey ? `密钥 ${c().keyPreview ?? ""}` : (c().keyPreview ?? "未检测到密钥")}
                     </Text>
@@ -164,10 +189,24 @@ export function RouterModelCard() {
                     variant="secondary"
                     size="sm"
                     disabled={discoverApplyingId() !== null}
-                    onPress={() => void applyDiscoveredCandidate(c().id)}
+                    onPress={() => void applyDiscoveredCandidate(c().id, candidateModelPick()[c().id])}
                   />
                 </If>
               </View>
+              <If when={c().models && c().models!.length > 1}>
+                <View class="flex-row flex-wrap items-center gap-1.5">
+                  <Each of={c().models!.slice(0, 6)} key={(m) => m}>
+                    {(m) => (
+                      <ChoiceChip
+                        testID={`router-candidate-model-${c().id}-${m()}`}
+                        label={m().length > 24 ? `${m().slice(0, 24)}…` : m()}
+                        on={(candidateModelPick()[c().id] ?? c().model) === m()}
+                        onPress={() => candidateModelPick.set({ ...candidateModelPick(), [c().id]: m() })}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </If>
               <If when={!c().usableForRouter && c().note}>
                 <Text class="text-caption leading-relaxed text-muted-foreground">{c().note}</Text>
               </If>

@@ -101,7 +101,7 @@ export class CodingTools {
     const codingStepId = startLiveStep(outerStepToken, 'coding_engine', `启动编程引擎（${engine === 'auto' ? '自动选择' : engine} · ${mode === 'plan' ? '只读方案' : '直接修改'}）`, cwd);
 
     try {
-      const sharedToolCtx = rc?.get(CODE_AGENT_TOOL_CTX_KEY) as { recorder?: Parameters<typeof runCodingTask>[1] extends infer D ? (D extends { recorder?: infer R } ? R : never) : never } | undefined;
+      const sharedToolCtx = rc?.get(CODE_AGENT_TOOL_CTX_KEY) as import('@migor/agentia').ToolRunContext | undefined;
       const r = await runCodingTask(
         {
           engine,
@@ -111,7 +111,9 @@ export class CodingTools {
           effort,
           ...(runToken ? { runToken, signal: childSignalForRun(runToken) } : {}),
         },
-        { ...(sharedToolCtx?.recorder ? { recorder: sharedToolCtx.recorder } : {}) },
+        {
+          ...(sharedToolCtx ? { toolCtx: sharedToolCtx } : {}),
+        },
         {
           ...(continuation.resumeSessionId ? { resumeSessionId: continuation.resumeSessionId } : {}),
           ...(continuation.history ? { history: continuation.history } : {}),

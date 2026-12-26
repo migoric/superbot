@@ -17,6 +17,7 @@ export function WebhookPanel() {
   const list = signal<WebhookDto[]>([]);
   const name = signal("");
   const task = signal("");
+  const targetTaskId = signal("");
   const botId = signal<string | null>(null);
   const busy = signal(false);
   const error = signal<string | null>(null);
@@ -41,7 +42,7 @@ export function WebhookPanel() {
 
   const create = async () => {
     if (busy()) return;
-    if (name().trim().length < 2 || task().trim().length < 2) {
+    if (name().trim().length < 2 || (task().trim().length < 2 && !targetTaskId().trim())) {
       error.set("请填写名称和收到事件后要执行的任务");
       return;
     }
@@ -49,11 +50,17 @@ export function WebhookPanel() {
     error.set(null);
     feedback.set(null);
     try {
-      const result = await postWebhook({ name: name(), task: task(), botId: botId() });
+      const result = await postWebhook({
+        name: name(),
+        task: task(),
+        botId: botId(),
+        ...(targetTaskId().trim() ? { targetTaskId: targetTaskId().trim() } : {}),
+      });
       list.update((all) => [result.webhook, ...all]);
       issued.set({ id: result.webhook.id, token: result.token });
       name.set("");
       task.set("");
+      targetTaskId.set("");
     } catch (e) {
       error.set(e instanceof Error ? e.message : "创建失败");
     } finally {
@@ -110,6 +117,15 @@ export function WebhookPanel() {
           <Input testID="webhook-name-input" value={name()} onChange={({ value }) => name.set(value)} placeholder="名称，例如：线上报错分析" class="h-10 min-w-0 flex-1 rounded-xl border border-border bg-background/50 px-3 text-body text-foreground" />
           <Input testID="webhook-task-input" value={task()} onChange={({ value }) => task.set(value)} placeholder="收到事件后做什么，例如：总结报错并给排查顺序" class="h-10 min-w-0 flex-[2] rounded-xl border border-border bg-background/50 px-3 text-body text-foreground" />
         </View>
+        <View class="flex-row items-center gap-3">
+          <Input
+            testID="webhook-target-task-input"
+            value={targetTaskId()}
+            onChange={({ value }) => targetTaskId.set(value)}
+            placeholder="可选：要叫醒的挂起任务 ID（填入后不再新建任务，直接把事件投递给它并提前叫醒）"
+            class="h-10 min-w-0 flex-1 rounded-xl border border-border bg-background/50 px-3 text-caption text-foreground"
+          />
+        </View>
         <View class="flex-row flex-wrap items-center gap-1.5">
           <Text class="mr-1 text-caption text-muted-foreground">执行专员</Text>
           <Button testID="webhook-bot-auto" label="自动分工" size="xs" variant={botId() === null ? "primary" : "secondary"} onPress={() => botId.set(null)} />
@@ -155,7 +171,7 @@ export function WebhookPanel() {
             <View class="flex-row items-center gap-3 rounded-2xl border border-border/50 bg-card px-4 py-3" testID={`webhook-row-${item().id}`}>
               <View class="min-w-0 flex-1 gap-1">
                 <Text class="text-body font-medium text-foreground">{item().name}</Text>
-                <Text class="truncate text-caption text-muted-foreground">{`${item().task} · POST ${item().path}`}</Text>
+                <Text class="truncate text-caption text-muted-foreground">{`${item().targetTaskId ? `叫醒 ${item().targetTaskId} · ` : ""}${item().task} · POST ${item().path}`}</Text>
                 <Text class="text-caption text-faint">{`已触发 ${item().triggerCount} 次 · token ${item().tokenPreview}`}</Text>
               </View>
               <Switch testID={`webhook-toggle-${item().id}`} checked={item().enabled} onChange={() => void toggle(item())} trackClass="h-[26px] w-[46px] flex-row items-center rounded-full bg-border px-[3px] checked:bg-primary" thumbClass="size-[20px] rounded-full bg-white" />

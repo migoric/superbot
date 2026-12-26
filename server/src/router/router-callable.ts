@@ -2,8 +2,11 @@
  * Router 顶层执行包装（AppCallable）：圆桌直通 / 模型冷却熔断 / 无副作用失败自动降级 /
  * 交付前证据包复核 / 挣扎信号观测。通过 getApp() 动态读取最新 Router 实例，重建后立即生效。
  */
+import { createHash } from 'node:crypto';
+import { attachScore, runSummary, struggleSignals, type Trace } from '@migor/agentia';
 import type { AppCallable } from '@migor/agentia';
-import { createAnthropicClient } from '@migor/agentia';
+import { createConfiguredModelClient } from './model-client-factory.js';
+import { currentRouterApiKey, getRouterConfigStatus, type RouterConfigStatus } from '../settings/router-config.js';
 import { envPositiveInt } from '../runtime/budget.js';
 import type { MacBridge } from '../bridge/mac.js';
 import { localBridgeAvailable } from '../bridge/mac.js';
@@ -41,18 +44,31 @@ export function createRouterCallable(opts: {
 }): AppCallable {
   const { getApp, macBridge, modelBreaker } = opts;
   const MOCK = opts.mock;
-  // agentia 默认 createAnthropicClient() 不设 timeout，网关流式请求一旦静默挂起会无限干等（runTimeoutMs 默认 15 分钟才兜底）。
-  // 这里显式给 client 配单次请求超时（默认 120s，可用 SUPERDESK_LLM_REQUEST_TIMEOUT_MS 调）：超时抛 TimeoutError，
-  // 触发 agentia 原生 fallbacks 换备用模型（子代理 ctx.client 与 fallback 环都会复用该 client）。
-  let sharedTimeoutClient: ReturnType<typeof createAnthropicClient> | null = null;
-  const getSharedTimeoutClient = (): ReturnType<typeof createAnthropicClient> => {
-    if (!sharedTimeoutClient) {
-      sharedTimeoutClient = createAnthropicClient({ timeout: envPositiveInt('SUPERDESK_LLM_REQUEST_TIMEOUT_MS', 120_000) });
+  // 按当前主模型配置（Anthropic 或 OpenAI 协议）构造带单次请求超时的共享 client（子代理 ctx.client 与 fallback 环复用它）；
+  // 配置变更时缓存键变化自动切新 client，无需重启服务。
+  const sharedClients = new Map<string, ReturnType<typeof createConfiguredModelClient>>();
+  const getSharedTimeoutClient = (cfg: RouterConfigStatus, apiKey: string): ReturnType<typeof createConfiguredModelClient> => {
+    const timeoutMs = envPositiveInt('SUPERDESK_LLM_REQUEST_TIMEOUT_MS', 120_000);
+    const keyHash = createHash('sha256').update(apiKey).digest('hex').slice(0, 12);
+    const cacheKey = `${cfg.protocol}|${cfg.baseUrl}|${keyHash}|${timeoutMs}`;
+    let client = sharedClients.get(cacheKey);
+    if (!client) {
+      if (sharedClients.size >= 6) sharedClients.clear();
+      client = createConfiguredModelClient({
+        protocol: cfg.protocol,
+        baseURL: cfg.baseUrl,
+        ...(apiKey ? { apiKey } : {}),
+        timeoutMs,
+      });
+      sharedClients.set(cacheKey, client);
     }
-    return sharedTimeoutClient;
+    return client;
   };
-  // TS 7.1 收紧了上下文参数类型推断：onThinking 为可选附加字段（运行时透传给 agentia，类型层面用交叉类型显式声明）
-  type RouterRunOptions = NonNullable<Parameters<AppCallable['run']>[1]> & { onThinking?: (delta: string) => void };
+  // TS 7.1 收紧了上下文参数类型推断：onThinking / beforeFlush 为可选附加字段（运行时透传给 agentia）
+  type RouterRunOptions = NonNullable<Parameters<AppCallable['run']>[1]> & {
+    onThinking?: (delta: string) => void;
+    beforeFlush?: (trace: Trace, result: unknown) => void | Promise<void>;
+  };
   const callable: AppCallable = {
     name: getApp().name,
     run: async (messages, opts?: RouterRunOptions) => {
@@ -91,8 +107,11 @@ export function createRouterCallable(opts: {
           };
         }
         const bridge = MOCK ? mockBridge : localBridgeAvailable() ? macBridge : undefined;
-        const primaryModel = process.env.AGENTIA_MODEL?.trim() || 'kimi-k2.5';
-        const rawCandidates = MOCK ? [primaryModel] : [primaryModel, ...fallbackModelsFor(primaryModel)].slice(0, 3);
+        const routerCfg = getRouterConfigStatus();
+        const primaryModel = routerCfg.model || process.env.AGENTIA_MODEL?.trim() || 'kimi-k2.5';
+        // OpenAI 兼容（尤其本地模型）只用显式配置的备用模型，防止误把默认云端备用模型名发到本地端点
+        const fallbackPool = routerCfg.protocol === 'openai' ? routerCfg.fallbackModels : fallbackModelsFor(primaryModel);
+        const rawCandidates = MOCK ? [primaryModel] : [primaryModel, ...fallbackPool].slice(0, 3);
         const { usable: modelCandidates, skipped: cooledModels } = MOCK
           ? { usable: rawCandidates, skipped: [] }
           : modelBreaker.filterCandidates(rawCandidates);
@@ -138,6 +157,7 @@ export function createRouterCallable(opts: {
         }
         let out: Awaited<ReturnType<AppCallable['run']>> | undefined;
         let usedFallbackFrom: string | undefined;
+        const routerApiKey = currentRouterApiKey();
         for (let i = 0; i < modelCandidates.length; i++) {
           const m = modelCandidates[i]!;
           if (opts?.signal?.aborted) break;
@@ -148,8 +168,26 @@ export function createRouterCallable(opts: {
             ...(opts?.maxCostUsd !== undefined ? { maxCostUsd: opts.maxCostUsd } : runBudgets.maxCostUsd !== undefined ? { maxCostUsd: runBudgets.maxCostUsd } : {}),
             model: m,
             maxIterations: opts?.maxIterations ?? (quickNews ? 5 : explicitTextTarget ? 4 : routerMaxIters),
-            client: MOCK ? mockClient : (opts?.client ?? getSharedTimeoutClient()),
-            ...(!MOCK ? { fallbacks: nativeFallbackLinks(m, modelBreaker.coolingModelSet()) } : {}),
+            client: MOCK ? mockClient : (opts?.client ?? getSharedTimeoutClient(routerCfg, routerApiKey)),
+            ...({
+              beforeFlush: (trace: Trace) => {
+                // 在 sinks 冲刷前挂执行效率分与运行行为读数（metricsSink 聚合进指标；不用作任务成败判据）
+                try {
+                  const summary = runSummary(trace);
+                  const st = struggleSignals(trace);
+                  const repeatPenalty = Math.min(0.6, st.repeatedInputs * 0.15);
+                  const errorPenalty = Math.min(0.3, Math.max(0, st.toolErrors - 2) * 0.05);
+                  const value = Number(Math.max(0, Math.min(1, 1 - repeatPenalty - errorPenalty)).toFixed(2));
+                  attachScore(trace, {
+                    name: 'run_efficiency',
+                    value,
+                    source: 'runtime-summary',
+                    comment: `工具 ${summary.toolCalls} 次 / 重复 ${st.repeatedInputs} / 工具错 ${st.toolErrors} / 压缩 ${summary.compactions}`,
+                  });
+                } catch { /* 评分不击穿业务 */ }
+              },
+            }),
+            ...(!MOCK ? { fallbacks: routerCfg.protocol === 'openai' ? routerCfg.fallbackModels.map((fm) => ({ model: fm })).filter((l) => l.model !== m) : nativeFallbackLinks(m, modelBreaker.coolingModelSet()) } : {}),
             onText: (delta: string) => {
               (opts as { onText?: (d: string) => void } | undefined)?.onText?.(delta);
               if (!MOCK && runToken) pushLiveText(runToken, delta);
@@ -236,6 +274,17 @@ export function createRouterCallable(opts: {
             });
             resObj.finalText = verified.finalText;
             resObj.verification = verified.verification;
+            // 把真实验收结论挂到 trace 根（持久化在 TaskRecord.result.trace 上，可供 harvest/回放按质量筛选）
+            if ((verified.verification.status === 'passed' || verified.verification.status === 'issues_found') && resObj.trace && typeof resObj.trace === 'object') {
+              try {
+                attachScore(resObj.trace as Trace, {
+                  name: 'acceptance',
+                  value: verified.verification.status === 'passed' ? 1 : 0,
+                  source: 'delivery-gate',
+                  ...(verified.verification.notes ? { comment: verified.verification.notes.slice(0, 200) } : {}),
+                });
+              } catch { /* 忽略 */ }
+            }
             if (verified.verification.status !== 'skipped' || verified.verification.revised) {
               try {
                 runtime().audit.append({

@@ -19,6 +19,7 @@ import { FollowUpBar } from "./inspector-followup";
 import { exportBusy, exportMarkdownFile, ResultSection } from "./inspector-result";
 import { TimelineRow, type RailStep } from "./inspector-timeline";
 import { LiveStreamPanel } from "./live-stream";
+import { TaskAgentOpsPanel } from "./inspector-ops";
 import { copied, copyText, FailureBlock, ModeSwitch, TaskSession } from "./session";
 import { createAnimatedValue, effect, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
@@ -311,6 +312,8 @@ export function TaskDetail(props: { task: () => Task; panelW?: () => number }) {
                     <If when={hasResult()}>
                       <ResultSection task={task} copied={copied} onCopy={() => copyText(task().resultText ?? "")} />
                     </If>
+
+                    <TaskAgentOpsPanel task={task} />
 
                     <If when={!isViewer()}>
                       <FollowUpBar task={task} />

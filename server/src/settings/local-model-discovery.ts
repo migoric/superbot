@@ -186,9 +186,9 @@ function makeCandidate(input: {
     protocol: input.protocol,
     baseUrl,
     model,
-    fallbackModels: defaultFallbacksFor(baseUrl, model),
+    fallbackModels: input.protocol === 'openai' ? [] : defaultFallbacksFor(baseUrl, model),
     hasKey,
-    keyPreview: hasKey ? maskSecret(apiKey) : input.protocol === 'anthropic' ? '本机免密钥' : null,
+    keyPreview: hasKey ? maskSecret(apiKey) : (input.protocol === 'anthropic' || input.noKeyRequired) ? '本机免密钥' : null,
     ...(input.models?.length ? { models: input.models.slice(0, 30) } : {}),
     usableForRouter,
     ...(input.note ? { note: input.note } : {}),
@@ -362,8 +362,9 @@ function collectSyncCandidates(opts: DiscoveryOptions, home: string, env: NodeJS
         apiKey: key,
         model: cleanStr(parsed.root.model, 100) || defaultModelForBaseUrl(baseUrl),
         sync: true,
-        usableForRouter: isAnthropic && Boolean(key),
-        note: isAnthropic ? undefined : 'OpenAI 兼容协议接口；主模型当前需要 Anthropic 兼容接口（/v1/messages）',
+        noKeyRequired: !isAnthropic && !key,
+        usableForRouter: isAnthropic ? Boolean(key) : Boolean(baseUrl),
+        note: isAnthropic ? undefined : 'OpenAI 兼容协议接口，可直接一键应用为主模型',
       }));
     }
   }
@@ -419,8 +420,9 @@ async function probeLocalServers(opts: DiscoveryOptions, home: string): Promise<
       model: models[0] || '',
       sync: false,
       models,
-      usableForRouter: false,
-      note: 'LM Studio 默认提供 OpenAI 兼容接口；主模型需要 Anthropic /v1/messages，可在支持该协议的版本/网关中启用后再应用',
+      noKeyRequired: true,
+      usableForRouter: true,
+      note: 'OpenAI 兼容接口（本机免密钥），支持一键应用为主模型',
     }));
   }
 

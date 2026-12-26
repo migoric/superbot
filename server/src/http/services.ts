@@ -21,6 +21,8 @@ export interface HttpServices {
   submitTask(task: string, opts: DispatchSubmitOptions): Promise<TaskRecord & { coalesced: boolean }>;
   projectRefs(): Array<{ name: string; path: string }>;
   getListeningHost(): string;
+  /** 内嵌 HTTP server 句柄（MCP 反向桥挂载用；由 createHttpServer 注入） */
+  httpServer?: import('node:http').Server;
   /** 远程开关变更后关闭并重新 listen 到目标地址（含失败回滚原地址） */
   scheduleRemoteRebind(targetHost: string): void;
   isRebindingRemote(): boolean;

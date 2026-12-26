@@ -724,7 +724,7 @@ export interface CodingTaskExtra {
 /** 统一执行入口：只有 code_agent @Tool（approval:'required'）被批准后才会调用到这里 */
 export async function runCodingTask(
   input: CodingTaskInput,
-  deps: { client?: ModelClient; recorder?: TraceRecorder } = {},
+  deps: { client?: ModelClient; recorder?: TraceRecorder; toolCtx?: import('@migor/agentia').ToolRunContext } = {},
   extra: CodingTaskExtra = {},
 ): Promise<CodingRunResult> {
   const info = await resolveCoderEngine(input.engine);

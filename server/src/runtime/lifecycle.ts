@@ -66,6 +66,8 @@ export function installGracefulShutdown(opts: {
   jobs: BackgroundJobs;
   drainRunner: () => Promise<boolean>;
   flushEvents: () => void;
+  /** 停机退出前关闭外部连接（如 MCP 子进程连接器、反向桥） */
+  closeResources?: () => Promise<void>;
   timeoutMs?: number;
   exit?: (code: number) => void;
 }): { shutdown: (signal: string) => Promise<void> } {
@@ -94,6 +96,7 @@ export function installGracefulShutdown(opts: {
         }
       });
       await opts.drainRunner().catch(() => false);
+      await opts.closeResources?.().catch(() => undefined);
     } finally {
       clearTimeout(forceTimer);
       exit(0);

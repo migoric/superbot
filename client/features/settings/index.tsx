@@ -22,7 +22,7 @@ export function SettingsPanel() {
   const title = () => (settingsTab() === "model" ? "模型" : settingsTab() === "code" ? "编程引擎" : settingsTab() === "collab" ? "协作空间" : "通用");
   const subtitle = () =>
     settingsTab() === "model"
-      ? "派活大脑、备用模型与本机配置发现"
+      ? "派活大脑、接口协议与 MCP 工具扩展"
       : settingsTab() === "code"
         ? "默认参数、引擎与编程密钥"
         : "";

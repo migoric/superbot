@@ -109,8 +109,8 @@ try {
   ok('发现 Claude Code settings.json 的 env 与 model', Boolean(claude) && claude!.baseUrl === baseUrl
     && claude!.apiKey === claudeToken && claude!.model === 'claude-discovered-1' && claude!.usableForRouter);
   ok('发现 shell rc 中的 Anthropic 配置', Boolean(shell) && shell!.baseUrl === 'https://shell.example.com/anthropic');
-  ok('Codex OpenAI 接口如实标出协议与不可直接当主模型', Boolean(codex) && codex!.protocol === 'openai'
-    && !codex!.usableForRouter && codex!.apiKey === 'sk-codex-secret-5555' && Boolean(codex!.note));
+  ok('Codex OpenAI 接口如实标出协议且支持一键应用为主模型', Boolean(codex) && codex!.protocol === 'openai'
+    && codex!.usableForRouter && codex!.apiKey === 'sk-codex-secret-5555' && Boolean(codex!.note));
   ok('序列化候选不携带明文密钥', syncList.every((c) => !JSON.stringify(toPublicCandidate(c)).includes(c.apiKey) || !c.apiKey));
 
   // 启动时进程环境无 key → 自动发现生效（不写 saved 文件）
@@ -136,7 +136,7 @@ try {
   const lm = withLocal.find((c) => c.id === 'local:lmstudio');
   ok('Ollama 探测为免密钥且可用', Boolean(ollama) && !ollama!.hasKey && ollama!.keyPreview === '本机免密钥'
     && ollama!.usableForRouter && ollama!.model === 'qwen3:8b');
-  ok('LM Studio 探测标出 OpenAI 协议不可直用', Boolean(lm) && lm!.protocol === 'openai' && !lm!.usableForRouter);
+  ok('LM Studio 探测标出 OpenAI 协议且免密钥可直接应用', Boolean(lm) && lm!.protocol === 'openai' && lm!.usableForRouter && !lm!.hasKey && lm!.keyPreview === '本机免密钥' && lm!.model === 'local-llm');
 
   // 重新走 HTTP 层同款 list/apply/fetchModels（真实 mock HTTP 测 /v1/messages 与 /v1/models）
   process.env.SUPERDESK_DISABLE_LOCAL_PROBE = '1';

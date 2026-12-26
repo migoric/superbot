@@ -20,6 +20,8 @@ import { createSkillRoutes } from './routes/skills.js';
 import { createBotRoutes } from './routes/bots.js';
 import { createAutomationRoutes } from './routes/automations.js';
 import { createCoderRoutes } from './routes/coders.js';
+import { createMcpRoutes } from './routes/mcp.js';
+import { isMcpReverseActive } from '../mcp/mcp-reverse.js';
 
 export interface HttpServerBundle {
   server: HttpServer;
@@ -70,12 +72,15 @@ export function createHttpServer(initialHost: string, services: HttpServices, we
     ...createBotRoutes(services),
     ...createAutomationRoutes(services),
     ...createCoderRoutes(services),
+    ...createMcpRoutes(services),
   ]);
 
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
       const { pathname } = url;
+      // MCP 反向桥启用时，/mcp 报文由 createMcpServer 挂在本 server 上的监听器独立应答（这里不再写响应）
+      if (pathname === '/mcp' && isMcpReverseActive()) return;
 
       // 1) 免全局鉴权的公开端点（/healthz、/hooks/:id、静态 '/'）
       if (await publicRouter.dispatch(req, res, { url, pathname, params: {} })) return;
@@ -109,6 +114,11 @@ export function createHttpServer(initialHost: string, services: HttpServices, we
       json(res, 404, { error: 'not found' });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      // agentia 排队段背压（TaskQueueFullError，自带 status=503）：按框架约定回 503 + Retry-After，不混成 400 入参错误
+      if ((err as { name?: string })?.name === 'TaskQueueFullError') {
+        res.setHeader('Retry-After', '5');
+        return json(res, 503, { error: '任务排队已满，请稍后重试（已在跑和已排队的任务不受影响）', code: 'TASK_QUEUE_FULL' });
+      }
       const rawStatus = (err as { status?: unknown })?.status;
       const status = typeof rawStatus === 'number' && rawStatus >= 400 && rawStatus < 600
         ? rawStatus
@@ -118,6 +128,7 @@ export function createHttpServer(initialHost: string, services: HttpServices, we
   });
 
   server.on('close', () => flushCollabEventWaiters());
+  services.httpServer = server;
   server.listen(services.port, initialHost, () => {
     console.log(`[superdesk] 统一入口已启动 http://${initialHost}:${services.port}  ${services.mock ? '(mock 模式)' : ''}`);
     console.log(`[superdesk] 任务持久化：${services.tasksFile}`);

@@ -36,6 +36,8 @@ export function createPublicRoutes(s: HttpServices, webRoot: string): Array<Rout
             resourceLocks: sharedResourceLocks.snapshot(),
             modelCircuit: modelBreaker.snapshot(),
             maxConcurrentTasks: Number(process.env.SUPERDESK_MAX_CONCURRENT_TASKS ?? 6),
+            queuedWaitingSlot: runner.queued,
+            maxQueued: Number(process.env.SUPERDESK_MAX_QUEUED_TASKS ?? 100),
           },
         });
       },
@@ -53,6 +55,33 @@ export function createPublicRoutes(s: HttpServices, webRoot: string): Array<Rout
         const hook = authHook.webhook;
         const body = await readBody(req, 256 * 1024);
         const payloadText = JSON.stringify(body, null, 2).slice(0, 20_000) || '{}';
+        // 投递给挂起任务模式：不新建任务，直接把事件 signalTask 给目标挂起任务（timer 挂起会被提前叫醒）
+        if (hook.targetTaskId) {
+          const deliveryId = String(req.headers['x-delivery-id'] ?? req.headers['x-github-delivery'] ?? '').slice(0, 140);
+          const eventId = deliveryId ? `wh_${hook.id}_${deliveryId}` : `wh_${hook.id}_${createHash('sha256').update(`${hook.id}:${payloadText}`).digest('hex').slice(0, 24)}`;
+          const tagForSignal = runtime().trust.sanitize(payloadText, 'web', 'http-webhook', `webhook:${hook.id}`);
+          const eventPayload = `${hook.task}\n\n${tagForSignal.wrapped}`.slice(0, 8_000);
+          try {
+            await runner.signalTask(hook.targetTaskId, { eventId, type: `webhook.${hook.id}`, payload: eventPayload });
+          } catch (e) {
+            const st = (e as { status?: unknown })?.status;
+            const msg = e instanceof Error ? e.message : String(e);
+            // 同一 eventId 重复投递（幂等去重命中）：如实返回 200 deduplicated，不报错
+            if (st === 409 && /eventId|重复|已投递|delivered/i.test(msg)) {
+              return json(res, 200, { ok: true, deduplicated: true, signaled: false, taskId: hook.targetTaskId });
+            }
+            return json(res, typeof st === 'number' ? st : 409, { error: `投递给挂起任务失败：${msg}` });
+          }
+          recordWebhookTrigger(hook.id, hook.targetTaskId);
+          runtime().audit.append({
+            traceId: hook.targetTaskId,
+            actor: 'system',
+            action: `外部 Webhook 叫醒挂起任务：${hook.name.slice(0, 40)} → ${hook.targetTaskId}`,
+            decision: 'allow',
+            detail: { webhookId: hook.id, eventId, targetTaskId: hook.targetTaskId },
+          });
+          return json(res, 202, { ok: true, signaled: true, taskId: hook.targetTaskId, eventId, webhook: findWebhookDto(hook.id) });
+        }
         // 预设任务指令是用户在管理端写的；外部 payload 单独按 web 数据处理，不能覆盖预设意图。
         const tagged = runtime().trust.sanitize(payloadText, 'web', 'http-webhook', `webhook:${hook.id}:${Date.now().toString(36)}`);
         const combined = `${hook.task}\n\n${tagged.wrapped}`;

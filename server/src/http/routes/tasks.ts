@@ -5,6 +5,8 @@ import type { HttpServices } from '../services.js';
 import type { RouteDef } from '../router.js';
 import { json, readBody } from '../router.js';
 import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { attachScore, forkMessages, type Trace } from '@migor/agentia';
 import { runtime } from '../../runtime/index.js';
 import { checkMemberQuota,
   DEFAULT_SPACE_ID, HOST_OWNER_ID, memberMetaFor, updateMemberMeta, taskCollabDetail, taskCollabSummary, canApproveByPolicy,
@@ -13,13 +15,16 @@ import { publishCollabEvent } from '../../collab/collab-events.js';
 import { titleOfRecord } from '../../bots/hive.js';
 import { TEMPLATES } from '../../router/routing.js';
 import { mockContinue } from '../../mock.js';
-import { taskMetaView, updateTaskMeta, mockTaskIdSet, markTaskSteeredTo } from '../../tasks/task-meta.js';
+import { taskMetaView, updateTaskMeta, mockTaskIdSet, markTaskSteeredTo, markMockTask } from '../../tasks/task-meta.js';
 import { writeTaskHandoff, handoffFilePath, buildHandoffBlock } from '../../tasks/handoff.js';
 import { contextIdOfRecord } from '../../tasks/context.js';
 import { extractSteerMaterial, buildSteerExtraContext } from '../../tasks/steer-context.js';
 import { steerQueue, drainSteerQueueWithRunner } from '../../tasks/steer-queue.js';
 import { computeChainContextStats, compactTaskChain } from '../../tasks/chain-compact.js';
-import { abortChildrenForTask, liveStreamFor } from '../../tasks/live.js';
+import { abortChildrenForTask, liveStreamFor, bindRunToken } from '../../tasks/live.js';
+import { buildTaskInsights } from '../../runtime/rsi-evidence.js';
+import { recordTaskRequester } from '../../collab/collab-store.js';
+import { mockClient } from '../../mock.js';
 import { withMeta, stripTraceView as stripTrace } from '../../tasks/view-helpers.js';
 import { deliberationViewForRecord } from '../../router/deliberate.js';
 import { getCodingRun } from '../../coding/coding-runs.js';
@@ -223,7 +228,134 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
           taskText: titleOfRecord(cur as unknown as Record<string, unknown>),
         }).catch(() => undefined);
       }
+      // 同步把人类赞/踩分挂到任务 trace 根（attachScore 标准 score 事件），供 insights 展示与后续数据筛选
+      try {
+        const trace = (cur.result as { trace?: Trace } | undefined)?.trace;
+        if (trace) {
+          attachScore(trace, { name: 'human_rating', value: body.rating === 'up' ? 1 : 0, source: 'human', ...(note ? { comment: note.slice(0, 160) } : {}) });
+          await Promise.resolve(runner.store.save(cur));
+        }
+      } catch { /* trace 回写失败不影响已落账的反馈 */ }
       return json(res, 200, { ok: true, rating: body.rating });
+    },
+  },
+  {
+    // 事件投递（agentia signalTask）：向处于挂起（等审批/等时间）的任务投送外部输入；对 timer 挂起即提前叫醒
+    method: 'POST',
+    pattern: '/tasks/:id/events',
+    handler: async (req, res, ctx) => {
+      const id = decodeURIComponent(ctx.params.id);
+      const { identity, spaceId } = ctx;
+      const cur = await runner.poll(id);
+      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      const body = await readBody(req);
+      const payload = typeof body.payload === 'string' ? body.payload.trim() : (typeof body.text === 'string' ? body.text.trim() : '');
+      if (!payload) return json(res, 400, { error: 'payload（事件内容）不能为空' });
+      if (payload.length > 8_000) return json(res, 400, { error: '单条事件内容不能超过 8000 字' });
+      const type = typeof body.type === 'string' && body.type.trim() ? body.type.trim().slice(0, 80) : 'user.input';
+      if (!/^[a-zA-Z0-9_.:-]+$/.test(type)) return json(res, 400, { error: 'type 只能是字母/数字/点/下划线/冒号/短横线' });
+      const eventId = typeof body.eventId === 'string' && body.eventId.trim() ? body.eventId.trim().slice(0, 160) : `ev_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+      try {
+        const rec = await runner.signalTask(id, { eventId, type, payload });
+        runtime().audit.append({
+          traceId: id,
+          actor: "human",
+          action: `投递事件给挂起任务（${type}）：${payload.slice(0, 60)}`,
+          decision: 'allow',
+          detail: { eventId, type, spaceId },
+        });
+        publishCollabEvent('board', id, spaceId);
+        return json(res, 200, { ok: true, eventId, status: rec.status, taskId: id });
+      } catch (e) {
+        const st = (e as { status?: number })?.status;
+        const msg = e instanceof Error ? e.message : String(e);
+        if (st === 409 && /eventId|重复|已投递/i.test(msg)) {
+          return json(res, 200, { ok: true, deduplicated: true, eventId, status: 'suspended', taskId: id });
+        }
+        const status = st === 404 ? 404 : st === 409 ? 409 : 400;
+        return json(res, status, { error: st === 409 && /上限|64/.test(msg) ? '任务待处理事件已达 64 条上限，请先让它继续运行' : msg });
+      }
+    },
+  },
+  {
+    // 分叉重跑（agentia forkMessages）：从主循环第 N 回合之前截断真实历史，拼上新指令起一条新任务（非原任务续跑）
+    method: 'POST',
+    pattern: '/tasks/:id/fork',
+    handler: async (req, res, ctx) => {
+      const id = decodeURIComponent(ctx.params.id);
+      const { identity, spaceId } = ctx;
+      const cur = await runner.poll(id);
+      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      const quota = checkMemberQuota(identity);
+      if (!quota.ok) return json(res, quota.status, { error: quota.error });
+      const body = await readBody(req);
+      const instruction = typeof body.instruction === 'string' ? body.instruction.trim() : '';
+      if (!instruction) return json(res, 400, { error: '请填写分叉后的新指令（例如：换用 X 方案，别再走之前的思路）' });
+      if (instruction.length > 10_000) return json(res, 400, { error: '新指令过长（最多 10000 字）' });
+      const trace = (cur.result as { trace?: Trace } | undefined)?.trace;
+      if (!trace || !Array.isArray(trace.spans)) return json(res, 400, { error: '该任务暂无可分叉的执行轨迹' });
+      const mainTurns = trace.spans.filter((s) => s.kind === 'llm.turn' && s.parentSpanId === trace.rootSpanId);
+      if (mainTurns.length === 0) return json(res, 400, { error: '该任务主循环尚未产生模型回合，无法从中间分叉' });
+      const rawAtTurn = body.atTurn === undefined ? mainTurns.length - 1 : Number(body.atTurn);
+      if (!Number.isInteger(rawAtTurn) || rawAtTurn < 0 || rawAtTurn >= mainTurns.length) {
+        return json(res, 400, { error: `atTurn 需在 0 到 ${mainTurns.length - 1} 之间（该任务主循环共 ${mainTurns.length} 个回合）` });
+      }
+      let forkedMessages;
+      try {
+        forkedMessages = forkMessages(trace, {
+          atTurn: rawAtTurn,
+          append: [{ role: 'user', content: `${instruction}\n\n（注：这是从分叉点重新开始的新任务；上方是此前真实的工具与对话历史，已完成且正确的步骤不必重做。）` }],
+        });
+      } catch (e) {
+        return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+      }
+      const runToken = `rt_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+      const contextIdRaw = (cur.spec as { options?: { blackboard?: { contextId?: unknown } } })?.options?.blackboard?.contextId;
+      const contextId = typeof contextIdRaw === 'string' && contextIdRaw ? contextIdRaw : `chain_fork_${randomUUID().slice(0, 8)}`;
+      const rec = runner.submit(forkedMessages, {
+        source: 'fork',
+        options: {
+          ...(MOCK ? { client: mockClient } : {}),
+          blackboard: {
+            runToken,
+            spaceId,
+            contextId,
+            taskText: `【从第 ${rawAtTurn + 1} 轮分叉】${instruction}`.slice(0, 4000),
+            taskSource: 'fork',
+            forkedFromTaskId: id,
+            forkAtTurn: rawAtTurn,
+          },
+        },
+      });
+      if (MOCK) markMockTask(rec.taskId);
+      recordTaskRequester(rec.taskId, identity, spaceId);
+      bindRunToken(rec.taskId, runToken);
+      publishCollabEvent('board', rec.taskId, spaceId);
+      runtime().audit.append({
+        traceId: id,
+        actor: "human",
+        action: `从第 ${rawAtTurn + 1} 回合分叉重跑 → 新任务 ${rec.taskId}`,
+        decision: 'allow',
+        detail: { forkedFromTaskId: id, atTurn: rawAtTurn, newTaskId: rec.taskId },
+      });
+      return json(res, 202, { taskId: rec.taskId, status: rec.status, forkedFrom: id, atTurn: rawAtTurn, mainTurns: mainTurns.length });
+    },
+  },
+  {
+    method: 'GET',
+    pattern: '/tasks/:id/insights',
+    handler: async (_req, res, ctx) => {
+      const id = decodeURIComponent(ctx.params.id);
+      const cur = await runner.poll(id);
+      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== ctx.spaceId) return json(res, 404, { error: '任务不存在' });
+      const trace = (cur.result as { trace?: Trace } | undefined)?.trace;
+      if (!trace || !Array.isArray(trace.spans)) return json(res, 200, { insights: null, mainTurns: 0 });
+      const insights = buildTaskInsights(trace);
+      const mainTurns = trace.spans.filter((s) => s.kind === 'llm.turn' && s.parentSpanId === trace.rootSpanId).length;
+      return json(res, 200, {
+        insights: { ...insights, summary: { ...insights.summary, peakContextTokens: insights.summary.peakContextTokens ?? null } },
+        mainTurns,
+      });
     },
   },
   {

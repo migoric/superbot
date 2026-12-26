@@ -109,6 +109,8 @@ export interface Task {
   /** 用户原始任务文本（不含注入块），供重派/展示使用 */
   taskText?: string;
   codeOpts?: CodeOptsDto;
+  suspendedReason?: string | null;
+  wakeAt?: number | null;
 }
 
 export interface Bot {
@@ -794,7 +796,9 @@ export function toTask(rec: TaskRecord, botList: Bot[] = []): Task {
   const usage = rec.usageTotal ?? {};
   const tokens =
     (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheCreationTokens ?? 0);
-  const state = stateOf(rec.status);
+  // timer 时间挂起（睡眠）不是等人审批：不映射成 needs_approval，避免空审批卡和「待你拍板」角标误打扰
+  const timerSleeping = rec.status === "suspended" && rec.suspendedReason === "timer";
+  const state: TaskState = timerSleeping ? "queued" : stateOf(rec.status);
   const live = liveStepsOf(rec);
   const steps = d.steps.length === 0 && live.length > 0 ? live : d.steps;
   const custom = rec.customTitle?.trim();
@@ -827,6 +831,8 @@ export function toTask(rec: TaskRecord, botList: Bot[] = []): Task {
     source: rec.source,
     quiet: rec.quiet === true,
     taskSource: rec.taskSource ?? rec.source,
+    suspendedReason: rec.suspendedReason ?? null,
+    wakeAt: rec.wakeAt ?? null,
     collab: rec.collab,
   };
 }
@@ -893,6 +899,10 @@ export function cleanErrorText(raw: string | null): string {
 
 /** 列表行第二行：这条任务在干什么 / 干成了什么 / 为什么卡住，一眼扫完 */
 export function summaryOf(task: Task): string {
+  if (task.suspendedReason === "timer") {
+    const hm = task.wakeAt ? new Date(task.wakeAt).toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit" }) : "";
+    return hm ? `睡眠中 · 预计 ${hm} 唤醒` : "睡眠中 · 等待到点唤醒";
+  }
   if (task.state === "needs_approval") return task.pending[0]?.action ?? "等你批准";
   if (task.state === "queued") return "排队中";
   if (task.state === "running") {

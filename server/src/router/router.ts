@@ -17,8 +17,14 @@
  * 统一交给多引擎编程层（Claude Code / Codex CLI / Kimi / DeepSeek 内置编程 Agent）；
  * system 里附上本机扫到的项目目录，Router 才能填对 cwd。
  */
+import { createHash } from 'node:crypto';
 import { SystemPrompt, createApp, RunContext } from '@migor/agentia';
 import { providers } from './registry.js';
+import { envPositiveInt } from '../runtime/budget.js';
+import { mcpReadyTools } from '../mcp/mcp-manager.js';
+import { sharedMetricsSink } from '../runtime/rsi-evidence.js';
+import { localModelPriceOverride } from './model-client-factory.js';
+import { getRouterConfigStatus } from '../settings/router-config.js';
 import { customBots, listBots } from '../bots/bots.js';
 import { apiCoderSpec } from '../coding/code-agent.js';
 import { listProjects } from '../coding/coders.js';
@@ -45,6 +51,8 @@ function baseRules(hasLocalBridge: boolean): string {
     '- 工具 code_agent：coding 任务（写代码、修 bug、重构、加脚本、跑测试）交给编程 Agent 在项目目录里干，支持 Claude Code、Codex、Kimi、DeepSeek 四种引擎。参数 cwd 优先从下方「可编码的项目」里的绝对路径选（用户明确给出其他具体项目目录绝对路径时也可填），mode 取 edit（直接改）或 plan（只读分析），engine 默认填 auto（系统自动挑当前已安装或已配置好密钥的就绪引擎）。只有当用户明确点名「用 Claude / 用 Codex / 用 Kimi / 用 DeepSeek」时，engine 才分别填 claude / codex / kimi / deepseek（点名引擎若未就绪会如实报错，绝不偷换引擎）。执行前会先请用户批准。',
     '- 工具 bash：在本机执行一条 shell 命令（cwd 不限于编码项目，可到桌面/下载/家目录等任意位置），执行前会请求用户批准（why 写清目的）。适合跑指定命令、跨目录批量处理或系统状态查看；日常只读找文件/搜内容优先派 researcher（它在只读沙箱里自己调 bash/search 工具免审批，更快也不打扰用户）。',
     '- 工具 web_search / fetch_webpage（你自己也可直接调用，免审批只读）：web_search 按关键词返回「标题/链接/摘要/时间」候选列表，fetch_webpage 精读已知网页正文（RSS 自动整理）。网页快讯/新闻简报优先你自己并行调 web_search，不必派 researcher。',
+    '- 工具 wait_until（时间挂起）：当用户要求「过一会儿再看/明早再检查/等某时刻继续」时调用，任务会睡眠到目标时刻再自动唤醒接着干（不占并发、不耗 token）。务必单独调用它（不要同回合混其他写操作工具），醒来后只做必要的核验再交付。',
+    '- 工具名以 mcp_ 开头的 MCP 扩展工具（若当前菜单中存在）：来自用户在设置里接入的外部 MCP 服务，可直接调用其完成对应领域的查询或操作；标了需审批的工具会像其它本地写工具一样先请用户批准。',
     '- researcher 专员：要查资料、深度调研、找本机文件位置、搜文件里的某段话/关键词、读本地材料、汇总工作区/git 真实改动、做分析对比的问题（它有 web_search / fetch_webpage / find_files / search_text / 只读 bash / read_text_file / list_directory / git_changes 工具）。派网页调研时让 researcher 直接用 web_search 搜关键词，不要替它指定一堆 RSS/Google News 地址去逐个抓。',
     '- writer 专员：要写成成品文本（邮件、摘要、周报、润色；也能读本地素材文件）。',
     '- translator 专员：要翻译（中英互译、译成某种语言、润色成地道英文）。',
@@ -145,18 +153,56 @@ export function superdeskPricing(): Record<string, { in: number; out: number; ca
   return out;
 }
 
+/** 未定价模型告警去重（每进程每模型提示一次，trace 本身每回合仍留 usage.unpriced 事件） */
+const unpricedWarnedModels = new Set<string>();
+
+function routerPriceOverridesAll(): Record<string, { in: number; out: number; cacheRead?: number; cacheWrite?: number }> {
+  const base = superdeskPricing() as Record<string, { in: number; out: number; cacheRead?: number; cacheWrite?: number }>;
+  const cfg = getRouterConfigStatus();
+  for (const m of [cfg.model, ...cfg.fallbackModels]) {
+    const localZero = localModelPriceOverride(cfg.baseUrl, m);
+    Object.assign(base, localZero);
+  }
+  return base;
+}
+
 export async function buildRouter() {
+  const skillsSummary = skillCatalog().promptSummary() || '按需技能目录：可调用 list_skills 查看本机可用技能，再用 load_skill 读取全文。';
+  const skillsHash = createHash('sha256').update(skillsSummary).digest('hex').slice(0, 8);
   return createApp({
     name: 'superdesk-router',
     providers,
     // web-search-tools 只含 web_search / fetch_webpage（不含 research-tools 里的 bash，避免与 local-tools 的 bash 重名冲突）；
     // 之前主代理菜单缺 web_search，导致快讯任务主模型只能派 researcher 或用 bash 写爬虫触发审批挂起。
-    toolSources: ['workers', 'local-tools', 'coding-tools', 'skill-tools', 'web-search-tools'],
-    priceOverrides: superdeskPricing(),
+    toolSources: ['workers', 'local-tools', 'coding-tools', 'skill-tools', 'web-search-tools', 'timer-tools'],
+    // MCP 已就绪裸工具走 createApp({ tools }) 缝：与本地工具同过中间件链、同查重，不在启动装配期等待 MCP 握手
+    tools: mcpReadyTools(),
+    priceOverrides: routerPriceOverridesAll(),
     contextPolicy: routerContextPolicy(),
     maxToolResultChars: routerMaxToolResultChars(),
-    system: new SystemPrompt().add('role', ROUTER_SYSTEM(), true)
-      .add('skills', skillCatalog().promptSummary() || '按需技能目录：可调用 list_skills 查看本机可用技能，再用 load_skill 读取全文。', false)
+    maxToolConcurrency: envPositiveInt('SUPERDESK_MAX_TOOL_CONCURRENCY', 4),
+    // 记录有界 assistant 文本供分叉重跑（forkMessages）与回归骨架采集使用；单事件正文与整条 trace 事件数双闸封顶
+    traceContent: 'full',
+    maxEventChars: envPositiveInt('SUPERDESK_MAX_EVENT_CHARS', 3_000),
+    traceLimits: { maxEvents: envPositiveInt('SUPERDESK_TRACE_MAX_EVENTS', 4_000) },
+    sinks: [sharedMetricsSink()],
+    onUnpricedModel: ({ model }) => {
+      if (unpricedWarnedModels.has(model)) return;
+      if (unpricedWarnedModels.size > 200) unpricedWarnedModels.clear();
+      unpricedWarnedModels.add(model);
+      console.warn(`[pricing] 模型 ${model} 不在价格表内：成本按未定价处理（maxCostUsd 不触发），已用 maxTotalTokens 兜底`);
+      try {
+        runtime().audit.append({
+          traceId: `pricing:${model}:${Date.now().toString(36)}`,
+          actor: 'system',
+          action: `模型未定价提示：${model} 不在价格表内（maxCostUsd 成本护栏对它不生效，maxTotalTokens 仍兜底）`,
+          decision: 'confirm',
+          detail: { model },
+        });
+      } catch { /* 审计异常不影响模型调用 */ }
+    },
+    system: new SystemPrompt({ version: `router-2026-12-26.1+skills.${skillsHash}` }).add('role', ROUTER_SYSTEM(), true)
+      .add('skills', skillsSummary, false)
       .add('adaptiveRouting', process.env.SUPERDESK_ROUTING_POLICY_LEARNER === '1' ? adaptiveRoutingPromptSection(runtime().feedback.list({ limit: 3_000 })) : '', false),
     // 防打转（相同检索重复拦截）+ 图 4/6 工具网关 + 资源级互斥锁 + 实时步骤追踪；挂起仍走框架 approval:'required'
     middleware: [

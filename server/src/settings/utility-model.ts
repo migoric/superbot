@@ -6,9 +6,12 @@
  *   绝不悄悄拿昂贵主模型在后台狂烧 token；用户主动点击「提炼/生成提案」时可传 allowMainFallback=true 借用当前已配模型。
  * - 直连复用 runtime/acceptance.ts 的 anthropicTextModel（非流式、thinking disabled、带超时与温度兼容重试）。
  */
+import type { JsonSchema } from '@migor/agentia';
 import { anthropicTextModel } from '../runtime/acceptance.js';
+import { createConfiguredModelClient, localModelPriceOverride, textModelFromClient } from '../router/model-client-factory.js';
+import { completeStructured } from '../runtime/structured-complete.js';
 import { getAppSettings } from './settings.js';
-import { getRouterConfigStatus } from './router-config.js';
+import { currentRouterApiKey, getRouterConfigStatus } from './router-config.js';
 
 export interface UtilityCompleteOptions {
   system?: string;
@@ -38,7 +41,7 @@ export function getUtilityModelStatus(): { model: string; dedicated: boolean; co
   return {
     model: resolved.model || mainModel,
     dedicated: resolved.dedicated,
-    configured: resolved.dedicated || Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN),
+    configured: resolved.dedicated || Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) || getRouterConfigStatus().configured,
     mainModel,
   };
 }
@@ -46,11 +49,20 @@ export function getUtilityModelStatus(): { model: string; dedicated: boolean; co
 export async function utilityComplete(prompt: string, opts: UtilityCompleteOptions = {}): Promise<string | null> {
   const resolved = resolveUtilityModel(opts);
   if (!resolved.model) return null;
-  const call = anthropicTextModel();
+  const routerCfg = getRouterConfigStatus();
+  const timeoutMs = Math.max(2_000, Math.min(60_000, opts.timeoutMs ?? 25_000));
+  const call = routerCfg.protocol === 'openai'
+    ? textModelFromClient(createConfiguredModelClient({
+        protocol: 'openai',
+        baseURL: routerCfg.baseUrl,
+        ...(currentRouterApiKey() ? { apiKey: currentRouterApiKey() } : {}),
+        timeoutMs,
+      }))
+    : anthropicTextModel();
   try {
     const text = await call({
       model: resolved.model,
-      timeoutMs: Math.max(2_000, Math.min(60_000, opts.timeoutMs ?? 25_000)),
+      timeoutMs,
       maxTokens: Math.max(128, Math.min(4_096, opts.maxTokens ?? 900)),
       system: opts.system ?? '你是简洁可靠的后台助手，严格按要求输出。',
       prompt,
@@ -59,4 +71,27 @@ export async function utilityComplete(prompt: string, opts: UtilityCompleteOptio
   } catch {
     return null;
   }
+}
+
+/** 基于 agentia resultSchema 的结构化轻量模型调用（优先 submit_result，失败自动走带 schema 校验的文本兜底） */
+export async function utilityCompleteStructured<T>(
+  prompt: string,
+  opts: UtilityCompleteOptions & { schema: JsonSchema },
+): Promise<T | undefined> {
+  const resolved = resolveUtilityModel(opts);
+  if (!resolved.model) return undefined;
+  const routerCfg = getRouterConfigStatus();
+  const key = currentRouterApiKey();
+  return completeStructured<T>({
+    system: opts.system ?? '你是严谨的后台助手，严格按要求提交结构化结果。',
+    prompt,
+    model: resolved.model,
+    schema: opts.schema,
+    protocol: routerCfg.protocol,
+    baseURL: routerCfg.baseUrl,
+    ...(key ? { apiKey: key } : {}),
+    maxTokens: Math.max(128, Math.min(4_096, opts.maxTokens ?? 1_000)),
+    timeoutMs: Math.max(2_000, Math.min(60_000, opts.timeoutMs ?? 25_000)),
+    priceOverrides: localModelPriceOverride(routerCfg.baseUrl, resolved.model),
+  });
 }

@@ -42,6 +42,9 @@ import { BackgroundJobs, installGracefulShutdown } from './runtime/lifecycle.js'
 import { createTaskNotifier } from './runtime/task-notifier.js';
 import { autoLearnFromTask } from './runtime/memory-auto-learn.js';
 import { createAutomationScheduler } from './automations/scheduler.js';
+import { envPositiveInt } from './runtime/budget.js';
+import { initMcpManager, closeAllMcpServers } from './mcp/mcp-manager.js';
+import { initMcpReverse, closeMcpReverse } from './mcp/mcp-reverse.js';
 
 initRemoteAccess();
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -108,7 +111,22 @@ async function boot(): Promise<void> {
     ...(MOCK ? { client: mockClient } : {}),
     // 全局同时在跑的任务上限（挂起等审批不占槽）：防止 webhook/定时风暴瞬间并发打爆模型网关
     concurrency: Math.max(1, Number(process.env.SUPERDESK_MAX_CONCURRENT_TASKS ?? 6) || 6),
+    // 排队段背压（必须有有限 concurrency 才会生效）：防 webhook/自动化风暴在内存里无限堆积悬挂任务
+    maxQueued: envPositiveInt('SUPERDESK_MAX_QUEUED_TASKS', 100),
     runTimeoutMs: RUN_TIMEOUT_MS,
+    // 审批超时（默认 0=一直等，配 env 后由 runner-resume-scan 每 20s 惰性扫描兑现）
+    approvalTimeoutMs: envPositiveInt('SUPERDESK_APPROVAL_TIMEOUT_MS', 0),
+    onPersistError: (info) => {
+      console.error(`[store] 任务记录落库失败（phase=${info.phase} taskId=${info.record.taskId}）：`, info.error);
+      try {
+        runtime().audit.append({
+          traceId: info.record.taskId,
+          actor: 'system',
+          action: `任务落库失败告警（${info.phase}）：${info.error instanceof Error ? info.error.message.slice(0, 160) : String(info.error)}`,
+          decision: 'confirm',
+        });
+      } catch { /* 审计写失败不再递归 */ }
+    },
     taskSinks: [
       {
         onFinished: (rec) => {
@@ -221,6 +239,10 @@ async function boot(): Promise<void> {
   };
 
   const { server } = createHttpServer(HOST, services, join(__dirname, 'web', 'index.html'));
+  initMcpManager(() => {
+    void rebuildRouter().catch(() => undefined);
+  });
+  await initMcpReverse(services, server).catch(() => undefined);
 
   let lastRouterFeedbackSize = rtBoot.feedback.size();
   let lastRouterRebuildMs = 0;
@@ -257,6 +279,23 @@ async function boot(): Promise<void> {
       intervalMs: 10_000,
       immediate: true,
       run: () => automationScheduler.runCycle(),
+    },
+    {
+      // durable timer 到期唤醒与审批超时的惰性扫描：agentia 自身不养定时器，宿主必须周期性调 resumePending
+      name: 'runner-resume-scan',
+      intervalMs: 20_000,
+      run: async () => {
+        const woken = await Promise.resolve(runner.resumePending());
+        if (woken > 0) {
+          rtBoot.audit.append({
+            traceId: `resume:${Date.now().toString(36)}`,
+            actor: 'system',
+            action: `定时唤醒扫描：推进/唤醒了 ${woken} 条到期或超时任务`,
+            decision: 'record',
+            detail: { woken },
+          });
+        }
+      },
     },
     {
       name: 'remote-notify-monitor',
@@ -327,7 +366,10 @@ async function boot(): Promise<void> {
     jobs,
     drainRunner: () => runner.drain({ timeoutMs: 4_000 }),
     flushEvents: () => flushCollabEventWaiters(),
-    timeoutMs: 6_000,
+    closeResources: async () => {
+      await Promise.allSettled([closeAllMcpServers(), closeMcpReverse()]);
+    },
+    timeoutMs: 8_000,
   });
 }
 

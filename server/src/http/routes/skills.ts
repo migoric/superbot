@@ -10,6 +10,9 @@ import { skillStore } from '../../runtime/skill-store.js';
 import { distillSkillProposal } from '../../runtime/skill-distill.js';
 import { skillCatalog } from '../../tools/skill-catalog.js';
 import { replayValidateSkill, checkSkillSecurity } from '../../runtime/skill-replay.js';
+import { buildAggregateInsights, harvestTraceSkeleton, sharedMetricsSink } from '../../runtime/rsi-evidence.js';
+import { titleOfRecord } from '../../bots/hive.js';
+import type { Trace } from '@migor/agentia';
 
 export function createSkillRoutes(s: HttpServices): RouteDef[] {
   const refreshAll = async (): Promise<void> => {
@@ -259,6 +262,82 @@ export function createSkillRoutes(s: HttpServices): RouteDef[] {
           return json(res, 200, { ok: true, skill: approved });
         }
         return json(res, 200, { ok: true, skill });
+      },
+    },
+    {
+      // 基于真实任务 trace 的跨 run 归因报告（agentia mergeRunReports + costByCapability 口径）与 metricsSink 分位摘要
+      method: 'GET',
+      pattern: '/skills/rsi/insights',
+      handler: async (_req, res, ctx) => {
+        const limitRaw = Number(ctx.url.searchParams.get('limit') ?? 60);
+        const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(200, Math.floor(limitRaw))) : 60;
+        const records = (await s.runner.list()) as unknown as Array<Record<string, unknown>>;
+        const traces: Trace[] = [];
+        for (const r of records.slice(-limit * 2)) {
+          const t = (r.result as { trace?: Trace } | undefined)?.trace;
+          if (t && Array.isArray(t.spans) && t.spans.length > 0) traces.push(t);
+        }
+        return json(res, 200, buildAggregateInsights(traces.slice(-limit)));
+      },
+    },
+    {
+      // Prometheus 文本指标（与 metricsSink 同源，ownerOnly 鉴权保护）
+      method: 'GET',
+      pattern: '/skills/rsi/metrics',
+      handler: async (_req, res) => {
+        const text = sharedMetricsSink().render();
+        res.writeHead(200, { 'content-type': sharedMetricsSink().contentType ?? 'text/plain; version=0.0.4', 'content-length': Buffer.byteLength(text) });
+        res.end(text);
+      },
+    },
+    {
+      // 从失败（或指定）任务 trace 生成 defineEval 回归骨架——诚实标注「脚手架须人工核对」，不自动写进测试目录
+      method: 'POST',
+      pattern: '/skills/rsi/harvest-failed',
+      handler: async (req, res) => {
+        const body = await readBody(req);
+        const limitRaw = Number(body.limit ?? 5);
+        const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(20, Math.floor(limitRaw))) : 5;
+        const explicitIds = Array.isArray(body.taskIds) ? body.taskIds.filter((x): x is string => typeof x === 'string').slice(0, 20) : [];
+        const records = (await s.runner.list()) as unknown as Array<Record<string, unknown>>;
+        const byId = new Map(records.map((r) => [String(r.taskId ?? ''), r]));
+        const picked: Array<Record<string, unknown>> = [];
+        if (explicitIds.length > 0) {
+          for (const id of explicitIds) {
+            const r = byId.get(id);
+            if (r) picked.push(r);
+          }
+        } else {
+          for (const r of [...records].reverse()) {
+            if (r.status === 'failed' && picked.length < limit) picked.push(r);
+          }
+        }
+        const items: Array<{ taskId: string; title: string; skeleton: string }> = [];
+        for (const r of picked) {
+          const trace = (r.result as { trace?: Trace } | undefined)?.trace;
+          if (!trace || !Array.isArray(trace.spans)) continue;
+          items.push({
+            taskId: String(r.taskId ?? ''),
+            title: titleOfRecord(r),
+            skeleton: harvestTraceSkeleton(trace, { taskPrompt: titleOfRecord(r) }),
+          });
+        }
+        const combinedSource = [
+          `// 从 ${items.length} 个真实任务 trace 生成的回归用例骨架（生成时间 ${new Date().toISOString()}）`,
+          `// 使用前：人工核对每条 input / client 脚本与 expect 断言，把用例放进 defineEval({ app: ..., cases: [...], expect: ... })`,
+          `import { scriptedClient, defineEval } from '@migor/agentia';`,
+          `// 用例字面量（参考）：`,
+          ...items.map((it) => `\n// ---- 来源任务 ${it.taskId}：${it.title.replace(/\n/g, ' ').slice(0, 80)} ----\n${it.skeleton}`),
+          '',
+        ].join('\n');
+        runtime().audit.append({
+          traceId: `harvest:${Date.now().toString(36)}`,
+          actor: 'human',
+          action: `生成失败任务回归骨架 ${items.length} 条（供人工核对）`,
+          decision: 'record',
+          detail: { count: items.length },
+        });
+        return json(res, 200, { count: items.length, items, combinedSource });
       },
     },
   ];

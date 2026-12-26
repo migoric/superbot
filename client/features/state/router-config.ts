@@ -10,6 +10,7 @@ import {
 
 import type { DiscoveredModelCandidateDto, RouterConfigDto } from "../core/api";
 export const routerConfig = signal<RouterConfigDto | null>(null);
+export const routerProtocolInput = signal<"anthropic" | "openai">("anthropic");
 export const routerKeyInput = signal("");
 export const routerModelInput = signal("kimi-k2.5");
 export const routerBaseUrlInput = signal("");
@@ -25,6 +26,7 @@ export const routerModelsLoading = signal(false);
 
 function applyRouterConfig(config: RouterConfigDto): void {
   routerConfig.set(config);
+  routerProtocolInput.set(config.protocol ?? "anthropic");
   routerModelInput.set(config.model);
   routerBaseUrlInput.set(config.baseUrl);
   routerFallbackInput.set(config.fallbackModels.join(", "));
@@ -57,7 +59,7 @@ export async function loadDiscoveredModels(force = false): Promise<void> {
   }
 }
 
-export async function applyDiscoveredCandidate(candidateId: string): Promise<void> {
+export async function applyDiscoveredCandidate(candidateId: string, model?: string): Promise<void> {
   if (discoverApplyingId()) return;
   localActionEpoch += 1;
   discoverApplyingId.set(candidateId);
@@ -65,7 +67,7 @@ export async function applyDiscoveredCandidate(candidateId: string): Promise<voi
   routerConfigMessage.set(null);
   try {
     // 密钥只留在服务端由 candidateId 代取，前端不接触明文密钥
-    const config = await applyDiscoveredModelConfig(candidateId);
+    const config = await applyDiscoveredModelConfig(candidateId, model);
     applyRouterConfig(config);
     routerKeyInput.set("");
     routerConfigMessage.set("已采用本机配置并通过连接测试，立即生效");
@@ -95,7 +97,7 @@ export async function loadRouterModels(): Promise<void> {
 export async function submitRouterConfig(): Promise<void> {
   localActionEpoch += 1;
   if (routerConfigSaving()) return;
-  if (!routerConfig()?.configured && !routerKeyInput().trim()) {
+  if (routerProtocolInput() !== "openai" && !routerConfig()?.configured && !routerKeyInput().trim()) {
     routerConfigError.set("请填写主模型 API Key");
     return;
   }
@@ -108,6 +110,7 @@ export async function submitRouterConfig(): Promise<void> {
       baseUrl: routerBaseUrlInput().trim(),
       model: routerModelInput().trim(),
       fallbackModels: routerFallbackInput().split(/[,，]/).map((m) => m.trim()).filter(Boolean),
+      protocol: routerProtocolInput(),
       test: true,
     });
     applyRouterConfig(config);

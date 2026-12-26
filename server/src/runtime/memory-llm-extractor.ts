@@ -10,7 +10,8 @@
 import type { ExtractStrategy } from './memory.js';
 import { RuleExtractor } from './memory.js';
 import type { MemoryEntry, MemoryKind } from './types.js';
-import { utilityComplete } from '../settings/utility-model.js';
+import type { JsonSchema } from '@migor/agentia';
+import { utilityCompleteStructured } from '../settings/utility-model.js';
 
 function hash36(s: string): string {
   let h = 2166136261;
@@ -23,19 +24,30 @@ function hash36(s: string): string {
 
 const KIND_PREFIX: Record<MemoryKind, string> = { fact: 'fact', preference: 'pref', guardrail: 'guard' };
 
-function parseItems(raw: string): Array<Record<string, unknown>> | null {
-  const cleaned = raw.replace(/```(?:json)?/gi, '').trim();
-  const start = cleaned.indexOf('[');
-  const end = cleaned.lastIndexOf(']');
-  if (start < 0 || end <= start) return null;
-  try {
-    const parsed = JSON.parse(cleaned.slice(start, end + 1)) as unknown;
-    if (!Array.isArray(parsed)) return null;
-    return parsed.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object' && !Array.isArray(x))).slice(0, 5);
-  } catch {
-    return null;
-  }
-}
+const MEMORY_EXTRACT_SCHEMA: JsonSchema = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      maxItems: 5,
+      items: {
+        type: 'object',
+        properties: {
+          key: { type: 'string' },
+          value: { type: 'string' },
+          kind: { type: 'string', enum: ['fact', 'preference', 'guardrail'] },
+          tier: { type: 'string' },
+          confidence: { type: 'number' },
+          isClaim: { type: 'boolean' },
+        },
+        required: ['value', 'kind'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['items'],
+  additionalProperties: false,
+};
 
 export class LlmExtractStrategy implements ExtractStrategy {
   private readonly fallback = new RuleExtractor();
@@ -56,23 +68,23 @@ export class LlmExtractStrategy implements ExtractStrategy {
       '- kind="fact"：长期有效的客观环境事实（如某仓库的默认分支、本机某目录路径）。一次性任务的具体内容不要记。',
       '- 如果内容是用户对外部事实/观点的主观断言而非个人偏好（可能过时或错误），标 isClaim=true；个人偏好标 isClaim=false。',
       '- value 必须使用与用户输入完全相同的语言（中文就写简体中文），每条 ≤80 字，不要包含卡号、身份证、API Key。',
-      '只输出 JSON 数组：[{"key":"短英文slug","value":"...","kind":"fact|preference|guardrail","tier":"semantic","confidence":0.8,"isClaim":false}]',
+      '完成后通过 submit_result 提交 {"items":[{"key":"短英文slug","value":"...","kind":"fact|preference|guardrail","tier":"semantic","confidence":0.8,"isClaim":false}]}（没有值得记的提交 items: []）。',
       '',
       `来源类型：${origin}；材料来源：${source.slice(0, 120)}`,
       '材料正文：',
       clean,
     ].join('\n');
-    const raw = await utilityComplete(prompt, {
-      system: '你是严谨的个人助理经验提炼器，只输出合法 JSON 数组，不输出解释。',
-      maxTokens: 800,
-      timeoutMs: 20_000,
+    const structured = await utilityCompleteStructured<{ items: Array<Record<string, unknown>> }>(prompt, {
+      schema: MEMORY_EXTRACT_SCHEMA,
+      system: '你是严谨的个人助理经验提炼器，只通过 submit_result 提交合法结构化结果，不输出解释。',
+      maxTokens: 900,
+      timeoutMs: 25_000,
       allowMainFallback: this.opts.allowMainFallback === true,
     });
-    if (!raw) return this.fallback.extract(text, origin, source, at);
+    // 只有模型不可用/格式彻底失败才回退零模型规则；模型明确返回 items: []（无可泛化经验）时尊重判断，绝不强塞正则猜测
+    if (!structured || !Array.isArray(structured.items)) return this.fallback.extract(text, origin, source, at);
     try {
-      const rows = parseItems(raw);
-      // 模型输出格式损坏才回退零模型规则；模型明确返回 []（无可泛化经验）时尊重判断，绝不强塞正则猜测
-      if (rows === null) return this.fallback.extract(text, origin, source, at);
+      const rows = structured.items.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object' && !Array.isArray(x))).slice(0, 5);
       const out: MemoryEntry[] = [];
       for (const r of rows) {
         const value = typeof r.value === 'string' ? r.value.trim().slice(0, 200) : '';

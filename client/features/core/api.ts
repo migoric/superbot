@@ -222,6 +222,8 @@ import type {
   AutomationPrecheckDto,
   AutomationDto,
   WebhookDto,
+  McpServerDto,
+  TaskInsightsDto,
   RemoteAccessDto,
   TrustCandidateDto,
   GatewayPolicyDto,
@@ -930,7 +932,7 @@ export async function fetchWebhooks(): Promise<WebhookDto[]> {
   return ((await res.json()) as { webhooks: WebhookDto[] }).webhooks ?? [];
 }
 
-export async function postWebhook(input: { name: string; task: string; botId?: string | null }): Promise<{ webhook: WebhookDto; token: string }> {
+export async function postWebhook(input: { name: string; task: string; botId?: string | null; targetTaskId?: string | null }): Promise<{ webhook: WebhookDto; token: string }> {
   const res = await apiFetch(`${API_BASE}/webhooks`, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
@@ -940,7 +942,7 @@ export async function postWebhook(input: { name: string; task: string; botId?: s
   return (await res.json()) as { webhook: WebhookDto; token: string };
 }
 
-export async function patchWebhook(id: string, patch: { name?: string; task?: string; botId?: string | null; enabled?: boolean }): Promise<WebhookDto> {
+export async function patchWebhook(id: string, patch: { name?: string; task?: string; botId?: string | null; enabled?: boolean; targetTaskId?: string | null }): Promise<WebhookDto> {
   const res = await apiFetch(`${API_BASE}/webhooks/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: { "content-type": "application/json", accept: "application/json" },
@@ -1036,6 +1038,7 @@ export async function patchRouterConfig(input: {
   model?: string;
   fallbackModels?: string[];
   test?: boolean;
+  protocol?: "anthropic" | "openai";
 }): Promise<RouterConfigDto> {
   const res = await apiFetch(`${API_BASE}/settings/router`, {
     method: "PATCH",
@@ -1489,4 +1492,110 @@ export interface ExternalSessionsDto {
 
 export async function fetchExternalSessions(limit = 10, force = false): Promise<ExternalSessionsDto> {
   return getJson<ExternalSessionsDto>(`/external-sessions?limit=${limit}${force ? "&refresh=1" : ""}`);
+}
+
+// ---------------------------------------------------------------- agentia 扩展能力（事件叫醒 / 分叉重跑 / 运行归因 / MCP）
+
+export async function postTaskEvent(taskId: string, input: { payload: string; type?: string; eventId?: string }): Promise<{ ok: boolean; eventId: string; status: string; deduplicated?: boolean }> {
+  const res = await apiFetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/events`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { ok: boolean; eventId: string; status: string; deduplicated?: boolean };
+}
+
+export async function postTaskFork(taskId: string, input: { atTurn?: number; instruction: string }): Promise<{ taskId: string; status: string; forkedFrom: string; atTurn: number; mainTurns: number }> {
+  const res = await apiFetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/fork`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { taskId: string; status: string; forkedFrom: string; atTurn: number; mainTurns: number };
+}
+
+export async function fetchTaskInsights(taskId: string): Promise<{ insights: TaskInsightsDto | null; mainTurns: number }> {
+  const res = await apiFetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/insights`, { headers: { accept: "application/json" } });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { insights: TaskInsightsDto | null; mainTurns: number };
+}
+
+export interface McpOverviewDto {
+  servers: McpServerDto[];
+  summary: { total: number; ready: number; connecting: number; error: number; toolCount: number };
+  reverse: McpReverseStatusDto;
+}
+
+export interface McpReverseStatusDto {
+  enabled: boolean;
+  path: string;
+  url: string;
+  tools: string[];
+  exposedTools: string[];
+  configJson: string;
+  note: string;
+}
+
+export async function fetchMcpOverview(includeKey = false): Promise<McpOverviewDto> {
+  const res = await apiFetch(`${API_BASE}/mcp/servers${includeKey ? "?includeKey=1" : ""}`, { headers: { accept: "application/json" } });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as McpOverviewDto;
+}
+
+export async function createMcpServerApi(input: Record<string, unknown>): Promise<{ server: McpServerDto; servers: McpServerDto[] }> {
+  const res = await apiFetch(`${API_BASE}/mcp/servers`, {
+    method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(input),
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { server: McpServerDto; servers: McpServerDto[] };
+}
+
+export async function importMcpServersApi(config: Record<string, unknown>): Promise<{ imported: McpServerDto[]; errors: Array<{ name: string; error: string }>; servers: McpServerDto[] }> {
+  const res = await apiFetch(`${API_BASE}/mcp/servers/import`, {
+    method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(config),
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { imported: McpServerDto[]; errors: Array<{ name: string; error: string }>; servers: McpServerDto[] };
+}
+
+export async function toggleMcpServerApi(id: string, enabled: boolean): Promise<{ servers: McpServerDto[] }> {
+  const res = await apiFetch(`${API_BASE}/mcp/servers/${encodeURIComponent(id)}/toggle`, {
+    method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ enabled }),
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { servers: McpServerDto[] };
+}
+
+export async function refreshMcpServerApi(id: string): Promise<{ server: McpServerDto; servers: McpServerDto[] }> {
+  const res = await apiFetch(`${API_BASE}/mcp/servers/${encodeURIComponent(id)}/refresh`, {
+    method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: "{}",
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { server: McpServerDto; servers: McpServerDto[] };
+}
+
+export async function deleteMcpServerApi(id: string): Promise<{ ok: boolean; servers: McpServerDto[] }> {
+  const res = await apiFetch(`${API_BASE}/mcp/servers/${encodeURIComponent(id)}`, { method: "DELETE", headers: { accept: "application/json" } });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { ok: boolean; servers: McpServerDto[] };
+}
+
+export async function setMcpReverseApi(enabled: boolean): Promise<McpReverseStatusDto> {
+  const res = await apiFetch(`${API_BASE}/mcp/reverse`, {
+    method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ enabled }),
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as McpReverseStatusDto;
+}
+
+export async function harvestTasksApi(input: { limit?: number; taskIds?: string[] }): Promise<{ count: number; combinedSource: string }> {
+  const res = await apiFetch(`${API_BASE}/skills/rsi/harvest-failed`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { count: number; combinedSource: string };
 }

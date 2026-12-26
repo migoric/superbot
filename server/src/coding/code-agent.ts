@@ -17,8 +17,14 @@ import {
   createAnthropicClient,
   createOpenAIClient,
   runAgent,
+  runCapabilityLoop,
+  isSuccessStopReason,
   type AgentTool,
   type ModelClient,
+  type ModelPricing,
+  type ToolRunContext,
+  type AgentStopReason,
+  type MessageParam,
 } from '@migor/agentia';
 import type { CodingMode } from './coders.js';
 import type { CodingSessionTurn } from './coding-sessions.js';
@@ -542,18 +548,20 @@ export async function runApiCodingAgent(
     history?: CodingSessionTurn[];
     runToken?: string;
   },
-  opts: { client?: ModelClient; recorder?: TraceRecorder } = {},
+  opts: { client?: ModelClient; recorder?: TraceRecorder; toolCtx?: ToolRunContext } = {},
 ): Promise<ApiCodingRunResult> {
-  if (!spec.apiKey && !opts.client) {
+  if (!spec.apiKey && !opts.client && !opts.toolCtx?.client) {
     throw new Error(spec.note || `${spec.label} 未配置 API Key，无法启动`);
   }
   const task = input.task.trim();
   if (!task) throw new Error('task 不能为空：写清要它在项目里做什么、做到什么算完');
 
-  const client = opts.client ?? createApiClient(spec);
+  // 优先显式 opts.client；其次编程引擎自身凭据（生产路径 spec.apiKey 通常存在）；无专属凭据时才回退外层注入 client
+  const client = opts.client ?? (spec.apiKey ? createApiClient(spec) : (opts.toolCtx?.client ?? createApiClient(spec)));
   const coderPolicy = apiCoderRunPolicy();
   const innerMaxTotalTokens = Math.min(coderPolicy.maxTotalTokens, routerRunBudgets().maxTotalTokens);
-  const beforeUsage = opts.recorder?.usage();
+  const effectiveRecorder = opts.recorder ?? (opts.toolCtx?.recorder as TraceRecorder | undefined);
+  const beforeUsage = effectiveRecorder?.usage();
   const timeoutMs = input.timeoutMs;
   const budget = effortBudgetOf(input.effort);
   const controller = new AbortController();
@@ -566,6 +574,12 @@ export async function runApiCodingAgent(
   if (input.signal) {
     if (input.signal.aborted) onExternalAbort();
     else input.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const toolCtxSignal = opts.toolCtx?.signal;
+  const onToolCtxAbort = (): void => controller.abort();
+  if (toolCtxSignal) {
+    if (toolCtxSignal.aborted) onToolCtxAbort();
+    else toolCtxSignal.addEventListener('abort', onToolCtxAbort, { once: true });
   }
   const timer = setTimeout(() => {
     timedOut = true;
@@ -592,59 +606,107 @@ export async function runApiCodingAgent(
       { role: 'user' as const, content: t.user },
       { role: 'assistant' as const, content: t.assistant },
     ]);
-    const result = await runAgent({
-      model: spec.model,
-      client,
-      system,
-      messages: [...historyMessages, { role: 'user', content: task }],
-      tools: buildCodingTools(input.cwd, input.mode, input.runToken),
-      maxTokens: budget.maxTokens,
-      maxIterations: Number(process.env.SUPERDESK_CODE_AGENT_MAX_ITERS) || budget.maxIterations,
-      ...coderPolicy,
-      // 内外层预算统一：内层硬顶不超过外层单次任务总预算（默认 40–50 万），不再独立放到 300 万
-      maxTotalTokens: innerMaxTotalTokens,
-      // 传入父 run 共享 recorder：内层 llm.turn 直接进入主任务 trace 与 usageTotal，账单与预算闸同源
-      ...(opts.recorder ? { recorder: opts.recorder, runName: 'code-agent-inner' } : {}),
-      signal: controller.signal,
-      retry: { maxAttempts: 2 },
-      onUnpricedModel: () => undefined,
-      ...(spec.model.startsWith('kimi')
-        ? {
-            priceOverrides: {
-              [spec.model]: {
-                in: Number(process.env.SUPERDESK_KIMI_PRICE_IN ?? 0.6),
-                out: Number(process.env.SUPERDESK_KIMI_PRICE_OUT ?? 3),
-                cacheRead: 0.06,
-              },
-            },
-          }
-        : spec.model.startsWith('deepseek')
-          ? { priceOverrides: { [spec.model]: { in: 0.28, out: 0.42 } } }
-          : {}),
-    });
+    const innerPriceOverrides: Record<string, ModelPricing> = spec.model.startsWith('kimi')
+      ? {
+          [spec.model]: {
+            in: Number(process.env.SUPERDESK_KIMI_PRICE_IN ?? 0.6),
+            out: Number(process.env.SUPERDESK_KIMI_PRICE_OUT ?? 3),
+            cacheRead: 0.06,
+          },
+        }
+      : spec.model.startsWith('deepseek')
+        ? { [spec.model]: { in: 0.28, out: 0.42 } }
+        : {};
+    const unpricedSeen = new Set<string>();
+    const onUnpricedModel = (info: { model: string }) => {
+      if (unpricedSeen.has(info.model)) return;
+      unpricedSeen.add(info.model);
+      // 不再静默吞掉：未定价模型的 maxCostUsd 护栏不会触发，必须出声（maxTotalTokens 仍兜底）
+      console.warn(`[code-agent] 模型 ${info.model} 未在价格表内，成本护栏 maxCostUsd 对该模型不生效（已用 token 硬顶兜底）`);
+    };
+    const messages: MessageParam[] = [...historyMessages, { role: 'user', content: task }];
+    const tools = buildCodingTools(input.cwd, input.mode, input.runToken);
+    const maxIterations = Number(process.env.SUPERDESK_CODE_AGENT_MAX_ITERS) || budget.maxIterations;
+
+    let stopReason: AgentStopReason = 'end_turn';
+    let iterations = 0;
+    let finalText = '';
+    let errorText: string | undefined;
+    let fallbackTrace: Parameters<typeof extractTokens>[0] | undefined;
+
+    if (opts.toolCtx) {
+      // 生产路径（code_agent 工具调用内）：走 runCapabilityLoop 原语，七个 ToolRunContext 护栏键由框架单源转发，杜绝漏传
+      const loopRes = await runCapabilityLoop(
+        {
+          ...opts.toolCtx,
+          client,
+          signal: controller.signal,
+          priceOverrides: { ...(opts.toolCtx.priceOverrides ?? {}), ...innerPriceOverrides },
+          maxTotalTokens: opts.toolCtx.maxTotalTokens ?? innerMaxTotalTokens,
+          onUnpricedModel,
+        },
+        {
+          name: 'code-agent-inner',
+          input: messages,
+          system,
+          tools,
+          model: spec.model,
+          maxTokens: budget.maxTokens,
+          maxIterations,
+          contextPolicy: coderPolicy.contextPolicy,
+        },
+      );
+      stopReason = loopRes.stopReason;
+      iterations = loopRes.iterations;
+      finalText = (loopRes.text ?? '').trim();
+      errorText = loopRes.error?.message ?? loopRes.error?.type;
+    } else {
+      // 独立直连 / 单测注入路径（没有引擎 ToolRunContext 时）：沿用 runAgent，同样受预算、截断与超时护栏约束
+      const result = await runAgent({
+        model: spec.model,
+        client,
+        system,
+        messages,
+        tools,
+        maxTokens: budget.maxTokens,
+        maxIterations,
+        ...coderPolicy,
+        maxTotalTokens: innerMaxTotalTokens,
+        ...(effectiveRecorder ? { recorder: effectiveRecorder, runName: 'code-agent-inner' } : {}),
+        signal: controller.signal,
+        retry: { maxAttempts: 2 },
+        onUnpricedModel,
+        ...(Object.keys(innerPriceOverrides).length ? { priceOverrides: innerPriceOverrides } : {}),
+      });
+      stopReason = result.stopReason;
+      iterations = result.iterations;
+      finalText = (result.finalText ?? '').trim();
+      errorText = result.error?.message ?? result.error?.type;
+      fallbackTrace = result.trace;
+    }
 
     if (externallyCancelled || (controller.signal.aborted && !timedOut)) {
       throw new Error('任务已被用户取消，编程 Agent 已中止执行');
     }
-    if (timedOut || result.stopReason === 'aborted') {
+    if (timedOut || stopReason === 'aborted') {
       throw new Error(`${spec.label} 超过 ${Math.round(timeoutMs / 1000)}s 还没做完，已中止。可以拆小任务再派一次。`);
     }
-    const finalText = (result.finalText ?? '').trim();
-    if (result.stopReason === 'error' || result.error) {
-      const msg = result.error?.message ?? result.error?.type ?? '模型接口报错';
+    if (!isSuccessStopReason(stopReason) || stopReason === 'error' || errorText) {
+      // budget_exceeded 等非正常收尾单独如实说明；自然收尾但带 error 也按异常抛出
+      const msg = errorText || (stopReason === 'budget_exceeded' ? '累计 token/费用达到预算上限被安全停止' : `非预期结束原因 ${stopReason}`);
       throw new Error(`${spec.label}（${spec.model}）调用失败：${msg}${finalText ? `\n已产出部分说明：${finalText.slice(0, 500)}` : ''}`);
     }
-    if (!finalText) throw new Error(`${spec.label} 没有返回总结文字（stopReason=${result.stopReason}，共 ${result.iterations} 轮）`);
+    if (!finalText) throw new Error(`${spec.label} 没有返回总结文字（stopReason=${stopReason}，共 ${iterations} 轮）`);
 
     const durationMs = Date.now() - startedAt;
-    const afterUsage = opts.recorder?.usage();
-    const tokens = opts.recorder && beforeUsage && afterUsage
+    const afterUsage = effectiveRecorder?.usage();
+    const tokens = effectiveRecorder && beforeUsage && afterUsage
       ? Math.max(0, (afterUsage.inputTokens - beforeUsage.inputTokens) + (afterUsage.outputTokens - beforeUsage.outputTokens))
-      : extractTokens(result.trace);
+      : fallbackTrace ? extractTokens(fallbackTrace) : null;
     const tokenLabel = tokens !== null ? ` · ${tokens.toLocaleString()} tokens` : '';
     return {
-      text: `${spec.label}（${spec.model} · 内置编程 Agent）完成了（${result.iterations} 轮 · ${(durationMs / 1000).toFixed(1)}s${tokenLabel}）：\n${finalText.slice(0, 8000)}`,
-      turns: result.iterations,
+      text: `${spec.label}（${spec.model} · 内置编程 Agent）完成了（${iterations} 轮 · ${(durationMs / 1000).toFixed(1)}s${tokenLabel}）：\n${finalText.slice(0, 8000)}`,
+      turns: iterations,
       durationMs,
       tokensUsed: tokens,
       model: spec.model,
@@ -657,5 +719,6 @@ export async function runApiCodingAgent(
   } finally {
     clearTimeout(timer);
     input.signal?.removeEventListener('abort', onExternalAbort);
+    toolCtxSignal?.removeEventListener('abort', onToolCtxAbort);
   }
 }

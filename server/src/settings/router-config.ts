@@ -21,12 +21,14 @@ import {
   discoverLocalModelCandidates,
   type DiscoveredModelCandidate,
 } from './local-model-discovery.js';
+import { isLoopbackBaseUrl, normalizeOpenAIBaseUrl, normalizeProtocol, type ModelProtocol } from '../router/model-client-factory.js';
 
 interface RouterConfigEntry {
   apiKey?: string;
   baseUrl?: string;
   model: string;
   fallbackModels?: string[];
+  protocol?: ModelProtocol;
 }
 
 export interface RouterConfigStatus {
@@ -37,9 +39,10 @@ export interface RouterConfigStatus {
   baseUrl: string;
   model: string;
   fallbackModels: string[];
+  protocol: ModelProtocol;
 }
 
-const ENV_NAMES = ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'AGENTIA_MODEL', 'SUPERDESK_FALLBACK_MODELS'] as const;
+const ENV_NAMES = ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'AGENTIA_MODEL', 'SUPERDESK_FALLBACK_MODELS', 'SUPERDESK_ROUTER_PROTOCOL'] as const;
 const previousEnv = new Map<string, string | undefined>();
 let memoryEntry: RouterConfigEntry | null = null;
 let autoApplied: { key: string; label: string } | null = null;
@@ -76,6 +79,7 @@ function readSaved(): RouterConfigEntry | null {
       ...(baseUrl ? { baseUrl } : {}),
       model,
       fallbackModels,
+      protocol: raw.protocol === 'openai' ? 'openai' : 'anthropic',
     };
   } catch {
     return null;
@@ -105,10 +109,30 @@ function overrideEnv(name: string, value: string | undefined): void {
 }
 
 function applyEntry(entry: RouterConfigEntry): void {
-  if (entry.apiKey) overrideEnv('ANTHROPIC_API_KEY', entry.apiKey);
-  if (entry.baseUrl) overrideEnv('ANTHROPIC_BASE_URL', entry.baseUrl);
+  const protocol = normalizeProtocol(entry.protocol);
+  // OpenAI 协议地址/密钥不写入 ANTHROPIC_BASE_URL，避免污染本机其他读 Anthropic 环境变量的工具；
+  // 主循环与后台模型调用通过 getRouterConfigStatus + currentRouterApiKey 显式取配置构造 client。
+  if (protocol === 'openai') {
+    overrideEnv('SUPERDESK_ROUTER_PROTOCOL', 'openai');
+    if (entry.apiKey) {
+      // 清理早期可能写入的 ANTHROPIC_* 覆盖（仅当它们就是上一次我们写入的值）
+      const prevBase = previousEnv.get('ANTHROPIC_BASE_URL');
+      if (process.env.ANTHROPIC_BASE_URL === entry.baseUrl) overrideEnv('ANTHROPIC_BASE_URL', prevBase);
+    }
+  } else {
+    overrideEnv('SUPERDESK_ROUTER_PROTOCOL', 'anthropic');
+    if (entry.apiKey) overrideEnv('ANTHROPIC_API_KEY', entry.apiKey);
+    if (entry.baseUrl) overrideEnv('ANTHROPIC_BASE_URL', entry.baseUrl);
+  }
   overrideEnv('AGENTIA_MODEL', entry.model);
   overrideEnv('SUPERDESK_FALLBACK_MODELS', (entry.fallbackModels ?? []).join(','));
+}
+
+/** 主模型当前生效的明文 API Key（只供后端内部构造 client，绝不经 HTTP 返回） */
+export function currentRouterApiKey(): string {
+  const saved = readSaved();
+  if (saved) return saved.apiKey ?? '';
+  return text(process.env.ANTHROPIC_API_KEY, 512) || text(process.env.ANTHROPIC_AUTH_TOKEN, 512);
 }
 
 export function initRouterConfig(): void {
@@ -133,6 +157,7 @@ export function initRouterConfig(): void {
     apiKey: hit.apiKey,
     baseUrl: hit.baseUrl,
     model: hit.model,
+    protocol: hit.protocol === 'openai' ? 'openai' : 'anthropic',
     fallbackModels: hit.fallbackModels.length ? hit.fallbackModels : defaultFallbacksFor(hit.baseUrl, hit.model),
   });
   autoApplied = { key: hit.apiKey, label: `${hit.label} · ${hit.origin}` };
@@ -140,10 +165,11 @@ export function initRouterConfig(): void {
 
 export function getRouterConfigStatus(): RouterConfigStatus {
   const saved = readSaved();
-  const envKey = text(process.env.ANTHROPIC_API_KEY, 512) || text(process.env.ANTHROPIC_AUTH_TOKEN, 512);
+  const protocol: ModelProtocol = saved ? normalizeProtocol(saved.protocol) : normalizeProtocol(process.env.SUPERDESK_ROUTER_PROTOCOL);
+  const envKey = protocol === 'anthropic' ? (text(process.env.ANTHROPIC_API_KEY, 512) || text(process.env.ANTHROPIC_AUTH_TOKEN, 512)) : '';
   const key = saved?.apiKey || envKey;
-  const model = saved?.model || text(process.env.AGENTIA_MODEL, 100) || 'kimi-k2.5';
-  const baseUrl = saved?.baseUrl || text(process.env.ANTHROPIC_BASE_URL) || 'https://api.anthropic.com';
+  const model = saved?.model || text(process.env.AGENTIA_MODEL, 100) || (protocol === 'openai' ? '' : 'kimi-k2.5');
+  const baseUrl = saved?.baseUrl || (protocol === 'anthropic' ? text(process.env.ANTHROPIC_BASE_URL) : '') || (protocol === 'openai' ? 'http://127.0.0.1:1234' : 'https://api.anthropic.com');
   const isAutoDiscovered = !saved && autoApplied !== null && autoApplied.key === text(process.env.ANTHROPIC_API_KEY, 512);
   const source: RouterConfigStatus['source'] = saved ? 'saved' : isAutoDiscovered ? 'discovered' : envKey ? 'env' : null;
   const sourceLabel = source === 'saved'
@@ -153,14 +179,18 @@ export function getRouterConfigStatus(): RouterConfigStatus {
       : source === 'env'
         ? '环境变量（env.sh / 启动环境）'
         : null;
+  const fallbackModels = saved?.fallbackModels?.length
+    ? saved.fallbackModels
+    : protocol === 'anthropic' ? fallbackModelsFor(model) : [];
   return {
-    configured: Boolean(key),
+    configured: Boolean(key) || (protocol === 'openai' && isLoopbackBaseUrl(baseUrl)),
     source,
     sourceLabel,
     preview: key ? mask(key) : null,
     baseUrl,
     model,
-    fallbackModels: saved?.fallbackModels?.length ? saved.fallbackModels : fallbackModelsFor(model),
+    fallbackModels,
+    protocol,
   };
 }
 
@@ -173,15 +203,20 @@ export async function listDiscoveredModelCandidates(refresh = false): Promise<Di
 export async function applyDiscoveredModel(candidateId: string, modelOverride?: string): Promise<RouterConfigStatus> {
   const c = await resolveDiscoveredCandidate(candidateId);
   if (!c) throw new Error('未找到这份本机配置来源，请点「重新扫描」后再试');
-  if (!c.usableForRouter) throw new Error('该来源不是可直接用于主模型的 Anthropic 兼容接口');
-  const model = text(modelOverride, 100) || c.model;
+  const protocol: ModelProtocol = c.protocol === 'openai' ? 'openai' : 'anthropic';
+  if (!c.usableForRouter && !(protocol === 'openai' && (c.models?.length || modelOverride))) {
+    throw new Error('该来源不是可直接用于主模型的模型接口');
+  }
+  const model = text(modelOverride, 100) || c.model || c.models?.[0] || '';
+  if (!model) throw new Error('未发现可用模型名，请先在「主模型」里填写一个模型名再应用');
   autoApplied = null;
   invalidateModelDiscoveryCache();
   return saveRouterConfig({
-    apiKey: c.apiKey,
+    ...(c.apiKey ? { apiKey: c.apiKey } : {}),
     baseUrl: c.baseUrl,
     model,
-    fallbackModels: c.fallbackModels,
+    protocol,
+    fallbackModels: protocol === 'anthropic' ? c.fallbackModels : [],
     test: true,
   });
 }
@@ -210,20 +245,31 @@ function parseFallbacks(value: unknown): string[] {
 
 function candidateFromBody(body: Record<string, unknown>): { entry: RouterConfigEntry; key: string } {
   const previous = readSaved();
+  const protocol: ModelProtocol = body.protocol === 'openai' || body.protocol === 'anthropic'
+    ? body.protocol
+    : previous?.protocol ? normalizeProtocol(previous.protocol) : normalizeProtocol(process.env.SUPERDESK_ROUTER_PROTOCOL);
   const suppliedKey = text(body.apiKey, 512);
-  const key = suppliedKey || previous?.apiKey || text(process.env.ANTHROPIC_API_KEY, 512);
-  if (!key) throw new Error('请填写主模型 API Key');
-  const baseUrl = text(body.baseUrl) || previous?.baseUrl || text(process.env.ANTHROPIC_BASE_URL) || 'https://api.anthropic.com';
+  const previousKeyForProtocol = previous && normalizeProtocol(previous.protocol) === protocol ? previous.apiKey : undefined;
+  const key = suppliedKey || previousKeyForProtocol || (protocol === 'anthropic' ? text(process.env.ANTHROPIC_API_KEY, 512) : '');
+  const rawBase = text(body.baseUrl)
+    || (previous && normalizeProtocol(previous.protocol) === protocol ? previous.baseUrl : '')
+    || (protocol === 'openai' ? 'http://127.0.0.1:1234' : text(process.env.ANTHROPIC_BASE_URL) || 'https://api.anthropic.com');
+  const baseUrl = protocol === 'openai' ? normalizeOpenAIBaseUrl(rawBase) : rawBase.replace(/\/+$/, '');
   if (!/^https?:\/\//i.test(baseUrl)) throw new Error('模型接口地址需以 http:// 或 https:// 开头');
-  const model = text(body.model, 100) || previous?.model || text(process.env.AGENTIA_MODEL, 100) || 'kimi-k2.5';
+  if (!key && !(protocol === 'openai' && isLoopbackBaseUrl(baseUrl))) throw new Error('请填写主模型 API Key');
+  const model = text(body.model, 100) || (protocol === 'anthropic' ? previous?.model || text(process.env.AGENTIA_MODEL, 100) || 'kimi-k2.5' : previous?.model || '');
+  if (!model) throw new Error('请填写主模型名称（model）');
   const hasFallbacks = Object.prototype.hasOwnProperty.call(body, 'fallbackModels');
-  const fallbackModels = hasFallbacks ? parseFallbacks(body.fallbackModels) : previous?.fallbackModels ?? fallbackModelsFor(model);
+  const fallbackModels = hasFallbacks
+    ? parseFallbacks(body.fallbackModels)
+    : (previous && normalizeProtocol(previous.protocol) === protocol ? previous.fallbackModels : undefined) ?? (protocol === 'anthropic' ? fallbackModelsFor(model) : []);
   return {
     key,
     entry: {
-      ...(suppliedKey || previous?.apiKey ? { apiKey: suppliedKey || previous?.apiKey } : {}),
+      ...(key ? { apiKey: key } : {}),
       baseUrl,
       model,
+      protocol,
       fallbackModels: fallbackModels.filter((m) => m !== model),
     },
   };
@@ -231,19 +277,29 @@ function candidateFromBody(body: Record<string, unknown>): { entry: RouterConfig
 
 export async function testRouterConnection(body: Record<string, unknown>): Promise<{ ok: true; model: string }> {
   const { entry, key } = candidateFromBody(body);
+  const isOpenAI = entry.protocol === 'openai';
+  const url = isOpenAI
+    ? `${normalizeOpenAIBaseUrl(entry.baseUrl!)}/v1/chat/completions`
+    : `${entry.baseUrl!.replace(/\/+$/, '')}/v1/messages`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   try {
-    const response = await fetch(`${entry.baseUrl!.replace(/\/+$/, '')}/v1/messages`, {
+    const response = await fetch(url, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': key,
-        'anthropic-version': '2023-06-01',
-      },
+      headers: isOpenAI
+        ? {
+            'content-type': 'application/json',
+            ...(key ? { authorization: `Bearer ${key}` } : {}),
+          }
+        : {
+            'content-type': 'application/json',
+            'x-api-key': key,
+            'anthropic-version': '2023-06-01',
+          },
       body: JSON.stringify({
         model: entry.model,
-        max_tokens: 4,
+        max_tokens: isOpenAI ? 8 : 4,
+        ...(isOpenAI ? { stream: false } : {}),
         messages: [{ role: 'user', content: 'Reply OK.' }],
       }),
       signal: controller.signal,

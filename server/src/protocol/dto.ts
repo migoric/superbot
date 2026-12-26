@@ -196,6 +196,8 @@ export interface TaskRecord {
   startedAt?: number;
   finishedAt?: number;
   suspendedSince?: number;
+  suspendedReason?: string | null;
+  wakeAt?: number | null;
   result?: {
     finalText?: string;
     stopReason?: string;
@@ -442,6 +444,7 @@ export interface RouterConfigDto {
   baseUrl: string;
   model: string;
   fallbackModels: string[];
+  protocol?: "anthropic" | "openai";
 }
 
 export interface DiscoveredModelCandidateDto {
@@ -627,6 +630,8 @@ export interface WebhookDto {
   lastTaskId: string | null;
   triggerCount: number;
   path: string;
+  /** 非空时：收到事件不新建任务，而是把事件投递给该挂起任务（提前叫醒/追加输入） */
+  targetTaskId?: string;
 }
 
 export interface RemoteAccessDto {
@@ -707,6 +712,63 @@ export interface MemoryDto {
   entries: MemoryEntryDto[];
   count: number;
   pendingCount?: number;
+}
+
+export interface McpServerToolDto {
+  name: string;
+  description: string;
+}
+
+export interface McpServerDto {
+  id: string;
+  name: string;
+  transport: "stdio" | "http";
+  command: string;
+  args: string[];
+  cwd: string;
+  url: string;
+  env: Record<string, string>;
+  headers: Record<string, string>;
+  enabled: boolean;
+  requireApproval: boolean;
+  callTimeoutMs: number;
+  status: "disabled" | "connecting" | "ready" | "error";
+  error: string | null;
+  toolCount: number;
+  tools: McpServerToolDto[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface TaskInsightsDto {
+  traceId: string;
+  summary: {
+    traceId: string;
+    peakContextTokens?: number | null;
+    compactions: number;
+    toolCalls: number;
+    iterations: number;
+  };
+  capabilityCosts: Array<{
+    capability: string;
+    calls: number;
+    costUsd: number | null;
+    costPerCall: number | null;
+    maxCostUsd: number | null;
+    tokensTotal: number | null;
+    unpricedCalls: number;
+  }>;
+  capabilities: Array<{
+    capability: string;
+    calls: number;
+    errors: number;
+    totalMs: number;
+    maxMs: number;
+    tokensTotal: number | null;
+    costUsd: number | null;
+  }>;
+  models: Array<{ model: string; turns: number; tokensTotal: number; costUsd: number | null; unpricedTurns: number }>;
+  scores: Array<{ name: string; value: number; source?: string; comment?: string }>;
 }
 
 /** HTTP 协议主版本：破坏性协议变更时递增，客户端 /healthz 握手可据此识别 */

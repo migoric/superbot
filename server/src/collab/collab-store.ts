@@ -644,6 +644,8 @@ export function authorizeCollabRoute(identity: CollabIdentity, method: string, p
     || pathname === '/webhooks'
     || pathname.startsWith('/webhooks/')
     || pathname === '/backup'
+    || pathname === '/mcp'
+    || pathname.startsWith('/mcp/')
     || pathname === '/gateway/trust'
     || pathname === '/context/file'
     || pathname === '/audit'
