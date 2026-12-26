@@ -6,20 +6,20 @@ import { PhoneWorkbench } from "./phone-list";
 import { PhoneDetail } from "./phone-detail";
 import { PhoneManage } from "./phone-manage";
 import { PhoneAutomationsPage, PhoneBotsPage } from "./phone-sections";
-import { PhoneDockArea } from "./phone-dock";
+import { PhoneDockArea, PhoneDispatchPanel, PhoneSideRail } from "./phone-dock";
 import { computeDuoLayout } from "./duo-model";
-import { openPhoneManageSubpage, phoneConnectionRequested, phoneSection } from "./phone-state";
+import { closePhoneDispatch, openPhoneManageSubpage, phoneConnectionRequested, phoneDockOpen, phoneSection } from "./phone-state";
 
 /**
  * 手机 / iPhone Duo 壳（同一套 store 与 superdesk，同一套常驻组件骨架）：
  *
  * 遵循 Apple HIG「Designing for iPhone Duo」与 NSH 环境 API：
- * - 四边 safeArea 原生内边距（外屏/内屏横屏右侧 84pt 系统竖轴、内屏竖屏顶部 82pt）让开前摄与状态区；
- * - compact（外屏）：单栏层级，底部玻璃 Dock；详情为整页并隐藏返回键以外的干扰，返回键可退回列表；
- * - regular 平展（内屏）：左列表 + 右详情主从双栏，详情隐藏返回键（列表就在旁边），底部居中限宽 Dock；
- * - 半折左右分屏（竖向 division）：两栏贴折缝两侧，Dock 居中在右半屏，绝不跨折缝；
- * - 半折上下分屏（横向 division / 桌面站立）：上半列表扫读、下半详情拍板，折痕正好落在两区之间；
- * - 连续性：列表、详情、派活输入框全树各一份实例，姿态切换仅改容器几何与显隐，滚动位置、草稿与选中状态不丢。
+ * - 四边 safeArea 让开系统区（外屏右侧 84pt 竖轴走廊、内屏横屏右侧 84pt、内屏竖屏顶部 82pt）；
+ * - Duo 外屏（compact 且右侧系统竖轴安全区 ≥72pt）：Tab 栏竖排在右侧走廊下半段的玻璃胶囊里（prominent + 在上、Tab 在下拇指区），
+ *   左侧主内容区纵向全释放；点 + 后扇形/点将/输入框在左侧主内容区底部展开，键盘弹起时与 Rail 一起浮在键盘上方；
+ * - regular 平展（内屏）：左列表 + 右详情主从双栏，底部居中限宽玻璃 Dock；
+ * - 半折左右/上下：两区贴折缝两侧，Dock 不跨折缝；
+ * - 连续性：列表与详情全树各一份实例不卸载；派活草稿在全局 draft signal 中跨模式保留。
  */
 export function PhoneApp() {
   const sa = () => safeArea();
@@ -36,6 +36,8 @@ export function PhoneApp() {
       openPhoneManageSubpage("conn");
     }
     phoneManageOpen.set(phoneSection() === "manage");
+    // 单栏详情自带「接着交代」输入框：进入详情时收起全局派活面板，避免双输入区叠放
+    if (inSingleDetail() && phoneDockOpen()) closePhoneDispatch();
   });
 
   const masterStyle = (): ViewStyle => {
@@ -56,12 +58,15 @@ export function PhoneApp() {
     return { flex: 1, display };
   };
 
+  const sidePanelStyle = (): ViewStyle => ({
+    display: phoneDockOpen() || keyboardFrame().height > 0 ? "flex" : "none",
+    paddingBottom: 8,
+  });
+
   const dockOuterStyle = (): ViewStyle => {
     const l = layout();
     if (inSingleDetail()) return { display: "none" };
-    if (l.mode === "divided") {
-      return { display: "flex", justifyContent: "flex-start", paddingLeft: l.dockMarginLeft };
-    }
+    if (l.mode === "divided") return { display: "flex", justifyContent: "flex-start", paddingLeft: l.dockMarginLeft };
     return { display: "flex", justifyContent: "center" };
   };
 
@@ -73,47 +78,72 @@ export function PhoneApp() {
   };
 
   return (
-    <View
-      class="flex-1 bg-background pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
-      style={{ paddingBottom: sa().bottom + keyboardFrame().height }}
-    >
-      {/* 工作台常驻骨架：Master 列表 + Detail 详情（永不因姿态切换卸载） */}
+    <View class="relative flex-1 bg-background">
+      {/* 左侧/主安全内容列：承担全部 safeArea 与键盘内边距 */}
       <View
         class="flex-1"
-        style={{ flexDirection: layout().mode === "tabletop" ? "column" : "row", display: onTasks() ? "flex" : "none" }}
+        style={{
+          paddingTop: sa().top,
+          paddingBottom: sa().bottom + keyboardFrame().height,
+          paddingLeft: sa().left,
+          paddingRight: sa().right,
+        }}
       >
-        <View testID="phone-master-pane" class="min-w-0" style={masterStyle()}>
-          <PhoneWorkbench compactHeader={layout().mode === "tabletop"} />
+        <View
+          class="flex-1"
+          style={{ flexDirection: layout().mode === "tabletop" ? "column" : "row", display: onTasks() ? "flex" : "none" }}
+        >
+          <View testID="phone-master-pane" class="min-w-0" style={masterStyle()}>
+            <PhoneWorkbench compactHeader={layout().mode === "tabletop"} />
+          </View>
+          <View testID="phone-detail-pane" class="min-w-0 border-border/50" style={detailStyle()}>
+            <If when={selectedTask()}>
+              {(t) => <PhoneDetail task={t} embedded={layout().mode !== "single"} />}
+            </If>
+          </View>
         </View>
-        <View testID="phone-detail-pane" class="min-w-0 border-border/50" style={detailStyle()}>
-          <If when={selectedTask()}>
-            {(t) => <PhoneDetail task={t} embedded={layout().mode !== "single"} />}
-          </If>
-        </View>
+
+        <If when={!onTasks()}>
+          <View class="w-full flex-1 self-center" style={{ maxWidth: layout().mode !== "single" ? 680 : undefined }}>
+            <If when={phoneSection() === "manage"} else={
+              <If when={phoneSection() === "bots"} else={<PhoneAutomationsPage />}>
+                <PhoneBotsPage />
+              </If>
+            }>
+              <PhoneManage />
+            </If>
+          </View>
+        </If>
+
+        {/* 派活区域：Duo 外屏侧 Tab 模式下在左内容区底部展开面板；其余姿态走底部玻璃横 Dock */}
+        <If when={layout().sideTabs} else={
+          <View class="w-full flex-row" style={dockOuterStyle()}>
+            <View testID="phone-dock-wrap" style={dockInnerStyle()}>
+              <PhoneDockArea />
+            </View>
+          </View>
+        }>
+          <View class="w-full" style={sidePanelStyle()}>
+            <PhoneDispatchPanel />
+          </View>
+        </If>
       </View>
 
-      {/* 非工作台一级页：宽屏限宽居中（滚动内容本身豁免折痕位移） */}
-      <If when={!onTasks()}>
+      {/* Duo 外屏右侧竖向玻璃 Tab Rail（根无内边距，right:0 精确贴屏幕右缘 84pt 走廊，top 避开前摄与状态遮挡块） */}
+      <If when={layout().sideTabs}>
         <View
-          class="w-full flex-1 self-center"
-          style={{ maxWidth: layout().mode !== "single" ? 680 : undefined }}
+          testID="phone-side-rail"
+          style={{
+            position: "absolute",
+            right: 0,
+            width: sa().right,
+            top: layout().railTopInset,
+            bottom: sa().bottom + 12 + keyboardFrame().height,
+          }}
         >
-          <If when={phoneSection() === "manage"} else={
-            <If when={phoneSection() === "bots"} else={<PhoneAutomationsPage />}>
-              <PhoneBotsPage />
-            </If>
-          }>
-            <PhoneManage />
-          </If>
+          <PhoneSideRail />
         </View>
       </If>
-
-      {/* 底部唯一派活 Dock：外屏详情时隐藏但保留挂载，草稿与输入框实例连续 */}
-      <View class="w-full flex-row" style={dockOuterStyle()}>
-        <View testID="phone-dock-wrap" style={dockInnerStyle()}>
-          <PhoneDockArea />
-        </View>
-      </View>
 
       <If when={quickOpen()}>
         <QuickPanel />

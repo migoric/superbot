@@ -21,6 +21,7 @@ import {
   phoneInputFocused,
   phoneSection,
 } from "./phone-state";
+import { detailOpen } from "../state/store";
 import { PhoneDispatchInputBar } from "./phone-composer";
 import type { PhoneSection } from "./phone-state";
 
@@ -69,8 +70,8 @@ function PhoneFanArea() {
         </View>
       </If>
 
-      <View class="flex-row items-center justify-between px-5 pt-1">
-        <View style={enterA.style}>
+      <View class="flex-row items-center gap-3 px-4 pt-1">
+        <View class="flex-1" style={enterA.style}>
           <BaseButton
             testID="phone-fan-type"
             onPress={() => {
@@ -79,17 +80,15 @@ function PhoneFanArea() {
               phoneInputFocused.set(true);
               composerRef()?.focus();
             }}
-            class="flex-row h-12 flex-row items-center justify-center gap-1.5 rounded-full border border-primary/20 bg-card/95 px-4 active:scale-95"
+            class="w-full flex-row h-12 items-center justify-center gap-1.5 rounded-full border border-primary/20 bg-card/95 px-4 active:scale-95"
             style={{ boxShadow: "0 4px 14px -6px rgba(20,30,26,0.18)" }}
           >
             <Icon name="terminal" class="size-4 tint-primary" />
-            <Text class="text-small font-semibold text-primary">打字</Text>
+            <Text class="text-small font-semibold text-primary">打字派活</Text>
           </BaseButton>
         </View>
 
-        <Text class="text-caption text-faint">不打字也能派</Text>
-
-        <View style={enterB.style}>
+        <View class="flex-1" style={enterB.style}>
           <BaseButton
             testID="phone-fan-team"
             onPress={() => {
@@ -97,7 +96,7 @@ function PhoneFanArea() {
               phoneInputFocused.set(false);
               phoneDockMode.set("team");
             }}
-            class="flex-row h-12 items-center justify-center gap-1.5 rounded-full border border-primary/20 bg-card/95 px-4 active:scale-95"
+            class="w-full flex-row h-12 items-center justify-center gap-1.5 rounded-full border border-primary/20 bg-card/95 px-4 active:scale-95"
             style={{ boxShadow: "0 4px 14px -6px rgba(20,30,26,0.18)" }}
           >
             <Icon name="users" class="size-4 tint-primary" />
@@ -219,6 +218,8 @@ function PhoneDockBar() {
         testID={testID}
         onPress={() => {
           hapticSelection();
+          // 重按当前 Tab 回根（iOS 标准 pop-to-root）
+          if (phoneSection() === id) detailOpen.set(false);
           phoneSection.set(id);
           if (id !== "tasks") closePhoneDispatch();
         }}
@@ -263,16 +264,15 @@ function PhoneDockBar() {
 }
 
 /**
- * 手机底部合一派活区域（非模态、无黑遮罩）：
- * - 默认仅一条玻璃 Dock；点中央圆「+」后展开扇形与上方槽位；
- * - 唯一 PhoneDispatchInputBar 在 fan / team / 键盘聚焦之间常驻不卸载。
+ * 派活展开面板（扇形两钮/点将/已选胶囊 + 唯一派活输入条），不含底部 Tab 条。
+ * 既可放底部横 Dock 上方，也可在 Duo 外屏右侧竖向 Tab 模式下放在主内容区底部。
  */
-export function PhoneDockArea() {
+export function PhoneDispatchPanel() {
   const showInput = () => phoneDockOpen();
   const inputActive = () => phoneInputFocused() || keyboardFrame().height > 0;
 
   return (
-    <View class="gap-1.5 bg-transparent pt-1">
+    <View class="gap-1.5 bg-transparent">
       <If when={showInput()}>
         <If
           when={inputActive()}
@@ -286,6 +286,85 @@ export function PhoneDockArea() {
         </If>
         <PhoneDispatchInputBar onSent={() => closePhoneDispatch()} />
       </If>
+    </View>
+  );
+}
+
+/**
+ * Duo 外屏右侧竖向玻璃 Tab Rail（遵循 Apple Duo HIG 侧边竖轴：prominent + 主钮在上、Tab 在下方拇指区）。
+ * testID 与底部横 Dock 完全一致（phone-nav-* / phone-dock-plus），切换模式无重复节点。
+ */
+export function PhoneSideRail() {
+  const rot = createMotion({ initial: { rotate: 0 } });
+  effect(() => {
+    void rot.play({ spring: SPRING.snappy, keyframes: [{ rotate: phoneDockOpen() ? 45 : 0 }] });
+  });
+
+  const railTab = (id: PhoneSection, icon: "breeze-grid" | "users" | "calendar" | "sliders", label: string, testID: string) => {
+    const on = () => phoneSection() === id;
+    return (
+      <BaseButton
+        testID={testID}
+        onPress={() => {
+          hapticSelection();
+          // 重按当前 Tab 回根（iOS 标准 pop-to-root）
+          if (phoneSection() === id) detailOpen.set(false);
+          phoneSection.set(id);
+          if (id !== "tasks") closePhoneDispatch();
+        }}
+        class={`h-[52px] w-full flex-col items-center justify-center gap-0.5 rounded-2xl ${on() ? "bg-primary/12" : "bg-transparent"}`}
+      >
+        <Icon name={icon} class={`size-5 ${on() ? "tint-primary" : "tint-muted-foreground"}`} />
+        <Text class={`text-[10px] ${on() ? "font-bold text-primary" : "font-medium text-muted-foreground"}`}>{label}</Text>
+      </BaseButton>
+    );
+  };
+
+  return (
+    <View class="h-full w-full flex-col items-center justify-end pb-1">
+      <View
+        testID="phone-side-rail-capsule"
+        class="w-[68px] flex-col items-center gap-1 rounded-[34px] border border-white/40 px-2 py-3"
+        style={{ ...glassStyle({ kind: "regular", blur: 24 }), boxShadow: "0 8px 24px -10px rgba(20,30,26,0.22)" }}
+      >
+        <BaseButton
+          testID="phone-dock-plus"
+          accessibilityLabel={phoneDockOpen() ? "收起派活面板" : "打开派活面板"}
+          onPress={() => {
+            hapticImpact("medium");
+            if (phoneDockOpen()) closePhoneDispatch();
+            else {
+              // 侧 Rail 的 + 始终发起新任务：从详情/子页回到工作台再展开派活面板
+              detailOpen.set(false);
+              openPhoneDispatch(phoneDockMode());
+            }
+          }}
+          class="flex-row size-[46px] items-center justify-center rounded-full bg-primary"
+          style={{ boxShadow: "0 6px 16px -4px rgba(11,127,107,0.45)" }}
+        >
+          <View style={{ transform: rot.transform }}>
+            <Icon name="plus" class="size-5 tint-primary-foreground" />
+          </View>
+        </BaseButton>
+        <View class="my-1 bg-border/60" style={{ height: 1, width: 32 }} />
+        {railTab("tasks", "breeze-grid", "工作台", "phone-nav-tasks")}
+        {railTab("bots", "users", "专员", "phone-nav-bots")}
+        {railTab("automations", "calendar", "自动化", "phone-nav-automations")}
+        {railTab("manage", "sliders", "管理", "phone-nav-manage")}
+      </View>
+    </View>
+  );
+}
+
+/**
+ * 手机底部合一派活区域（非模态、无黑遮罩）：
+ * - 默认仅一条玻璃 Dock；点中央圆「+」后展开扇形与上方槽位；
+ * - 唯一 PhoneDispatchInputBar 在 fan / team / 键盘聚焦之间常驻不卸载。
+ */
+export function PhoneDockArea() {
+  return (
+    <View class="gap-1.5 bg-transparent pt-1">
+      <PhoneDispatchPanel />
       <PhoneDockBar />
     </View>
   );

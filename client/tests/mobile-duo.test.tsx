@@ -117,3 +117,43 @@ test("Duo 桌面站立半折（横向 division）：上半列表扫读、下半�
   const master = app.layout("id:phone-master-pane")!;
   expect(master.y + master.height).toBeLessThanOrEqual(455.5 + 1);
 });
+
+test("Duo 外屏右侧竖向 Tab：Rail 避开顶部遮挡落在右走廊下半段，派活面板在左侧内容区展开不跨右走廊", async () => {
+  const { routes } = fakeSuperdesk();
+  const app = await open("../App.tsx", {
+    platform: "ios", width: 466, height: 678, safeArea: COVER_SA,
+    reservedRegions: [
+      { kind: "occlusion", bounds: { origin: { x: 399.7, y: 29.3 }, size: { width: 37, height: 37 } } },
+      { kind: "occlusion", bounds: { origin: { x: 382, y: 0 }, size: { width: 84, height: 174 } } },
+    ] as any,
+    network: routes as any,
+  });
+  await app.waitFor("id:phone-side-rail");
+  const rail = app.layout("id:phone-side-rail")!;
+  expect(rail.x).toBeGreaterThanOrEqual(382);
+  const capsule = app.layout("id:phone-side-rail-capsule")!;
+  // 胶囊整体在右上角 174pt 系统遮挡块之下、Home 指示条安全区之上
+  expect(capsule.y).toBeGreaterThanOrEqual(180);
+  expect(capsule.y + capsule.height).toBeLessThanOrEqual(678 - 30);
+
+  // 点右侧 +：派活输入面板出现在左侧主内容区底部，不伸进右侧 84pt 走廊
+  await app.press("id:phone-dock-plus");
+  await app.waitFor("id:dispatch");
+  const input = app.layout("id:dispatch")!;
+  expect(input.x + input.width).toBeLessThanOrEqual(382 + 1);
+
+  // 侧 Rail 切换 Tab 正常
+  await app.press("id:phone-nav-bots");
+  await app.waitFor("id:phone-bots-card-coder");
+  await app.press("id:phone-nav-tasks");
+  await app.waitFor("id:phone-task-task_wait");
+
+  // 详情态：自带「接着交代」输入框时全局派活面板收起；在详情点右侧 + 自动退回工作台展开新派活，不叠两个输入框
+  await app.press("id:phone-task-task_wait");
+  await app.waitFor("id:phone-back");
+  expect(app.shows("id:dispatch")).toBe(false);
+  await app.press("id:phone-dock-plus");
+  await app.waitFor("id:dispatch");
+  expect(app.shows("id:phone-back")).toBe(false);
+  expect(app.shows("id:phone-side-rail")).toBe(true);
+});

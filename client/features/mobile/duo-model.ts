@@ -19,6 +19,10 @@ export type DuoLayoutMode = "single" | "split" | "divided" | "tabletop";
 export interface DuoLayoutSpec {
   /** single 单栏（外屏/窄窗）｜ split 平展双栏 ｜ divided 左右分屏避让竖折缝 ｜ tabletop 上下分屏避让横折痕 */
   mode: DuoLayoutMode;
+  /** 外屏右侧竖向 Tab 栏：系统已在右侧预留 ≥72pt 竖轴走廊（safeArea.right）时启用，Tab 放走廊下半段 */
+  sideTabs: boolean;
+  /** 右侧竖向 Rail 的顶部避让距离（表面坐标点，避开右上角前摄与系统状态遮挡块下缘） */
+  railTopInset: number;
   /** split 模式主列表占安全内容宽百分比 */
   masterWidthPct: number;
   /** divided 模式主列表像素宽（贴左半屏折痕左缘）；非 divided 为 0 */
@@ -65,8 +69,24 @@ export function computeDuoLayout(
   const contentW = Math.max(0, win.width - safeArea.left - safeArea.right);
   const contentH = Math.max(0, win.height - safeArea.top - safeArea.bottom);
 
+  const sideTabs = sizeClass === "compact" && safeArea.right >= 72 && contentW >= 320;
+  // 计算右上角系统状态/前摄遮挡块的下缘，让 Rail 从它下方 8pt 处开始
+  let railTopInset = safeArea.top + 48;
+  if (sideTabs) {
+    for (const r of regions) {
+      if (r.kind !== "occlusion") continue;
+      const rightEdge = r.bounds.origin.x + r.bounds.size.width;
+      if (rightEdge >= win.width - safeArea.right + 4) {
+        const bottomEdge = r.bounds.origin.y + r.bounds.size.height;
+        railTopInset = Math.max(railTopInset, Math.ceil(bottomEdge) + 8);
+      }
+    }
+  }
+
   const base: DuoLayoutSpec = {
     mode: "single",
+    sideTabs,
+    railTopInset: sideTabs ? railTopInset : 0,
     masterWidthPct: 100,
     masterWidthPt: 0,
     masterHeightPt: 0,
