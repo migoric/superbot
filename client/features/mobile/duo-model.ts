@@ -1,88 +1,128 @@
-import type { ReservedRegion, SizeClass } from "nsh";
+import type { Edges, ReservedRegion, SizeClass } from "nsh";
 
 /**
- * iPhone Duo / 折叠屏布局纯模型。
- * 原则与 NSH / Apple 折叠屏指南一致：按 horizontalSizeClass 判断内外屏宽度，
- * 用 reservedRegions 的 division（折痕）/ occlusion（遮挡）做小幅度避让，而不是按设备型号硬编码。
+ * iPhone Duo 自适应布局纯模型（遵循 Apple HIG「Designing for iPhone Duo」与 NSH 环境 API）。
+ *
+ * 官方核心原则：
+ * - 按 horizontalSizeClass 分 compact（外屏）与 regular（内屏），不为每个物理 pose 单独造界面；
+ * - 安全区不对称：外屏与内屏横屏右侧 84pt 留给系统竖向状态/控制轴（safeArea.right=84，top 可能为 0），
+ *   内屏竖屏顶部让出状态区（safeArea.top≈82）；内容一律排布在安全区内，不侵入前摄与系统状态块；
+ * - 平展时折痕不是 reserved region（宽 0），内屏为左窄右宽双栏；
+ * - 半折时折痕成为 division 保留区：只位移/重排会被折痕挡住的控件，让折痕落在栏间分隔或上下分界里；
+ *   滚动内容本身豁免位移；Dock 是非滚动控件，不能横跨折缝。
+ *
+ * 坐标约定：模型内所有像素参数均相对「扣除四边 safeArea 后的安全内容区左上角 (0,0)」计算，
+ * 壳层根容器已应用四边 safeArea 内边距，因此 margin/width 可直接作用于壳内子视图。
  */
+export type DuoLayoutMode = "single" | "split" | "divided" | "tabletop";
+
+export interface DuoLayoutSpec {
+  /** single 单栏（外屏/窄窗）｜ split 平展双栏 ｜ divided 左右分屏避让竖折缝 ｜ tabletop 上下分屏避让横折痕 */
+  mode: DuoLayoutMode;
+  /** split 模式主列表占安全内容宽百分比 */
+  masterWidthPct: number;
+  /** divided 模式主列表像素宽（贴左半屏折痕左缘）；非 divided 为 0 */
+  masterWidthPt: number;
+  /** tabletop 模式上半主区像素高（贴折痕上缘）；非 tabletop 为 0 */
+  masterHeightPt: number;
+  /** divided 模式详情区左外边距（跨过折缝厚度）；其他为 0 */
+  detailMarginLeft: number;
+  /** tabletop 模式下半详情区上外边距（跨过折痕厚度）；其他为 0 */
+  detailMarginTop: number;
+  /** 底部 Dock 最大宽度（0 = 铺满安全内容宽） */
+  dockMaxWidth: number;
+  /** divided 模式 Dock 像素宽（居中在折缝右侧半屏）；非 divided 为 0 */
+  dockWidthPt: number;
+  /** divided 模式 Dock 左边距（使 Dock 居中于右半屏且不碰折缝）；非 divided 为 0 */
+  dockMarginLeft: number;
+}
+
 export interface DuoWindowSize {
   readonly width: number;
   readonly height: number;
 }
 
-export interface DuoLayoutSpec {
-  /** single = 单栏手机布局；split = 左任务列表 + 右详情双栏 */
-  mode: "single" | "split";
-  /** 宽屏（内屏 regular width）：非工作台页与 Dock 限宽居中 */
-  wide: boolean;
-  /** Dock 最大宽度（0 = 不限制，随屏宽） */
-  dockMaxWidth: number;
-  /** 非工作台页（专员/自动化/管理）最大内容宽度（0 = 不限制） */
-  panelMaxWidth: number;
-  /** split 模式左栏宽度 */
-  leftColumnWidth: number;
-  /** split 模式右栏左侧额外内边距（让开竖向折缝） */
-  rightInsetLeft: number;
-  /** 底部 Dock 额外 marginBottom（横向折痕侵入底部交互区时把 Dock 抬到折痕上方） */
-  bottomLift: number;
-}
+const DIVISION_MIN_SPAN_RATIO = 0.45;
 
-const MAX_DOCK_WIDTH = 400;
-const MAX_PANEL_WIDTH = 680;
-
-/** 只取 division（折叠分隔区）；occlusion（如外屏打孔）交给系统安全区处理 */
-function divisions(regions: readonly ReservedRegion[]): ReservedRegion[] {
-  return regions.filter((r) => r.kind === "division" && r.bounds.size.width > 0 && r.bounds.size.height > 0);
+function findFoldDivision(regions: readonly ReservedRegion[], axis: "horizontal" | "vertical", win: DuoWindowSize): ReservedRegion | undefined {
+  return regions.find((r) => {
+    if (r.kind !== "division") return false;
+    const w = r.bounds.size.width;
+    const h = r.bounds.size.height;
+    if (w <= 0 || h <= 0) return false;
+    return axis === "horizontal"
+      ? w >= win.width * DIVISION_MIN_SPAN_RATIO
+      : h >= win.height * DIVISION_MIN_SPAN_RATIO;
+  });
 }
 
 export function computeDuoLayout(
   sizeClass: SizeClass | string,
   win: DuoWindowSize,
+  safeArea: Edges,
   regions: readonly ReservedRegion[],
-  bottomChromeHeight = 92,
 ): DuoLayoutSpec {
-  const regularWidth = sizeClass === "regular" && win.width >= 600;
-  const spec: DuoLayoutSpec = {
-    mode: regularWidth ? "split" : "single",
-    wide: regularWidth,
-    dockMaxWidth: regularWidth ? MAX_DOCK_WIDTH : 0,
-    panelMaxWidth: regularWidth ? MAX_PANEL_WIDTH : 0,
-    leftColumnWidth: Math.round(Math.min(372, Math.max(330, win.width * 0.43))),
-    rightInsetLeft: 0,
-    bottomLift: 0,
+  const contentW = Math.max(0, win.width - safeArea.left - safeArea.right);
+  const contentH = Math.max(0, win.height - safeArea.top - safeArea.bottom);
+
+  const base: DuoLayoutSpec = {
+    mode: "single",
+    masterWidthPct: 100,
+    masterWidthPt: 0,
+    masterHeightPt: 0,
+    detailMarginLeft: 0,
+    detailMarginTop: 0,
+    dockMaxWidth: 0,
+    dockWidthPt: 0,
+    dockMarginLeft: 0,
   };
 
-  if (win.width <= 0 || win.height <= 0) return spec;
+  // compact 宽度或窄于 560pt 的窗口：保持单栏层级（外屏 382pt 安全宽、Split View 侧拉等）
+  if (sizeClass !== "regular" || contentW < 560 || contentH <= 0) return base;
 
-  for (const region of divisions(regions)) {
-    const b = region.bounds;
-    const rx = b.origin.x;
-    const ry = b.origin.y;
-    const rw = b.size.width;
-    const rh = b.size.height;
-    const bottom = ry + rh;
-
-    // 横向折痕（横跨大半屏宽）：若侵入底部 Dock / 派活区，则把底部交互区抬到折痕上缘上方
-    if (rw >= win.width * 0.5) {
-      const chromeTop = win.height - bottomChromeHeight;
-      const overlapsBottom = bottom > chromeTop && ry < win.height - 8;
-      if (overlapsBottom) {
-        const lift = Math.round(win.height - (ry - 8));
-        if (lift > spec.bottomLift) spec.bottomLift = lift;
-      }
-      continue;
-    }
-
-    // 竖向折痕（横跨大半屏高，常见于左右半折）：双栏时让左栏停在折痕左侧，右栏从折痕右侧起
-    if (rh >= win.height * 0.45 && rw < win.width * 0.5) {
-      const center = rx + rw / 2;
-      if (regularWidth && center > win.width * 0.28 && center < win.width * 0.72) {
-        spec.leftColumnWidth = Math.max(280, Math.min(spec.leftColumnWidth, Math.floor(rx - 12)));
-        // 右栏起点 = leftColumnWidth + rightInsetLeft，确保 >= 折痕右缘 + 12
-        spec.rightInsetLeft = Math.max(0, Math.ceil(rx + rw + 12 - spec.leftColumnWidth));
-      }
+  // 1) 横向折痕（如竖持半折、桌面帐篷姿态）：折痕位于安全区中部时切上下分屏，上方扫读列表、下方拍板详情
+  const hFold = findFoldDivision(regions, "horizontal", win);
+  if (hFold) {
+    const fy = hFold.bounds.origin.y - safeArea.top;
+    const fh = hFold.bounds.size.height;
+    if (fy > contentH * 0.2 && fy < contentH * 0.8) {
+      const masterHeightPt = Math.max(140, Math.round(fy));
+      return {
+        ...base,
+        mode: "tabletop",
+        masterHeightPt,
+        detailMarginTop: Math.max(Math.ceil(fh), Math.ceil(fy + fh - masterHeightPt)),
+        dockMaxWidth: Math.min(420, contentW),
+      };
     }
   }
 
-  return spec;
+  // 2) 竖向折痕（如横持书页半折）：双栏各占折痕一侧，Dock 居中到右半屏，绝不横跨折缝
+  const vFold = findFoldDivision(regions, "vertical", win);
+  if (vFold) {
+    const fx = vFold.bounds.origin.x - safeArea.left;
+    const fw = vFold.bounds.size.width;
+    if (fx > contentW * 0.2 && fx < contentW * 0.8) {
+      const rightPaneW = Math.max(240, contentW - (fx + fw));
+      const dockWidthPt = Math.min(360, Math.max(240, rightPaneW));
+      const dockMarginLeft = Math.max(0, Math.round(fx + fw + (rightPaneW - dockWidthPt) / 2));
+      const masterWidthPt = Math.max(220, Math.floor(fx));
+      return {
+        ...base,
+        mode: "divided",
+        masterWidthPt,
+        detailMarginLeft: Math.max(Math.ceil(fw), Math.ceil(fx + fw - masterWidthPt)),
+        dockWidthPt,
+        dockMarginLeft,
+      };
+    }
+  }
+
+  // 3) 内屏平展（折痕宽 0，无 division）：左窄右宽双栏 + 居中限宽玻璃 Dock
+  return {
+    ...base,
+    mode: "split",
+    masterWidthPct: contentW >= 760 ? 36 : 44,
+    dockMaxWidth: 400,
+  };
 }

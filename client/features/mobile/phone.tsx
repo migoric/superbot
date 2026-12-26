@@ -1,7 +1,6 @@
-import { Text, View, effect, horizontalSizeClass, keyboardFrame, reservedRegions, safeArea, windowSize } from "nsh";
+import { View, effect, horizontalSizeClass, keyboardFrame, reservedRegions, safeArea, windowSize } from "nsh";
+import type { ViewStyle } from "nsh";
 import { detailOpen, phoneManageOpen, quickOpen, selectedTask } from "../state/store";
-import { Icon } from "../../ui/icon";
-import { BrandMark } from "../../ui/brand";
 import { QuickPanel } from "../dispatch/quick";
 import { PhoneWorkbench } from "./phone-list";
 import { PhoneDetail } from "./phone-detail";
@@ -9,35 +8,26 @@ import { PhoneManage } from "./phone-manage";
 import { PhoneAutomationsPage, PhoneBotsPage } from "./phone-sections";
 import { PhoneDockArea } from "./phone-dock";
 import { computeDuoLayout } from "./duo-model";
-import { openPhoneManageSubpage, phoneConnectionRequested, phoneDockOpen, phoneSection } from "./phone-state";
-
-/** 内屏双栏右侧未选中任务时的轻量空态（不抢焦点、不遮背景） */
-function DuoEmptyDetail() {
-  return (
-    <View testID="duo-empty-detail" class="flex-1 items-center justify-center gap-3 bg-background px-8">
-      <BrandMark tone="adaptive" size={48} />
-      <Text class="text-subhead font-semibold text-foreground">在左侧挑一单看详情</Text>
-      <Text class="text-center text-small leading-relaxed text-muted-foreground">
-        左侧列表和拍板可以同时进行；点底部「+」也能随时派新活。
-      </Text>
-      <View class="mt-1 flex-row items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1.5">
-        <Icon name="sparkles" class="size-3.5 tint-primary" />
-        <Text class="text-caption font-medium text-primary">iPhone Duo 内屏双栏</Text>
-      </View>
-    </View>
-  );
-}
+import { openPhoneManageSubpage, phoneConnectionRequested, phoneSection } from "./phone-state";
 
 /**
- * 手机 / 折叠屏壳（iOS / Android）：和桌面同一套 store、同一个 superdesk。
- * - 外屏与窄屏：底部单条玻璃 Dock 四页签 + 中央「+」扇形派活/点将，单列卡片流；
- * - iPhone Duo 内屏（horizontalSizeClass = regular）：工作台双栏主从，Dock 限宽居中胶囊；
- * - 折痕（reservedRegions division）：底部交互区避开横向折痕，左右折缝落在双栏分隔沟里。
+ * 手机 / iPhone Duo 壳（同一套 store 与 superdesk，同一套常驻组件骨架）：
+ *
+ * 遵循 Apple HIG「Designing for iPhone Duo」与 NSH 环境 API：
+ * - 四边 safeArea 原生内边距（外屏/内屏横屏右侧 84pt 系统竖轴、内屏竖屏顶部 82pt）让开前摄与状态区；
+ * - compact（外屏）：单栏层级，底部玻璃 Dock；详情为整页并隐藏返回键以外的干扰，返回键可退回列表；
+ * - regular 平展（内屏）：左列表 + 右详情主从双栏，详情隐藏返回键（列表就在旁边），底部居中限宽 Dock；
+ * - 半折左右分屏（竖向 division）：两栏贴折缝两侧，Dock 居中在右半屏，绝不跨折缝；
+ * - 半折上下分屏（横向 division / 桌面站立）：上半列表扫读、下半详情拍板，折痕正好落在两区之间；
+ * - 连续性：列表、详情、派活输入框全树各一份实例，姿态切换仅改容器几何与显隐，滚动位置、草稿与选中状态不丢。
  */
 export function PhoneApp() {
-  const layout = () => computeDuoLayout(horizontalSizeClass(), windowSize(), reservedRegions(), phoneDockOpen() ? 220 : 84);
-  const isSplit = () => layout().mode === "split";
-  const bottom = () => safeArea().bottom + keyboardFrame().height;
+  const sa = () => safeArea();
+  const layout = () => computeDuoLayout(horizontalSizeClass(), windowSize(), sa(), reservedRegions());
+  const onTasks = () => phoneSection() === "tasks";
+  const inSingleDetail = () => layout().mode === "single" && detailOpen() && selectedTask() !== undefined;
+  const masterVisible = () => onTasks() && !inSingleDetail();
+  const detailVisible = () => onTasks() && (layout().mode !== "single" || detailOpen()) && selectedTask() !== undefined;
 
   effect(() => {
     if (phoneConnectionRequested()) {
@@ -48,71 +38,82 @@ export function PhoneApp() {
     phoneManageOpen.set(phoneSection() === "manage");
   });
 
-  const page = () => {
-    const s = phoneSection();
-    if (s === "manage") return "manage";
-    if (s === "bots") return "bots";
-    if (s === "automations") return "automations";
-    return !isSplit() && detailOpen() && selectedTask() !== undefined ? "detail" : "tasks";
+  const masterStyle = (): ViewStyle => {
+    const l = layout();
+    const display = masterVisible() ? ("flex" as const) : ("none" as const);
+    if (l.mode === "divided") return { width: l.masterWidthPt, flexShrink: 0, display };
+    if (l.mode === "tabletop") return { height: l.masterHeightPt, flexShrink: 0, display };
+    if (l.mode === "split") return { width: `${l.masterWidthPct}%`, flexShrink: 0, display };
+    return { flex: 1, display };
   };
 
-  const singleOrPanel = () => (
-    <View
-      class={layout().wide ? "w-full flex-1 self-center" : "flex-1"}
-      style={layout().panelMaxWidth > 0 ? { maxWidth: layout().panelMaxWidth } : undefined}
-    >
-      <If when={page() === "manage"} else={
-        <If when={page() === "bots"} else={
-          <If when={page() === "automations"} else={
-            <If when={page() === "detail" ? selectedTask() : undefined} else={<PhoneWorkbench />}>
-              {(t) => <PhoneDetail task={t} />}
-            </If>
-          }>
-            <PhoneAutomationsPage />
-          </If>
-        }>
-          <PhoneBotsPage />
-        </If>
-      }>
-        <PhoneManage />
-      </If>
-    </View>
-  );
+  const detailStyle = (): ViewStyle => {
+    const l = layout();
+    const display = detailVisible() ? ("flex" as const) : ("none" as const);
+    if (l.mode === "divided") return { flex: 1, marginLeft: l.detailMarginLeft, borderLeftWidth: 1, display };
+    if (l.mode === "tabletop") return { flex: 1, marginTop: l.detailMarginTop, borderTopWidth: 1, display };
+    if (l.mode === "split") return { flex: 1, borderLeftWidth: 1, display };
+    return { flex: 1, display };
+  };
+
+  const dockOuterStyle = (): ViewStyle => {
+    const l = layout();
+    if (inSingleDetail()) return { display: "none" };
+    if (l.mode === "divided") {
+      return { display: "flex", justifyContent: "flex-start", paddingLeft: l.dockMarginLeft };
+    }
+    return { display: "flex", justifyContent: "center" };
+  };
+
+  const dockInnerStyle = (): ViewStyle => {
+    const l = layout();
+    if (l.mode === "single") return { flex: 1 };
+    if (l.mode === "divided") return { width: l.dockWidthPt };
+    return { width: l.dockMaxWidth || 400 };
+  };
 
   return (
     <View
-      class="relative flex-1 bg-background pt-[env(safe-area-inset-top)]"
-      style={{ paddingBottom: bottom(), marginBottom: layout().bottomLift }}
+      class="flex-1 bg-background pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+      style={{ paddingBottom: sa().bottom + keyboardFrame().height }}
     >
-      <If
-        when={page() === "tasks" && isSplit()}
-        else={singleOrPanel()}
+      {/* 工作台常驻骨架：Master 列表 + Detail 详情（永不因姿态切换卸载） */}
+      <View
+        class="flex-1"
+        style={{ flexDirection: layout().mode === "tabletop" ? "column" : "row", display: onTasks() ? "flex" : "none" }}
       >
-        <View testID="duo-split-workbench" class="flex-1 flex-row">
-          <View
-            testID="duo-master-column"
-            class="shrink-0 border-r border-border/50"
-            style={{ width: layout().leftColumnWidth }}
-          >
-            <PhoneWorkbench />
-          </View>
-          <View testID="duo-detail-column" class="flex-1" style={{ paddingLeft: layout().rightInsetLeft }}>
-            <If when={detailOpen() && selectedTask() !== undefined ? selectedTask() : undefined} else={<DuoEmptyDetail />}>
-              {(t) => <PhoneDetail task={t} embedded={true} />}
+        <View testID="phone-master-pane" class="min-w-0" style={masterStyle()}>
+          <PhoneWorkbench compactHeader={layout().mode === "tabletop"} />
+        </View>
+        <View testID="phone-detail-pane" class="min-w-0 border-border/50" style={detailStyle()}>
+          <If when={selectedTask()}>
+            {(t) => <PhoneDetail task={t} embedded={layout().mode !== "single"} />}
+          </If>
+        </View>
+      </View>
+
+      {/* 非工作台一级页：宽屏限宽居中（滚动内容本身豁免折痕位移） */}
+      <If when={!onTasks()}>
+        <View
+          class="w-full flex-1 self-center"
+          style={{ maxWidth: layout().mode !== "single" ? 680 : undefined }}
+        >
+          <If when={phoneSection() === "manage"} else={
+            <If when={phoneSection() === "bots"} else={<PhoneAutomationsPage />}>
+              <PhoneBotsPage />
             </If>
-          </View>
+          }>
+            <PhoneManage />
+          </If>
         </View>
       </If>
 
-      <If when={isSplit() || page() !== "detail"}>
-        <View
-          testID="phone-dock-wrap"
-          class="w-full self-center"
-          style={layout().dockMaxWidth > 0 ? { maxWidth: layout().dockMaxWidth + 24 } : undefined}
-        >
+      {/* 底部唯一派活 Dock：外屏详情时隐藏但保留挂载，草稿与输入框实例连续 */}
+      <View class="w-full flex-row" style={dockOuterStyle()}>
+        <View testID="phone-dock-wrap" style={dockInnerStyle()}>
           <PhoneDockArea />
         </View>
-      </If>
+      </View>
 
       <If when={quickOpen()}>
         <QuickPanel />

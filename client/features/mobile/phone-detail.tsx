@@ -50,6 +50,14 @@ function DetailApprovalCard(props: { task: () => Task }) {
   const task = () => props.task();
   const reasonOpen = signal(false);
   const reasonText = signal("");
+  let lastId = "";
+  effect(() => {
+    const id = task().id;
+    if (id === lastId) return;
+    lastId = id;
+    reasonText.set("");
+    reasonOpen.set(false);
+  });
   return (
     <View class="gap-3 rounded-[20px] border border-approval/35 bg-approval/[0.06] p-3.5">
       <View class="flex-row items-center gap-2">
@@ -338,32 +346,49 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean }) {
 
       <Scroll testID="phone-detail-scroll" class="min-h-0 flex-1" fadingEdgeLength={14}>
         <If when={detailMode() === "session"} else={
-          <View class="gap-3.5 p-4 pb-6">
-            {/* 归属与标题 */}
-            <View class="flex-row items-center gap-2.5">
-              <BotAvatar hue={bot()?.hue ?? 1} mood={taskMood(task())} name={bot()?.name} botId={bot()?.id} size="lg" />
-              <View class="flex-1">
-                <Text class="text-small font-semibold text-foreground">
-                  {bot()?.name ?? "专员"} <Text class="text-xs font-normal text-muted-foreground">{bot()?.role ?? ""}</Text>
+          <View class={props.embedded ? "gap-3 px-3.5 pt-3 pb-6" : "gap-3.5 p-4 pb-6"}>
+            {/* 归属与标题：内嵌双栏/半折用紧凑头部，把首屏留给审批与结果 */}
+            <If when={props.embedded} else={
+              <>
+                <View class="flex-row items-center gap-2.5">
+                  <BotAvatar hue={bot()?.hue ?? 1} mood={taskMood(task())} name={bot()?.name} botId={bot()?.id} size="lg" />
+                  <View class="flex-1">
+                    <Text class="text-small font-semibold text-foreground">
+                      {bot()?.name ?? "专员"} <Text class="text-xs font-normal text-muted-foreground">{bot()?.role ?? ""}</Text>
+                    </Text>
+                    <Text class="mt-0.5 text-xs text-faint">{metaStatus(task())}</Text>
+                  </View>
+                  <Text class="font-mono text-xs text-faint">{taskCode(task().id)}</Text>
+                </View>
+                <Text class="text-title font-bold leading-snug tracking-tight text-foreground">{task().title}</Text>
+                <View class="flex-row flex-wrap items-center gap-2">
+                  <View class="rounded-lg border border-border/50 bg-secondary/40 px-2 py-1">
+                    <Text class="text-caption text-muted-foreground">{elapsed(task())}</Text>
+                  </View>
+                  <View class="rounded-lg border border-border/50 bg-secondary/40 px-2 py-1">
+                    <Text class="text-caption text-muted-foreground">{`${formatTokens(task().tokens)} tokens`}</Text>
+                  </View>
+                  <View class="rounded-lg border border-border/50 bg-secondary/40 px-2 py-1">
+                    <Text class="text-caption text-muted-foreground">{`进度 ${percent()}%`}</Text>
+                  </View>
+                </View>
+              </>
+            }>
+              <View class="gap-1.5">
+                <View class="flex-row items-center gap-2">
+                  <BotAvatar hue={bot()?.hue ?? 1} mood={taskMood(task())} name={bot()?.name} botId={bot()?.id} size="sm" />
+                  <Text class="text-caption font-semibold text-foreground">
+                    {bot()?.name ?? "专员"} <Text class="font-normal text-muted-foreground">{metaStatus(task())}</Text>
+                  </Text>
+                  <View class="flex-1" />
+                  <Text class="font-mono text-[10px] text-faint">{taskCode(task().id)}</Text>
+                </View>
+                <Text class="line-clamp-2 text-body font-bold leading-snug text-foreground">{task().title}</Text>
+                <Text class="text-[11px] text-faint">
+                  {`${elapsed(task())} · ${formatTokens(task().tokens)} tok · 进度 ${percent()}%`}
                 </Text>
-                <Text class="mt-0.5 text-xs text-faint">{metaStatus(task())}</Text>
               </View>
-              <Text class="font-mono text-xs text-faint">{taskCode(task().id)}</Text>
-            </View>
-
-            <Text class="text-title font-bold leading-snug tracking-tight text-foreground">{task().title}</Text>
-
-            <View class="flex-row flex-wrap items-center gap-2">
-              <View class="rounded-lg border border-border/50 bg-secondary/40 px-2 py-1">
-                <Text class="text-caption text-muted-foreground">{elapsed(task())}</Text>
-              </View>
-              <View class="rounded-lg border border-border/50 bg-secondary/40 px-2 py-1">
-                <Text class="text-caption text-muted-foreground">{`${formatTokens(task().tokens)} tokens`}</Text>
-              </View>
-              <View class="rounded-lg border border-border/50 bg-secondary/40 px-2 py-1">
-                <Text class="text-caption text-muted-foreground">{`进度 ${percent()}%`}</Text>
-              </View>
-            </View>
+            </If>
             <ProgressLine percent={percent} live={() => task().state === "running" || task().state === "queued"} />
 
             <If when={task().state === "needs_approval"}>

@@ -2,89 +2,118 @@ import { expect, open, test } from "nsh/test";
 import { fakeSuperdesk } from "./harness";
 import { computeDuoLayout } from "../features/mobile/duo-model";
 
-test("Duo 纯模型：外屏单栏、内屏双栏限宽、横向/竖向折痕避让计算准确", () => {
-  const cover = computeDuoLayout("compact", { width: 390, height: 844 }, [], 84);
+const COVER_SA = { top: 0, right: 84, bottom: 34, left: 0 };
+const LAND_SA = { top: 0, right: 84, bottom: 34, left: 0 };
+const PORT_SA = { top: 82, right: 0, bottom: 34, left: 0 };
+
+test("Duo 纯模型：严格按实测 safeArea 与 division 几何重排，任何分栏不跨折痕", () => {
+  // 外屏实测 466×678，safeArea.right=84 -> 安全宽 382，单栏
+  const cover = computeDuoLayout("compact", { width: 466, height: 678 }, COVER_SA, []);
   expect(cover.mode).toBe("single");
-  expect(cover.wide).toBe(false);
   expect(cover.dockMaxWidth).toBe(0);
-  expect(cover.bottomLift).toBe(0);
 
-  const inner = computeDuoLayout("regular", { width: 820, height: 740 }, [], 84);
-  expect(inner.mode).toBe("split");
-  expect(inner.wide).toBe(true);
-  expect(inner.dockMaxWidth).toBe(400);
-  expect(inner.panelMaxWidth).toBe(680);
-  expect(inner.bottomLift).toBe(0);
-
-  // 半折横向折痕在屏幕正中（y=370），未侵入底部交互区（chromeTop=656）：不做多余挪动
-  const midHinge = computeDuoLayout("regular", { width: 820, height: 740 }, [
-    { kind: "division", bounds: { origin: { x: 0, y: 366 }, size: { width: 820, height: 20 } } },
-  ], 84);
-  expect(midHinge.bottomLift).toBe(0);
-
-  // 横向折痕压到底部 Dock（y=712）：Dock 抬升到折痕上方 8pt（bottomLift = 740 - 704 = 36）
-  const lowHinge = computeDuoLayout("regular", { width: 820, height: 740 }, [
-    { kind: "division", bounds: { origin: { x: 0, y: 712 }, size: { width: 820, height: 28 } } },
-  ], 84);
-  expect(lowHinge.bottomLift).toBe(36);
-
-  // 竖向折缝（x=398, w=24）：左栏停在折痕左侧，右栏左内边距保证右栏起点 >= 折痕右缘 + 12
-  const vHinge = computeDuoLayout("regular", { width: 820, height: 740 }, [
-    { kind: "division", bounds: { origin: { x: 398, y: 0 }, size: { width: 24, height: 740 } } },
-  ], 84);
-  expect(vHinge.mode).toBe("split");
-  expect(vHinge.leftColumnWidth).toBeLessThanOrEqual(386);
-  expect(vHinge.leftColumnWidth + vHinge.rightInsetLeft).toBeGreaterThanOrEqual(434);
-});
-
-test("Duo 内屏展开：工作台左列表+右详情双栏联动，Dock 居中限宽且不卸载左栏", async () => {
-  const { routes } = fakeSuperdesk();
-  const app = await open("../App.tsx", { platform: "ios", width: 820, height: 740, network: routes as any });
-  await app.waitFor("id:duo-split-workbench");
-  await app.waitFor("id:duo-empty-detail");
-  expect(app.shows("id:phone-task-task_wait")).toBe(true);
-
-  // 点左栏任务：右栏内嵌展示详情（无返回按钮），左栏仍在；Dock 也仍可用
-  await app.press("id:phone-task-task_wait");
-  await app.waitFor("id:detail-mode-doc");
-  expect(app.shows("id:phone-back")).toBe(false);
-  expect(app.shows("id:phone-task-task_wait")).toBe(true);
-  expect(app.shows("id:duo-split-workbench")).toBe(true);
-
-  // 内屏 Dock 限宽居中（max-w 424，宽度不超过 430，且左右留白 > 100pt）
-  const dockWrap = app.layout("id:phone-dock-wrap");
-  expect(dockWrap).not.toBeNull();
-  expect(dockWrap!.width).toBeLessThanOrEqual(430);
-  expect(dockWrap!.x).toBeGreaterThan(100);
-
-  // 双栏下派活面板可在底部展开输入
-  await app.press("id:phone-dock-plus");
-  await app.waitFor("id:dispatch");
-  expect(app.shows("id:duo-master-column")).toBe(true);
-});
-
-test("Duo 动态折叠：折痕压底时抬升 Dock、收起外屏后回到单栏整页详情", async () => {
-  const { routes } = fakeSuperdesk();
-  const app = await open("../App.tsx", { platform: "ios", width: 820, height: 740, network: routes as any });
-  await app.waitFor("id:duo-split-workbench");
-  const before = app.layout("id:phone-dock-wrap")!;
-
-  // 模拟半折横向折痕从底部侵入 Dock 区（y=712..740）
-  await app.setReservedRegions([
-    { kind: "division", bounds: { origin: { x: 0, y: 712 }, size: { width: 820, height: 28 } } },
+  // 内屏横屏平展 951×669（安全宽 867）-> 左窄右宽双栏 36% + 居中 Dock
+  const land = computeDuoLayout("regular", { width: 951, height: 669 }, LAND_SA, [
+    { kind: "occlusion", bounds: { origin: { x: 867, y: 0 }, size: { width: 84, height: 124 } } },
   ]);
-  const lifted = app.layout("id:phone-dock-wrap")!;
-  expect(lifted.y).toBeLessThan(before.y - 20);
+  expect(land.mode).toBe("split");
+  expect(land.masterWidthPct).toBe(36);
+  expect(land.dockMaxWidth).toBe(400);
 
-  // 折痕消失恢复
-  await app.setReservedRegions([]);
-  const restored = app.layout("id:phone-dock-wrap")!;
-  expect(Math.abs(restored.y - before.y)).toBeLessThanOrEqual(2);
+  // 内屏竖屏平展 669×951（顶部 82）-> 左栏 44% 双栏
+  const port = computeDuoLayout("regular", { width: 669, height: 951 }, PORT_SA, []);
+  expect(port.mode).toBe("split");
+  expect(port.masterWidthPct).toBe(44);
 
-  // 收起外屏（宽度变 compact）：双栏退回单栏，点任务进整页详情带返回键
-  await app.setViewport(390, 844);
-  await app.waitFor("id:duo-split-workbench", { state: "gone" });
+  // 书页半折：竖向折缝 x=455.5 宽 40，左栏贴左半屏、右栏左缘 >= 折缝右缘 495.5，Dock 不跨折缝
+  const divided = computeDuoLayout("regular", { width: 951, height: 669 }, LAND_SA, [
+    { kind: "division", bounds: { origin: { x: 455.5, y: 0 }, size: { width: 40, height: 669 } } },
+  ]);
+  expect(divided.mode).toBe("divided");
+  expect(divided.masterWidthPt).toBeLessThanOrEqual(455.5);
+  expect(divided.masterWidthPt + divided.detailMarginLeft).toBeGreaterThanOrEqual(495.5);
+  expect(divided.dockMarginLeft).toBeGreaterThanOrEqual(495.5);
+  expect(divided.dockMarginLeft + divided.dockWidthPt).toBeLessThanOrEqual(951 - 84);
+
+  // 桌面站立半折：横向折痕 y=455.5 高 40（相对安全内容区 fy=455.5-82=373.5，折痕下缘=495.5）
+  const tabletop = computeDuoLayout("regular", { width: 669, height: 951 }, PORT_SA, [
+    { kind: "division", bounds: { origin: { x: 0, y: 455.5 }, size: { width: 669, height: 40 } } },
+  ]);
+  expect(tabletop.mode).toBe("tabletop");
+  const foldBottomRel = 495.5 - PORT_SA.top;
+  expect(tabletop.masterHeightPt + tabletop.detailMarginTop).toBeGreaterThanOrEqual(foldBottomRel);
+});
+
+test("Duo 内屏平展：双栏同显、详情内嵌无返回键、Dock 限宽居中", async () => {
+  const { routes } = fakeSuperdesk();
+  const app = await open("../App.tsx", {
+    platform: "ios", width: 951, height: 669, safeArea: LAND_SA, network: routes as any,
+  });
+  await app.waitFor("id:detail-mode-doc");
+  // 左栏列表与右栏详情同时挂载，右栏无整页返回按钮
+  expect(app.shows("id:phone-task-task_wait")).toBe(true);
+  expect(app.shows("id:phone-back")).toBe(false);
+  const detail = app.layout("id:phone-detail-pane")!;
+  expect(detail.x).toBeGreaterThan(250);
+  const dock = app.layout("id:phone-dock-wrap")!;
+  expect(dock.width).toBeLessThanOrEqual(405);
+  // Dock 居中于安全内容区（右侧 84pt 留给系统竖轴，安全宽 867，中心 433.5）
+  expect(Math.abs(dock.x + dock.width / 2 - (951 - 84) / 2)).toBeLessThanOrEqual(2);
+  expect(dock.x + dock.width).toBeLessThanOrEqual(951 - 84);
+});
+
+test("Duo 连续性：外屏写退回草稿→展开双栏→书页半折→桌面半折→收回外屏，草稿与组件实例全程不丢", async () => {
+  const { routes } = fakeSuperdesk();
+  const app = await open("../App.tsx", {
+    platform: "ios", width: 466, height: 678, safeArea: COVER_SA, network: routes as any,
+  });
+  await app.waitFor("id:phone-task-task_wait");
   await app.press("id:phone-task-task_wait");
   await app.waitFor("id:phone-back");
-  expect(app.shows("id:duo-master-column")).toBe(false);
+  await app.press("id:phone-reject-reason-toggle");
+  await app.type("id:phone-detail-reason-input", "请补充收件人邮箱再发");
+
+  // 展开内屏（模拟 951×669 与右侧 84 安全区通过 open 固定，headless setViewport 改变尺寸）
+  await app.setViewport(951, 669);
+  await app.waitFor("id:detail-mode-doc");
+  // 草稿未丢 -> 详情组件没有被卸载重建
+  expect(await app.value("id:phone-detail-reason-input")).toBe("请补充收件人邮箱再发");
+  expect(app.shows("id:phone-back")).toBe(false);
+
+  // 注入书页半折竖向折缝（内容坐标内折缝 x=395.5..435.5，因右侧安全区已扣，模型按 surface 坐标换算）
+  const detailFold = [{ kind: "division", bounds: { origin: { x: 395.5, y: 0 }, size: { width: 40, height: 669 } } }];
+  await app.setReservedRegions(detailFold as any);
+  await app.waitFor("id:detail-mode-doc");
+  const paneD = app.layout("id:phone-detail-pane")!;
+  expect(paneD.x).toBeGreaterThanOrEqual(435.5);
+  const dockD = app.layout("id:phone-dock-wrap")!;
+  expect(dockD.x).toBeGreaterThanOrEqual(435.5);
+  expect(await app.value("id:phone-detail-reason-input")).toBe("请补充收件人邮箱再发");
+
+  // 收回外屏：回到整页详情（带返回键），草稿依然在；点返回回列表
+  await app.setReservedRegions([]);
+  await app.setViewport(466, 678);
+  await app.waitFor("id:phone-back");
+  expect(await app.value("id:phone-detail-reason-input")).toBe("请补充收件人邮箱再发");
+  await app.press("id:phone-back");
+  await app.waitFor("id:phone-task-task_wait");
+});
+
+test("Duo 桌面站立半折（横向 division）：上半列表扫读、下半详情拍板、折痕区无控件横跨", async () => {
+  const { routes } = fakeSuperdesk();
+  const app = await open("../App.tsx", {
+    platform: "ios", width: 669, height: 951, safeArea: PORT_SA, network: routes as any,
+  });
+  await app.waitFor("id:phone-task-task_wait");
+  await app.press("id:phone-task-task_wait");
+  // 竖持半折：折痕位于 surface y=455.5..495.5（顶部安全区 82，下半屏从 y>=495.5 起）
+  await app.setReservedRegions([
+    { kind: "division", bounds: { origin: { x: 0, y: 455.5 }, size: { width: 669, height: 40 } } },
+  ] as any);
+  await app.waitFor("id:detail-mode-doc");
+  const detail = app.layout("id:phone-detail-pane")!;
+  expect(detail.y).toBeGreaterThanOrEqual(495.5);
+  // 上半列表仍在折痕上方
+  const master = app.layout("id:phone-master-pane")!;
+  expect(master.y + master.height).toBeLessThanOrEqual(455.5 + 1);
 });

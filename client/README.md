@@ -157,9 +157,9 @@ nsh test tests/settings-governance.test.tsx --filter 主模型   # 指定文件�
 │   │   ├── edge-visuals.tsx        #   共用视觉小组件（三态门面头像、进度环、轻提示工具）
 │   │   └── edge-state.ts           #   右缘几何纯函数、偏好持久化与临时 UI 信号
 │   ├── update/                     # 应用远程更新（控制器、纯模型与中文更新弹窗）
-│   └── mobile/                     # 移动端（iOS / Android）「白瓷清风 + 非模态扇形派活」版本，适配 iPhone Duo 折叠三态
-│       ├── phone.tsx               #   壳：PhoneApp（外屏单栏 / Duo 内屏双栏主从装配、键盘与安全区留白、折痕避让）
-│       ├── duo-model.ts            #   Duo / 折叠屏纯布局模型（horizontalSizeClass + reservedRegions division 计算布局与避让偏移）
+│   └── mobile/                     # 移动端（iOS / Android）「白瓷清风 + 非模态扇形派活」版本，适配 iPhone Duo
+│       ├── phone.tsx               #   壳：PhoneApp（常驻 Master/Detail/Dock 单骨架：外屏单栏、内屏双栏、半折左右/上下贴折缝重排）
+│       ├── duo-model.ts            #   Duo 纯布局模型（horizontalSizeClass + safeArea + reservedRegions division 算安全区几何）
 │       ├── phone-state.ts          #   跨页签与派活 Dock 信号（phoneSection / phoneDockOpen / phoneDockMode 等）
 │       ├── phone-dock.tsx          #   单条液态玻璃 Dock（中央 + 旋转变 ×）+ 扇形两钮（打字/点将）+ 免打字速派 + 玩偶点将卡
 │       ├── phone-composer.tsx      #   底部唯一派活 Input 实例 PhoneDispatchInputBar（点将/速派/打字不卸载）

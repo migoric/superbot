@@ -298,7 +298,7 @@ function DoneRow(props: { task: () => Task }) {
   );
 }
 
-export function PhoneWorkbench() {
+export function PhoneWorkbench(props?: { compactHeader?: boolean }) {
   const all = () => {
     const q = phoneSearchQuery().trim().toLowerCase();
     const list = tasks().filter((t) => !t.archived);
@@ -381,14 +381,16 @@ export function PhoneWorkbench() {
           </BaseButton>
         </View>
 
-        {/* 大标题与快捷入口 */}
-        <View class="flex-row items-end justify-between px-5 pt-3.5 pb-3">
-          <View>
-            <Text class="text-[30px] font-bold leading-tight tracking-tight text-foreground">工作台</Text>
-            <Text class="mt-1 text-xs text-muted-foreground">
-              {connection() === "online" ? `下午好 · ${counts().approval} 单待拍板 · ${counts().running} 单进行中` : "等待连接本地 Mac 服务"}
-            </Text>
-          </View>
+        {/* 大标题与快捷入口（紧凑头部模式收起装饰大标题，保留全部快捷入口可用） */}
+        <View class={props?.compactHeader ? "flex-row items-center justify-end px-4 pt-2 pb-2" : "flex-row items-end justify-between px-5 pt-3.5 pb-3"}>
+          <If when={!props?.compactHeader}>
+            <View>
+              <Text class="text-[30px] font-bold leading-tight tracking-tight text-foreground">工作台</Text>
+              <Text class="mt-1 text-xs text-muted-foreground">
+                {connection() === "online" ? `下午好 · ${counts().approval} 单待拍板 · ${counts().running} 单进行中` : "等待连接本地 Mac 服务"}
+              </Text>
+            </View>
+          </If>
           <View class="flex-row items-center gap-2">
             <BaseButton
               testID="phone-quick"
@@ -430,27 +432,29 @@ export function PhoneWorkbench() {
           </View>
         </If>
 
-        {/* 双环感今日概览轻卡（无渐变、纯瓷白） */}
+        {/* 双环感今日概览轻卡（无渐变、纯瓷白；紧凑头部模式隐藏） */}
+        <If when={!props?.compactHeader}>
         <View class="mx-4 mb-3.5 flex-row items-center gap-3 rounded-[20px] border border-border/50 bg-card px-3.5 py-2.5" style={{ boxShadow: SHADOW_CARD }}>
           <View class="size-11 items-center justify-center rounded-full border-[3.5px] border-primary/80">
             <Text class="text-small font-bold text-foreground">{doneToday()}</Text>
           </View>
-          <View class="flex-1">
+          <View class="flex-1 min-w-0">
             <Text class="text-small font-bold text-foreground">{`今日已交付 ${doneToday()} 单`}</Text>
-            <Text class="mt-0.5 text-caption text-muted-foreground">
-              {`${counts().running} 单进行中 · ${counts().approval} 单等你拍板`}
+            <Text class="mt-0.5 line-clamp-1 text-caption text-muted-foreground">
+              {`${counts().running} 进行中 · ${counts().approval} 待拍板`}
             </Text>
           </View>
           <BaseButton
             testID="phone-today-toggle"
             onPress={() => phoneTodayOnly.set(!phoneTodayOnly())}
-            class={`flex-row h-7 items-center justify-center rounded-full px-3 ${phoneTodayOnly() ? "bg-primary" : "bg-primary/10"}`}
+            class={`shrink-0 flex-row h-7 items-center justify-center rounded-full px-3 ${phoneTodayOnly() ? "bg-primary" : "bg-primary/10"}`}
           >
             <Text class={`text-[11px] font-semibold ${phoneTodayOnly() ? "text-primary-foreground" : "text-primary"}`}>
               {phoneTodayOnly() ? "看全部" : "看今日"}
             </Text>
           </BaseButton>
         </View>
+        </If>
 
         {/* 胶囊筛选 */}
         <View class="flex-row items-center gap-2 px-4 pb-3">
