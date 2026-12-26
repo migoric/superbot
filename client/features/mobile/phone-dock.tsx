@@ -126,16 +126,15 @@ function PhoneCastingCard() {
       class="mx-3 mb-1 gap-2 rounded-[22px] border border-border/60 bg-card/95 p-3"
       style={{ alignSelf: "stretch", boxShadow: "0 8px 22px -12px rgba(20,30,26,0.16)" }}
     >
-      <View class="flex-row items-center justify-between px-1">
-        <Text class="text-xs font-semibold text-primary">
+      <View class="min-h-[32px] flex-row items-center justify-between px-1">
+        <Text class="text-small font-semibold text-foreground">
           {`点将组队 · 已选 ${selected().length} 位`}
         </Text>
-        <View class="flex-row items-center gap-2">
-          <If when={selected().length > 0}>
-            <Text testID="phone-cast-clear" onPress={() => dispatchCastBotIds.set([])} class="text-caption text-muted-foreground">清空</Text>
-          </If>
-          <Text class="text-caption text-faint">多人协同 · 点名执行</Text>
-        </View>
+        <If when={selected().length > 0}>
+          <BaseButton testID="phone-cast-clear" onPress={() => dispatchCastBotIds.set([])} class="h-8 rounded-lg px-2.5" >
+            <Text class="text-caption text-muted-foreground">清空</Text>
+          </BaseButton>
+        </If>
       </View>
 
       <View class="flex-row justify-between">
@@ -163,15 +162,14 @@ function PhoneCastingCard() {
         </Each>
       </View>
 
-      <View class="flex-row items-center justify-between rounded-lg bg-secondary/60 px-2.5 py-1.5">
+      <View class="rounded-lg bg-secondary/60 px-3 py-2">
         <Text class="text-caption text-muted-foreground">
           {selectedBots().length >= 2
             ? `接力：${selectedBots().map((b) => b!.name).join(" → ")}`
             : selectedBots().length === 1
               ? `单派：交给 ${selectedBots()[0]!.name}`
-              : "点选玩偶点名，不选则由中枢自动分派"}
+              : "点玩偶组队，不选则由系统分派"}
         </Text>
-        <Text class="text-caption font-medium text-primary">点下方输入交代</Text>
       </View>
     </View>
   );

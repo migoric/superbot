@@ -24,7 +24,6 @@ import {
   trustSaving,
   refreshAutomationsNow,
   refreshGovernance,
-  removeAutomation,
   removeBotRule,
   runAutomationNow,
   setTargetBot,
@@ -37,6 +36,7 @@ import {
   roleLabel,
 } from "../state/store";
 import { openPhoneManageSubpage, openPhoneDispatch, phoneManageSubpage, phoneSection } from "./phone-state";
+import { confirmRemoveAutomation } from "./phone-sections";
 import type { PhoneManageSubpage } from "./phone-state";
 import { surfaceAtmosphere } from "../../ui/foundation/atmosphere";
 
@@ -149,7 +149,7 @@ function PhoneConnectionPanel() {
             onChange={({ value }) => base.set(value)}
             placeholder="http://192.168.1.20:8788"
             autoComplete="off"
-            class="h-8 bg-transparent font-mono text-small text-foreground"
+            class="h-10 bg-transparent font-mono text-small text-foreground"
           />
         </View>
         <View class="gap-1.5 px-3.5 py-3">
@@ -158,7 +158,7 @@ function PhoneConnectionPanel() {
             <BaseButton
               testID="phone-key-visibility"
               onPress={() => keyVisible.set(!keyVisible())}
-              class="flex-row h-6 items-center justify-center rounded-md px-2"
+              class="flex-row h-9 items-center justify-center rounded-lg bg-secondary/60 px-2.5"
             >
               <Text class="text-caption font-medium text-primary">{keyVisible() ? "隐藏" : "显示"}</Text>
             </BaseButton>
@@ -170,7 +170,7 @@ function PhoneConnectionPanel() {
             onChange={({ value }) => key.set(value)}
             placeholder="粘贴开启配对时生成的密钥"
             autoComplete="off"
-            class="h-8 bg-transparent font-mono text-small text-foreground"
+            class="h-10 bg-transparent font-mono text-small text-foreground"
           />
         </View>
       </View>
@@ -241,16 +241,16 @@ function BotsRulesSection() {
                   detailOpen.set(false);
                   openPhoneDispatch("fan");
                 }}
-                class="flex-row h-8 items-center justify-center rounded-lg bg-secondary px-2.5"
+                class="flex-row h-10 items-center justify-center rounded-xl bg-secondary px-3"
               >
-                <Text class="text-small font-medium text-foreground">点名派活</Text>
+                <Text class="text-caption font-medium text-foreground">派活</Text>
               </BaseButton>
               <BaseButton
                 testID={`phone-bot-rules-${b().id}`}
                 onPress={() => openRulesFor.set(openRulesFor() === b().id ? null : b().id)}
-                class="flex-row h-8 items-center justify-center rounded-lg bg-secondary px-2.5"
+                class="flex-row h-10 items-center justify-center rounded-xl bg-secondary px-3"
               >
-                <Text class="text-small text-foreground">{`规矩 ${b().rules?.length ?? 0}`}</Text>
+                <Text class="text-caption text-foreground">{`规矩 ${b().rules?.length ?? 0}`}</Text>
               </BaseButton>
             </View>
             <If when={openRulesFor() === b().id}>
@@ -266,7 +266,7 @@ function BotsRulesSection() {
                         testID={`phone-rule-del-${r().id}`}
                         accessibilityLabel={`删除规矩 ${r().text}`}
                         onPress={() => void removeBotRule(b().id, r().id)}
-                        class="flex-row h-6 items-center justify-center rounded-md px-2"
+                        class="flex-row h-10 items-center justify-center rounded-lg bg-destructive/10 px-3"
                       >
                         <Text class="text-caption font-medium text-destructive">删除</Text>
                       </BaseButton>
@@ -294,7 +294,7 @@ function AutomationsSection() {
             <View class="flex-row items-start gap-2">
               <View class="min-w-0 flex-1 gap-0.5">
                 <Text class="text-body font-medium text-foreground">{a().title}</Text>
-                <Text class="text-caption text-muted-foreground">{`${a().human} · ${a().enabled ? "启用中" : "已暂停"}`}</Text>
+                <Text class="text-caption text-muted-foreground">{a().human}</Text>
               </View>
               <Switch
                 testID={`phone-auto-toggle-${a().id}`}
@@ -310,7 +310,7 @@ function AutomationsSection() {
                 {a().lastStatus === "succeeded" ? "上次成功" : a().lastStatus === "failed" ? "上次失败" : "跑过一次"}
               </Text>
             </If>
-            <View class="flex-row items-center justify-end gap-2">
+            <View class="flex-row items-center justify-end gap-2.5 pt-0.5">
               <BaseButton
                 testID={`phone-auto-run-${a().id}`}
                 onPress={() => {
@@ -319,16 +319,16 @@ function AutomationsSection() {
                   phoneManageOpen.set(false);
                   phoneSubpageResetToTasks();
                 }}
-                class="flex-row h-7 items-center justify-center rounded-lg bg-secondary px-2.5"
+                class="flex-row h-10 items-center justify-center rounded-xl bg-secondary px-4"
               >
-                <Text class="text-caption font-medium text-foreground">跑一次</Text>
+                <Text class="text-caption font-medium text-foreground">立即跑一次</Text>
               </BaseButton>
               <BaseButton
                 testID={`phone-auto-del-${a().id}`}
-                onPress={() => void removeAutomation(a().id)}
-                class="flex-row h-7 items-center justify-center rounded-lg px-2.5"
+                onPress={() => void confirmRemoveAutomation(a())}
+                class="flex-row h-10 items-center justify-center rounded-xl bg-destructive/10 px-4"
               >
-                <Text class="text-caption font-medium text-destructive">删除</Text>
+                <Text class="text-caption font-semibold text-destructive">删除</Text>
               </BaseButton>
             </View>
           </View>
@@ -545,47 +545,44 @@ export function PhoneManage() {
       <If when={sub() !== null} else={
         <Scroll class="flex-1" fadingEdgeLength={14}>
           <View class="pb-2.5">
-          <View class="flex-row items-end justify-between px-5 pb-3 pt-2">
-            <Text class="text-[30px] font-bold tracking-tight text-foreground">管理</Text>
-            <View class="flex-row items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-1">
-              <View class={`size-1.5 rounded-full ${authError() === null ? "bg-done" : "bg-destructive"}`} />
-              <Text class="text-[11px] font-semibold text-primary">{authError() === null ? "状态正常" : "凭据失效"}</Text>
-            </View>
+          <View class="px-5 pb-3 pt-2">
+            <Text class="text-[28px] font-bold tracking-tight text-foreground">管理</Text>
           </View>
 
-          {/* 连接状态主卡 */}
-          <View class="mx-4 mb-4 overflow-hidden rounded-[24px] bg-primary p-4" style={{ boxShadow: "0 10px 24px -12px rgba(11,127,107,0.45)" }}>
-            <BaseButton testID="phone-manage-conn-card" onPress={() => openPhoneManageSubpage("conn")} class="w-full flex-row items-center gap-3 bg-transparent p-0">
-              <View class="size-10 items-center justify-center rounded-xl bg-white"><Icon name="breeze-check-circle" class="size-5 tint-primary" /></View>
-              <View class="flex-1">
-                <Text class="text-left text-body font-bold text-white">
-                  {authError() === null ? "已连接 Mac 的 SuperBot" : "连接 Mac 的 SuperBot"}
-                </Text>
-                <Text class="mt-0.5 text-left font-mono text-caption text-white/80">{API_BASE}</Text>
-              </View>
-              <Icon name="chevron-right" class="size-4 tint-white" />
-            </BaseButton>
-            <View class="mt-3 flex-row gap-2">
-              <View class="flex-1 rounded-xl bg-white/15 px-2.5 py-1.5">
-                <Text class="text-caption text-white/90">
-                  {`身份：${collabState()?.me.name ?? "本机负责人"}`}
-                </Text>
-              </View>
-              <View class="flex-1 rounded-xl bg-white/15 px-2.5 py-1.5">
-                <Text class="text-caption text-white/90">
-                  {`角色：${roleLabel(collabState()?.me.role ?? "owner")}`}
-                </Text>
-              </View>
+          {/* iOS 设置风格首组：连接状态一行收起（不再铺深绿大横幅与原始 IP） */}
+          <GroupCard title="Mac 服务">
+            <View class="gap-0">
+              <ManageRow
+                icon="wifi"
+                tint="text-emerald-700"
+                bg={dark() ? "rgba(53,201,172,0.18)" : "#dff3ec"}
+                title={connectionOnline() ? "已连接 Mac" : "连接 Mac 服务"}
+                sub={`角色：${roleLabel(collabState()?.me.role ?? "owner")}`}
+                right={authError() === null ? (connectionOnline() ? "正常" : "待连接") : "凭据失效"}
+                testID="phone-manage-row-conn"
+                onPress={() => openPhoneManageSubpage("conn")}
+              />
+              <ManageRow
+                icon="breeze-shield"
+                tint="text-amber-700"
+                bg={dark() ? "rgba(245,182,109,0.18)" : "#fbeedd"}
+                title="权限与免审批"
+                sub="工具放权与自动批准记录"
+                right={`${trustCount()} 项`}
+                testID="phone-manage-row-gov"
+                onPress={() => openPhoneManageSubpage("gov")}
+              />
             </View>
-          </View>
+          </GroupCard>
 
-          <GroupCard title="团队与调度">
+          <GroupCard title="规矩与调度配置">
             <View class="gap-0">
               <ManageRow
                 icon="users"
                 tint="text-emerald-700"
                 bg={dark() ? "rgba(53,201,172,0.18)" : "#dff3ec"}
-                title="专员与规矩"
+                title="专员长期规矩"
+                sub="「以后……」记下的长期约束"
                 right={`${bots().length} 位`}
                 testID="phone-manage-row-bots"
                 onPress={() => openPhoneManageSubpage("bots")}
@@ -594,40 +591,23 @@ export function PhoneManage() {
                 icon="calendar"
                 tint="text-blue-600"
                 bg={dark() ? "rgba(96,165,250,0.18)" : "#e2eefb"}
-                title="定时自动化"
+                title="自动化规则"
+                sub="定时任务的运行与清理"
                 right={`${enabledAutoCount()} 个启用`}
                 testID="phone-manage-row-auto"
                 onPress={() => openPhoneManageSubpage("auto")}
               />
-              <ManageRow
-                icon="breeze-shield"
-                tint="text-amber-700"
-                bg={dark() ? "rgba(245,182,109,0.18)" : "#fbeedd"}
-                title="权限与免审批"
-                right={`${trustCount()} 项放权`}
-                testID="phone-manage-row-gov"
-                onPress={() => openPhoneManageSubpage("gov")}
-              />
             </View>
           </GroupCard>
 
-          <GroupCard title="连接与说明">
+          <GroupCard title="支持">
             <View class="gap-0">
-              <ManageRow
-                icon="wifi"
-                tint="text-violet-600"
-                bg={dark() ? "rgba(167,139,250,0.18)" : "#edeafa"}
-                title="连接 Mac 服务"
-                sub="地址、访问密钥与成员令牌"
-                testID="phone-manage-row-conn"
-                onPress={() => openPhoneManageSubpage("conn")}
-              />
               <ManageRow
                 icon="breeze-command"
                 tint="text-muted-foreground"
                 bg={dark() ? "rgba(148,163,184,0.16)" : "#ecece7"}
                 title="使用帮助与排障"
-                sub="配对、令牌角色、后台提醒说明"
+                sub="配对、成员令牌、后台提醒说明"
                 testID="phone-manage-row-help"
                 onPress={() => openPhoneManageSubpage("help")}
               />
@@ -637,11 +617,11 @@ export function PhoneManage() {
         </Scroll>
       }>
         <View class="flex-1">
-          <View class="relative h-11 flex-row items-center border-b border-border/50 px-3">
+          <View class="relative h-12 flex-row items-center border-b border-border/40 px-3">
             <BaseButton
               testID="phone-manage-back"
               onPress={() => phoneManageSubpage.set(null)}
-              class="flex-row h-9 items-center justify-center gap-0.5 rounded-xl pr-3"
+              class="min-h-[44px] flex-row items-center justify-center gap-0.5 rounded-xl pr-3"
             >
               <Icon name="chevron-left" class="size-5 tint-primary" />
               <Text class="text-small font-medium text-primary">管理</Text>

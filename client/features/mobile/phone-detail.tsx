@@ -1,10 +1,8 @@
-import { Clipboard, colorScheme, effect, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Input, MenuButton } from "nsh/base";
 import { BotAvatar } from "../../ui/avatar";
-import { StatusBadge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Icon } from "../../ui/icon";
-import { MONO } from "../../ui/foundation/type";
 import { ProgressLine } from "../../ui/progress";
 import { surfaceAtmosphere } from "../../ui/foundation/atmosphere";
 import { glassStyle } from "../../ui/foundation/native";
@@ -12,7 +10,6 @@ import { MarkdownBody } from "../board/markdown-body";
 import { TaskSession } from "../board/session";
 import { RoundtablePanel } from "../board/deliberation";
 import { postTaskExport } from "../core/api";
-import { taskCode } from "../core/task-model";
 import {
   approvalBlockReason,
   approve,
@@ -25,10 +22,8 @@ import {
   continueTask,
   detailMode,
   detailOpen,
-  elapsed,
   followUpError,
   followUpSending,
-  formatTokens,
   isViewer,
   loadTaskDetail,
   progressOf,
@@ -42,7 +37,7 @@ import {
   taskMood,
   type Task,
 } from "../state/store";
-import { PhoneSteps } from "./phone-list";
+import { PhoneSteps, durationLabel } from "./phone-list";
 
 const phoneExportFeedback = signal("");
 
@@ -66,7 +61,7 @@ function DetailApprovalCard(props: { task: () => Task }) {
           {canApproveTask(task()) ? "需要你批准" : "等待有权限的成员批准"}
         </Text>
         <View class="flex-1" />
-        <Text class="text-caption text-faint">批准后继续挂起步骤</Text>
+        <Text class="text-caption text-faint">批准后继续</Text>
       </View>
 
       <Each of={task().pending} key={(a) => a.id}>
@@ -94,7 +89,7 @@ function DetailApprovalCard(props: { task: () => Task }) {
               </View>
             </If>
             <If when={approval().why !== undefined}>
-              <Text class="text-caption text-muted-foreground">{`模型说明（仅供参考）：${approval().why ?? ""}`}</Text>
+              <Text class="text-caption text-muted-foreground">{`模型判断：${approval().why ?? ""}`}</Text>
             </If>
             <If when={approval().externalContentSeen === true}>
               <View testID="approval-external-risk-hint" class="rounded-lg border border-approval/25 bg-approval/10 px-2.5 py-1.5">
@@ -106,18 +101,27 @@ function DetailApprovalCard(props: { task: () => Task }) {
       </Each>
 
       <If when={canApproveTask(task())} else={<Text class="text-xs text-muted-foreground">{approvalBlockReason(task())}</Text>}>
-        <View class="flex-row items-center gap-2">
-          <Button label="拒绝" variant="secondary" size="sm" class="w-20 rounded-xl" onPress={() => reject(task().id)} />
-          <View class="flex-1">
-            <Button label="批准" size="sm" icon="check" class="h-9 w-full rounded-xl" onPress={() => approve(task().id)} />
-          </View>
+        <View class="flex-row items-center gap-2.5 pt-1">
+          <BaseButton
+            onPress={() => reject(task().id)}
+            class="h-11 w-20 flex-row items-center justify-center rounded-xl bg-secondary"
+          >
+            <Text class="text-small font-semibold text-foreground">拒绝</Text>
+          </BaseButton>
+          <BaseButton
+            onPress={() => approve(task().id)}
+            class="h-11 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl bg-primary"
+          >
+            <Icon name="check" class="size-4 tint-primary-foreground" />
+            <Text class="text-body font-semibold text-primary-foreground">批准</Text>
+          </BaseButton>
         </View>
         <BaseButton
           testID="phone-reject-reason-toggle"
           onPress={() => reasonOpen.set(!reasonOpen())}
-          class="flex-row h-7 items-center justify-center rounded-lg"
+          class="h-11 flex-row items-center justify-center rounded-xl border border-border/50 bg-card"
         >
-          <Text class="text-xs text-muted-foreground">{reasonOpen() ? "收起修改意见" : "附修改意见退回 · 查看详情上下文"}</Text>
+          <Text class="text-small font-medium text-muted-foreground">{reasonOpen() ? "收起修改意见" : "附修改意见退回"}</Text>
         </BaseButton>
         <If when={reasonOpen()}>
           <View class="gap-2 rounded-xl border border-border/60 bg-card p-2.5">
@@ -125,22 +129,20 @@ function DetailApprovalCard(props: { task: () => Task }) {
               testID="phone-detail-reason-input"
               value={reasonText()}
               onChange={({ value }) => reasonText.set(value)}
-              placeholder="哪里不对、希望怎么改？模型续跑会读到这句意见"
-              class="h-8 bg-transparent text-xs text-foreground placeholder:text-faint"
+              placeholder="哪里不对、希望怎么改？"
+              class="h-10 bg-transparent text-small text-foreground placeholder:text-faint"
             />
-            <View class="flex-row justify-end">
-              <Button
-                label="按意见退回"
-                size="xs"
-                variant="secondary"
-                disabled={reasonText().trim().length === 0}
-                onPress={() => {
-                  rejectWithReason(task().id, reasonText());
-                  reasonText.set("");
-                  reasonOpen.set(false);
-                }}
-              />
-            </View>
+            <BaseButton
+              disabled={reasonText().trim().length === 0}
+              onPress={() => {
+                rejectWithReason(task().id, reasonText());
+                reasonText.set("");
+                reasonOpen.set(false);
+              }}
+              class={`h-10 flex-row items-center justify-center self-end rounded-xl px-4 ${reasonText().trim().length > 0 ? "bg-primary" : "bg-secondary"}`}
+            >
+              <Text class={`text-small font-semibold ${reasonText().trim().length > 0 ? "text-primary-foreground" : "text-muted-foreground"}`}>按意见退回</Text>
+            </BaseButton>
           </View>
         </If>
       </If>
@@ -190,7 +192,8 @@ function PhoneCollabSection(props: { task: () => Task }) {
         <View class="flex-row flex-wrap items-center gap-1.5">
           <Button
             testID="phone-task-claim-btn"
-            size="xs"
+            size="sm"
+            class="h-9 rounded-lg px-2.5"
             variant={assignedToMe() ? "primary" : "secondary"}
             disabled={taskCollabBusy() !== null || assignedToMe()}
             label={assignedToMe() ? "已由我负责" : claimArmed() ? `确认接手` : summary()?.assigneeId ? "接手负责" : "我来跟进"}
@@ -208,7 +211,8 @@ function PhoneCollabSection(props: { task: () => Task }) {
               <Button
                 testID={`phone-task-assign-${m().id}`}
                 label={m().name}
-                size="xs"
+                size="sm"
+                class="h-9 rounded-lg px-2.5"
                 variant={summary()?.assigneeId === m().id ? "primary" : "ghost"}
                 disabled={taskCollabBusy() !== null}
                 onPress={() => void assignTaskTo(task().id, m().id)}
@@ -235,9 +239,16 @@ function PhoneCollabSection(props: { task: () => Task }) {
           onSubmit={() => void sendNote()}
           submitBehavior="submit"
           placeholder="写一条协作备注…"
-          class="h-9 min-w-0 flex-1 rounded-xl bg-secondary/60 px-3 text-small text-foreground placeholder:text-faint"
+          class="h-10 min-w-0 flex-1 rounded-xl bg-secondary/60 px-3 text-small text-foreground placeholder:text-faint"
         />
-        <Button testID="phone-task-note-submit" label="发送" size="sm" variant="secondary" disabled={noteText().trim().length === 0 || taskCollabBusy() !== null} onPress={() => void sendNote()} />
+        <BaseButton
+          testID="phone-task-note-submit"
+          disabled={noteText().trim().length === 0 || taskCollabBusy() !== null}
+          onPress={() => void sendNote()}
+          class={`h-10 items-center justify-center rounded-xl px-4 ${noteText().trim().length > 0 && taskCollabBusy() === null ? "bg-primary" : "bg-secondary"}`}
+        >
+          <Text class={`text-small font-semibold ${noteText().trim().length > 0 && taskCollabBusy() === null ? "text-primary-foreground" : "text-muted-foreground"}`}>发送</Text>
+        </BaseButton>
       </View>
       <If when={taskCollabError() !== null}>
         <Text testID="phone-task-collab-error" class="text-xs text-destructive">{taskCollabError()}</Text>
@@ -278,9 +289,16 @@ function PhoneFollowUp(props: { task: () => Task }) {
           submitBehavior="submit"
           returnKeyType="send"
           placeholder="接着交代，或补充下一步…"
-          class="h-9 min-w-0 flex-1 bg-transparent px-1.5 text-small text-foreground placeholder:text-faint"
+          class="h-10 min-w-0 flex-1 bg-transparent px-1.5 text-small text-foreground placeholder:text-faint"
         />
-        <Button testID="followup-send" label="交代" size="sm" class="h-9 w-16 rounded-full" disabled={text().trim().length === 0 || followUpSending()} onPress={send} />
+        <BaseButton
+          testID="followup-send"
+          disabled={text().trim().length === 0 || followUpSending()}
+          onPress={send}
+          class={`h-10 w-16 items-center justify-center rounded-full ${text().trim().length > 0 && !followUpSending() ? "bg-primary" : "bg-secondary"}`}
+        >
+          <Text class={`text-small font-semibold ${text().trim().length > 0 && !followUpSending() ? "text-primary-foreground" : "text-muted-foreground"}`}>交代</Text>
+        </BaseButton>
       </View>
     </View>
   );
@@ -293,40 +311,42 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean }) {
 
   return (
     <View class="flex-1 bg-background" style={{ backgroundImage: surfaceAtmosphere() }}>
-      {/* 顶栏：返回（双栏内嵌时隐藏）+ 详情/会话切换 + 更多 */}
-      <View class="h-11 flex-row items-center gap-2 border-b border-border/50 px-3">
-        <If when={!props.embedded}>
+      {/* 顶栏：返回（双栏内嵌时隐藏）+ iOS 分段选择器（详情/会话）+ 44pt 更多菜单 */}
+      <View class="h-12 flex-row items-center justify-between border-b border-border/40 px-3">
+        <If when={!props.embedded} else={<View class="w-2" />}>
           <View
             testID="phone-back"
             onPress={() => detailOpen.set(false)}
-            class="h-9 flex-row items-center gap-0.5 rounded-xl pe-2.5 active:bg-secondary/60"
+            class="min-h-[44px] flex-row items-center gap-0.5 rounded-xl pe-2 active:bg-secondary/60"
           >
-            <Icon name="chevron-left" class="size-5 tint-foreground" />
-            <Text class="text-small font-medium text-foreground">返回</Text>
+            <Icon name="chevron-left" class="size-5 tint-primary" />
+            <Text class="text-small font-medium text-primary">返回</Text>
           </View>
         </If>
-        <View class="flex-1 flex-row items-center justify-center gap-1.5">
+        <View class="flex-row rounded-[10px] bg-secondary/90 p-0.5">
           <BaseButton
             testID="detail-mode-doc"
             onPress={() => detailMode.set("doc")}
-            class={`flex-row h-7 items-center justify-center rounded-lg px-3 ${detailMode() === "doc" ? "bg-primary/15" : "bg-transparent"}`}
+            class={`h-8 min-w-[64px] flex-row items-center justify-center rounded-[8px] px-3 ${detailMode() === "doc" ? "bg-card" : "bg-transparent"}`}
+            style={detailMode() === "doc" ? { boxShadow: "0 1px 3px rgba(0,0,0,0.1)" } : undefined}
           >
-            <Text class={`text-xs font-semibold ${detailMode() === "doc" ? "text-primary" : "text-muted-foreground"}`}>详情</Text>
+            <Text class={`text-xs ${detailMode() === "doc" ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>详情</Text>
           </BaseButton>
           <BaseButton
             testID="detail-mode-session"
             onPress={() => detailMode.set("session")}
-            class={`flex-row h-7 items-center justify-center rounded-lg px-3 ${detailMode() === "session" ? "bg-primary/15" : "bg-transparent"}`}
+            class={`h-8 min-w-[64px] flex-row items-center justify-center rounded-[8px] px-3 ${detailMode() === "session" ? "bg-card" : "bg-transparent"}`}
+            style={detailMode() === "session" ? { boxShadow: "0 1px 3px rgba(0,0,0,0.1)" } : undefined}
           >
-            <Text class={`text-xs font-semibold ${detailMode() === "session" ? "text-primary" : "text-muted-foreground"}`}>会话</Text>
+            <Text class={`text-xs ${detailMode() === "session" ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>会话</Text>
           </BaseButton>
         </View>
         <MenuButton
           testID="phone-task-more"
           accessibilityLabel="更多任务操作"
           items={[
-            ...(task().state === "failed" && !isViewer() ? [{ id: "redispatch", label: "再派一次" }] : []),
-            { id: "export", label: "导出 Markdown" },
+            ...(task().state === "failed" && !isViewer() ? [{ id: "redispatch", label: "再派一次", icon: "arrow.clockwise" }] : []),
+            { id: "export", label: "导出 Markdown", icon: "square.and.arrow.up" },
           ]}
           onSelect={({ id }) => {
             if (id === "redispatch") void redispatch(task().id);
@@ -337,59 +357,48 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean }) {
               }).catch(() => undefined);
             }
           }}
-          class="flex-row h-8 w-8 items-center justify-center rounded-lg"
+          class="size-11 flex-row items-center justify-center rounded-full"
         >
           <Icon name="breeze-more" class="size-5 tint-foreground" />
         </MenuButton>
-        <StatusBadge state={task().state} pulse={task().state === "running"} />
       </View>
 
       <Scroll testID="phone-detail-scroll" class="min-h-0 flex-1" fadingEdgeLength={14}>
         <If when={detailMode() === "session"} else={
           <View class={props.embedded ? "gap-3 px-3.5 pt-3 pb-6" : "gap-3.5 p-4 pb-6"}>
-            {/* 归属与标题：内嵌双栏/半折用紧凑头部，把首屏留给审批与结果 */}
+            {/* 归属与标题：去掉内部编号 SB-XXXX 与百万 token 胶囊，压成一行轻量人话元信息 */}
             <If when={props.embedded} else={
-              <>
-                <View class="flex-row items-center gap-2.5">
-                  <BotAvatar hue={bot()?.hue ?? 1} mood={taskMood(task())} name={bot()?.name} botId={bot()?.id} size="lg" />
-                  <View class="flex-1">
-                    <Text class="text-small font-semibold text-foreground">
-                      {bot()?.name ?? "专员"} <Text class="text-xs font-normal text-muted-foreground">{bot()?.role ?? ""}</Text>
+              <View class="gap-2.5">
+                <View class="flex-row items-center gap-3">
+                  <BotAvatar hue={bot()?.hue ?? 1} mood={taskMood(task())} name={bot()?.name} botId={bot()?.id} size="md" />
+                  <View class="min-w-0 flex-1">
+                    <Text class="text-body font-semibold text-foreground">
+                      {bot()?.name ?? "专员"} <Text class="text-caption font-normal text-muted-foreground">{bot()?.role ?? ""}</Text>
                     </Text>
-                    <Text class="mt-0.5 text-xs text-faint">{metaStatus(task())}</Text>
-                  </View>
-                  <Text class="font-mono text-xs text-faint">{taskCode(task().id)}</Text>
-                </View>
-                <Text class="text-title font-bold leading-snug tracking-tight text-foreground">{task().title}</Text>
-                <View class="flex-row flex-wrap items-center gap-2">
-                  <View class="rounded-lg border border-border/50 bg-secondary/40 px-2 py-1">
-                    <Text class="text-caption text-muted-foreground">{elapsed(task())}</Text>
-                  </View>
-                  <View class="rounded-lg border border-border/50 bg-secondary/40 px-2 py-1">
-                    <Text class="text-caption text-muted-foreground">{`${formatTokens(task().tokens)} tokens`}</Text>
-                  </View>
-                  <View class="rounded-lg border border-border/50 bg-secondary/40 px-2 py-1">
-                    <Text class="text-caption text-muted-foreground">{`进度 ${percent()}%`}</Text>
+                    <Text class="mt-0.5 text-caption text-muted-foreground">{metaStatus(task())}</Text>
                   </View>
                 </View>
-              </>
+                <Text class="text-[22px] font-bold leading-snug tracking-tight text-foreground">{task().title}</Text>
+                <Text class="text-caption text-faint">
+                  {task().state === "running" || task().state === "queued" ? `已执行 ${durationLabel(task())} · 进度 ${percent()}%` : `用时 ${durationLabel(task())}`}
+                </Text>
+              </View>
             }>
               <View class="gap-1.5">
                 <View class="flex-row items-center gap-2">
                   <BotAvatar hue={bot()?.hue ?? 1} mood={taskMood(task())} name={bot()?.name} botId={bot()?.id} size="sm" />
-                  <Text class="text-caption font-semibold text-foreground">
+                  <Text class="min-w-0 flex-1 truncate text-caption font-semibold text-foreground">
                     {bot()?.name ?? "专员"} <Text class="font-normal text-muted-foreground">{metaStatus(task())}</Text>
                   </Text>
-                  <View class="flex-1" />
-                  <Text class="font-mono text-[10px] text-faint">{taskCode(task().id)}</Text>
                 </View>
                 <Text class="line-clamp-2 text-body font-bold leading-snug text-foreground">{task().title}</Text>
-                <Text class="text-[11px] text-faint">
-                  {`${elapsed(task())} · ${formatTokens(task().tokens)} tok · 进度 ${percent()}%`}
-                </Text>
+                <Text class="text-caption text-faint">{`用时 ${durationLabel(task())}`}</Text>
               </View>
             </If>
-            <ProgressLine percent={percent} live={() => task().state === "running" || task().state === "queued"} />
+            {/* 进度条只在未完结时显示：已交付任务不再挂 100% 满格绿条 */}
+            <If when={task().state === "running" || task().state === "queued"}>
+              <ProgressLine percent={percent} live={() => task().state === "running"} />
+            </If>
 
             <If when={task().state === "needs_approval"}>
               <DetailApprovalCard task={task} />
@@ -399,21 +408,13 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean }) {
               <RoundtablePanel task={task} />
             </If>
 
-            <If when={task().deliberation === undefined && task().steps.length > 0}>
-              <View class="rounded-[20px] border border-border/60 bg-card p-3.5">
-                <PhoneSteps task={task} />
-              </View>
-            </If>
-
+            {/* 结果优先：已交付结果排在步骤轨迹上方；步骤卡在手机端默认收起（进行/待批任务内部保持展开） */}
             <If when={task().resultText !== null && task().resultText !== "" && task().deliberation === undefined}>
-              <View class="gap-2.5 rounded-[20px] border border-border/60 bg-card p-3.5">
+              <View class="gap-2.5 rounded-[20px] border border-border/50 bg-card p-3.5">
                 <View class="flex-row items-center justify-between">
-                  <Text class="text-xs font-semibold text-muted-foreground">结果交付</Text>
-                  <Button
+                  <Text class="text-body font-semibold text-foreground">结果交付</Text>
+                  <BaseButton
                     testID="phone-export-markdown"
-                    label="导出 .md"
-                    variant="ghost"
-                    size="xs"
                     onPress={() => {
                       void postTaskExport(task().id)
                         .then(async (saved) => {
@@ -422,12 +423,22 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean }) {
                         })
                         .catch((error) => phoneExportFeedback.set(error instanceof Error ? error.message : "导出失败"));
                     }}
-                  />
+                    class="h-9 flex-row items-center justify-center gap-1 rounded-full bg-secondary/80 px-3"
+                  >
+                    <Icon name="download" class="size-3.5 tint-foreground" />
+                    <Text class="text-caption font-medium text-foreground">导出</Text>
+                  </BaseButton>
                 </View>
                 <MarkdownBody text={task().resultText} class="w-full text-body text-foreground" />
                 <If when={phoneExportFeedback().length > 0}>
                   <Text testID="phone-export-feedback" class="text-caption text-done">{phoneExportFeedback()}</Text>
                 </If>
+              </View>
+            </If>
+
+            <If when={task().deliberation === undefined && task().steps.length > 0}>
+              <View class="rounded-[20px] border border-border/50 bg-card px-3.5 py-2">
+                <PhoneSteps task={task} />
               </View>
             </If>
 

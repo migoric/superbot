@@ -1,6 +1,7 @@
 import { effect, Text, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Button } from "../../ui/button";
+import { Icon } from "../../ui/icon";
 import { API_BASE } from "../core/api";
 import {
   composerRef,
@@ -96,7 +97,7 @@ export function PhoneDispatchInputBar(props: { onSent?: () => void }) {
             submitBehavior="submit"
             returnKeyType="send"
             placeholder={castIds().length > 0 ? "给点中的专员交代任务…" : "输入指令，或 @ 点名专员…"}
-            class="h-9 min-w-0 flex-1 rounded-xl bg-secondary/70 px-3 text-small text-foreground placeholder:text-faint"
+            class="h-10 min-w-0 flex-1 rounded-xl bg-secondary/70 px-3 text-small text-foreground placeholder:text-faint"
           />
           <Button
             testID="phone-dock-send"
@@ -108,23 +109,26 @@ export function PhoneDispatchInputBar(props: { onSent?: () => void }) {
           />
         </View>
         <View class="flex-row items-center justify-between pl-1 pr-1">
-          <View class="flex-row items-center gap-3">
+          <View class="flex-row items-center gap-2">
             <BaseButton
               testID="phone-deliberate"
               onPress={() => {
                 const next = !deliberateMode();
                 deliberateMode.set(next);
+                // 圆桌辩论与点将组队互斥：开启辩论即清空已点名的队员，界面不再需要解释「谁不触发谁」
+                if (next) dispatchCastBotIds.set([]);
                 previewRouteSoon(draft(), targetBotId());
               }}
-              class={`flex-row h-6 items-center justify-center rounded-full px-2.5 ${deliberateMode() ? "bg-primary" : "bg-secondary/80"}`}
+              class={`flex-row h-8 items-center justify-center gap-1 rounded-full px-3 ${deliberateMode() ? "bg-primary" : "bg-secondary/80"}`}
             >
+              <Icon name="users" class={`size-3.5 ${deliberateMode() ? "tint-primary-foreground" : "tint-muted-foreground"}`} />
               <Text class={`text-caption font-medium ${deliberateMode() ? "text-primary-foreground" : "text-muted-foreground"}`}>圆桌辩论</Text>
             </BaseButton>
-            <Text class="text-caption text-faint">
-              {deliberateMode() ? "多人交锋定稿" : "「点将」组队不触发辩论"}
-            </Text>
+            <If when={castIds().length > 0}>
+              <Text class="text-caption text-muted-foreground">{`已点名 ${castIds().length} 位专员`}</Text>
+            </If>
           </View>
-          <Text class="text-caption text-faint">{draft().trim().length > 0 ? `${draft().trim().length} 字` : ""}</Text>
+          <Text class="text-[11px] text-faint">{draft().trim().length > 0 ? `${draft().trim().length} 字` : ""}</Text>
         </View>
       </View>
     </View>

@@ -139,6 +139,14 @@ test("手机：管理页能删专员规矩和定时任务，底部双 Tab 切换
   await app.waitFor("id:phone-manage-row-auto");
   await app.press("id:phone-manage-row-auto");
   await app.waitFor("id:phone-auto-del-auto_m");
+
+  // 原生二次确认：第一次选「取消」不删；第二次选「删除」才发 DELETE
+  app.onDialog(() => null);
+  await app.press("id:phone-auto-del-auto_m");
+  expect(app.shows("id:phone-auto-del-auto_m")).toBe(true);
+  expect(app.requests().some((r) => r.method === "DELETE" && r.url.endsWith("/automations/auto_m"))).toBe(false);
+
+  app.onDialog((d) => (d.buttons.includes("删除") ? "删除" : null));
   await app.press("id:phone-auto-del-auto_m");
   await app.waitFor("id:phone-auto-del-auto_m", { state: "gone" });
   expect(app.requests().some((r) => r.method === "DELETE" && r.url.endsWith("/automations/auto_m"))).toBe(true);

@@ -115,7 +115,7 @@ export function PhoneApp() {
         </View>
 
         <If when={!onTasks()}>
-          <View class="w-full flex-1 self-center" style={{ maxWidth: layout().mode !== "single" ? 680 : undefined }}>
+          <View class="w-full flex-1 self-center" style={{ maxWidth: layout().mode !== "single" ? 960 : undefined }}>
             <If when={phoneSection() === "manage"} else={
               <If when={phoneSection() === "bots"} else={<PhoneAutomationsPage />}>
                 <PhoneBotsPage />
