@@ -145,7 +145,12 @@ test("主派活框 @ 候选点选后把结构化 botIds 传给 /route 与 /dispa
   await app.press("id:composer-mention-coder");
   await app.wait(80);
   await app.type("id:dispatch", "把这块代码改好并补一句说明");
-  await app.wait(260); // 等 previewRouteSoon 防抖 180ms 触发 /route
+  // previewRouteSoon 防抖 180ms；CI 并发负载下固定 sleep 不可靠，轮询到带 botIds 的 /route 到达
+  await app.waitUntil(() =>
+    app
+      .requests()
+      .some((r) => r.method === "POST" && r.url.endsWith("/route") && String(r.body ?? "").includes('"botIds":["coder"]'))
+  );
 
   const routeReqs = app.requests().filter((r) => r.method === "POST" && r.url.endsWith("/route"));
   expect(routeReqs.some((r) => String(r.body ?? "").includes('"botIds":["coder"]'))).toBe(true);

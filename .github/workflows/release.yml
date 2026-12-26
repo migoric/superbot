@@ -26,6 +26,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: release-${{ github.event_name == 'push' && github.ref || inputs.tag || github.ref }}
@@ -35,7 +36,7 @@ jobs:
   release:
     name: macOS 内嵌后端单包构建、签名与发布
     runs-on: macos-15-intel  # Intel x64 独立池交叉打 arm64 单包（arm64 托管池容量拥堵超时，Intel 池秒级调度且公开仓库免费）
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -115,10 +116,29 @@ jobs:
           set -euo pipefail
           ALREADY="false"
           for i in 1 2 3; do
-            OK="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/verify.yml/runs?head_sha=${GITHUB_SHA}&status=success&per_page=10" --jq '.workflow_runs | length' 2>/dev/null || echo 0)"
+            OK="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/verify.yml/runs?head_sha=${GITHUB_SHA}&status=success&per_page=10" --jq '.workflow_runs | length' || echo 0)"
             if [ "$OK" -ge 1 ] 2>/dev/null; then ALREADY="true"; break; fi
             sleep 3
           done
+
+          # 主干 verify 正在跑（推 tag 时常发生）：等它出结果直接复用，不在同一 Intel 池并发重跑两套全量测试抢 CPU；
+          # 若 verify 失败/取消或等待超时，回退在本 job 跑完整测试兜底。
+          if [ "$ALREADY" != "true" ]; then
+            RUN_ID="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/verify.yml/runs?head_sha=${GITHUB_SHA}&status=in_progress&per_page=5" --jq '.workflow_runs[0].id // empty' || true)"
+            if [ -z "$RUN_ID" ]; then
+              RUN_ID="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/verify.yml/runs?head_sha=${GITHUB_SHA}&status=queued&per_page=5" --jq '.workflow_runs[0].id // empty' || true)"
+            fi
+            if [ -n "$RUN_ID" ]; then
+              echo "主干 verify run $RUN_ID 正在进行，等待其完成后复用结论（最多 20 分钟）…"
+              for i in $(seq 1 80); do
+                STATE="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$RUN_ID" --jq '.status + " " + (.conclusion // "")' || echo "unknown")"
+                echo "[$i/80] verify $RUN_ID: $STATE"
+                if [ "$STATE" = "completed success" ]; then ALREADY="true"; break; fi
+                if [[ "$STATE" == completed* ]]; then break; fi
+                sleep 15
+              done
+            fi
+          fi
           echo "alreadyVerified=$ALREADY" >> "$GITHUB_OUTPUT"
           echo "alreadyVerified=$ALREADY"
 
