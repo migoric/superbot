@@ -78,14 +78,14 @@ function SquadRow() {
   const runningN = () => runningList().length;
   const approvalN = () => approvalsList().length;
   return (
-    <View class="mb-3.5 flex-row items-center justify-between px-0.5">
-      <View class="flex-row flex-wrap items-center gap-x-4 gap-y-2">
+    <View class="mb-4 flex-row items-center justify-between">
+      <View class="flex-row flex-wrap items-center gap-x-5 gap-y-2">
         <If when={routerBot()}>
           {(b) => (
             <BaseButton
               onPress={() => openQuick(null)}
               tooltip={undefined}
-              class="flex-row items-center gap-1.5 rounded-md px-1 py-0.5 hover:bg-secondary/60"
+              class="flex-row items-center gap-1.5 rounded-md py-0.5 hover:bg-secondary/60"
             >
               <BotAvatar hue={b().hue} mood={moodFor(b().id)} name={b().name} botId={b().id} pixelSize={28} />
               <Text class="text-[12px] font-medium text-foreground">{b().name}</Text>
@@ -98,7 +98,7 @@ function SquadRow() {
             return (
               <BaseButton
                 onPress={() => openQuick(b().id)}
-                class="flex-row items-center gap-1.5 rounded-md px-1 py-0.5 transition-transform hover:bg-secondary/60 active:scale-95"
+                class="flex-row items-center gap-1.5 rounded-md py-0.5 transition-transform hover:bg-secondary/60 active:scale-95"
                 style={{ transitionTimingFunction: CSS_SPRING.press }}
               >
                 <BotAvatar hue={b().hue} mood={m()} name={b().name} botId={b().id} pixelSize={28} />
@@ -416,7 +416,7 @@ function ApprovalColumn() {
 
   return (
     <View class="gap-2.5">
-      <View class="flex-row items-center justify-between px-1">
+      <View class="flex-row items-center justify-between">
         <View class="flex-row items-center gap-1.5">
           <View class="size-1.5 rounded-full bg-approval" />
           <Text class="text-[12px] font-semibold text-foreground">等你拍板</Text>
@@ -475,8 +475,8 @@ const STARTERS = [
 
 function EmptyNowWithArt() {
   return (
-    <View class="mx-auto w-full max-w-[560px] items-center pt-2">
-      <Image src={nowEmptyImg} style={{ width: 560, height: 224, borderRadius: 12, objectFit: "cover" }} class="rounded-[12px]" />
+    <View class="mx-auto w-full max-w-[560px] items-center pt-1">
+      <Image src={nowEmptyImg} style={{ width: "100%", height: 224, borderRadius: 12, objectFit: "cover" }} class="w-full rounded-[12px]" />
       <Text class="mt-3.5 text-[15px] font-semibold text-foreground">此刻很安静</Text>
       <Text class="mt-1 text-caption text-muted-foreground">没有待拍板的事，也没有正在跑的任务</Text>
       <View class="mt-3 flex-row flex-wrap items-center justify-center gap-x-5 gap-y-2">
@@ -510,7 +510,7 @@ function DoneRow(props: { task: Task }) {
   return (
     <BaseButton
       onPress={() => openTaskInWorkspace(t().id)}
-      class="w-full flex-row items-center gap-2.5 rounded-md px-1 py-2 text-left hover:bg-secondary/50"
+      class="w-full flex-row items-center gap-2.5 rounded-md py-2 text-left hover:bg-secondary/50"
     >
       <Text class="w-9 shrink-0 text-[11px] tabular-nums text-faint" style={{ fontFamily: MONO }}>
         {formatClock(t().finishedAt ?? t().createdAt)}
@@ -525,10 +525,13 @@ function DoneRow(props: { task: Task }) {
   );
 }
 
+/** 此刻整页唯一横向网格：滚动区与底部派活坞共用同一 maxWidth 与 px-6，左右边缘严格齐平 */
+const NOW_COL_MAX_W = 960;
+
 function ComposerDock() {
   return (
-    <View class="shrink-0 px-8 pb-3 pt-1.5">
-      <View class="mx-auto w-full max-w-[980px] rounded-[14px] border border-border/60 bg-card px-1.5 shadow-sm">
+    <View class="shrink-0 px-6 pb-3 pt-1.5">
+      <View class="mx-auto w-full rounded-[14px] border border-border/60 bg-card px-1.5 shadow-sm" style={{ maxWidth: NOW_COL_MAX_W }}>
         <Composer />
       </View>
     </View>
@@ -551,7 +554,7 @@ export function NowView() {
       }}
     >
       <Scroll class="min-h-0 flex-1">
-        <View class="mx-auto w-full px-8 pb-6 pt-3.5" style={{ maxWidth: 1080 }}>
+        <View class="mx-auto w-full px-6 pb-6 pt-3.5" style={{ maxWidth: NOW_COL_MAX_W }}>
           <SquadRow />
 
           <If when={isEmpty()}>
@@ -560,7 +563,7 @@ export function NowView() {
 
           <If when={!isEmpty()}>
             <If
-              when={w() >= 1060}
+              when={w() >= 1000}
               else={
                 <View class="gap-5">
                   <If when={approvals().length > 0}><ApprovalColumn /></If>
@@ -568,9 +571,9 @@ export function NowView() {
                 </View>
               }
             >
-              <View class="flex-row items-start gap-6">
+              <View class="flex-row items-start gap-5">
                 <View class="min-w-0 flex-1"><LiveSection running={running} done={done} /></View>
-                <View class="w-[352px] shrink-0"><ApprovalColumn /></View>
+                <View class="w-[336px] shrink-0"><ApprovalColumn /></View>
               </View>
             </If>
           </If>
@@ -591,7 +594,7 @@ export function NowView() {
 function LiveSection(props: { running: () => Task[]; done: () => Task[] }) {
   return (
     <View class="gap-1">
-      <View class="mb-2 flex-row items-center justify-between px-1">
+      <View class="mb-2 flex-row items-center justify-between">
         <View class="flex-row items-center gap-1.5">
           <View class="size-1.5 rounded-full bg-primary" />
           <Text class="text-[12px] font-semibold text-foreground">正在发生</Text>
@@ -620,22 +623,22 @@ function LiveSection(props: { running: () => Task[]; done: () => Task[] }) {
 function DoneSection(props: { done: () => Task[] }) {
   return (
     <View>
-      <View class="mb-1.5 flex-row items-center justify-between gap-2 px-1">
+      <View class="mb-1.5 flex-row items-center justify-between gap-2">
         <Text class="shrink-0 text-[12px] font-semibold text-foreground">最近动态</Text>
         <Text class="min-w-0 flex-1 truncate text-right text-[11px] text-faint">
           {`今日已完成 ${todaySummary().done} 件 · 其中静默产出 ${todaySummary().quiet} 件`}
         </Text>
       </View>
-      <View class="flex-row items-center justify-end gap-3 px-1 pb-1">
-        <BaseButton testID="now-view-done-tasks" onPress={() => setFilter("done")} class="h-6 rounded px-1 hover:bg-secondary">
+      <View class="flex-row items-center justify-end gap-3 pb-1">
+        <BaseButton testID="now-view-done-tasks" onPress={() => setFilter("done")} class="h-6 rounded px-0 hover:bg-secondary">
           <Text class="text-caption text-muted-foreground">只看已完成</Text>
         </BaseButton>
-        <BaseButton testID="now-open-all-tasks" onPress={() => setFilter("all")} class="h-6 rounded px-1 hover:bg-secondary">
+        <BaseButton testID="now-open-all-tasks" onPress={() => setFilter("all")} class="h-6 rounded px-0 hover:bg-secondary">
           <Text class="text-caption text-primary">全部任务 ›</Text>
         </BaseButton>
       </View>
       <If when={props.done().length > 0}>
-        <View class="px-1">
+        <View>
           <Each of={props.done().slice(0, 6)} key={(t) => t.id}>
             {(t) => <DoneRow task={t()} />}
           </Each>

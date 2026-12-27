@@ -18,8 +18,9 @@ import {
 } from "../state/store";
 
 /**
- * 左侧窄栏（v33）：去掉灰盒与薄荷色块，导航直接排在暖纸侧栏上，
- * 选中项是一枚安静的纯白滑块；底部是青碧快捷派活与命令面板入口。
+ * 左侧窄栏：排在暖纸毛玻璃侧栏上，选中项是淡青玉色圆角块（淡青底 + 品牌绿图标）。
+ * 注：nsh Tabs 内置 indicator 在自定义 Tab 高度 + gap 下会按错误高度基准定位（非首项偏上），
+ * 故不启用 indicatorClass，选中背景直接画在 Tab 本体 class 上，保证图标文字与色块零偏移。
  */
 const ITEMS: { id: ViewId; label: string; icon: IconName; testID: string; go: () => void }[] = [
   { id: "tasks", label: "任务", icon: "breeze-grid", testID: "nav-tasks-top", go: openTaskView },
@@ -48,8 +49,7 @@ export function Rail() {
       <Tabs
         orientation="vertical"
         accessibilityLabel="主导航"
-        class="w-full flex-col items-stretch gap-1 px-2.5"
-        indicatorClass="inset-x-2.5 rounded-[10px] bg-selected"
+        class="w-full flex-col items-stretch gap-1"
       >
         <Each of={ITEMS} key={(item) => item.id}>
           {(item) => {
@@ -71,7 +71,9 @@ export function Rail() {
                   });
                   item().go();
                 }}
-                class="h-[50px] w-full flex-col items-center justify-center gap-1 rounded-[10px] transition-transform active:scale-95"
+                class={`mx-2.5 h-[50px] flex-col items-center justify-center gap-1 rounded-[10px] transition-colors duration-200 active:scale-95 ${
+                  active() ? "bg-[#dce7e0]" : "hover:bg-black/[0.04]"
+                }`}
                 style={{ transitionTimingFunction: CSS_SPRING.press }}
               >
                 <View style={iconScale.style}>

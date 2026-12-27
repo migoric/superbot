@@ -494,14 +494,14 @@ export function AutomationsView() {
               <BaseButton
                 testID="automations-seg-schedule"
                 onPress={() => seg.set("schedule")}
-                class={`h-7 flex-row items-center justify-center rounded-md px-3 ${seg() === "schedule" ? "bg-card" : ""}`}
+                class={`h-7 flex-row items-center justify-center rounded-md px-3 ${seg() === "schedule" ? "bg-card shadow-sm" : ""}`}
               >
                 <Text class={`text-small ${seg() === "schedule" ? "font-semibold text-foreground" : "text-muted-foreground"}`}>定时排期</Text>
               </BaseButton>
               <BaseButton
                 testID="automations-seg-webhook"
                 onPress={() => seg.set("webhook")}
-                class={`h-7 flex-row items-center justify-center rounded-md px-3 ${seg() === "webhook" ? "bg-card" : ""}`}
+                class={`h-7 flex-row items-center justify-center rounded-md px-3 ${seg() === "webhook" ? "bg-card shadow-sm" : ""}`}
               >
                 <Text class={`text-small ${seg() === "webhook" ? "font-semibold text-foreground" : "text-muted-foreground"}`}>Webhook 触发</Text>
               </BaseButton>
