@@ -10,7 +10,8 @@ import { refreshCollabState } from "../state/collab";
 import { remoteNotify, remoteNotifyDirty, remoteNotifyError, remoteNotifySaving, remotePushTestOk, remotePushTestResult, remotePushTesting, saveRemoteNotify, setRemoteDraft, testRemotePush, toggleRemoteNotifyEnabled } from "../state/remote-push";
 import { GroupSection, ROW_INPUT, SettingRow, SettingsButton as Button, SettingsSwitch, Segmented, FIELD } from "./shared";
 import { Kbd } from "../../ui/kbd";
-import { FeishuCard } from "./feishu-card";
+import { FeishuCard } from "./channels/feishu-card";
+import { TelegramCard } from "./channels/telegram-card";
 import { MONO } from "../../ui/foundation/type";
 import { sendTestNotification, settingsHydrated, type TestNotificationResult, authError, closeSettings, connection, isCollabOwner, notificationPrefs, notificationPrefsError, notificationPrefsSaving, openGovernance, refresh, resetRefreshCaches, setNotificationEnabled, setNotificationScope, settingsOpen } from "../state/store";
 
@@ -531,6 +532,8 @@ export function GeneralTab() {
       </GroupSection>
 
       <FeishuCard />
+
+      <TelegramCard />
 
       <GroupSection title="通用">
         <SettingRow

@@ -5,7 +5,8 @@
  * - 安全约束：只接受飞书官方 https 域名的授权链接；扫码接口绝不回传 Secret；
  *   进行中的会话重复点击直接复用；取消/超时/进程停止均中止轮询并清理定时器。
  */
-import QRCode from 'qrcode';
+import { qrMatrixForUrl } from '../shared/qr-matrix.js';
+export { qrMatrixForUrl };
 
 export type QrRegisterOptions = {
   domain?: string;
@@ -68,17 +69,6 @@ export function isAllowedFeishuQrUrl(raw: string): boolean {
   }
 }
 
-export function qrMatrixForUrl(url: string): string[] {
-  const qr = QRCode.create(url, { errorCorrectionLevel: 'M' });
-  const size = qr.modules.size;
-  const rows: string[] = [];
-  for (let r = 0; r < size; r++) {
-    let line = '';
-    for (let c = 0; c < size; c++) line += qr.modules.data[r * size + c] ? '1' : '0';
-    rows.push(line);
-  }
-  return rows;
-}
 
 let cachedDefaultRegistrar: QrRegistrar | null = null;
 function defaultRegistrar(opts: QrRegisterOptions): Promise<QrRegisterResult> {

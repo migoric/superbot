@@ -10,7 +10,7 @@ import type {
   FeishuConnState,
   FeishuTransport,
   FeishuTransportHandlers,
-} from './feishu-channel.js';
+} from './channel.js';
 
 function assertCodeOk(res: unknown, label: string): void {
   const r = (res ?? {}) as { code?: unknown; msg?: unknown };

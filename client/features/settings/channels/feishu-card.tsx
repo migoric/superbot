@@ -6,9 +6,9 @@
  */
 import { Canvas, Text, View, effect, openUrl } from "nsh";
 import { Input } from "nsh/base";
-import { GroupSection, Segmented, SettingRow, SettingsButton as Button, SettingsSwitch } from "./shared";
-import { MONO } from "../../ui/foundation/type";
-import { settingsOpen } from "../state/store";
+import { GroupSection, Segmented, SettingRow, SettingsButton as Button, SettingsSwitch } from "../shared";
+import { MONO } from "../../../ui/foundation/type";
+import { settingsOpen } from "../../state/store";
 import {
   feishuAppId,
   feishuDirty,
@@ -35,7 +35,7 @@ import {
   testFeishuDraft,
   unbindFeishuAccount,
   feishuBusyExtra,
-} from "../state/feishu";
+} from "../../state/feishu";
 
 const STATE_TEXT: Record<string, string> = {
   disabled: "未启用",

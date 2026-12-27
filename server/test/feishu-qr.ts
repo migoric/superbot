@@ -13,11 +13,11 @@ process.env.SUPERDESK_TASKS = join(tmp, 'tasks.jsonl');
 process.env.SUPERDESK_DATA_DIR = join(tmp, 'data');
 process.env.SUPERDESK_FEISHU_FILE = join(tmp, 'feishu-channel.json');
 
-const { FeishuChannel } = await import('../src/integrations/feishu-channel.js');
-const { isAllowedFeishuQrUrl, qrMatrixForUrl } = await import('../src/integrations/feishu-qr.js');
+const { FeishuChannel } = await import('../src/channels/feishu/index.js');
+const { isAllowedFeishuQrUrl, qrMatrixForUrl } = await import('../src/channels/feishu/qr.js');
 const { authorizeCollabRoute } = await import('../src/collab/collab-store.js');
-import type { FeishuTransport, FeishuTransportHandlers } from '../src/integrations/feishu-channel.js';
-import type { QrRegisterOptions, QrRegisterResult } from '../src/integrations/feishu-qr.js';
+import type { FeishuTransport, FeishuTransportHandlers } from '../src/channels/feishu/index.js';
+import type { QrRegisterOptions, QrRegisterResult } from '../src/channels/feishu/qr.js';
 
 class FakeTransport implements FeishuTransport {
   async start(handlers: FeishuTransportHandlers): Promise<void> {

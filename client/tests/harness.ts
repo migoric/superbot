@@ -828,7 +828,175 @@ function fakeSuperdesk(seed?: {
     };
     fakeFeishuQr = { ...fakeFeishuQr, status: "connected", url: "", matrix: [], appId: "cli_qr_fake_001", message: "扫码创建成功" };
   };
+  let fakeTelegramQr = {
+    status: "idle",
+    url: "",
+    matrix: [] as string[],
+    expiresAt: 0,
+    message: "",
+    passwordHint: "",
+    passwordAttempts: 0,
+  };
+  let fakeTelegram = {
+    enabled: false,
+    notifyEnabled: true,
+    state: "disabled",
+    detail: "未启用",
+    hasSession: false,
+    accountLabel: "",
+    accountUsername: "",
+    accountPhoneTail: "",
+    usingCustomCredentials: false,
+    customApiId: 0,
+    hasCustomApiHash: false,
+    customApiHashPreview: "",
+    proxyUrl: "",
+    proxyNotice: "",
+  };
+  let lastSubmittedTelegramPassword = "";
+  const telegramViewBody = () => ({
+    ...fakeTelegram,
+    qr: { ...fakeTelegramQr, matrix: [...fakeTelegramQr.matrix] },
+  });
+  const makeFakeTgMatrix = () => {
+    const size = 29;
+    const matrix: string[] = [];
+    for (let r = 0; r < size; r++) {
+      let row = "";
+      for (let c = 0; c < size; c++) {
+        const finder = (r < 7 && c < 7) || (r < 7 && c >= size - 7) || (r >= size - 7 && c < 7);
+        row += finder ? (r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4) || (r >= 2 && r <= 4 && c >= size - 5 && c <= size - 3) || (r >= size - 5 && r <= size - 3 && c >= 2 && c <= 4) ? "1" : "0") : ((r * 5 + c * 3) % 7 < 3 ? "1" : "0");
+      }
+      matrix.push(row);
+    }
+    return matrix;
+  };
+  const setTelegramQrPasswordNeeded = (wrongPassword = false) => {
+    fakeTelegramQr = {
+      ...fakeTelegramQr,
+      status: "password",
+      passwordHint: "生日四位数",
+      passwordAttempts: fakeTelegramQr.passwordAttempts + 1,
+      message: wrongPassword ? "两步验证密码不正确，请重新输入" : "该账号开启了两步验证，请输入两步验证密码完成登录",
+    };
+  };
+  const completeTelegramQrScan = () => {
+    fakeTelegram = {
+      ...fakeTelegram,
+      enabled: true,
+      state: "connected",
+      detail: "已连接，仅响应「收藏夹（Saved Messages）」里的本人消息",
+      hasSession: true,
+      accountLabel: "小明",
+      accountUsername: "@migor_dev",
+      accountPhoneTail: "•••8000",
+    };
+    fakeTelegramQr = { ...fakeTelegramQr, status: "connected", url: "", matrix: [], message: "扫码登录成功，已连接 小明" };
+  };
+  let fakeTelegramBot = {
+    mode: "bot" as "bot" | "account",
+    enabled: false,
+    hasToken: false,
+    botTokenPreview: "",
+    notifyEnabled: true,
+    streamingEnabled: true,
+    allowedUserIds: [] as string[],
+    boundCount: 0,
+    bindCode: "TG6ABC",
+    proxyUrl: "",
+    proxyNotice: "",
+    state: "disabled",
+    detail: "未配置 Bot Token",
+    botUsername: "",
+  };
+  const telegramBotBody = () => ({ ...fakeTelegramBot, allowedUserIds: [...fakeTelegramBot.allowedUserIds], boundCount: fakeTelegramBot.allowedUserIds.length });
+  const parseBodyObj = (req: { body?: unknown } | undefined): Record<string, unknown> => {
+    const rb = req?.body;
+    if (typeof rb === "string" && rb.trim()) return JSON.parse(rb) as Record<string, unknown>;
+    return (rb && typeof rb === "object" ? rb : {}) as Record<string, unknown>;
+  };
+  const bindFakeTelegramBotUser = (userId: string) => {
+    if (!fakeTelegramBot.allowedUserIds.includes(userId)) fakeTelegramBot.allowedUserIds = [...fakeTelegramBot.allowedUserIds, userId];
+  };
+  const fakeBotRoutesMap = {
+    [`GET ${BASE}/settings/telegram/bot`]: () => ({ body: telegramBotBody() }),
+    [`PATCH ${BASE}/settings/telegram/bot`]: (req?: { body?: unknown }) => {
+      const b = parseBodyObj(req);
+      if (typeof b.botToken === "string" && b.botToken.trim()) {
+        fakeTelegramBot = { ...fakeTelegramBot, hasToken: true, botTokenPreview: `••••${b.botToken.trim().slice(-4)}` };
+      }
+      fakeTelegramBot = {
+        ...fakeTelegramBot,
+        ...(typeof b.mode === "string" ? { mode: b.mode as "bot" | "account" } : {}),
+        ...(typeof b.enabled === "boolean" ? { enabled: b.enabled } : {}),
+        ...(typeof b.notifyEnabled === "boolean" ? { notifyEnabled: b.notifyEnabled } : {}),
+        ...(typeof b.streamingEnabled === "boolean" ? { streamingEnabled: b.streamingEnabled } : {}),
+        ...(typeof b.proxyUrl === "string" ? { proxyUrl: b.proxyUrl } : {}),
+      };
+      if (fakeTelegramBot.mode === "bot" && fakeTelegramBot.enabled && fakeTelegramBot.hasToken) {
+        fakeTelegramBot = { ...fakeTelegramBot, state: "connected", botUsername: "@superbot_fake_bot", detail: "已连接 Telegram 机器人" };
+      } else {
+        fakeTelegramBot = { ...fakeTelegramBot, state: "disabled" };
+      }
+      return { body: telegramBotBody() };
+    },
+    [`POST ${BASE}/settings/telegram/bot/test`]: (req?: { body?: unknown }) => {
+      const b = parseBodyObj(req);
+      if (b.botToken || fakeTelegramBot.hasToken) return { body: { ok: true, botName: "@superbot_fake_bot" } };
+      return { body: { ok: false, error: "请填写 Bot Token" } };
+    },
+    [`POST ${BASE}/settings/telegram/bot/bind-code`]: () => {
+      fakeTelegramBot = { ...fakeTelegramBot, bindCode: "ZX98TG" };
+      return { body: telegramBotBody() };
+    },
+    [`POST ${BASE}/settings/telegram/bot/unbind`]: (req?: { body?: unknown }) => {
+      const b = parseBodyObj(req);
+      fakeTelegramBot.allowedUserIds = fakeTelegramBot.allowedUserIds.filter((x) => x !== String(b.userId ?? ""));
+      return { body: telegramBotBody() };
+    },
+  };
   const routes = {
+    ...fakeBotRoutesMap,
+    [`GET ${BASE}/settings/telegram`]: () => ({ body: telegramViewBody() }),
+    [`PATCH ${BASE}/settings/telegram`]: (req: { body?: Record<string, unknown> }) => {
+      const rawBody = req?.body as unknown;
+      const b = (typeof rawBody === "string" ? JSON.parse(rawBody) : (rawBody ?? {})) as Record<string, unknown>;
+      if (b.enabled === false) fakeTelegram = { ...fakeTelegram, enabled: false, state: "disabled" };
+      else {
+        fakeTelegram = { ...fakeTelegram, ...b } as typeof fakeTelegram;
+        if (b.enabled === true && fakeTelegram.hasSession) fakeTelegram = { ...fakeTelegram, state: "connected" };
+      }
+      if (b.customApiHash) fakeTelegram = { ...fakeTelegram, hasCustomApiHash: true, customApiHashPreview: "••••abcd" };
+      if (b.resetCredentials === true) fakeTelegram = { ...fakeTelegram, customApiId: 0, hasCustomApiHash: false, usingCustomCredentials: false, hasSession: false, state: "disabled", enabled: false };
+      return { body: telegramViewBody() };
+    },
+    [`POST ${BASE}/settings/telegram/qr/start`]: () => {
+      fakeTelegramQr = {
+        ...fakeTelegramQr,
+        status: "waiting",
+        url: "tg://login?token=FAKE_TELEGRAM_QR",
+        matrix: makeFakeTgMatrix(),
+        expiresAt: Date.now() + 30_000,
+        message: "请用手机 Telegram 扫码授权",
+        passwordHint: "",
+      };
+      return { body: telegramViewBody() };
+    },
+    [`POST ${BASE}/settings/telegram/qr/password`]: (req: { body?: unknown }) => {
+      const pb = (typeof req?.body === "string" ? JSON.parse(req.body) : (req?.body ?? {})) as { password?: string };
+      lastSubmittedTelegramPassword = String(pb.password ?? "");
+      fakeTelegramQr = { ...fakeTelegramQr, message: "正在校验两步验证密码…" };
+      return { body: telegramViewBody() };
+    },
+    [`POST ${BASE}/settings/telegram/qr/cancel`]: () => {
+      fakeTelegramQr = { ...fakeTelegramQr, status: "cancelled", url: "", matrix: [], message: "已取消扫码登录" };
+      return { body: telegramViewBody() };
+    },
+    [`POST ${BASE}/settings/telegram/logout`]: () => {
+      fakeTelegram = { ...fakeTelegram, enabled: false, state: "disabled", hasSession: false, accountLabel: "", accountUsername: "", accountPhoneTail: "" };
+      fakeTelegramQr = { ...fakeTelegramQr, status: "idle", url: "", matrix: [], message: "已退出登录" };
+      return { body: telegramViewBody() };
+    },
     [`GET ${BASE}/settings/feishu`]: () => ({ body: { ...fakeFeishu, allowedOpenIds: [...fakeFeishu.allowedOpenIds], boundCount: fakeFeishu.allowedOpenIds.length } }),
     [`PATCH ${BASE}/settings/feishu`]: (req: { body?: Record<string, unknown> }) => {
       const b = req?.body ?? {};
@@ -2127,7 +2295,9 @@ function fakeSuperdesk(seed?: {
     },
   };
 
-  return { routes, records, botList, autoList, changesFixtures, diffFixtures, codeDefaults, notifications, remoteNotify, memoryEntries, emitCollabEvent, pushProfiles, pushTestCalls, viewMetaFor, spaceList, memberTokens, memberList, completeFeishuQrScan };
+  const getLastTelegramPassword = () => lastSubmittedTelegramPassword;
+  const setTelegramProxyNotice = (text: string) => { fakeTelegram = { ...fakeTelegram, proxyNotice: text }; };
+  return { routes, records, botList, autoList, changesFixtures, diffFixtures, codeDefaults, notifications, remoteNotify, memoryEntries, emitCollabEvent, pushProfiles, pushTestCalls, viewMetaFor, spaceList, memberTokens, memberList, completeFeishuQrScan, completeTelegramQrScan, setTelegramQrPasswordNeeded, setTelegramProxyNotice, bindFakeTelegramBotUser, getLastTelegramPassword };
 }
 
 function desktop(network: any) {

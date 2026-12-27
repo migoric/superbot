@@ -29,7 +29,7 @@ function ok(cond: unknown, msg: string): asserts cond {
 
 async function main(): Promise<void> {
   // 1. 门禁脚本 --check
-  for (const script of ['scripts/sync-protocol.mjs', 'scripts/sync-version.mjs']) {
+  for (const script of ['scripts/sync-protocol.mjs', 'scripts/sync-version.mjs', 'scripts/check-architecture.mjs']) {
     const r = spawnSync(process.execPath, [join(REPO_ROOT, script), '--check'], { cwd: REPO_ROOT, encoding: 'utf8' });
     assert.equal(r.status, 0, `${script} --check 失败: ${r.stdout}\n${r.stderr}`);
     ok(true, `${script} --check 通过`);

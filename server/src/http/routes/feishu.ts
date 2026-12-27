@@ -3,7 +3,7 @@
  */
 import type { RouteDef } from '../router.js';
 import { json, readBody } from '../router.js';
-import { getFeishuChannel } from '../../integrations/feishu-channel.js';
+import { getFeishuChannel } from '../../channels/feishu/index.js';
 
 export function createFeishuRoutes(): RouteDef[] {
   return [

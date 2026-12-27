@@ -34,11 +34,13 @@ import { skillStore } from './runtime/skill-store.js';
 import { skillCatalog } from './tools/skill-catalog.js';
 import { DispatchService } from './tasks/dispatch-service.js';
 import { mockTaskIdSet, pruneOrphanTaskMeta } from './tasks/task-meta.js';
+import { abortChildrenForTask } from './tasks/live.js';
 import { isMockRecord } from './tasks/task-space.js';
 import { syncCollabUsage } from './collab/collab-store.js';
 import { flushCollabEventWaiters, publishCollabEvent } from './collab/collab-events.js';
 import { createHttpServer } from './http/create-http-server.js';
-import { getFeishuChannel, initFeishuChannel } from './integrations/feishu-channel.js';
+import { getFeishuChannel, initFeishuChannel } from './channels/feishu/index.js';
+import { getTelegramChannel, initTelegramChannel, getTelegramBotChannel, initTelegramBotChannel } from './channels/telegram/index.js';
 import type { HttpServices } from './http/services.js';
 import { BackgroundJobs, installGracefulShutdown } from './runtime/lifecycle.js';
 import { createTaskNotifier } from './runtime/task-notifier.js';
@@ -220,6 +222,25 @@ async function boot(): Promise<void> {
   });
   // 仅当用户已在设置里启用且填好凭证时启动长连接（默认 enabled=false，零外部网络行为）
   void getFeishuChannel().restart().catch(() => undefined);
+  initTelegramChannel({
+    submitTask: (t, o) => dispatch.submitTask(t, o),
+    listTasks: async () => (await runner.list()) as unknown as Array<Record<string, unknown>>,
+    pollTask: async (id) => runner.poll(id),
+    approveTask: (id, decisions, opts) => runner.approve(id, decisions, opts),
+  });
+  // 仅当用户已启用且本地已存有扫码登录 session 时恢复连接；默认关闭零网络行为
+  void getTelegramChannel().restart().catch(() => undefined);
+  initTelegramBotChannel({
+    submitTask: (t, o) => dispatch.submitTask(t, o),
+    listTasks: async () => (await runner.list()) as unknown as Array<Record<string, unknown>>,
+    pollTask: async (id) => runner.poll(id),
+    approveTask: (id, decisions, opts) => runner.approve(id, decisions, opts),
+    cancelTask: async (id) => {
+      try { await runner.cancel(id); } catch (e) { if ((e as { status?: number })?.status !== 409) throw e; }
+      abortChildrenForTask(id);
+    },
+  });
+  void getTelegramBotChannel().restart().catch(() => undefined);
   const automationScheduler = createAutomationScheduler({ runner, dispatch, mock: MOCK, missedGraceMs: MISSED_GRACE_MS });
 
   const services: HttpServices = {
@@ -281,6 +302,16 @@ async function boot(): Promise<void> {
       name: 'feishu-channel-sync',
       intervalMs: 5_000,
       run: () => getFeishuChannel().tick().catch(() => undefined),
+    },
+    {
+      name: 'telegram-channel-sync',
+      intervalMs: 5_000,
+      run: () => getTelegramChannel().tick().catch(() => undefined),
+    },
+    {
+      name: 'telegram-bot-channel-sync',
+      intervalMs: 4_000,
+      run: () => getTelegramBotChannel().tick().catch(() => undefined),
     },
     {
       name: 'automation-scheduler',
@@ -375,7 +406,7 @@ async function boot(): Promise<void> {
     drainRunner: () => runner.drain({ timeoutMs: 4_000 }),
     flushEvents: () => flushCollabEventWaiters(),
     closeResources: async () => {
-      await Promise.allSettled([closeAllMcpServers(), closeMcpReverse(), getFeishuChannel().stop()]);
+      await Promise.allSettled([closeAllMcpServers(), closeMcpReverse(), getFeishuChannel().stop(), getTelegramChannel().stop(), getTelegramBotChannel().stop()]);
     },
     timeoutMs: 8_000,
   });

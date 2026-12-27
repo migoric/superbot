@@ -2,3 +2,5 @@
 dist-release/
 keys/
 *.secret
+/docs/
+/mockups/

@@ -12,9 +12,9 @@ process.env.SUPERDESK_TASKS = join(tmp, 'tasks.jsonl');
 process.env.SUPERDESK_DATA_DIR = join(tmp, 'data');
 process.env.SUPERDESK_FEISHU_FILE = join(tmp, 'feishu-channel.json');
 
-const { FeishuChannel, buildApprovalCard, buildResultCards, sanitizeFeishuMarkdown, normalizeFeishuMarkdown, loadFeishuConfig } = await import('../src/integrations/feishu-channel.js');
+const { FeishuChannel, buildApprovalCard, buildResultCards, sanitizeFeishuMarkdown, normalizeFeishuMarkdown, loadFeishuConfig } = await import('../src/channels/feishu/index.js');
 const { authorizeCollabRoute } = await import('../src/collab/collab-store.js');
-import type { FeishuCardActionEvent, FeishuMessageEvent, FeishuTransport, FeishuTransportHandlers } from '../src/integrations/feishu-channel.js';
+import type { FeishuCardActionEvent, FeishuMessageEvent, FeishuTransport, FeishuTransportHandlers } from '../src/channels/feishu/index.js';
 
 class FakeTransport implements FeishuTransport {
   handlers: FeishuTransportHandlers | null = null;
@@ -113,22 +113,26 @@ try {
   ok('发送「状态」回复看板与待批摘要（不调 submitTask）', fakeT!.replies.at(-1)!.text.includes('待审批') && submitted.length === 1);
   await channel.handleMessage(msg({ rawText: '/reject t_pending_cmd', senderOpenId: 'ou_owner_1' }));
   ok('/reject 文本命令拒绝待批项且不标记 approved', approvals.length === 1 && Object.keys(approvals[0]!.decisions).length === 1 && Object.values(approvals[0]!.decisions).every((d) => d.approved === false));
+  records.set('t_pending_short_prefix_99', { taskId: 't_pending_short_prefix_99', status: 'suspended', pendingApprovals: ['tu_short'], spec: { options: { blackboard: { taskText: '短号测试' } } } });
+  await channel.handleMessage(msg({ rawText: '/approve t_pending_short', senderOpenId: 'ou_owner_1' }));
+  ok('/approve 支持短任务号前缀唯一匹配（不再要求完整 taskId）', approvals.at(-1)!.taskId === 't_pending_short_prefix_99');
 
   // 5. 卡片回调：未授权点击、正常批准原地刷新卡片、幂等重试、已处理不重复提交
   records.set('t_card_1', { taskId: 't_card_1', status: 'suspended', pendingApprovals: ['tu_a', 'tu_b'], spec: { options: { blackboard: { taskText: '帮我点击屏幕上的按钮并填写表单' } } } });
+  const cardBase = approvals.length;
   const badClick = await channel.handleCardAction({ operatorOpenId: 'ou_stranger', value: { op: 'approve', taskId: 't_card_1' } });
-  ok('未授权 open_id 点击审批卡片被拒绝', (badClick.toast as { type: string }).type === 'warning' && approvals.length === 1);
+  ok('未授权 open_id 点击审批卡片被拒绝', (badClick.toast as { type: string }).type === 'warning' && approvals.length === cardBase);
 
   const goodClick = await channel.handleCardAction({ eventId: 'card_evt_1', operatorOpenId: 'ou_owner_1', value: { op: 'approve', taskId: 't_card_1' } });
-  ok('已绑定用户点击批准同步批准全部待批项并返回 Schema 2.0 已处理卡片', (goodClick.toast as { type: string }).type === 'success' && approvals.length === 2 && Object.keys(approvals[1]!.decisions).length === 2);
+  ok('已绑定用户点击批准同步批准全部待批项并返回 Schema 2.0 已处理卡片', (goodClick.toast as { type: string }).type === 'success' && approvals.length === cardBase + 1 && Object.keys(approvals[cardBase]!.decisions).length === 2);
   ok('已处理卡片移除按钮不再可点', !JSON.stringify(goodClick).includes('behaviors'));
 
   const dupClick = await channel.handleCardAction({ eventId: 'card_evt_1', operatorOpenId: 'ou_owner_1', value: { op: 'approve', taskId: 't_card_1' } });
-  ok('同一卡片回调 eventId 重试返回缓存响应且不重复调 approve', JSON.stringify(dupClick) === JSON.stringify(goodClick) && approvals.length === 2);
+  ok('同一卡片回调 eventId 重试返回缓存响应且不重复调 approve', JSON.stringify(dupClick) === JSON.stringify(goodClick) && approvals.length === cardBase + 1);
 
   records.set('t_card_done', { taskId: 't_card_done', status: 'succeeded', pendingApprovals: [], spec: { options: { blackboard: { taskText: '已在桌面批准的任务' } } } });
   const lateClick = await channel.handleCardAction({ operatorOpenId: 'ou_owner_1', value: { op: 'approve', taskId: 't_card_done' } });
-  ok('已在桌面端处理过的任务点卡片只提示不重复提交', (lateClick.toast as { type: string }).type === 'info' && approvals.length === 2);
+  ok('已在桌面端处理过的任务点卡片只提示不重复提交', (lateClick.toast as { type: string }).type === 'info' && approvals.length === cardBase + 1);
 
   // 6. tick 主动推送：待审批卡片按指纹去重、再次待批重发；飞书任务终态推结果给发起人
   records.set('t_notify_1', { taskId: 't_notify_1', status: 'suspended', pendingApprovals: ['tu_n1'], spec: { options: { blackboard: { taskText: '测试推送审批卡片' } } } });
