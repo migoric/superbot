@@ -37,10 +37,13 @@
     "experiment:rsi": "node --import tsx scripts/rsi-heldout-ab.ts"
   },
   "dependencies": {
-    "@migor/agentia": "^0.11.3"
+    "@larksuiteoapi/node-sdk": "^1.78.0",
+    "@migor/agentia": "^0.11.3",
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "@types/qrcode": "^1.5.5",
     "tsx": "^4.19.0",
     "typescript": "^7.1.2"
   },

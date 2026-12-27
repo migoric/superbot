@@ -792,7 +792,88 @@ function fakeSuperdesk(seed?: {
     else coderList.push(next);
   };
 
+  let fakeFeishu = {
+    enabled: false,
+    domain: "feishu",
+    appId: "",
+    hasSecret: false,
+    appSecretPreview: "",
+    notifyEnabled: true,
+    allowedOpenIds: [] as string[],
+    boundCount: 0,
+    bindCode: "AB23CD",
+    state: "disabled",
+    detail: "",
+  };
+  let fakeFeishuQr = {
+    sessionId: null as string | null,
+    status: "idle",
+    url: "",
+    matrix: [] as string[],
+    expireAt: 0,
+    message: "",
+    appId: "",
+  };
+  const completeFeishuQrScan = () => {
+    fakeFeishu = {
+      ...fakeFeishu,
+      enabled: true,
+      appId: "cli_qr_fake_001",
+      hasSecret: true,
+      appSecretPreview: "••••qrst",
+      allowedOpenIds: ["ou_fake_owner"],
+      boundCount: 1,
+      state: "connected",
+      detail: "飞书长连接已就绪",
+    };
+    fakeFeishuQr = { ...fakeFeishuQr, status: "connected", url: "", matrix: [], appId: "cli_qr_fake_001", message: "扫码创建成功" };
+  };
   const routes = {
+    [`GET ${BASE}/settings/feishu`]: () => ({ body: { ...fakeFeishu, allowedOpenIds: [...fakeFeishu.allowedOpenIds], boundCount: fakeFeishu.allowedOpenIds.length } }),
+    [`PATCH ${BASE}/settings/feishu`]: (req: { body?: Record<string, unknown> }) => {
+      const b = req?.body ?? {};
+      fakeFeishu = { ...fakeFeishu, ...b } as typeof fakeFeishu;
+      if (typeof b.appSecret === "string" && b.appSecret) fakeFeishu = { ...fakeFeishu, hasSecret: true, appSecretPreview: `••••${b.appSecret.slice(-4)}` };
+      if (b.enabled === true && fakeFeishu.appId && fakeFeishu.hasSecret) fakeFeishu = { ...fakeFeishu, state: "connected", detail: "飞书长连接已就绪" };
+      else if (b.enabled === false) fakeFeishu = { ...fakeFeishu, state: "disabled" };
+      return { body: { ...fakeFeishu, allowedOpenIds: [...fakeFeishu.allowedOpenIds], boundCount: fakeFeishu.allowedOpenIds.length } };
+    },
+    [`POST ${BASE}/settings/feishu/test`]: () => ({ body: { ok: true, botName: "测试飞书机器人" } }),
+    [`POST ${BASE}/settings/feishu/bind-code`]: () => {
+      fakeFeishu = { ...fakeFeishu, bindCode: "ZX98QW" };
+      return { body: { ...fakeFeishu, allowedOpenIds: [...fakeFeishu.allowedOpenIds] } };
+    },
+    [`POST ${BASE}/settings/feishu/unbind`]: (req: { body?: { openId?: string } }) => {
+      fakeFeishu = { ...fakeFeishu, allowedOpenIds: fakeFeishu.allowedOpenIds.filter((x) => x !== req?.body?.openId) };
+      return { body: { ...fakeFeishu, allowedOpenIds: [...fakeFeishu.allowedOpenIds], boundCount: fakeFeishu.allowedOpenIds.length } };
+    },
+    [`POST ${BASE}/settings/feishu/qr/start`]: () => {
+      const size = 29;
+      const matrix: string[] = [];
+      for (let r = 0; r < size; r++) {
+        let row = "";
+        for (let c = 0; c < size; c++) {
+          const finder = (r < 7 && c < 7) || (r < 7 && c >= size - 7) || (r >= size - 7 && c < 7);
+          row += finder ? (r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4) || (r >= 2 && r <= 4 && c >= size - 5 && c <= size - 3) || (r >= size - 5 && r <= size - 3 && c >= 2 && c <= 4) ? "1" : "0") : ((r * 7 + c * 3) % 5 < 2 ? "1" : "0");
+        }
+        matrix.push(row);
+      }
+      fakeFeishuQr = {
+        sessionId: "qr_fake_session",
+        status: "waiting",
+        url: "https://open.feishu.cn/page/launcher?user_code=FAKE-1234",
+        matrix,
+        expireAt: Date.now() + 600_000,
+        message: "请用手机飞书扫码并确认创建",
+        appId: "",
+      };
+      return { body: { ...fakeFeishuQr, matrix: [...fakeFeishuQr.matrix] } };
+    },
+    [`GET ${BASE}/settings/feishu/qr`]: () => ({ body: { ...fakeFeishuQr, matrix: [...fakeFeishuQr.matrix] } }),
+    [`POST ${BASE}/settings/feishu/qr/cancel`]: () => {
+      fakeFeishuQr = { ...fakeFeishuQr, status: "cancelled", url: "", matrix: [], message: "已取消扫码创建" };
+      return { body: { ...fakeFeishuQr, matrix: [...fakeFeishuQr.matrix] } };
+    },
     [`GET ${BASE}/board`]: (request: ReqLike = {}) => {
       const id = identityFor(request);
       const b = board(spaceOfRequest(request), id.id);
@@ -2046,7 +2127,7 @@ function fakeSuperdesk(seed?: {
     },
   };
 
-  return { routes, records, botList, autoList, changesFixtures, diffFixtures, codeDefaults, notifications, remoteNotify, memoryEntries, emitCollabEvent, pushProfiles, pushTestCalls, viewMetaFor, spaceList, memberTokens, memberList };
+  return { routes, records, botList, autoList, changesFixtures, diffFixtures, codeDefaults, notifications, remoteNotify, memoryEntries, emitCollabEvent, pushProfiles, pushTestCalls, viewMetaFor, spaceList, memberTokens, memberList, completeFeishuQrScan };
 }
 
 function desktop(network: any) {

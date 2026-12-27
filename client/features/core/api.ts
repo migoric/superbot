@@ -1599,3 +1599,113 @@ export async function harvestTasksApi(input: { limit?: number; taskIds?: string[
   if (!res.ok) throw await httpError(res);
   return (await res.json()) as { count: number; combinedSource: string };
 }
+
+// ---------------------------------------------------------------- 飞书长连接双向通道
+
+export type FeishuConnStateDto = "disabled" | "connecting" | "connected" | "reconnecting" | "error" | "stopped";
+
+export interface FeishuSettingsDto {
+  enabled: boolean;
+  domain: "feishu" | "lark";
+  appId: string;
+  hasSecret: boolean;
+  appSecretPreview: string;
+  notifyEnabled: boolean;
+  allowedOpenIds: string[];
+  boundCount: number;
+  bindCode: string;
+  state: FeishuConnStateDto;
+  detail: string;
+}
+
+export interface FeishuSettingsPatch {
+  enabled?: boolean;
+  domain?: "feishu" | "lark";
+  appId?: string;
+  appSecret?: string;
+  notifyEnabled?: boolean;
+}
+
+export async function fetchFeishuSettings(): Promise<FeishuSettingsDto> {
+  const res = await apiFetch(`${API_BASE}/settings/feishu`, { headers: { accept: "application/json" } });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as FeishuSettingsDto;
+}
+
+export async function patchFeishuSettings(patch: FeishuSettingsPatch): Promise<FeishuSettingsDto> {
+  const res = await apiFetch(`${API_BASE}/settings/feishu`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as FeishuSettingsDto;
+}
+
+export async function postFeishuConnectionTest(draft?: { appId?: string; appSecret?: string; domain?: string }): Promise<{ ok: boolean; botName?: string; error?: string }> {
+  const res = await apiFetch(`${API_BASE}/settings/feishu/test`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(draft ?? {}),
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as { ok: boolean; botName?: string; error?: string };
+}
+
+export async function postFeishuBindCodeRotate(): Promise<FeishuSettingsDto> {
+  const res = await apiFetch(`${API_BASE}/settings/feishu/bind-code`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: "{}",
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as FeishuSettingsDto;
+}
+
+export async function postFeishuUnbind(openId: string): Promise<FeishuSettingsDto> {
+  const res = await apiFetch(`${API_BASE}/settings/feishu/unbind`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ openId }),
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as FeishuSettingsDto;
+}
+
+export type FeishuQrStateDto = "idle" | "waiting" | "connected" | "expired" | "cancelled" | "error";
+
+export interface FeishuQrStatusDto {
+  sessionId: string | null;
+  status: FeishuQrStateDto;
+  url: string;
+  matrix: string[];
+  expireAt: number;
+  message: string;
+  appId: string;
+}
+
+export async function postFeishuQrStart(): Promise<FeishuQrStatusDto> {
+  const res = await apiFetch(`${API_BASE}/settings/feishu/qr/start`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: "{}",
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as FeishuQrStatusDto;
+}
+
+export async function fetchFeishuQr(): Promise<FeishuQrStatusDto> {
+  const res = await apiFetch(`${API_BASE}/settings/feishu/qr`, { headers: { accept: "application/json" } });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as FeishuQrStatusDto;
+}
+
+export async function postFeishuQrCancel(): Promise<FeishuQrStatusDto> {
+  const res = await apiFetch(`${API_BASE}/settings/feishu/qr/cancel`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: "{}",
+  });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()) as FeishuQrStatusDto;
+}

@@ -38,6 +38,7 @@ import { isMockRecord } from './tasks/task-space.js';
 import { syncCollabUsage } from './collab/collab-store.js';
 import { flushCollabEventWaiters, publishCollabEvent } from './collab/collab-events.js';
 import { createHttpServer } from './http/create-http-server.js';
+import { getFeishuChannel, initFeishuChannel } from './integrations/feishu-channel.js';
 import type { HttpServices } from './http/services.js';
 import { BackgroundJobs, installGracefulShutdown } from './runtime/lifecycle.js';
 import { createTaskNotifier } from './runtime/task-notifier.js';
@@ -211,6 +212,14 @@ async function boot(): Promise<void> {
   }
 
   const dispatch = new DispatchService({ runner, tasksFile: TASKS_FILE, mock: MOCK, projectRefs });
+  initFeishuChannel({
+    submitTask: (t, o) => dispatch.submitTask(t, o),
+    listTasks: async () => (await runner.list()) as unknown as Array<Record<string, unknown>>,
+    pollTask: async (id) => runner.poll(id),
+    approveTask: (id, decisions, opts) => runner.approve(id, decisions, opts),
+  });
+  // 仅当用户已在设置里启用且填好凭证时启动长连接（默认 enabled=false，零外部网络行为）
+  void getFeishuChannel().restart().catch(() => undefined);
   const automationScheduler = createAutomationScheduler({ runner, dispatch, mock: MOCK, missedGraceMs: MISSED_GRACE_MS });
 
   const services: HttpServices = {
@@ -267,6 +276,11 @@ async function boot(): Promise<void> {
       name: 'trust-approver',
       intervalMs: 1_200,
       run: () => trustApprover.tick().catch(() => undefined),
+    },
+    {
+      name: 'feishu-channel-sync',
+      intervalMs: 5_000,
+      run: () => getFeishuChannel().tick().catch(() => undefined),
     },
     {
       name: 'automation-scheduler',
@@ -361,7 +375,7 @@ async function boot(): Promise<void> {
     drainRunner: () => runner.drain({ timeoutMs: 4_000 }),
     flushEvents: () => flushCollabEventWaiters(),
     closeResources: async () => {
-      await Promise.allSettled([closeAllMcpServers(), closeMcpReverse()]);
+      await Promise.allSettled([closeAllMcpServers(), closeMcpReverse(), getFeishuChannel().stop()]);
     },
     timeoutMs: 8_000,
   });

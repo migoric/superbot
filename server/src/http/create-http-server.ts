@@ -22,6 +22,7 @@ import { createBotRoutes } from './routes/bots.js';
 import { createAutomationRoutes } from './routes/automations.js';
 import { createCoderRoutes } from './routes/coders.js';
 import { createMcpRoutes } from './routes/mcp.js';
+import { createFeishuRoutes } from './routes/feishu.js';
 import { isMcpReverseActive } from '../mcp/mcp-reverse.js';
 
 export interface HttpServerBundle {
@@ -74,6 +75,7 @@ export function createHttpServer(initialHost: string, services: HttpServices, we
     ...createAutomationRoutes(services),
     ...createCoderRoutes(services),
     ...createMcpRoutes(services),
+    ...createFeishuRoutes(),
   ]);
 
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
