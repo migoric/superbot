@@ -14,6 +14,17 @@ import type { MemoryScope } from './types.js';
 
 const inflightTasks = new Set<string>();
 const inflightVerifyTasks = new Set<string>();
+/** 已跑过 guardrail 提炼的任务（防「验收失败自动提炼 + 用户再点裸👎」对同一任务重复调模型蒸馏） */
+const guardrailDistilledTasks = new Set<string>();
+
+function markGuardrailDistilled(taskId: string): void {
+  guardrailDistilledTasks.add(taskId);
+  while (guardrailDistilledTasks.size > 2_000) {
+    const oldest = guardrailDistilledTasks.values().next().value;
+    if (oldest === undefined) break;
+    guardrailDistilledTasks.delete(oldest);
+  }
+}
 
 export function buildTaskAutoLearnMaterial(rec: Record<string, unknown>): { material: string; taskText: string } | null {
   if (String(rec.status) !== 'succeeded') return null;
@@ -138,7 +149,7 @@ export async function autoLearnFromVerificationFailure(
   botIdHint?: string,
 ): Promise<void> {
   const taskId = String(rec.taskId ?? '');
-  if (!taskId || inflightVerifyTasks.has(taskId)) return;
+  if (!taskId || inflightVerifyTasks.has(taskId) || guardrailDistilledTasks.has(taskId)) return;
   const built = buildVerificationFailureMaterial(rec);
   if (!built) return;
   inflightVerifyTasks.add(taskId);
@@ -150,6 +161,7 @@ export async function autoLearnFromVerificationFailure(
       kind: 'guardrail',
       scope: autoScopeForTask(rec, botIdHint),
     });
+    markGuardrailDistilled(taskId);
     if (r.needConfirm.length > 0) {
       rt.audit.append({
         traceId: taskId,
@@ -167,6 +179,62 @@ export async function autoLearnFromVerificationFailure(
     }
   } catch {
     // 记忆沉淀失败绝不影响任务终态与交付
+  } finally {
+    inflightVerifyTasks.delete(taskId);
+  }
+}
+
+export interface BareCriticismResult {
+  learned: boolean;
+  pendingCount: number;
+  reason?: 'missing_task_id' | 'cancelled' | 'already_processed' | 'no_failure_evidence';
+}
+
+/**
+ * 用户只点👎、未写文字意见（或文字不足 4 字）时：
+ * - 若该任务已有客观验收未通过子项（verification.issues）或明显打转信号（struggle.notable），把「用户明确不满意」与这些证据合并提炼 guardrail；
+ * - 若没有任何客观失败证据，不凭空让模型编避坑规矩（避免浪费模型调用与制造泛泛套话），仅保留反馈账本中的点踩记录；
+ * - 与验收失败自动提炼共用 taskId 去重；产物一律 origin=inferred、kind=guardrail、forceConfirm 待确认。
+ */
+export async function autoLearnFromBareCriticism(
+  rt: SuperdeskRuntime,
+  input: { taskId: string; botId?: string; spaceId?: string; record: Record<string, unknown> },
+): Promise<BareCriticismResult> {
+  const taskId = input.taskId.trim();
+  if (!taskId) return { learned: false, pendingCount: 0, reason: 'missing_task_id' };
+  if (String(input.record.status) === 'cancelled') return { learned: false, pendingCount: 0, reason: 'cancelled' };
+  if (inflightVerifyTasks.has(taskId) || guardrailDistilledTasks.has(taskId)) {
+    return { learned: false, pendingCount: 0, reason: 'already_processed' };
+  }
+  const built = buildVerificationFailureMaterial(input.record);
+  if (!built) return { learned: false, pendingCount: 0, reason: 'no_failure_evidence' };
+
+  inflightVerifyTasks.add(taskId);
+  try {
+    const material = [
+      '【用户对本次交付明确点了「不满意/需要返工」，但未附文字说明；请结合下列客观验收疑点或过程异常复盘，不要把点踩本身记成用户偏好】',
+      built.material,
+    ].join('\n');
+    const r = await rt.memory.writePathAsync(material, 'inferred', `feedback-down:${taskId}`, {
+      persistPending: true,
+      gateClaims: true,
+      forceConfirm: true,
+      kind: 'guardrail',
+      scope: autoScopeForTask(input.record, input.botId),
+    });
+    markGuardrailDistilled(taskId);
+    if (r.needConfirm.length > 0) {
+      rt.audit.append({
+        traceId: taskId,
+        actor: 'system',
+        action: `裸点踩结合客观失败证据沉淀避坑规矩候选：待确认 ${r.needConfirm.length} 条（确认前不注入）`,
+        decision: 'record',
+        detail: { taskId, pending: r.needConfirm.length, issues: built.issues.slice(0, 5), origin: 'inferred' },
+      });
+    }
+    return { learned: r.needConfirm.length > 0, pendingCount: r.needConfirm.length };
+  } catch {
+    return { learned: false, pendingCount: 0 };
   } finally {
     inflightVerifyTasks.delete(taskId);
   }

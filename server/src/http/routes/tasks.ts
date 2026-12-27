@@ -33,7 +33,7 @@ import { safeRelativePath } from '../../coding/git-inspect.js';
 import { taskSpaceOfRecord, isMockRecord } from '../../tasks/task-space.js';
 import { searchPaletteFiles } from '../../tasks/palette-file-search.js';
 import { toBoardSummary } from '../../protocol/conformance.js';
-import { autoLearnFromFeedbackNote } from '../../runtime/memory-auto-learn.js';
+import { autoLearnFromBareCriticism, autoLearnFromFeedbackNote } from '../../runtime/memory-auto-learn.js';
 
 function matchesBoardQuery(r: Record<string, unknown>, customTitle: string | undefined, q: string): boolean {
   if (String(customTitle ?? '').toLowerCase().includes(q) || titleOfRecord(r).toLowerCase().includes(q)) return true;
@@ -226,6 +226,14 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
           rating: body.rating,
           ...(botId ? { botId } : {}),
           taskText: titleOfRecord(cur as unknown as Record<string, unknown>),
+        }).catch(() => undefined);
+      } else if (body.rating === 'down') {
+        // 只点👎没写文字：若有验收疑点/打转证据则合并提炼待确认避坑规矩；与自动失败复盘按 taskId 去重
+        void autoLearnFromBareCriticism(runtime(), {
+          taskId: id,
+          ...(botId ? { botId } : {}),
+          spaceId,
+          record: cur as unknown as Record<string, unknown>,
         }).catch(() => undefined);
       }
       // 同步把人类赞/踩分挂到任务 trace 根（attachScore 标准 score 事件），供 insights 展示与后续数据筛选

@@ -413,10 +413,16 @@ export class MemorySystem {
     return this.commitCandidates(candidates.map((c) => ({ ...c, kind: c.kind ?? opts.kind ?? inferMemoryKind(c.key) })), opts);
   }
 
-  /** B 召回路径：只召回已生效（非 revoked 且非 needConfirm）且作用域匹配的条目 */
+  /**
+   * B 召回路径：只召回已生效（非 revoked 且非 needConfirm）且作用域匹配的条目。
+   * 对绑定当前 botId（精确相等，不含 allowBotIds 透传）的已确认避坑规矩（guardrail），额外提供最多
+   * maxGuardrailPins 个保底槽位：即使本次任务措辞与规矩字面不重合（BM25 零词项命中）也能送达该专员，
+   * 避免「用户确认了避坑规矩、换个说法就永远召不到」。仍严格受 maxEntries / maxChars 总预算约束，
+   * 不影响无 bot 绑定或偏好/事实类记忆的「无关查询零注入」。
+   */
   recallPath(
     query: string,
-    opts: { maxEntries?: number; maxChars?: number; halfLifeMs?: number; scope?: MemoryRecallScope } = {},
+    opts: { maxEntries?: number; maxChars?: number; halfLifeMs?: number; scope?: MemoryRecallScope; maxGuardrailPins?: number } = {},
   ): RecallResult {
     const maxEntries = opts.maxEntries ?? 3;
     const maxChars = opts.maxChars ?? 200;
@@ -424,8 +430,34 @@ export class MemorySystem {
     const now = this.now();
 
     const rewritten = extractQueryTokens(query);
+    const maxPins = Math.max(0, Math.min(opts.maxGuardrailPins ?? Math.min(2, maxEntries), maxEntries));
+    const botScopeId = opts.scope?.botId?.trim();
+    const poolForPins = botScopeId && maxPins > 0
+      ? this.entries
+          .filter((e) => {
+            if (e.revoked || e.needConfirm) return false;
+            const ns = normalizedScope(e.scope);
+            if (ns.kind !== 'bot' || ns.id !== botScopeId) return false;
+            return (e.kind ?? inferMemoryKind(e.key)) === 'guardrail';
+          })
+          .sort((a, b) => (b.confidence - a.confidence) || (b.at - a.at))
+      : [];
+
     if (rewritten.length === 0) {
-      return { injected: [], citations: [], rewritten, ranked: [] };
+      const fallback: MemoryEntry[] = [];
+      let usedChars = 0;
+      for (const e of poolForPins) {
+        if (fallback.length >= maxEntries) break;
+        if (usedChars + e.value.length > maxChars) continue;
+        fallback.push({ ...e });
+        usedChars += e.value.length;
+      }
+      return {
+        injected: fallback,
+        citations: fallback.map((e) => ({ key: e.key, source: e.source, origin: e.origin })),
+        rewritten,
+        ranked: [],
+      };
     }
 
     const pool = this.entries.filter((e) => !e.revoked && !e.needConfirm && memoryScopeMatches(e.scope, opts.scope));
@@ -473,14 +505,29 @@ export class MemorySystem {
       })
       .sort((a, b) => b.score - a.score);
 
+    const scoreByKey = new Map(rank.map((r) => [r.entry.key, r.score] as const));
+    const pinned = [...poolForPins]
+      .sort((a, b) => {
+        const sa = scoreByKey.get(a.key) ?? -1;
+        const sb = scoreByKey.get(b.key) ?? -1;
+        return (sb - sa) || (b.confidence - a.confidence) || (b.at - a.at);
+      })
+      .slice(0, maxPins);
+
     const injected: MemoryEntry[] = [];
+    const seenKeys = new Set<string>();
     let chars = 0;
-    for (const r of rank) {
-      if (injected.length >= maxEntries) break;
-      if (chars + r.entry.value.length > maxChars) continue;
-      injected.push({ ...r.entry });
-      chars += r.entry.value.length;
-    }
+    const tryAdd = (e: MemoryEntry): void => {
+      if (injected.length >= maxEntries || seenKeys.has(e.key)) return;
+      if (chars + e.value.length > maxChars) return;
+      injected.push({ ...e });
+      seenKeys.add(e.key);
+      chars += e.value.length;
+    };
+    // 1) 保留 BM25 最相关首条不被保底槽挤掉；2) 放入同 bot 已确认避坑规矩保底；3) 其余按 BM25 补足
+    if (rank[0]) tryAdd(rank[0].entry);
+    for (const e of pinned) tryAdd(e);
+    for (const r of rank) tryAdd(r.entry);
     return {
       injected,
       citations: injected.map((e) => ({ key: e.key, source: e.source, origin: e.origin })),
