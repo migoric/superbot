@@ -30,6 +30,7 @@ import {
 } from "../state/store";
 import { postDataBackup, fetchDataBackups, postRestoreDataBackup, type AuditDto, type GatewayPolicyDto, type MemoryDto, type TrustCandidateDto } from "../core/api";
 import { MemoryManagerCard, SkillWorkshopCard, SourceReachabilityCard, FeedbackLedgerCard, ExternalSessionsCard, refreshGovernanceAll } from "./rsi-sections";
+import { pendingMemoryCount } from "../state/rsi";
 
 const LEVEL_TEXT: Record<string, string> = {
   L0: "text-done",
@@ -462,7 +463,9 @@ export function GovernancePanel() {
                   onPress={() => section.set(x().id)}
                   class={`h-7 flex-row items-center justify-center rounded-md px-3 transition-colors ${section() === x().id ? "bg-card shadow-sm" : ""}`}
                 >
-                  <Text class={`text-small leading-4 ${section() === x().id ? "font-semibold text-foreground" : "text-muted-foreground"}`}>{x().label}</Text>
+                  <Text class={`text-small leading-4 ${section() === x().id ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
+                    {x().id === "memory" && pendingMemoryCount() > 0 ? `${x().label} ${pendingMemoryCount()}` : x().label}
+                  </Text>
                 </BaseButton>
               )}
             </Each>

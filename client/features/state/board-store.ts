@@ -262,7 +262,7 @@ export async function refresh(): Promise<void> {
     const wantSlow = !didInitialExtras || Date.now() - lastSlowFetchAt > 30_000;
     void refreshCollabState();
 
-    const [board, serverBots, hive, autos, serverCoders, suggestions, slowGateway] = await Promise.all([
+    const [board, serverBots, hive, autos, serverCoders, suggestions, slowGateway, slowMemory] = await Promise.all([
       fetchBoard(),
       fetchBots(),
       wantHive ? fetchHive().catch(() => null) : Promise.resolve(null),
@@ -270,10 +270,13 @@ export async function refresh(): Promise<void> {
       wantSlow ? fetchCoders().catch(() => null) : Promise.resolve(null),
       wantSlow ? fetchSuggestions().catch(() => null) : Promise.resolve(null),
       wantSlow ? fetchGatewayPolicy().catch(() => null) : Promise.resolve(null),
+      // 首次启动与慢刷新周期同步拉一次记忆，保证未进过治理页时「待确认」外露角标也能出现并随后台沉淀更新
+      wantSlow ? fetchMemory().catch(() => null) : Promise.resolve(null),
     ]);
     if (epoch !== refreshEpoch) return;
     if (wantSlow) lastSlowFetchAt = Date.now();
     if (slowGateway) gatewayPolicy.set(slowGateway);
+    if (slowMemory) memoryData.set(slowMemory);
     didInitialExtras = true;
 
     const seen: Record<string, TaskRecord> = {};

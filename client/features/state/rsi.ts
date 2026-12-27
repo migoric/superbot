@@ -2,8 +2,8 @@
  * RSI / 记忆治理 / 来源可达性 / 专员手艺库 / 插话队列 前端状态与动作。
  * 独立成模块，避免继续膨胀 store.ts；通过导入 store 的 memoryData / refresh 保持单一任务与记忆缓存。
  */
-import { signal, Storage } from "nsh";
-import { filterMemoryList, memoryKeyOf, memoryLearnNotice, normalizeMemoryDto } from "../core/memory-model";
+import { computed, signal, Storage } from "nsh";
+import { filterMemoryList, memoryKeyOf, memoryLearnNotice, normalizeMemoryDto, pendingMemoryList } from "../core/memory-model";
 export { memoryKeyOf } from "../core/memory-model";
 import {
   fetchMemory,
@@ -43,6 +43,9 @@ export const rsiNotice = signal<string | null>(null);
 export const memoryKindFilter = signal<"all" | MemoryKind>("all");
 export const memoryOnlyPending = signal(false);
 export const memorySearchText = signal("");
+
+/** 待用户确认的记忆候选数（确认前不注入任务）；驱动治理主导航/分页与手机管理行的外露角标 */
+export const pendingMemoryCount = computed(() => pendingMemoryList(memoryData()).length);
 
 function messageOf(e: unknown): string {
   return e instanceof Error && e.message ? e.message : String(e);

@@ -4,6 +4,7 @@ import { BrandMark } from "../../ui/brand";
 import { Icon, ToggleIcon, type IconName } from "../../ui/icon";
 import { CSS_SPRING } from "../../ui/foundation/motion";
 import { hapticSelection } from "../../ui/foundation/native";
+import { pendingMemoryCount } from "../state/rsi";
 import {
   connection,
   openAutomations,
@@ -67,7 +68,19 @@ export function Rail() {
                 }`}
                 style={{ transitionTimingFunction: CSS_SPRING.press }}
               >
-                <ToggleIcon name={item().icon} on={active} size="size-[19px]" activeTint="tint-primary" inactiveTint="tint-muted-foreground" />
+                <View class="relative">
+                  <ToggleIcon name={item().icon} on={active} size="size-[19px]" activeTint="tint-primary" inactiveTint="tint-muted-foreground" />
+                  <If when={item().id === "governance" && pendingMemoryCount() > 0}>
+                    <View
+                      testID="nav-governance-pending-badge"
+                      class="absolute -right-2.5 -top-1.5 h-[15px] min-w-[15px] items-center justify-center rounded-full border border-approval/40 bg-approval/15 px-1"
+                    >
+                      <Text class="text-[9px] font-semibold leading-[13px] text-approval">
+                        {pendingMemoryCount() > 99 ? "99+" : String(pendingMemoryCount())}
+                      </Text>
+                    </View>
+                  </If>
+                </View>
                 <Text
                   class={`text-[11px] leading-4 ${
                     active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"

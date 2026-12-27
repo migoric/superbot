@@ -43,6 +43,7 @@ import { postDataBackup } from "../core/api";
 import { openPhoneManageSubpage, openPhoneDispatch, phoneManageSubpage, phoneSection } from "./phone-state";
 import { confirmRemoveAutomation } from "./phone-sections";
 import { PhoneMemorySection, PhoneRsiSection, PhoneSpaceSection } from "./phone-manage-extra";
+import { pendingMemoryCount } from "../state/rsi";
 import type { PhoneManageSubpage } from "./phone-state";
 
 /** 分组行左侧彩色圆角图标块（iOS inset 风格） */
@@ -700,8 +701,8 @@ export function PhoneManage() {
                   tint="text-amber-700"
                   bg={dark() ? "rgba(245,182,109,0.18)" : "#fbeedd"}
                   title="长期记忆"
-                  sub="查看、补充或撤销已记住的内容"
-                  right={memoryData() !== null ? `${memoryData()?.count ?? 0} 条` : undefined}
+                  sub={pendingMemoryCount() > 0 ? "有自动沉淀的经验等你确认，确认后才生效" : "查看、补充或撤销已记住的内容"}
+                  right={memoryData() !== null ? (pendingMemoryCount() > 0 ? `${pendingMemoryCount()} 条待确认` : `${memoryData()?.count ?? 0} 条`) : undefined}
                   testID="phone-manage-row-memory"
                   onPress={() => openPhoneManageSubpage("memory")}
                 />
