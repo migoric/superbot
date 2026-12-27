@@ -45,15 +45,25 @@ const MARKDOWN_EXTENSIONS = [
 ];
 
 const MARKDOWN_CLASSES = {
-  paragraph: "leading-[1.8]",
-  heading: "font-semibold text-foreground",
-  heading1: "text-[20px]",
-  heading2: "text-[17px]",
-  heading3: "text-[15px]",
+  // 正文用温润深墨灰（比死黑 #1c2523 浅一档），让真正的粗体（保留近黑 semibold）有前后层次
+  root: "text-[#2e3b36]",
+  paragraph: "leading-[1.75]",
+  heading: "font-semibold text-foreground tracking-[-0.01em]",
+  heading1: "mt-5 mb-2.5 text-[20px]",
+  heading2: "mt-4 mb-2 text-[17px]",
+  heading3: "mt-3.5 mb-1.5 text-[15px]",
+  // 列表列容器单独设条目间距（8px），与条目内折行行距拉开分组感；列表前后与引导句留白
+  list: "my-2 gap-2",
+  unorderedList: "gap-2",
+  orderedList: "gap-2",
+  listItemContent: "gap-1",
   strong: "font-semibold text-foreground",
-  code: "text-[13px]",
-  codeBlockCode: "text-[12.5px]",
-  codeBlock: "border-border/70",
+  link: "font-medium text-primary",
+  code: "rounded bg-secondary/70 px-1 py-0.5 text-[12.5px] text-foreground",
+  codeBlockCode: "text-[12.5px] leading-[1.65]",
+  codeBlock: "my-2 rounded-[10px] border-border/70",
+  blockquote: "my-2.5 border-l-2 border-primary/35 pl-3.5 text-muted-foreground",
+  rule: "my-5 border-border/50",
 };
 
 // searchMatches 的坐标系是 TextView.plainText 的 UTF-16 下标：按原文缓存纯文本，查询词逐字输入时不必重新解析 Markdown
@@ -279,7 +289,7 @@ export function MarkdownBody(props: {
               }
             : undefined
         }
-        class={props.class ?? "w-full text-[14px] text-foreground"}
+        class={props.class ?? "w-full text-[13.5px] leading-[1.75] text-[#2e3b36]"}
         classes={MARKDOWN_CLASSES}
         {...(props.streamingCaret !== undefined ? { streamingCaret: props.streamingCaret } : {})}
       />
