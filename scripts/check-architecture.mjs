@@ -10,6 +10,13 @@
  *    - Transport 层（*-transport.ts、bot-tunnel.ts、channels/feishu/transport.ts）只允许 `import type` 引用 channel 层；
  *    - 飞书与 Telegram 等不同平台的 channel 实现文件之间不得互相 import；
  *    - server/src 与 client/features 不得跨端源码 import。
+ * 3. 值级循环依赖检查（忽略纯 type 导入与 typeof import 类型查询）：
+ *    - server/src 内部不得有循环依赖强连通分量（SCC 必须全部单点）；
+ *    - client/features 与 client/ui 内部同样不得有值级循环依赖。
+ * 4. 复杂度棘轮（只降不升，基线存于 architecture-baseline.json 的 ratchets）：
+ *    - runtime() 全局访问器调用点总数（服务层定位器，鼓励显式注入而非新增全局读取）；
+ *    - `as unknown as` 类型逃逸强转总数（新代码应走类型化适配层，如 tasks/task-view.ts）。
+ *    `--update-baseline` 只会收紧：存量核减或降低上限，绝不放宽。
  */
 import { readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
 import { join, relative, dirname, resolve } from 'node:path';
@@ -55,6 +62,7 @@ if (existsSync(BASELINE_PATH)) {
   }
 }
 let legacyCaps = { ...(baseline.legacy ?? {}) };
+const prevRatchets = { ...(baseline.ratchets ?? {}) };
 const currentCounts = new Map();
 const fileMetas = [];
 
@@ -67,6 +75,31 @@ for (const rel of allFiles) {
   fileMetas.push({ rel, lineCount, isGenerated });
 }
 
+// ---------------------------------------------------------------- 复杂度棘轮：runtime() 访问器调用数 与 as unknown as 类型逃逸数
+
+const PROD_REL_PREFIXES = ['server/src/', 'client/features/', 'client/ui/'];
+const prodFiles = allFiles.filter((rel) => PROD_REL_PREFIXES.some((p) => rel.startsWith(p)));
+const runtimeCallsByFile = {};
+let runtimeCallsTotal = 0;
+let typeEscapesTotal = 0;
+for (const rel of prodFiles) {
+  // 注释里的示例文案不计入棘轮（只统计真实代码）
+  const text = readFileSync(join(REPO_ROOT, rel), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
+  const calls = text.match(/\bruntime\(\)/g);
+  if (calls) {
+    runtimeCallsByFile[rel] = calls.length;
+    runtimeCallsTotal += calls.length;
+  }
+  const escapes = text.match(/\bas unknown as\b/g);
+  if (escapes) typeEscapesTotal += escapes.length;
+}
+const ratchetSpecs = [
+  { key: 'runtimeCalls', label: 'runtime() 全局访问器调用点', current: runtimeCallsTotal },
+  { key: 'typeEscapes', label: 'as unknown as 类型逃逸强转', current: typeEscapesTotal },
+];
+
 if (process.argv.includes('--update-baseline')) {
   const nextLegacy = {};
   for (const { rel, lineCount } of fileMetas) {
@@ -75,8 +108,22 @@ if (process.argv.includes('--update-baseline')) {
     nextLegacy[rel] = prev === undefined ? lineCount : Math.min(prev, lineCount);
   }
   legacyCaps = nextLegacy;
-  writeFileSync(BASELINE_PATH, `${JSON.stringify({ maxLines: MAX_LINES, legacy: legacyCaps }, null, 2)}\n`, 'utf8');
-  console.log(`[check-arch] 已收紧基线：${Object.keys(legacyCaps).length} 个历史大文件登记在 scripts/architecture-baseline.json`);
+  const nextRatchets = {};
+  for (const spec of ratchetSpecs) {
+    const prev = prevRatchets[spec.key];
+    nextRatchets[spec.key] = prev === undefined ? spec.current : Math.min(prev, spec.current);
+    prevRatchets[spec.key] = nextRatchets[spec.key];
+  }
+  writeFileSync(BASELINE_PATH, `${JSON.stringify({ maxLines: MAX_LINES, legacy: legacyCaps, ratchets: nextRatchets }, null, 2)}\n`, 'utf8');
+  console.log(`[check-arch] 已收紧基线：${Object.keys(legacyCaps).length} 个历史大文件、${ratchetSpecs.map((r) => `${r.key}<=${nextRatchets[r.key]}`).join(' / ')} 登记在 scripts/architecture-baseline.json`);
+}
+for (const spec of ratchetSpecs) {
+  const cap = prevRatchets[spec.key];
+  if (typeof cap !== 'number') {
+    errors.push(`architecture-baseline.json 缺少 ratchets.${spec.key}（请运行 node scripts/check-architecture.mjs --update-baseline 登记初始上限）`);
+  } else if (spec.current > cap) {
+    errors.push(`${spec.label}总数 ${spec.current} 超过棘轮上限 ${cap}（只允许下降：请删减调用/强转，或改用显式依赖注入与任务视图适配层）`);
+  }
 }
 
 for (const { rel, lineCount, isGenerated } of fileMetas) {
@@ -156,10 +203,99 @@ for (const rel of allFiles) {
   }
 }
 
+// ---------------------------------------------------------------- 3. 值级循环依赖（忽略纯 type 导入 / typeof import 类型查询）
+
+function runtimeImportSpecs(text) {
+  const cleaned = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const specs = [];
+  for (const m of cleaned.matchAll(/(?:^|[\n;])\s*import\s+(type\s+)?([^'";]*?)\s+from\s*['"](\.[^'"]+)['"]/g)) {
+    if (m[1]) continue;
+    const clause = m[2] ?? '';
+    const braced = clause.match(/\{([\s\S]*)\}/);
+    if (braced && !clause.replace(/\{[\s\S]*\}/, '').replace(/[,\s]/g, '')) {
+      const items = braced[1].split(',').map((x) => x.trim()).filter(Boolean);
+      if (items.length > 0 && items.every((x) => x.startsWith('type '))) continue;
+    }
+    specs.push(m[3]);
+  }
+  for (const m of cleaned.matchAll(/(?:^|[\n;])\s*export\s+(type\s+)?(\*|\{[^}]*\})\s*from\s*['"](\.[^'"]+)['"]/g)) {
+    if (m[1]) continue;
+    if (m[2] === '*') {
+      specs.push(m[3]);
+      continue;
+    }
+    const items = m[2].slice(1, -1).split(',').map((x) => x.trim()).filter(Boolean);
+    if (items.length > 0 && items.every((x) => x.startsWith('type '))) continue;
+    specs.push(m[3]);
+  }
+  // 动态 import()：排除 `typeof import('./x')` 这类纯类型查询
+  for (const m of cleaned.matchAll(/(?<!typeof\s)\bimport\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g)) specs.push(m[1]);
+  return specs;
+}
+
+function checkValueCycles(label, roots) {
+  const scope = allFiles.filter((rel) => roots.some((r) => rel === r || rel.startsWith(`${r}/`)));
+  const scopeSet = new Set(scope.map((rel) => rel.replace(/\.(ts|tsx)$/, '')));
+  const stemOf = (rel) => rel.replace(/\.(ts|tsx)$/, '');
+  const adj = new Map();
+  for (const rel of scope) {
+    const deps = new Set();
+    for (const spec of runtimeImportSpecs(readFileSync(join(REPO_ROOT, rel), 'utf8'))) {
+      const target = resolve(dirname(join(REPO_ROOT, rel)), spec).replace(/\\/g, '/');
+      const relTarget = relative(REPO_ROOT, target).replace(/\\/g, '/');
+      for (const cand of [relTarget.replace(/\.(ts|tsx)$/, ''), relTarget.replace(/\.js$/, '')]) {
+        if (scopeSet.has(cand) && cand !== stemOf(rel)) deps.add(cand);
+      }
+    }
+    adj.set(stemOf(rel), [...deps]);
+  }
+  let seq = 0;
+  const indices = new Map();
+  const low = new Map();
+  const stack = [];
+  const onStack = new Set();
+  const cyclic = [];
+  const strong = (v) => {
+    indices.set(v, seq);
+    low.set(v, seq);
+    seq += 1;
+    stack.push(v);
+    onStack.add(v);
+    for (const w of adj.get(v) ?? []) {
+      if (!indices.has(w)) {
+        strong(w);
+        low.set(v, Math.min(low.get(v), low.get(w)));
+      } else if (onStack.has(w)) {
+        low.set(v, Math.min(low.get(v), indices.get(w)));
+      }
+    }
+    if (low.get(v) === indices.get(v)) {
+      const comp = [];
+      for (;;) {
+        const w = stack.pop();
+        onStack.delete(w);
+        comp.push(w);
+        if (w === v) break;
+      }
+      if (comp.length > 1) cyclic.push(comp.sort());
+    }
+  };
+  for (const v of adj.keys()) if (!indices.has(v)) strong(v);
+  for (const comp of cyclic) {
+    errors.push(`${label} 存在值级循环依赖（${comp.length} 个文件）：${comp.join(' <-> ')}`);
+  }
+}
+
+checkValueCycles('server/src', ['server/src']);
+checkValueCycles('client/features|ui', ['client/features', 'client/ui']);
+
 if (errors.length > 0) {
   console.error(`\n[check-arch] 发现 ${errors.length} 处架构规范违规：`);
   for (const e of errors) console.error(`  ✗ ${e}`);
   process.exit(1);
 }
 
-console.log(`[check-arch] 通过：${allFiles.length} 个源文件符合 ≤${MAX_LINES} 行（存量基线 ${Object.keys(legacyCaps).length} 个）与依赖边界规范`);
+console.log(
+  `[check-arch] 通过：${allFiles.length} 个源文件符合 ≤${MAX_LINES} 行（存量基线 ${Object.keys(legacyCaps).length} 个）、依赖边界与值级零循环；` +
+    `${ratchetSpecs.map((r) => `${r.key} ${r.current}/${prevRatchets[r.key]}`).join(' · ')}`,
+);
