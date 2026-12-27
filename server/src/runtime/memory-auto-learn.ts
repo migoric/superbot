@@ -13,6 +13,7 @@ import { taskSpaceOfRecord } from '../tasks/task-space.js';
 import type { MemoryScope } from './types.js';
 
 const inflightTasks = new Set<string>();
+const inflightVerifyTasks = new Set<string>();
 
 export function buildTaskAutoLearnMaterial(rec: Record<string, unknown>): { material: string; taskText: string } | null {
   if (String(rec.status) !== 'succeeded') return null;
@@ -66,6 +67,108 @@ export async function autoLearnFromTask(rt: SuperdeskRuntime, rec: Record<string
     // 记忆沉淀失败绝不影响任务终态与交付
   } finally {
     inflightTasks.delete(taskId);
+  }
+}
+
+export interface VerificationFailureMaterial {
+  material: string;
+  taskText: string;
+  issues: string[];
+}
+
+/**
+ * 构建「外部验收失败 / 执行打转」的精确提炼材料（纯函数）：
+ * - 把具体的 `verification.issues` 子项、原定验收判据、复核方式（确定性规则 vs 模型复核）和重复工具/报错计数放进材料，
+ *   不再只给模型一句「交付验收存在未满足项」的空话；
+ * - 明确标注来源是外部验收反馈而非用户亲口偏好，引导提炼 kind=guardrail 的可执行避坑规矩。
+ */
+export function buildVerificationFailureMaterial(rec: Record<string, unknown>): VerificationFailureMaterial | null {
+  if (String(rec.status) === 'cancelled') return null;
+  const bb = (rec.spec as { options?: { blackboard?: Record<string, unknown> } } | undefined)?.options?.blackboard ?? {};
+  const rawText = typeof bb.taskText === 'string' && bb.taskText.trim() ? bb.taskText : titleOfRecord(rec);
+  const taskText = rawText.trim().slice(0, 400);
+
+  const resObj = (rec.result ?? {}) as Record<string, unknown>;
+  const ver = (resObj.verification ?? {}) as { status?: unknown; mode?: unknown; criteria?: unknown; issues?: unknown; notes?: unknown };
+  const issues = Array.isArray(ver.issues)
+    ? ver.issues.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((s) => s.trim().slice(0, 200)).slice(0, 5)
+    : [];
+  const verFailed = ver.status === 'issues_found' && issues.length > 0;
+
+  const struggle = (resObj.struggle ?? {}) as { notable?: unknown; repeatedInputs?: unknown; toolErrors?: unknown };
+  const struggleNotable = struggle.notable === true;
+  if (!verFailed && !struggleNotable) return null;
+
+  const lines: string[] = [
+    verFailed ? '【外部交付验收未通过的具体检查反馈（非用户亲口偏好）】' : '【任务执行打转信号复盘（非用户亲口偏好）】',
+    `任务要求：${taskText}`,
+  ];
+  if (Array.isArray(ver.criteria)) {
+    const criteria = ver.criteria.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((s) => s.trim().slice(0, 160)).slice(0, 5);
+    if (criteria.length > 0) lines.push(`原定验收判据：${criteria.map((c, i) => `${i + 1}. ${c}`).join('；')}`);
+  }
+  if (verFailed) {
+    const sourceLabel = ver.mode === 'rules' ? '本地确定性规则实测' : '外部复核';
+    lines.push(`具体未通过项（${sourceLabel}）：${issues.map((x, i) => `${i + 1}. ${x}`).join('；')}`);
+    if (typeof ver.notes === 'string' && ver.notes.trim()) lines.push(`验收备注：${ver.notes.trim().slice(0, 160)}`);
+  }
+  if (struggleNotable) {
+    const repeated = Number(struggle.repeatedInputs ?? 0);
+    const errors = Number(struggle.toolErrors ?? 0);
+    const counts = new Map<string, number>();
+    const spans = (resObj.trace as { spans?: Array<{ events?: Array<{ name?: string; body?: unknown }> }> } | undefined)?.spans ?? [];
+    for (const sp of spans) {
+      for (const ev of sp.events ?? []) {
+        if (ev.name !== 'tool.input') continue;
+        const t = String((ev.body as { tool?: unknown })?.tool ?? '').trim();
+        if (t) counts.set(t, (counts.get(t) ?? 0) + 1);
+      }
+    }
+    const hotTools = [...counts.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([t]) => t);
+    lines.push(`过程指标：重复工具调用 ${repeated} 次、工具报错 ${errors} 次${hotTools.length ? `；高频重复工具：${hotTools.join('、')}` : ''}`);
+  }
+  lines.push('请只提炼 1–3 条 kind="guardrail" 的下次同类任务可执行避坑规矩（例如交付前先做的具体核对动作、参数/格式红线、重复检索换关键词与收口阈值）。不要记成用户偏好（preference），不要照抄一次性差值数字当作通用硬编码阈值；若纯属个案无可泛化经验，返回空 items。');
+  return { material: lines.join('\n'), taskText, issues };
+}
+
+/** 外部验收未通过 / 打转 → guardrail 记忆候选（origin=inferred、forceConfirm 待确认，确认前绝不注入模型） */
+export async function autoLearnFromVerificationFailure(
+  rt: SuperdeskRuntime,
+  rec: Record<string, unknown>,
+  botIdHint?: string,
+): Promise<void> {
+  const taskId = String(rec.taskId ?? '');
+  if (!taskId || inflightVerifyTasks.has(taskId)) return;
+  const built = buildVerificationFailureMaterial(rec);
+  if (!built) return;
+  inflightVerifyTasks.add(taskId);
+  try {
+    const r = await rt.memory.writePathAsync(built.material, 'inferred', `verify-fail:${taskId}`, {
+      persistPending: true,
+      gateClaims: true,
+      forceConfirm: true,
+      kind: 'guardrail',
+      scope: autoScopeForTask(rec, botIdHint),
+    });
+    if (r.needConfirm.length > 0) {
+      rt.audit.append({
+        traceId: taskId,
+        actor: 'system',
+        action: `根据验收未通过项沉淀避坑规矩候选：待确认 ${r.needConfirm.length} 条（确认前不注入）`,
+        decision: 'record',
+        detail: {
+          taskId,
+          written: 0,
+          pending: r.needConfirm.length,
+          issues: built.issues.slice(0, 5),
+          origin: 'inferred',
+        },
+      });
+    }
+  } catch {
+    // 记忆沉淀失败绝不影响任务终态与交付
+  } finally {
+    inflightVerifyTasks.delete(taskId);
   }
 }
 

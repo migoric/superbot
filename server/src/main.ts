@@ -40,7 +40,7 @@ import { createHttpServer } from './http/create-http-server.js';
 import type { HttpServices } from './http/services.js';
 import { BackgroundJobs, installGracefulShutdown } from './runtime/lifecycle.js';
 import { createTaskNotifier } from './runtime/task-notifier.js';
-import { autoLearnFromTask } from './runtime/memory-auto-learn.js';
+import { autoLearnFromTask, autoLearnFromVerificationFailure } from './runtime/memory-auto-learn.js';
 import { createAutomationScheduler } from './automations/scheduler.js';
 import { envPositiveInt } from './runtime/budget.js';
 import { initMcpManager, closeAllMcpServers } from './mcp/mcp-manager.js';
@@ -168,16 +168,9 @@ async function boot(): Promise<void> {
               // 正常交付也自动从用户交代里沉淀长期偏好/事实，并在内部去重强化、推进生命周期晋升
               void autoLearnFromTask(rtBoot, recObj).catch(() => undefined);
             }
-            if (status !== 'cancelled' && ((resObj.struggle as { notable?: boolean } | undefined)?.notable || ver.status === 'issues_found')) {
-              const summary = `任务「${String(bb.taskText ?? '').slice(0, 120)}」执行中出现${(resObj.struggle as { notable?: boolean } | undefined)?.notable ? '重复检索/工具打转迹象' : ''}${ver.status === 'issues_found' ? '交付验收存在未满足项' : ''}。请提炼一条下次同类任务如何避免打转或漏项的简短可执行规矩；若纯属个案无可泛化经验请返回空。`;
-              const spaceId = typeof bb.spaceId === 'string' && bb.spaceId ? bb.spaceId : 'default';
-              // 这是模型对失败的复盘推测，不是工具实测事实（origin=inferred），且一律先待人确认，绝不直接注入后续任务
-              void rtBoot.memory.writePathAsync(summary, 'inferred', `task:${rec.taskId}`, {
-                persistPending: true,
-                gateClaims: true,
-                forceConfirm: true,
-                scope: botId ? { kind: 'bot', id: botId } : { kind: 'workspace', id: spaceId },
-              }).catch(() => undefined);
+            // 验收未通过 / 打转：把具体 issues 子项喂给 guardrail 提炼，一律 forceConfirm 待人确认（origin=inferred，不冒充用户亲口偏好）
+            if (status !== 'cancelled') {
+              void autoLearnFromVerificationFailure(rtBoot, recObj, botId).catch(() => undefined);
             }
           } catch { /* 反馈账本异常不影响终态通知 */ }
           try {
