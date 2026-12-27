@@ -2,7 +2,7 @@
  * Router —— super-agent 的唯一入口 agent。
  *
  * 纪律（对照 DeepSeek super-agent 架构文）：
- * - Router 只分派，不亲自干活：它菜单里只有 @SubAgent 和本地操作工具，不自己回答。
+ * - Router 是统一入口：多步/专员活派给 @SubAgent，但按判断规则可直接处理轻量网页快讯（web_search）、已知文件只读（read_text_file）、界面/命令操作或简单直答。
  * - 上下文不堆积：每次派活是一个新任务，靠 contextId 续，不靠一个无限长的会话。
  * - 失败不换人：Worker 报错就报错，trace 里能归因到具体 Worker。
  *

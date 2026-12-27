@@ -111,7 +111,11 @@ export function createRouter<Ctx extends PublicRouteContext>(defs: Array<RouteDe
           if (!m) continue;
           params = {};
           r.paramNames.forEach((name, i) => {
-            params[name] = decodeURIComponent(m[i + 1]!);
+            try {
+              params[name] = decodeURIComponent(m[i + 1]!);
+            } catch {
+              throw Object.assign(new Error('路径参数 URL 编码不合法'), { status: 400 });
+            }
           });
         } else if (base.pathname !== r.pattern) {
           continue;

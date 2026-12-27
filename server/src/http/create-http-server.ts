@@ -9,6 +9,7 @@ import {
 } from '../collab/collab-store.js';
 import { flushCollabEventWaiters } from '../collab/collab-events.js';
 import { createRouter, json, type PublicRouteContext } from './router.js';
+import { checkPrivateApiRequest } from './origin-guard.js';
 import type { HttpServices } from './services.js';
 import { createPublicRoutes } from './public-routes.js';
 import { createCollabRoutes } from './routes/collab.js';
@@ -84,6 +85,13 @@ export function createHttpServer(initialHost: string, services: HttpServices, we
 
       // 1) 免全局鉴权的公开端点（/healthz、/hooks/:id、静态 '/'）
       if (await publicRouter.dispatch(req, res, { url, pathname, params: {} })) return;
+
+      // 1.5) 私有 API 边界：Host 白名单（防 DNS rebinding）+ Origin/Sec-Fetch-Site/Content-Type 防跨源 CSRF
+      const originCheck = checkPrivateApiRequest(req);
+      if (!originCheck.ok) {
+        json(res, originCheck.status, { error: originCheck.error });
+        return;
+      }
 
       // 2) 协作身份认证与角色路由权限闸门
       const rawApiKey = req.headers['x-api-key'];

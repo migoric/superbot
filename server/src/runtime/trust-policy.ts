@@ -13,6 +13,7 @@ import { TASKS_FILE } from '../paths.js';
  *   ⑥ 每次放权/收回与每次自动批准都写 append-only 审计，只有 approve 成功才记自动批准。
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readJsonFileSafe } from './safe-json.js';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import type { AuditLog } from './audit.js';
 import type { RiskLevel } from './types.js';
@@ -88,9 +89,11 @@ export class TrustPolicyStore {
       (tasksFile === ':memory:' ? ':memory:' : `${dirname(tasksFile)}/trust-policy.json`);
     this.now = opts.now ?? Date.now;
 
-    if (this.file !== ':memory:' && existsSync(this.file)) {
-      try {
-        const parsed = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<TrustPolicySnapshot>;
+    if (this.file !== ':memory:') {
+      // 损坏文件先隔离为 .corrupt-*.bak 保留现场，再以空放权 fail-closed 启动（不带着来路不明的放权跑，也不覆盖原证据）
+      const res = readJsonFileSafe(this.file);
+      if (res.ok) {
+        const parsed = res.raw as Partial<TrustPolicySnapshot>;
         for (const name of Array.isArray(parsed.autoApprove) ? parsed.autoApprove : []) {
           // 编程工具（含历史裸 claude_code / code_agent 布尔放权）不迁移成全目录放行，宁可回到人工确认
           if (typeof name === 'string' && CATALOG_NAMES.has(name) && name !== 'code_agent') this.enabled.add(name);
@@ -110,8 +113,6 @@ export class TrustPolicyStore {
           }
         }
         this.updatedAt = typeof parsed.updatedAt === 'number' ? parsed.updatedAt : this.now();
-      } catch {
-        // 文件损坏按空集启动（宁可多让人批一次，绝不带着来路不明的放权启动）
       }
     }
   }

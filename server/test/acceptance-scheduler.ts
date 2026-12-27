@@ -261,14 +261,46 @@ await check('自检复核：纯文本不过则一次无工具修订并替换正�
       callModel: async (req) => {
         prompts.push(req.prompt);
         if (req.prompt.includes('待修订草稿')) return revised;
+        if (req.prompt.includes(revised)) return '{"pass":true,"issues":[],"note":"修订后已给出明确建议"}';
         return '{"pass":false,"issues":["只给了和稀泥结论，没有对比取舍"],"note":"缺少明确建议"}';
       },
     },
   );
-  assert.equal(prompts.length, 2);
+  assert.equal(prompts.length, 3, '初审 + 纯文本修订 + 修订后模型复查共 3 次调用');
   assert.equal(out.verification.status, 'passed');
   assert.equal(out.verification.revised, true);
   assert.equal(out.finalText, revised);
+
+  // 修订稿只过了规则，但模型复查仍判不过：不替换原稿、不标 passed
+  const stillBad = await verifyDelivery(
+    { taskText: '对比一下方案 A 和方案 B，不超过 500 字', finalText: '原稿没有明确建议，需要补充说明。', criteria: ['给出明确建议'] },
+    {
+      modelName: 'fake-verifier',
+      callModel: async (req) => {
+        if (req.prompt.includes('待修订草稿')) return '这是长度足够十五字以上的修订稿正文内容，供规则复检。';
+        return '{"pass":false,"issues":["仍缺可执行建议"],"note":"复查不过"}';
+      },
+    },
+  );
+  assert.equal(stillBad.verification.status, 'issues_found');
+  assert.equal(stillBad.verification.revised, false);
+  assert.equal(stillBad.finalText, '原稿没有明确建议，需要补充说明。');
+  assert.ok(stillBad.verification.issues.includes('仍缺可执行建议'));
+
+  // 修订稿规则复检通过，但复查模型异常：降级 unverified 并保留原稿，绝不冒充 passed
+  const recheckDown = await verifyDelivery(
+    { taskText: '对比一下方案 A 和方案 B，不超过 500 字', finalText: '原稿缺少明确对比取舍结论。', criteria: ['给出明确建议'] },
+    {
+      modelName: 'fake-verifier',
+      callModel: async (req) => {
+        if (req.prompt.includes('待修订草稿')) return '这是修订后的正文，长度足够十五个字以上。';
+        if (req.prompt.includes('修订后的正文')) throw new Error('critic 503');
+        return '{"pass":false,"issues":["缺少取舍"],"note":"初审不过"}';
+      },
+    },
+  );
+  assert.equal(recheckDown.verification.status, 'unverified');
+  assert.equal(recheckDown.finalText, '原稿缺少明确对比取舍结论。');
 
   const passOut = await verifyDelivery(
     { taskText: '写一句口号', finalText: '把复杂留给自己，把简单留给用户。', criteria: ['一句话口号'] },

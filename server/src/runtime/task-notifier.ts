@@ -10,6 +10,7 @@ import { titleOfRecord } from '../bots/hive.js';
 import { pushRecipientsForTask, syncCollabUsage } from '../collab/collab-store.js';
 import { publishCollabEvent } from '../collab/collab-events.js';
 import { mockTaskIdSet } from '../tasks/task-meta.js';
+import { taskSpaceOfRecord } from '../tasks/task-space.js';
 
 export function createTaskNotifier(getRunner: () => AsyncRunner, mock: boolean) {
   const pushedRemoteKeys = new Set<string>();
@@ -140,21 +141,21 @@ export function createTaskNotifier(getRunner: () => AsyncRunner, mock: boolean) 
         syncCollabUsage(records);
       } catch { /* 计量异常忽略 */ }
       const mockIds = mock ? new Set<string>() : mockTaskIdSet();
-      let boardChanged = false;
+      const changedSpaces = new Set<string>();
       for (const r of records) {
         const id = String(r.taskId ?? '');
         if (!id || mockIds.has(id)) continue;
         const key = `${String(r.status)}:${Array.isArray(r.pendingApprovals) ? r.pendingApprovals.length : 0}`;
         const prevDigest = statusDigest.get(id);
         statusDigest.set(id, key);
-        if (statusSeeded && prevDigest !== key) boardChanged = true;
+        if (statusSeeded && prevDigest !== key) changedSpaces.add(taskSpaceOfRecord(r));
         if (r.status !== 'suspended') continue;
         notifyBaseline.set(id, key);
         if (!notifySeeded) continue;
         await pushTaskNotification(r);
       }
       statusSeeded = true;
-      if (boardChanged) publishCollabEvent('board');
+      for (const sp of changedSpaces) publishCollabEvent('board', undefined, sp);
       notifySeeded = true;
     } catch (e) {
       console.error('[remote-notify] 挂起巡检异常：', e);

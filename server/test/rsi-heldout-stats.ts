@@ -10,7 +10,7 @@ import {
   checkIsolation,
   mcNemarExact,
   amortizationCurve,
-} from '../src/runtime/rsi-heldout.js';
+} from '../bench/rsi-heldout.js';
 
 for (const t of TRAIN_TASKS) {
   for (const code of ['mercury', 'nebula', 'atlas', 'quasar']) {

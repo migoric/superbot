@@ -147,7 +147,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     pattern: '/tasks/:id/cancel',
     handler: async (req, res, ctx) => {
       const { params, url, identity, spaceId } = ctx;
-      const id = decodeURIComponent(params.id);
+      const id = params.id;
       const cur = await runner.poll(id);
       if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
       if (cur.status === 'succeeded' || cur.status === 'failed' || cur.status === 'cancelled') {
@@ -195,7 +195,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     pattern: '/tasks/:id/feedback',
     handler: async (req, res, ctx) => {
       const { params, spaceId, identity } = ctx;
-      const id = decodeURIComponent(params.id);
+      const id = params.id;
       const cur = await runner.poll(id);
       if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const body = await readBody(req);
@@ -253,7 +253,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     method: 'POST',
     pattern: '/tasks/:id/events',
     handler: async (req, res, ctx) => {
-      const id = decodeURIComponent(ctx.params.id);
+      const id = ctx.params.id;
       const { identity, spaceId } = ctx;
       const cur = await runner.poll(id);
       if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
@@ -291,7 +291,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     method: 'POST',
     pattern: '/tasks/:id/fork',
     handler: async (req, res, ctx) => {
-      const id = decodeURIComponent(ctx.params.id);
+      const id = ctx.params.id;
       const { identity, spaceId } = ctx;
       const cur = await runner.poll(id);
       if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
@@ -354,7 +354,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     method: 'GET',
     pattern: '/tasks/:id/insights',
     handler: async (_req, res, ctx) => {
-      const id = decodeURIComponent(ctx.params.id);
+      const id = ctx.params.id;
       const cur = await runner.poll(id);
       if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== ctx.spaceId) return json(res, 404, { error: '任务不存在' });
       const trace = (cur.result as { trace?: Trace } | undefined)?.trace;
@@ -372,7 +372,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     pattern: '/tasks/:id/meta',
     handler: async (req, res, ctx) => {
       const { params, url, identity, spaceId } = ctx;
-      const id = decodeURIComponent(params.id);
+      const id = params.id;
       const cur = await runner.poll(id);
       if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const body = await readBody(req);
@@ -407,7 +407,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     pattern: '/tasks/:id/approve',
     handler: async (req, res, ctx) => {
       const { params, url, identity, spaceId } = ctx;
-      const approveTaskId = decodeURIComponent(params.id);
+      const approveTaskId = params.id;
       const before = await runner.poll(approveTaskId);
       if (!before || taskSpaceOfRecord(before as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const policyCheck = canApproveByPolicy(identity, approveTaskId);
@@ -458,7 +458,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
         if (approvedCount > 0) runtime().feedback.record({ ...baseFb, signal: 'tool_approved', meta: { approvedCount, decidedBy } });
         if (rejectedCount > 0) runtime().feedback.record({ ...baseFb, signal: 'tool_rejected', text: reason, meta: { rejectedCount, decidedBy } });
       } catch { /* 反馈异常不影响审批 */ }
-      publishCollabEvent('board', approveTaskId);
+      publishCollabEvent('board', approveTaskId, spaceId);
       json(res, 200, stripTrace(rec as unknown as Record<string, unknown>, false, identity.id));
       return;
     },
@@ -468,7 +468,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     pattern: '/tasks/:id/live-stream',
     handler: async (_req, res, ctx) => {
       const { params, spaceId } = ctx;
-      const id = decodeURIComponent(params.id);
+      const id = params.id;
       const cur = await runner.poll(id);
       if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const snap = liveStreamFor(id);
@@ -481,7 +481,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     pattern: '/tasks/:id/context-stats',
     handler: async (_req, res, ctx) => {
       const { params, spaceId } = ctx;
-      const id = decodeURIComponent(params.id);
+      const id = params.id;
       const cur = await runner.poll(id);
       if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const chainId = contextIdOfRecord(cur as unknown as Record<string, unknown>) ?? id;
@@ -495,7 +495,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     pattern: '/tasks/:id/context/compact',
     handler: async (_req, res, ctx) => {
       const { params, spaceId } = ctx;
-      const id = decodeURIComponent(params.id);
+      const id = params.id;
       const cur = await runner.poll(id);
       if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const chainId = contextIdOfRecord(cur as unknown as Record<string, unknown>) ?? id;
@@ -518,7 +518,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     pattern: '/tasks/:id/queue',
     handler: async (req, res, ctx) => {
       const { params, spaceId } = ctx;
-      const id = decodeURIComponent(params.id);
+      const id = params.id;
       const cur = await runner.poll(id);
       if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const chainId = contextIdOfRecord(cur as unknown as Record<string, unknown>) ?? id;
@@ -531,7 +531,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     pattern: '/tasks/:id/queue/cancel',
     handler: async (req, res, ctx) => {
       const { params, spaceId } = ctx;
-      const id = decodeURIComponent(params.id);
+      const id = params.id;
       const body = await readBody(req);
       const queueId = typeof body.queueId === 'string' ? body.queueId : '';
       const cur = await runner.poll(id);
@@ -546,7 +546,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     validate: (body) => (body.text !== undefined && typeof body.text !== 'string' ? 'text 必须是字符串' : body.mode !== undefined && body.mode !== 'queue' && body.mode !== 'steer' ? 'mode 必须是 queue 或 steer' : undefined),
     handler: async (req, res, ctx) => {
       const { params, spaceId, identity } = ctx;
-      const id = decodeURIComponent(params.id);
+      const id = params.id;
       const cur = await runner.poll(id);
       if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const body = await readBody(req);
@@ -570,7 +570,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
           decision: ok ? 'allow' : 'deny',
           detail: { queueId: item.id, chainId: item.chainId },
         });
-        publishCollabEvent('board', item.originTaskId);
+        publishCollabEvent('board', item.originTaskId, spaceId);
       };
 
       if (mode === 'queue') {
@@ -660,7 +660,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     pattern: '/tasks/:id/changes',
     handler: async (req, res, ctx) => {
       const { params, url, identity, spaceId } = ctx;
-      const chId = decodeURIComponent(params.id);
+      const chId = params.id;
       const chTask = await runner.poll(chId);
       if (!chTask || taskSpaceOfRecord(chTask as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const runRec = getCodingRun(chId);
@@ -685,7 +685,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const fileParam = url.searchParams.get('file') ?? '';
       const safe = safeRelativePath(fileParam);
       if (!safe) return json(res, 400, { error: '非法文件路径' });
-      const diffTaskId = decodeURIComponent(params.id);
+      const diffTaskId = params.id;
       const diffTask = await runner.poll(diffTaskId);
       if (!diffTask || taskSpaceOfRecord(diffTask as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const runRec = getCodingRun(diffTaskId);
@@ -698,7 +698,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     pattern: '/tasks/:id/export',
     handler: async (req, res, ctx) => {
       const { params, url, identity, spaceId } = ctx;
-      const id = decodeURIComponent(params.id);
+      const id = params.id;
       const rec = await runner.poll(id);
       if (!rec || taskSpaceOfRecord(rec as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const full = withMeta(rec as unknown as Record<string, unknown>, identity.id) as Record<string, unknown>;

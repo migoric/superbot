@@ -9,13 +9,14 @@
  *   - `liveVersion`：当前真正对线上 Agent 生效的版本（draft 时为 null；active/canary 时指向已批准版本）。
  *   新提案入库时若技能已 active，**线上仍继续用旧 liveVersion**，绝不未经人审就覆盖线上手艺。
  * - 回滚不删历史：rollback(vX) 会把 vX 内容另存为 latestVersion+1 并切 liveVersion，版本链只增不减、永远可追溯。
- * - 状态机：draft（候选，不注入线上） → active（启用） / canary（小比例分桶试用，线上按 taskId 哈希稳定分流）
+ * - 状态机：draft（候选，不注入线上） → active（启用） / canary（小比例分桶试用，线上优先按 contextId 话题链、回退 taskId 哈希稳定分流）
  *   ⇄ paused（暂停但保留 liveVersion）；archive 归档。
- * - 灰度自动治理（由调用方用反馈账本事件驱动）：
- *   - 负向人类反馈（点踩/插话纠正）样本 ≥3 且占比 ≥40% → 自动回滚到上一稳定版本（无上一稳定版则暂停下线）；
- *   - 人类反馈样本 ≥10 且负向率 <15% → 灰度自动转正为 active。
+ * - 灰度治理（仅产出建议，绝不自动回滚/自动转正，由人审后手动执行）：
+ *   - 试用组负向人类反馈达阈值且显著高于同期对照组 → 给出「建议人工回滚或暂停」提示；
+ *   - 试用组样本充足且负向率低于阈值（且不劣于对照组） → 给出「建议人工转正」提示。
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readJsonFileSafe } from './safe-json.js';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { currentTasksFile } from '../paths.js';
@@ -102,13 +103,11 @@ export class SkillStore {
     this.dir = opts.dir ?? defaultSkillsDir();
     if (this.dir) {
       const file = join(this.dir, 'store.json');
-      if (existsSync(file)) {
-        try {
-          const raw = JSON.parse(readFileSync(file, 'utf8')) as SkillStoreFile;
-          if (raw?.skills && typeof raw.skills === 'object') this.skills = raw.skills;
-        } catch {
-          // 损坏保留原文件，以空库起步
-        }
+      // 损坏时 readJsonFileSafe 先把原文件改名隔离为 .corrupt-<ts>.bak，防止空库下次写入覆盖唯一索引副本
+      const res = readJsonFileSafe(file);
+      if (res.ok) {
+        const raw = res.raw as SkillStoreFile;
+        if (raw?.skills && typeof raw.skills === 'object') this.skills = raw.skills;
       }
     }
   }
@@ -425,7 +424,7 @@ export class SkillStore {
     return { unused, overlapping: overlapping.slice(0, 10) };
   }
 
-  /** 当前对线上开放的技能（active + canary；分桶判断在 readSkill 时按 taskId 执行） */
+  /** 当前对线上开放的技能（active + canary；分桶判断在 readSkill 时按调用方传入的 bucketKey/contextId 或 taskId 执行） */
   activeSkills(): Array<{ meta: EvolvingSkill; skillDir: string; content: string }> {
     const out: Array<{ meta: EvolvingSkill; skillDir: string; content: string }> = [];
     for (const s of Object.values(this.skills)) {

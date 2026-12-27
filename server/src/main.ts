@@ -10,6 +10,7 @@
  * 具体路由实现见 server/src/http/routes/*.ts；派活提交管线见 tasks/dispatch-service.ts。
  */
 import { mkdirSync, readFileSync } from 'node:fs';
+import { taskSpaceOfRecord } from './tasks/task-space.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AsyncRunner, FileTaskStore } from '@migor/agentia';
@@ -176,7 +177,7 @@ async function boot(): Promise<void> {
           try {
             syncCollabUsage([rec as unknown as Record<string, unknown>]);
           } catch { /* 计量异常不影响终态通知 */ }
-          publishCollabEvent('board', rec.taskId, typeof ((rec as unknown as { spec?: { options?: { blackboard?: Record<string, unknown> } } }).spec?.options?.blackboard?.spaceId) === 'string' ? String((rec as unknown as { spec?: { options?: { blackboard?: Record<string, unknown> } } }).spec!.options!.blackboard!.spaceId) : undefined);
+          publishCollabEvent('board', rec.taskId, taskSpaceOfRecord(rec as unknown as Record<string, unknown>));
           void notifier.pushTaskNotification(rec as unknown as Record<string, unknown>);
           // 排队交代自动续派：等 HANDOFF 与终态落盘稳定后异步 drain（按 chain 串行，不并发开分支）
           const timer = setTimeout(() => {

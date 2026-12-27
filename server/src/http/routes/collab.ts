@@ -20,6 +20,52 @@ const pushTestTimestamps = new Map<string, number[]>();
 
 export function createCollabRoutes(s: HttpServices): RouteDef[] {
   const { runner } = s;
+
+  const handleTaskCollab = (kind: 'claim' | 'assign' | 'notes'): NonNullable<RouteDef['handler']> => async (req, res, ctx) => {
+    const { params, identity, spaceId } = ctx;
+    const taskId = params.id;
+    const cur = await runner.poll(taskId);
+    if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+    const body = await readBody(req);
+
+    if (kind === 'claim') {
+      const result = claimTask(taskId, identity, body.expectedVersion);
+      if (!result.ok) return json(res, result.status, { error: result.error, current: result.current });
+      publishCollabEvent('collab', taskId, spaceId);
+      runtime().audit.append({ traceId: taskId, actor: 'human', action: `认领任务：${identity.name}`, decision: 'record', detail: { memberId: identity.id, memberName: identity.name } });
+      return json(res, 200, { ok: true, collab: result.value });
+    }
+
+    if (kind === 'assign') {
+      const rawAssignee = body.assigneeId;
+      if (rawAssignee !== null && typeof rawAssignee !== 'string') return json(res, 400, { error: 'assigneeId 必须是成员 ID 或 null' });
+      const result = assignTask(taskId, rawAssignee === undefined ? null : rawAssignee, body.expectedVersion);
+      if (!result.ok) return json(res, result.status, { error: result.error, current: result.current });
+      publishCollabEvent('collab', taskId, spaceId);
+      const assigneeId = result.value.assigneeId;
+      const awaitingHumanApproval =
+        cur.status === 'suspended' && (cur as { suspendedReason?: unknown }).suspendedReason !== 'timer';
+      if (assigneeId && assigneeId !== identity.id && !awaitingHumanApproval) {
+        void (async () => {
+          try {
+            const prof = memberPushProfile(assigneeId);
+            if (!prof.enabled) return;
+            const t = titleOfRecord(cur as unknown as Record<string, unknown>).slice(0, 80);
+            await sendRemoteMessages(`SuperBot：有任务指派给你`, `${identity.name} 把「${t}」指派给 ${result.value.assigneeName ?? prof.name}，打开 SuperBot 看板查看与处理。`, prof.cfg);
+          } catch { /* 指派提醒失败不阻断指派操作 */ }
+        })();
+      }
+      runtime().audit.append({ traceId: taskId, actor: 'human', action: `指派任务（负责人 ${result.value.assigneeName ?? '未指派'}）`, decision: 'record', detail: { by: identity.id, assigneeId: result.value.assigneeId } });
+      return json(res, 200, { ok: true, collab: result.value });
+    }
+
+    const result = addTaskNote(taskId, identity, typeof body.text === 'string' ? body.text : '');
+    if (!result.ok) return json(res, result.status, { error: result.error });
+    publishCollabEvent('collab', taskId, spaceId);
+    runtime().audit.append({ traceId: taskId, actor: 'human', action: `${identity.name} 添加协作备注`, decision: 'record', detail: { memberId: identity.id, memberName: identity.name } });
+    return json(res, 200, { ok: true, collab: result.value });
+  };
+
   return [
   {
     method: 'GET',
@@ -245,146 +291,8 @@ export function createCollabRoutes(s: HttpServices): RouteDef[] {
       }
     },
   },
-  {
-    method: 'POST',
-    pattern: '/tasks/:id/claim',
-    handler: async (req, res, ctx) => {
-      const { params, url, identity, spaceId } = ctx;
-      const kind: string = 'claim';
-      const taskId = params.id;
-
-      const cur = await runner.poll(taskId);
-      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
-      const body = await readBody(req);
-      if (kind === 'claim') {
-      const result = claimTask(taskId, identity, body.expectedVersion);
-      if (!result.ok) return json(res, result.status, { error: result.error, current: result.current });
-      publishCollabEvent('collab', taskId);
-      runtime().audit.append({ traceId: taskId, actor: 'human', action: `认领任务：${identity.name}`, decision: 'record', detail: { memberId: identity.id, memberName: identity.name } });
-      return json(res, 200, { ok: true, collab: result.value });
-      }
-      if (kind === 'assign') {
-      const rawAssignee = body.assigneeId;
-      if (rawAssignee !== null && typeof rawAssignee !== 'string') return json(res, 400, { error: 'assigneeId 必须是成员 ID 或 null' });
-      const result = assignTask(taskId, rawAssignee === undefined ? null : rawAssignee, body.expectedVersion);
-      if (!result.ok) return json(res, result.status, { error: result.error, current: result.current });
-      publishCollabEvent('collab', taskId);
-      const assigneeId = result.value.assigneeId;
-      const awaitingHumanApproval =
-        cur.status === 'suspended' && (cur as { suspendedReason?: unknown }).suspendedReason !== 'timer';
-      if (assigneeId && assigneeId !== identity.id && !awaitingHumanApproval) {
-        void (async () => {
-          try {
-            const prof = memberPushProfile(assigneeId);
-            if (!prof.enabled) return;
-            const t = titleOfRecord(cur as unknown as Record<string, unknown>).slice(0, 80);
-            await sendRemoteMessages(`SuperBot：有任务指派给你`, `${identity.name} 把「${t}」指派给 ${result.value.assigneeName ?? prof.name}，打开 SuperBot 看板查看与处理。`, prof.cfg);
-          } catch { /* 指派提醒失败不阻断指派操作 */ }
-        })();
-      }
-      runtime().audit.append({ traceId: taskId, actor: 'human', action: `指派任务（负责人 ${result.value.assigneeName ?? '未指派'}）`, decision: 'record', detail: { by: identity.id, assigneeId: result.value.assigneeId } });
-      return json(res, 200, { ok: true, collab: result.value });
-      }
-      const result = addTaskNote(taskId, identity, typeof body.text === 'string' ? body.text : '');
-      if (!result.ok) return json(res, result.status, { error: result.error });
-      publishCollabEvent('collab', taskId);
-      runtime().audit.append({ traceId: taskId, actor: 'human', action: `${identity.name} 添加协作备注`, decision: 'record', detail: { memberId: identity.id, memberName: identity.name } });
-      return json(res, 200, { ok: true, collab: result.value });
-    },
-  },
-  {
-    method: 'POST',
-    pattern: '/tasks/:id/assign',
-    handler: async (req, res, ctx) => {
-      const { params, url, identity, spaceId } = ctx;
-      const kind: string = 'assign';
-      const taskId = params.id;
-
-      const cur = await runner.poll(taskId);
-      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
-      const body = await readBody(req);
-      if (kind === 'claim') {
-      const result = claimTask(taskId, identity, body.expectedVersion);
-      if (!result.ok) return json(res, result.status, { error: result.error, current: result.current });
-      publishCollabEvent('collab', taskId);
-      runtime().audit.append({ traceId: taskId, actor: 'human', action: `认领任务：${identity.name}`, decision: 'record', detail: { memberId: identity.id, memberName: identity.name } });
-      return json(res, 200, { ok: true, collab: result.value });
-      }
-      if (kind === 'assign') {
-      const rawAssignee = body.assigneeId;
-      if (rawAssignee !== null && typeof rawAssignee !== 'string') return json(res, 400, { error: 'assigneeId 必须是成员 ID 或 null' });
-      const result = assignTask(taskId, rawAssignee === undefined ? null : rawAssignee, body.expectedVersion);
-      if (!result.ok) return json(res, result.status, { error: result.error, current: result.current });
-      publishCollabEvent('collab', taskId);
-      const assigneeId = result.value.assigneeId;
-      const awaitingHumanApproval =
-        cur.status === 'suspended' && (cur as { suspendedReason?: unknown }).suspendedReason !== 'timer';
-      if (assigneeId && assigneeId !== identity.id && !awaitingHumanApproval) {
-        void (async () => {
-          try {
-            const prof = memberPushProfile(assigneeId);
-            if (!prof.enabled) return;
-            const t = titleOfRecord(cur as unknown as Record<string, unknown>).slice(0, 80);
-            await sendRemoteMessages(`SuperBot：有任务指派给你`, `${identity.name} 把「${t}」指派给 ${result.value.assigneeName ?? prof.name}，打开 SuperBot 看板查看与处理。`, prof.cfg);
-          } catch { /* 指派提醒失败不阻断指派操作 */ }
-        })();
-      }
-      runtime().audit.append({ traceId: taskId, actor: 'human', action: `指派任务（负责人 ${result.value.assigneeName ?? '未指派'}）`, decision: 'record', detail: { by: identity.id, assigneeId: result.value.assigneeId } });
-      return json(res, 200, { ok: true, collab: result.value });
-      }
-      const result = addTaskNote(taskId, identity, typeof body.text === 'string' ? body.text : '');
-      if (!result.ok) return json(res, result.status, { error: result.error });
-      publishCollabEvent('collab', taskId);
-      runtime().audit.append({ traceId: taskId, actor: 'human', action: `${identity.name} 添加协作备注`, decision: 'record', detail: { memberId: identity.id, memberName: identity.name } });
-      return json(res, 200, { ok: true, collab: result.value });
-    },
-  },
-  {
-    method: 'POST',
-    pattern: '/tasks/:id/notes',
-    handler: async (req, res, ctx) => {
-      const { params, url, identity, spaceId } = ctx;
-      const kind: string = 'notes';
-      const taskId = params.id;
-
-      const cur = await runner.poll(taskId);
-      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
-      const body = await readBody(req);
-      if (kind === 'claim') {
-      const result = claimTask(taskId, identity, body.expectedVersion);
-      if (!result.ok) return json(res, result.status, { error: result.error, current: result.current });
-      publishCollabEvent('collab', taskId);
-      runtime().audit.append({ traceId: taskId, actor: 'human', action: `认领任务：${identity.name}`, decision: 'record', detail: { memberId: identity.id, memberName: identity.name } });
-      return json(res, 200, { ok: true, collab: result.value });
-      }
-      if (kind === 'assign') {
-      const rawAssignee = body.assigneeId;
-      if (rawAssignee !== null && typeof rawAssignee !== 'string') return json(res, 400, { error: 'assigneeId 必须是成员 ID 或 null' });
-      const result = assignTask(taskId, rawAssignee === undefined ? null : rawAssignee, body.expectedVersion);
-      if (!result.ok) return json(res, result.status, { error: result.error, current: result.current });
-      publishCollabEvent('collab', taskId);
-      const assigneeId = result.value.assigneeId;
-      const awaitingHumanApproval =
-        cur.status === 'suspended' && (cur as { suspendedReason?: unknown }).suspendedReason !== 'timer';
-      if (assigneeId && assigneeId !== identity.id && !awaitingHumanApproval) {
-        void (async () => {
-          try {
-            const prof = memberPushProfile(assigneeId);
-            if (!prof.enabled) return;
-            const t = titleOfRecord(cur as unknown as Record<string, unknown>).slice(0, 80);
-            await sendRemoteMessages(`SuperBot：有任务指派给你`, `${identity.name} 把「${t}」指派给 ${result.value.assigneeName ?? prof.name}，打开 SuperBot 看板查看与处理。`, prof.cfg);
-          } catch { /* 指派提醒失败不阻断指派操作 */ }
-        })();
-      }
-      runtime().audit.append({ traceId: taskId, actor: 'human', action: `指派任务（负责人 ${result.value.assigneeName ?? '未指派'}）`, decision: 'record', detail: { by: identity.id, assigneeId: result.value.assigneeId } });
-      return json(res, 200, { ok: true, collab: result.value });
-      }
-      const result = addTaskNote(taskId, identity, typeof body.text === 'string' ? body.text : '');
-      if (!result.ok) return json(res, result.status, { error: result.error });
-      publishCollabEvent('collab', taskId);
-      runtime().audit.append({ traceId: taskId, actor: 'human', action: `${identity.name} 添加协作备注`, decision: 'record', detail: { memberId: identity.id, memberName: identity.name } });
-      return json(res, 200, { ok: true, collab: result.value });
-    },
-  },
+  { method: 'POST', pattern: '/tasks/:id/claim', handler: handleTaskCollab('claim') },
+  { method: 'POST', pattern: '/tasks/:id/assign', handler: handleTaskCollab('assign') },
+  { method: 'POST', pattern: '/tasks/:id/notes', handler: handleTaskCollab('notes') },
   ];
 }

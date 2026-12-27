@@ -32,7 +32,7 @@ import {
   type ArmName,
   type HeldoutRunRow,
   type RsiBenchTask,
-} from '../src/runtime/rsi-heldout.js';
+} from '../bench/rsi-heldout.js';
 
 function parseArgs(argv: string[]): { cap: number; out: string; envFile?: string } {
   let cap: number = RSI_PREREG.defaultTokenCap;

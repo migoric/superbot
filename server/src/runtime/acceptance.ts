@@ -4,8 +4,9 @@
  * 安全与成本纪律：
  * 1. 绝不重跑带工具的 Router 来「返工」——那会重复点击屏幕、重复改代码。需要修订时只跑一次**纯文本修订**（无工具）。
  * 2. 本机/编程类交付即使复核发现疑点，也不自动改写正文，只把疑点标进 `verification.issues` 交给人判断。
- * 3. 复核/修订任何一步超时或网关报错都降级为规则自检结果，绝不让「验收」把原本能交付的任务拖挂。
- * 4. MOCK 模式只跑确定性规则自检（不调外部模型、不改写 finalText），保证门禁测试确定性。
+ * 3. 复核/修订任何一步超时或网关报错都降级为规则自检或未完整复核结果，绝不让「验收」把原本能交付的任务拖挂；
+ * 4. 纯文本自动修订稿必须同时通过确定性规则与模型复查才替换正文并标 passed，复查未通过/不可用保留原稿如实降级。
+ * 5. MOCK 模式只跑确定性规则自检（不调外部模型、不改写 finalText），保证门禁测试确定性。
  */
 import type { JsonSchema } from '@migor/agentia';
 import { currentPrimaryModel, fallbackModelsFor } from '../router/model-chain.js';
@@ -378,50 +379,55 @@ export async function verifyDelivery(
     : '';
 
   try {
-    const criticPrompt = [
+    const criticSystem =
+      '你是严格的交付验收员。根据交付判据、用户原话、实际执行工具与工具真实返回的证据摘录核对交付正文。' +
+      '若用户要求查资料/读文件/核网页，正文中的关键事实、数字、结论必须能在证据摘录或子代理报告里找到支撑；' +
+      '证据显示抓取失败、检索无结果而正文未如实说明、或正文编造了证据里不存在的精确数字与出处时，判 pass:false。' +
+      '若用户只是要求纯写作/翻译/润色且未要求查证，不要苛求外部证据。不要苛求判据之外的锦上添花。';
+    const buildCriticPrompt = (text: string): string => [
       `【用户原始要求】\n${taskText}`,
       `【交付判据】\n${criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}`,
       `【本轮实际调用的工具】\n${toolNames.length > 0 ? toolNames.join('、') : '（无工具调用，纯文本回复）'}`,
       ...(evidenceBlock ? [evidenceBlock] : []),
-      `【交付正文】\n${finalText.slice(0, 16_000)}`,
+      `【交付正文】\n${text.slice(0, 16_000)}`,
       ...(input.planMode
         ? [
             '【任务模式说明】本轮是只读方案（plan）任务：用户要求「不要改文件」指本轮执行不改盘；正文列出未来若要落地需要新增/修改哪些文件是方案的正常内容，绝不能因此判「与用户要求冲突」或「未执行修改」。另工具返回在证据摘录中可能因长度被截断（截断不代表未发生），方案中的合理步骤展开若与已给证据方向一致，不要仅因细节落在摘录截断区外就判编造；明显虚构不存在的文件或函数仍应指出。',
           ]
         : []),
     ].join('\n\n');
-    const criticSystem =
-      '你是严格的交付验收员。根据交付判据、用户原话、实际执行工具与工具真实返回的证据摘录核对交付正文。' +
-      '若用户要求查资料/读文件/核网页，正文中的关键事实、数字、结论必须能在证据摘录或子代理报告里找到支撑；' +
-      '证据显示抓取失败、检索无结果而正文未如实说明、或正文编造了证据里不存在的精确数字与出处时，判 pass:false。' +
-      '若用户只是要求纯写作/翻译/润色且未要求查证，不要苛求外部证据。不要苛求判据之外的锦上添花。';
 
     // 生产默认走 resultSchema 结构化提交（schema 强校验）；显式传入 callModel 的测试/自定义路径走原字符串解析
-    const critic = deps.callModel
-      ? parseCriticJson(await callModel({
-          model,
-          timeoutMs: 25_000,
-          maxTokens: 700,
-          ...(input.signal ? { signal: input.signal } : {}),
-          system: `${criticSystem}只输出 JSON：{"pass":true或false,"issues":["具体问题"],"note":"一句话总结"}`,
-          prompt: criticPrompt,
-        }))
-      : await (async () => {
-          const typed = await completeStructured<{ pass: boolean; issues: string[]; note: string }>({
-            system: `${criticSystem}完成后调用 submit_result 提交结果（pass、issues 数组、note 一句话总结）。`,
-            prompt: criticPrompt,
+    // 初审与自动修订后的复查共用同一调用函数，防止「修订只跑规则就标 passed」高估通过率
+    const callCriticFor = async (text: string): Promise<{ pass: boolean; issues: string[]; note: string } | undefined> => {
+      const criticPrompt = buildCriticPrompt(text);
+      return deps.callModel
+        ? parseCriticJson(await callModel({
             model,
-            schema: CRITIC_RESULT_SCHEMA,
-            protocol: routerCfg.protocol,
-            baseURL: routerCfg.baseUrl,
-            ...(routerKey ? { apiKey: routerKey } : {}),
-            maxTokens: 700,
             timeoutMs: 25_000,
-            priceOverrides: localModelPriceOverride(routerCfg.baseUrl, model),
+            maxTokens: 700,
             ...(input.signal ? { signal: input.signal } : {}),
-          });
-          return typed ? normalizeCriticObject(typed) : undefined;
-        })();
+            system: `${criticSystem}只输出 JSON：{"pass":true或false,"issues":["具体问题"],"note":"一句话总结"}`,
+            prompt: criticPrompt,
+          }))
+        : (async () => {
+            const typed = await completeStructured<{ pass: boolean; issues: string[]; note: string }>({
+              system: `${criticSystem}完成后调用 submit_result 提交结果（pass、issues 数组、note 一句话总结）。`,
+              prompt: criticPrompt,
+              model,
+              schema: CRITIC_RESULT_SCHEMA,
+              protocol: routerCfg.protocol,
+              baseURL: routerCfg.baseUrl,
+              ...(routerKey ? { apiKey: routerKey } : {}),
+              maxTokens: 700,
+              timeoutMs: 25_000,
+              priceOverrides: localModelPriceOverride(routerCfg.baseUrl, model),
+              ...(input.signal ? { signal: input.signal } : {}),
+            });
+            return typed ? normalizeCriticObject(typed) : undefined;
+          })();
+    };
+    const critic = await callCriticFor(finalText);
     if (!critic) {
       return finish(
         { status: detIssues.length > 0 ? 'issues_found' : 'unverified', mode: 'rules', criteria, issues: detIssues, notes: '模型复核返回格式异常，未完成模型复核；仅确定性规则未发现硬伤，请人工过目' },
@@ -458,19 +464,54 @@ export async function verifyDelivery(
         });
         const cleaned = revisedRaw.replace(/^```(?:markdown|md|text)?\n([\s\S]*?)\n```$/i, '$1').trim();
         if (cleaned.length >= 15) {
-          const afterIssues = runDeterministicChecks({ taskText, finalText: cleaned });
+          const afterIssues = runDeterministicChecks({ taskText, finalText: cleaned, confirmOnly });
           if (afterIssues.length === 0) {
+            let recritic: { pass: boolean; issues: string[]; note: string } | undefined;
+            try {
+              recritic = await callCriticFor(cleaned);
+            } catch {
+              recritic = undefined;
+            }
+            if (recritic?.pass) {
+              return finish(
+                {
+                  status: 'passed',
+                  mode: 'model+rules',
+                  criteria,
+                  issues: [],
+                  revised: true,
+                  notes: `已按复核意见自动修订并复查通过：${recritic.note || critic.note || mergedIssues.join('；')}`,
+                  model,
+                },
+                cleaned,
+              );
+            }
+            if (!recritic) {
+              // 规则复检通过但模型复查未完成：不替换原稿，降级 unverified，绝不冒充 passed
+              return finish(
+                {
+                  status: 'unverified',
+                  mode: 'model+rules',
+                  criteria,
+                  issues: mergedIssues,
+                  notes: `已生成修订稿但模型复查未返回有效结论，保留原稿；原复核意见：${critic.note || mergedIssues.join('；')}`,
+                  model,
+                },
+                finalText,
+              );
+            }
+            const remain = recritic.issues.slice(0, 5).filter(Boolean);
             return finish(
               {
-                status: 'passed',
+                status: 'issues_found',
                 mode: 'model+rules',
                 criteria,
-                issues: [],
-                revised: true,
-                notes: `已按复核意见自动修订：${critic.note || mergedIssues.join('；')}`,
+                issues: remain.length > 0 ? remain : ['自动修订后模型复查仍未通过'],
+                revised: false,
+                notes: `自动修订后复查仍有未满足项（保留原稿）：${recritic.note || remain.join('；')}`,
                 model,
               },
-              cleaned,
+              finalText,
             );
           }
           return finish(

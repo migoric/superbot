@@ -213,7 +213,7 @@ export function createAutomationRoutes(s: HttpServices): RouteDef[] {
       return json(res, 400, { error: `没有叫「${botId}」的专员` });
       }
       try {
-      const webhook = updateWebhook(decodeURIComponent(params.id!), { ...body, ...(botId === 'assistant' ? { botId: null } : {}) });
+      const webhook = updateWebhook(params.id, { ...body, ...(botId === 'assistant' ? { botId: null } : {}) });
       if (!webhook) return json(res, 404, { error: 'Webhook 不存在' });
       return json(res, 200, { webhook });
       } catch (e) {
