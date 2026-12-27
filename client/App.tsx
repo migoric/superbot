@@ -13,7 +13,7 @@ import { refreshRouterConfig, routerConfig } from "./features/state/settings/rou
 import { UpdateDialog } from "./features/update/update-dialog";
 import { EdgeCompanionHost } from "./features/edge/edge-companion";
 import { startAutoUpdateLoop } from "./features/update/update-controller";
-import { startCollabEventLoop } from "./features/state/collab";
+import { startBoardSyncLoop, startCollabEventLoop } from "./features/state/sync-loop";
 import { AutomationsView } from "./features/automations";
 import { BotForm } from "./features/bots/bot-form";
 import { installCommands } from "./features/dispatch/commands";
@@ -544,32 +544,10 @@ export function Root() {
     void Notifications.setBadge(pending).catch(() => {});
   });
 
-  // 自适应轮询：有任务在跑 / 圆桌在交锋时 1.5s 一次；空闲降到 5s 一次（详情由 store 按 stale 补拉）
+  // 看板自适应轮询：有任务在跑 / 圆桌在交锋时 1.5s 一次；空闲降到 5s 一次（详情由 store 按 stale 补拉）
   effect(() => {
-    let alive = true;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const loop = async () => {
-      const { ensureApiBaseHydrated } = await import("./features/core/api/client");
-      await ensureApiBaseHydrated();
-      await refresh();
-      if (!alive) return;
-      const busy = counts().running > 0 || tasks().some((t) => t.state === "running" || t.state === "queued" || t.deliberation?.status === "running");
-      timer = setTimeout(() => {
-        void loop();
-      }, busy ? 1500 : 5000);
-    };
-    void loop();
-    // 仅在有进行中的任务时推进秒表，空闲时不唤醒任何订阅者
-    const clock = setInterval(() => {
-      if (tasks().some((t) => t.finishedAt == null && (t.state === "running" || t.state === "queued" || t.state === "needs_approval"))) {
-        tick.update((n) => n + 1);
-      }
-    }, 1000);
-    cleanup(() => {
-      alive = false;
-      if (timer) clearTimeout(timer);
-      clearInterval(clock);
-    });
+    const stop = startBoardSyncLoop();
+    cleanup(stop);
   });
 
   // 远程应用更新：后台静默检查（24h 周期、自动检查开关与跳过版本均持久化）

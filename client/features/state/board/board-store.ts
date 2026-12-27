@@ -46,6 +46,7 @@ import { automations } from "../automations-store";
 import { trackTaskNotifications } from "../settings/settings-store";
 import { auditData, gatewayPolicy, memoryData } from "../governance/governance-store";
 import { registerBoardExports } from "../store-bus";
+import { beginSyncFlight, bumpSyncEpoch, currentSyncEpoch, endSyncFlight, isSyncEpochCurrent } from "../sync-core";
 
 import type { Connection, FilterId, Task, TaskState } from "../../core/protocol/task-model";
 import type { TaskRecord } from "../../core/api/client";
@@ -93,13 +94,6 @@ export function messageOf(e: unknown): string {
 }
 
 
-// 代次（epoch）隔离：切空间 / 重置缓存时递增，旧代次的慢响应回来后一律丢弃，绝不把 A 空间写进 B 空间
-let refreshEpoch = 0;
-
-const activeRefreshEpochs = new Set<number>();
-
-let again = false;
-
 let loadedExtraRecords = new Map<string, TaskRecord>();
 
 let loadedRecentCount = 0;
@@ -126,8 +120,8 @@ const taskObjCache = new Map<string, Task>();
 /** 切换后端接口地址时调用：清空按内容指纹复用的渲染缓存，确保新服务的数据一定刷进界面 */
 
 export function resetRefreshCaches(): void {
-  refreshEpoch += 1;
-  again = false;
+  // 代次递增 + 作废旧代次待补跑标记：旧代次的慢响应回来后一律丢弃，绝不把 A 空间写进 B 空间
+  bumpSyncEpoch();
   taskDetailsInflight.clear();
   lastBotsRaw = "";
   lastAutosRaw = "";
@@ -248,13 +242,10 @@ function taskFingerprint(rec: TaskRecord): string {
 
 
 export async function refresh(): Promise<void> {
-  const epoch = refreshEpoch;
-  // 只与「同代次」的在途请求互斥；旧空间慢请求挂起时不阻塞新空间立刻发起刷新
-  if (activeRefreshEpochs.has(epoch)) {
-    again = true;
-    return;
-  }
-  activeRefreshEpochs.add(epoch);
+  // 只与「同代次」的在途请求互斥；旧空间慢请求挂起时不阻塞新空间立刻刷新（见 sync-core）
+  const flight = beginSyncFlight();
+  if (flight.joined) return;
+  const epoch = flight.epoch;
   try {
     const wantHive = view() === "hive" || !didInitialExtras;
     const wantAutos = view() === "automations" || phoneManageOpen() || !didInitialExtras;
@@ -273,7 +264,7 @@ export async function refresh(): Promise<void> {
       // 首次启动与慢刷新周期同步拉一次记忆，保证未进过治理页时「待确认」外露角标也能出现并随后台沉淀更新
       wantSlow ? fetchMemory().catch(() => null) : Promise.resolve(null),
     ]);
-    if (epoch !== refreshEpoch) return;
+    if (!isSyncEpochCurrent(epoch)) return;
     if (wantSlow) lastSlowFetchAt = Date.now();
     if (slowGateway) gatewayPolicy.set(slowGateway);
     if (slowMemory) memoryData.set(slowMemory);
@@ -364,7 +355,7 @@ export async function refresh(): Promise<void> {
       if (stale) void loadTaskDetail(sel.id);
     }
   } catch (e) {
-    if (epoch !== refreshEpoch) return;
+    if (!isSyncEpochCurrent(epoch)) return;
     const status = (e as { status?: unknown } | null)?.status;
     if (status === 401 || status === 403) {
       authError.set(messageOf(e));
@@ -374,21 +365,17 @@ export async function refresh(): Promise<void> {
       syncError.set(messageOf(e));
     }
   } finally {
-    activeRefreshEpochs.delete(epoch);
-    if (again) {
-      again = false;
-      void refresh();
-    }
+    if (endSyncFlight(epoch)) void refresh();
   }
 }
 
 /** 任务列表底部「加载更早」：按服务端 offset 翻更早一页合并去重 */
 
 export async function loadOlderTasks(): Promise<void> {
-  const epoch = refreshEpoch;
+  const epoch = currentSyncEpoch();
   try {
     const page = await fetchBoard({ limit: 30, offset: loadedRecentCount });
-    if (epoch !== refreshEpoch) return;
+    if (!isSyncEpochCurrent(epoch)) return;
     const fresh: TaskRecord[] = [];
     for (const rec of [...page.recent, ...page.needsAction]) {
       if (!loadedExtraRecords.has(rec.taskId)) {
@@ -531,13 +518,13 @@ function withDetail(base: Task): Task {
 
 
 export async function loadTaskDetail(taskId: string): Promise<void> {
-  const epoch = refreshEpoch;
+  const epoch = currentSyncEpoch();
   const key = `${epoch}:${taskId}`;
   if (taskDetailsInflight.has(key)) return;
   taskDetailsInflight.add(key);
   try {
     const rec = await fetchTask(taskId);
-    if (epoch !== refreshEpoch) return;
+    if (!isSyncEpochCurrent(epoch)) return;
     taskDetails.update((m) => {
       const cur = m[taskId];
       // 防旧包覆盖新协作状态：在途详情响应回来时若已有更新的协作版本，保留新版协作字段

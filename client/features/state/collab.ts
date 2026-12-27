@@ -13,7 +13,6 @@ import {
   onActiveSpaceIdChange,
   patchCollabWorkspace,
   patchMyPush,
-  pollCollabEvents,
   rotateCollabMemberToken,
   setActiveSpaceId,
   testMyPush,
@@ -322,52 +321,4 @@ export async function testMyPushDraft(input: MyPushInput): Promise<MyPushTestRes
     collabError.set(e instanceof Error ? e.message : String(e));
     return null;
   }
-}
-
-/** 协作事件长轮询循环：变更秒级唤醒刷新看板，空闲超时与异常时退避防空转；返回停止函数供 cleanup 调用。 */
-export function startCollabEventLoop(): () => void {
-  let alive = true;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const abort = new AbortController();
-  const sleep = (ms: number) =>
-    new Promise<void>((resolve) => {
-      const t = setTimeout(() => {
-        timer = null;
-        resolve();
-      }, ms);
-      timer = t;
-    });
-  const loop = async (): Promise<void> => {
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    let since: number | undefined = undefined;
-    while (alive) {
-      const spaceAtStart = getActiveSpaceId();
-      const t0 = Date.now();
-      try {
-        const batch = await pollCollabEvents(since, 15000, abort.signal);
-        if (!alive) break;
-        since = batch.seq;
-        if (batch.full || batch.events.length > 0) {
-          if (getActiveSpaceId() === spaceAtStart) {
-            await refresh();
-            if (alive) await refreshCollabState();
-          } else {
-            since = undefined;
-          }
-        }
-        const elapsed = Date.now() - t0;
-        // 服务端若立即返回空结果（例如代理不支持长连接），至少间隔 1.2s 再拉，避免忙轮询
-        if (batch.events.length === 0 && elapsed < 1200) await sleep(1200 - elapsed);
-      } catch {
-        if (!alive) break;
-        await sleep(3000);
-      }
-    }
-  };
-  void loop();
-  return () => {
-    alive = false;
-    abort.abort();
-    if (timer) clearTimeout(timer);
-  };
 }
