@@ -33,7 +33,8 @@
     "verify:delivery-gate": "tsx test/acceptance-scheduler.ts",
     "verify:harness-batch1": "tsx test/harness-batch1.ts",
     "verify:harness-batch2": "tsx test/harness-batch2.ts",
-    "verify:arch": "tsx test/architecture.ts"
+    "verify:arch": "tsx test/architecture.ts",
+    "experiment:rsi": "node --import tsx scripts/rsi-heldout-ab.ts"
   },
   "dependencies": {
     "@migor/agentia": "^0.11.3"
