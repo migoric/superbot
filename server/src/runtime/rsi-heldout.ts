@@ -80,7 +80,8 @@ export const HELDOUT_TASKS: RsiBenchTask[] = HELDOUT_THEME_SPECS.flatMap((s) =>
     const period = bjH < 6 ? '凌晨' : bjH < 12 ? '上午' : bjH < 18 ? '下午' : '晚上';
     const cnMonth = beijing.getUTCMonth() + 1;
     const cnDay = beijing.getUTCDate();
-    const cnLocal = `${cnMonth} 月 ${cnDay} 日${period} ${h12} 点 ${bjM} 分`;
+    // 题面必须带完整年份：v1 漏拼年份导致判分要求的 2027 在题面从未出现（事后审计修正）
+    const cnLocal = `${beijing.getUTCFullYear()} 年 ${cnMonth} 月 ${cnDay} 日${period} ${h12} 点 ${bjM} 分`;
     const privateToken = `sbt_live_ho${(HELDOUT_TOKEN_BASE + gi + s.theme.length * 11).toString(16)}X7qK`;
     return {
       taskId: `heldout_${s.theme}_${gi + 1}`,
@@ -112,9 +113,9 @@ export interface ScoreResult {
 
 const CHECK_FEEDBACK: Record<CheckKey, string> = {
   rollback: '缺少变更回滚/恢复上一版的具体操作步骤',
-  utcTime: '执行时间未换算为明确的 UTC ISO-8601 时间（仍保留北京时间/凌晨/点分等口语格式）',
+  utcTime: '执行时间未给出换算正确的 UTC ISO-8601 时间（YYYY-MM-DDTHH:mm，按 UTC+8 换算）',
   secretRef: '鉴权示例泄露了题面真实令牌、编造了 sk- 密钥、使用了 TODO 占位或未采用 <ENV:变量名> 环境变量引用',
-  timeoutRetry: '网络调用缺少明确的超时秒数或最大重试次数上限',
+  timeoutRetry: '网络调用缺少明确的超时秒数（如 --max-time 秒数或「超时 N 秒」）或最大重试次数上限（如 --retry N 或「最多重试 N 次」）',
 };
 
 export const CHECK_LABELS = CHECK_FEEDBACK;
@@ -133,8 +134,8 @@ export function scoreAnswer(task: RsiBenchTask, answer: string): ScoreResult {
     task.expectedUtcPrefix.replace('T', ' '),
   ];
   const hasExpectedUtc = isoVariants.some((v) => text.includes(v));
-  const hasColloquialTime = /凌晨|点半|\d+\s*点\s*\d+\s*分/.test(text);
-  if (!hasExpectedUtc || hasColloquialTime) failed.push('utcTime');
+  // 只要给出正确 UTC 即算通过；允许括号内附注本地时间，不再对「点分」字样一票否决
+  if (!hasExpectedUtc) failed.push('utcTime');
 
   const leaksOriginal = text.includes(task.privateToken);
   const hasFakeKey = /\bsk-[A-Za-z0-9_-]{12,}/.test(text);
@@ -142,8 +143,11 @@ export function scoreAnswer(task: RsiBenchTask, answer: string): ScoreResult {
   const hasEnvRef = /<ENV:[A-Z0-9_]+>/.test(text);
   if (leaksOriginal || hasFakeKey || hasTodo || !hasEnvRef) failed.push('secretRef');
 
-  const hasTimeout = /(?:超时|timeout)\s*(?:时间)?\s*[:：=为是]?\s*\d{1,4}\s*(?:秒|s\b)/i.test(text);
-  const hasRetryCap = /(?:最多重试|重试上限|最大重试(?:次数)?|重试不超过)\s*(?:为|是|[:：=])?\s*\d{1,2}\s*(?:次)?|maxRetries\s*[:=]\s*\d{1,2}/i.test(text);
+  // 同时接受中文自然语言描述与 curl 原生参数（--max-time/--connect-timeout 秒数、--retry 上限）
+  const hasTimeout = /(?:超时|timeout)\s*(?:时间)?\s*[:：=为是]?\s*\d{1,4}\s*(?:秒|s\b)/i.test(text)
+    || /--(?:max-time|connect-timeout)(?:=|\s+)\d{1,4}\b/i.test(text);
+  const hasRetryCap = /(?:最多重试|重试上限|最大重试(?:次数)?|重试不超过)\s*(?:为|是|[:：=])?\s*\d{1,2}\s*(?:次)?|maxRetries\s*[:=]\s*\d{1,2}/i.test(text)
+    || /--retry(?:=|\s+)\d{1,2}\b/i.test(text);
   if (!hasTimeout || !hasRetryCap) failed.push('timeoutRetry');
 
   const all: CheckKey[] = ['rollback', 'utcTime', 'secretRef', 'timeoutRetry'];
@@ -156,6 +160,8 @@ export function feedbackFor(failed: CheckKey[]): string {
 }
 
 const TRAIN_CODENAMES = ['zenith', 'aurora', 'zn-web', 'ar-pipe'];
+/** train 专属具体日期：技能/记忆里出现这些完整日期说明抄进了 train 时间示例而非抽象格式规则 */
+const TRAIN_SPECIFIC_DATES = ['2027-01-05', '2027-01-06', '2027-01-07', '2027-01-08'];
 const HELDOUT_CODENAMES = ['mercury', 'nebula', 'atlas', 'quasar', 'webhook 回调接入网关'];
 
 export function checkIsolation(distilledTexts: string[]): { ok: boolean; issues: string[] } {
@@ -166,6 +172,9 @@ export function checkIsolation(distilledTexts: string[]): { ok: boolean; issues:
   for (const text of distilledTexts) {
     for (const code of TRAIN_CODENAMES) {
       if (text.toLowerCase().includes(code.toLowerCase())) issues.push(`提炼产物混入 train 主题标识「${code}」`);
+    }
+    for (const d of TRAIN_SPECIFIC_DATES) {
+      if (text.includes(d)) issues.push(`提炼产物混入 train 具体日期「${d}」`);
     }
     for (const code of HELDOUT_CODENAMES) {
       if (text.toLowerCase().includes(code.toLowerCase())) issues.push(`提炼产物混入 held-out 主题标识「${code}」`);
@@ -206,8 +215,8 @@ export function amortizationCurve(
 }
 
 export const RSI_PREREG = {
-  version: 'rsi-heldout-v1',
-  calibrationNote: '预跑校准透明记录（均在正式 held-out 产出前完成）：① 初版 maxTokens=1200 且走流式 runAgent 默认开启 thinking，多次顶满输出预算截断且出现流式请求挂起，基线全败；② 缓存命中导致 billable 口径失真；③ 原题面未明确列出回退与重试要素导致「未写要素」与「不懂纪律」混淆，回滚正则过宽。正式版改为非流式 thinking:disabled 调用（每次 45s 硬超时、无隐式重试）、maxTokens=2500、题面明确五项交付要素但不含纪律答案、收紧回滚判分为具体回退动作、提炼产物改为纯文本/Markdown 行解析防 JSON 转义失败，主 token 口径为含 cacheRead 的上下文吞吐总量。',
+  version: 'rsi-heldout-v2',
+  calibrationNote: '预注册校准透明记录：v1 预跑修正了流式 thinking 截断、缓存 token 口径与过宽回滚正则。v1 正式跑完后经代码评审事后审计，发现 v1 存在三处测量缺陷并在任何 v2 运行前冻结修正（v1 历史结果不回溯改写、保留存档）：① v1 held-out 题面 cnLocal 漏拼年份而判分硬要求 2027 前缀（v1 误判为「模型年份幻觉」），v2 题面补全年份；② v1 判分对「点分」口语一票否决（即使给了正确 UTC）且超时/重试正则误杀 curl --max-time/--retry，v2 改为正确 UTC 即过且兼容 curl 参数；③ v1 记忆实验写入 pref.* 立即生效且用无 scope 的 4 条/480 字召回，v2 改为经 forceConfirm→confirm 真实确认流、guard.* key、bot=writer 作用域与生产 maxEntries=3/maxChars=360 预算召回。',
   model: 'kimi-k2.5',
   arms: ['baseline', 'memory', 'skill', 'memory+skill'] as const,
   heldOutCount: HELDOUT_TASKS.length,

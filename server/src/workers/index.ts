@@ -65,9 +65,18 @@ function workerMemoryLines(input: Record<string, unknown>, botId?: string): stri
     });
     const usable = recalled.injected.filter((e) => !e.key.startsWith('rule:'));
     if (usable.length === 0) return workerLoadedSkillLines();
+    const guards = usable.filter((e) => e.kind === 'guardrail' || e.key.startsWith('guard.'));
+    const prefs = usable.filter((e) => !(e.kind === 'guardrail' || e.key.startsWith('guard.')));
     return [
-      '用户长期偏好与相关事实（个人偏好与本次任务冲突时以本次明确要求为准；标注为「用户此前观点/主张」的仅供参考）：',
-      ...usable.map((e) => formatMemoryInjectionLine(e)),
+      ...(guards.length > 0
+        ? ['已确认的避坑经验（仅在本次任务相关时遵守，当前场景不适用或与本单明确要求冲突时可忽略）：', ...guards.map((e) => formatMemoryInjectionLine(e))]
+        : []),
+      ...(prefs.length > 0
+        ? [
+            '用户长期偏好与相关事实（个人偏好与本次任务冲突时以本次明确要求为准；标注为「用户此前观点/主张」的仅供参考）：',
+            ...prefs.map((e) => formatMemoryInjectionLine(e)),
+          ]
+        : []),
       ...workerLoadedSkillLines(),
     ];
   } catch {

@@ -154,12 +154,17 @@ export async function distillSkillProposal(
     '- 正文用简体中文（若用户原话为英文则对应英文），控制在 350–700 字，包含适用场景、编号标准执行步骤、避坑与收口纪律、3 条以内交付自检。',
   ];
 
+  // 调用方显式指定的技能名优先于模型命名（结构化与 Markdown 兜底两路一致）
+  const requestedName = input.nameHint ? cleanInline(input.nameHint, 40) : '';
+  const nameReqLine = requestedName ? `- 技能名称必须使用：「${requestedName}」（不要自行改名）；` : '';
+
   // 第一路：resultSchema 结构化提交（带 schema 强校验，不再有裸 JSON.parse 脆弱点）
   const structured = await deps.structured<{ name?: string; description?: string; triggers?: unknown; bodyMarkdown?: string }>(
     [
       '把下面这位用户最近几单「成功交付」的真实任务轨迹摘要，提炼成一份可跨任务复用的「专员手艺」技能文档（SKILL.md 正文），目标是让同类任务下次做得更稳、更省 token、更少踩坑。',
       '- ' + commonReqs.join('\n- '),
       '- triggers 给 3–6 个用户派活时常用的触发关键词（中文短语）；完成后通过 submit_result 提交结构化结果。',
+      nameReqLine,
       input.instruction ? `用户补充的提炼要求：${input.instruction}` : '',
       '',
       JSON.stringify(digests, null, 2),
@@ -176,7 +181,7 @@ export async function distillSkillProposal(
   let draft: SkillDraftParts | null = null;
   if (structured && typeof structured.bodyMarkdown === 'string' && structured.bodyMarkdown.trim().length >= 80) {
     draft = {
-      name: cleanInline(String(structured.name ?? ''), 40) || fallbackName,
+      name: requestedName || cleanInline(String(structured.name ?? ''), 40) || fallbackName,
       description: cleanInline(String(structured.description ?? ''), 120) || fallbackDesc,
       triggers: Array.isArray(structured.triggers) ? structured.triggers.filter((t): t is string => typeof t === 'string').map((t) => cleanInline(t, 20)).filter(Boolean).slice(0, 6) : fallbackTriggers,
       body: structured.bodyMarkdown.trim(),
@@ -191,9 +196,10 @@ export async function distillSkillProposal(
         '要求：',
         '- ' + commonReqs.join('\n- '),
         '- 严格按以下纯 Markdown 格式输出（不要用代码块包裹，不要输出 JSON）：',
-        '# 技能名（≤20字）',
+        requestedName ? `# ${requestedName}` : '# 技能名（≤20字）',
         '适用：一句话说明什么任务该用它',
         '正文（编号步骤 + 避坑纪律 + 交付自检）',
+        nameReqLine,
         input.instruction ? `用户补充的提炼要求：${input.instruction}` : '',
         '',
         JSON.stringify(digests, null, 2),
@@ -207,7 +213,7 @@ export async function distillSkillProposal(
     );
     if (mdRaw) {
       const parsed = parseMarkdownSkillDraft(mdRaw, fallbackName, fallbackDesc);
-      if (parsed) draft = { ...parsed, triggers: fallbackTriggers };
+      if (parsed) draft = { ...parsed, name: requestedName || parsed.name, triggers: fallbackTriggers };
     }
   }
 

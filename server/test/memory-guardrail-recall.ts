@@ -123,4 +123,64 @@ function guard(key: string, value: string, botId?: string) {
   ok('已取消任务即使有点踩也不触发避坑提炼', cancelledRes.reason === 'cancelled' && llmCalls === 2);
 }
 
+// 4. 零分词分支严格受 maxPins 约束（默认最多 2 条，显式 maxGuardrailPins=1 最多 1 条）
+{
+  const m4 = new MemorySystem({ file: ':memory:' });
+  for (let i = 1; i <= 4; i++) {
+    m4.writeFact(`guard.z${i}`, `交付前核对第${i}类检查项是否完整无误且附带来源`, 'inferred', 'test', {
+      kind: 'guardrail',
+      scope: { kind: 'bot', id: 'writer' },
+    });
+  }
+  const p1 = m4.recallPath('好', { maxEntries: 4, maxChars: 500, maxGuardrailPins: 1, scope: { botId: 'writer' } });
+  ok('零分词查询 maxGuardrailPins=1 时最多注入 1 条保底规矩', p1.injected.length === 1);
+  const pDef = m4.recallPath('好', { maxEntries: 4, maxChars: 500, scope: { botId: 'writer' } });
+  ok('零分词查询默认 maxGuardrailPins 时最多注入 2 条（与 README 承诺一致）', pDef.injected.length === 2);
+}
+
+// 5. 跨重启 source 持久去重、短备注（<4 字）原话保留、在途自动提炼并发裸点踩串行去重
+{
+  let llmCalls = 0;
+  let lastText = '';
+  const mem = new MemorySystem({
+    file: ':memory:',
+    extractor: {
+      extract: () => [],
+      async extractAsync(text, origin, _source, at) {
+        llmCalls += 1;
+        lastText = text;
+        await new Promise((r) => setTimeout(r, 20));
+        return [{ ...guard(`guard.extra.${llmCalls}`, '避坑规矩：按验收判据核对字数与格式后再输出'), origin, at, scope: { kind: 'bot', id: 'writer' } }];
+      },
+    },
+  });
+  const rt = { memory: mem, audit: { append: () => undefined } };
+  const baseRec = {
+    taskId: 'race-1',
+    status: 'succeeded',
+    spec: { options: { blackboard: { taskText: '写周报', botId: 'writer' } } },
+    result: { verification: { status: 'issues_found', mode: 'rules', issues: ['字数超出上限'] } },
+  };
+  // 并发：自动复盘在途时裸点踩排队，自动复盘已产出候选后不再重复烧模型
+  const [_, bareConcurrent] = await Promise.all([
+    autoLearnFromVerificationFailure(rt as never, baseRec, 'writer'),
+    autoLearnFromBareCriticism(rt as never, { taskId: 'race-1', botId: 'writer', record: baseRec }),
+  ]);
+  ok('自动复盘在途时并发裸点踩排队串行且不重复调模型', llmCalls === 1 && bareConcurrent.reason === 'already_processed');
+
+  // 带短备注的新信息不被 already_processed 吞掉，且原话进入材料
+  const shortRes = await autoLearnFromBareCriticism(rt as never, { taskId: 'race-1', botId: 'writer', note: '太长', record: baseRec });
+  ok('已自动提炼后带 1–3 字短备注点踩仍提炼且短备注原话进入材料', shortRes.learned && llmCalls === 2 && lastText.includes('「太长」'));
+
+  // 模拟重启：新 MemorySystem 实例已有同源持久化候选时直接拦截，不重复调模型
+  const memRestart = new MemorySystem({ file: ':memory:' });
+  memRestart.writeFact('guard.persisted', '交付前核对字数上限', 'inferred', 'verify-fail:persist-1', { kind: 'guardrail', scope: { kind: 'bot', id: 'writer' } });
+  let restartCalls = 0;
+  const memSpy = Object.assign(memRestart, { list: memRestart.list.bind(memRestart) });
+  const origWrite = memRestart.writePathAsync.bind(memRestart);
+  memRestart.writePathAsync = (async (...args: Parameters<typeof origWrite>) => { restartCalls += 1; return origWrite(...args); }) as typeof memRestart.writePathAsync;
+  await autoLearnFromVerificationFailure({ memory: memSpy, audit: { append: () => undefined } } as never, { ...baseRec, taskId: 'persist-1' }, 'writer');
+  ok('重启后按 source 持久去重拦截重复自动提炼', restartCalls === 0);
+}
+
 console.log(`\n${passed}/${passed} 项避坑记忆保底召回与裸点踩提炼用例通过`);

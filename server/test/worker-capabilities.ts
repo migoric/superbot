@@ -75,6 +75,12 @@ async function main(): Promise<void> {
   const opsPlan = planRoute('帮我打开邮件写一封测试邮件', bots);
   assert.equal(opsPlan.intent, 'ops', `含「打开」的界面操作仍应预判给妙手 ops，实际 ${opsPlan.intent}`);
 
+  // 5b. 明确「发/发送邮件」外发动作归妙手，不被裸「邮件」误伤成知微；写邮件仍归主笔
+  for (const text of ['帮我发送邮件给客户', '发邮件给张三', '把这份邮件发出去']) {
+    assert.equal(planRoute(text, bots).intent, 'ops', `「${text}」应预判给妙手 ops，实际 ${planRoute(text, bots).intent}`);
+  }
+  assert.equal(planRoute('写一封发送给客户的邮件报价', bots).intent, 'writer', '写一封发送给客户的邮件属于写稿，应归主笔');
+
   // 6. Router system 与菜单边界同步
   const { ROUTER_WORKER_SUMMARY_LINES } = await import('../src/workers/tool-menus.js');
   const routerSys = ROUTER_SYSTEM(false);
@@ -83,6 +89,13 @@ async function main(): Promise<void> {
   }
   assert.ok(routerSys.includes('纯文本通道不挂工具'), 'ROUTER_SYSTEM 应说明 translator 不挂工具');
   assert.ok(routerSys.includes('不挂网页检索或 bash'), 'ROUTER_SYSTEM 应说明 writer 不挂网页检索或 bash');
+
+  // 6b. Router 顶层真实装配出免审批 read_text_file（给 0 工具的 translator 读取文件原文备料）
+  const { buildRouter } = await import('../src/router/router.js');
+  const routerApp = await buildRouter();
+  const rtf = routerApp.tools.find((t) => t.name === 'read_text_file');
+  assert.ok(rtf && rtf.approval !== 'required', 'Router 顶层必须挂载免审批只读的 read_text_file');
+  assert.ok(routerApp.tools.filter((t) => t.name === 'read_text_file').length === 1, 'read_text_file 不得在 Router 菜单重复');
 
   console.log('✓ 专员菜单正交（4 通道签名互异、能力级引用全部真实存在、prompt 与菜单一致）');
   console.log('✓ 双路由器口径一致（邮件成稿预判 writer，界面动作仍预判 ops）');

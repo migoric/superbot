@@ -13,8 +13,9 @@ import { taskSpaceOfRecord } from '../tasks/task-space.js';
 import type { MemoryScope } from './types.js';
 
 const inflightTasks = new Set<string>();
-const inflightVerifyTasks = new Set<string>();
-/** 已跑过 guardrail 提炼的任务（防「验收失败自动提炼 + 用户再点裸👎」对同一任务重复调模型蒸馏） */
+/** guardrail 提炼按 taskId 串行：裸点踩遇到在途自动复盘时排队而不是直接丢弃，出锁后再判去重 */
+const verifyLocks = new Map<string, Promise<unknown>>();
+/** 本进程已成功产出 guardrail 候选的任务（无产出/失败不标记，允许后续带新证据的点踩重试） */
 const guardrailDistilledTasks = new Set<string>();
 
 function markGuardrailDistilled(taskId: string): void {
@@ -23,6 +24,27 @@ function markGuardrailDistilled(taskId: string): void {
     const oldest = guardrailDistilledTasks.values().next().value;
     if (oldest === undefined) break;
     guardrailDistilledTasks.delete(oldest);
+  }
+}
+
+/** 跨重启持久去重：待确认区或已生效区已存在该任务来源的未撤销记忆时，不再重复调模型 */
+function hasPersistedGuardrailSource(memory: SuperdeskRuntime['memory'], taskId: string): boolean {
+  const sources = new Set([`verify-fail:${taskId}`, `feedback-down:${taskId}`]);
+  return memory.list({ limit: 2_000 }).some((e) => !e.revoked && sources.has(e.source));
+}
+
+async function runExclusiveVerify<T>(taskId: string, fn: () => Promise<T>): Promise<T> {
+  const prev = verifyLocks.get(taskId) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const tail = prev.catch(() => undefined).then(() => gate);
+  verifyLocks.set(taskId, tail);
+  await prev.catch(() => undefined);
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (verifyLocks.get(taskId) === tail) verifyLocks.delete(taskId);
   }
 }
 
@@ -149,39 +171,39 @@ export async function autoLearnFromVerificationFailure(
   botIdHint?: string,
 ): Promise<void> {
   const taskId = String(rec.taskId ?? '');
-  if (!taskId || inflightVerifyTasks.has(taskId) || guardrailDistilledTasks.has(taskId)) return;
+  if (!taskId || guardrailDistilledTasks.has(taskId) || hasPersistedGuardrailSource(rt.memory, taskId)) return;
   const built = buildVerificationFailureMaterial(rec);
   if (!built) return;
-  inflightVerifyTasks.add(taskId);
-  try {
-    const r = await rt.memory.writePathAsync(built.material, 'inferred', `verify-fail:${taskId}`, {
-      persistPending: true,
-      gateClaims: true,
-      forceConfirm: true,
-      kind: 'guardrail',
-      scope: autoScopeForTask(rec, botIdHint),
-    });
-    markGuardrailDistilled(taskId);
-    if (r.needConfirm.length > 0) {
-      rt.audit.append({
-        traceId: taskId,
-        actor: 'system',
-        action: `根据验收未通过项沉淀避坑规矩候选：待确认 ${r.needConfirm.length} 条（确认前不注入）`,
-        decision: 'record',
-        detail: {
-          taskId,
-          written: 0,
-          pending: r.needConfirm.length,
-          issues: built.issues.slice(0, 5),
-          origin: 'inferred',
-        },
+  await runExclusiveVerify(taskId, async () => {
+    if (guardrailDistilledTasks.has(taskId) || hasPersistedGuardrailSource(rt.memory, taskId)) return;
+    try {
+      const r = await rt.memory.writePathAsync(built.material, 'inferred', `verify-fail:${taskId}`, {
+        persistPending: true,
+        gateClaims: true,
+        forceConfirm: true,
+        kind: 'guardrail',
+        scope: autoScopeForTask(rec, botIdHint),
       });
+      if (r.needConfirm.length > 0 || r.written.length > 0) {
+        markGuardrailDistilled(taskId);
+        rt.audit.append({
+          traceId: taskId,
+          actor: 'system',
+          action: `根据验收未通过项沉淀避坑规矩候选：待确认 ${r.needConfirm.length} 条（确认前不注入）`,
+          decision: 'record',
+          detail: {
+            taskId,
+            written: 0,
+            pending: r.needConfirm.length,
+            issues: built.issues.slice(0, 5),
+            origin: 'inferred',
+          },
+        });
+      }
+    } catch {
+      // 记忆沉淀失败绝不影响任务终态与交付
     }
-  } catch {
-    // 记忆沉淀失败绝不影响任务终态与交付
-  } finally {
-    inflightVerifyTasks.delete(taskId);
-  }
+  });
 }
 
 export interface BareCriticismResult {
@@ -191,53 +213,58 @@ export interface BareCriticismResult {
 }
 
 /**
- * 用户只点👎、未写文字意见（或文字不足 4 字）时：
- * - 若该任务已有客观验收未通过子项（verification.issues）或明显打转信号（struggle.notable），把「用户明确不满意」与这些证据合并提炼 guardrail；
+ * 用户点👎且未写说明（或说明不足 4 字）时：
+ * - 若该任务已有客观验收未通过子项（verification.issues）或明显打转信号（struggle.notable），把「用户明确不满意」（及短备注原话）与证据合并提炼 guardrail；
  * - 若没有任何客观失败证据，不凭空让模型编避坑规矩（避免浪费模型调用与制造泛泛套话），仅保留反馈账本中的点踩记录；
- * - 与验收失败自动提炼共用 taskId 去重；产物一律 origin=inferred、kind=guardrail、forceConfirm 待确认。
+ * - 纯裸点踩与验收失败自动提炼按 taskId 去重（含重启后按 source 持久去重）；带短备注的新信息不因前序自动提炼而被丢弃。
  */
 export async function autoLearnFromBareCriticism(
   rt: SuperdeskRuntime,
-  input: { taskId: string; botId?: string; spaceId?: string; record: Record<string, unknown> },
+  input: { taskId: string; botId?: string; spaceId?: string; note?: string; record: Record<string, unknown> },
 ): Promise<BareCriticismResult> {
   const taskId = input.taskId.trim();
   if (!taskId) return { learned: false, pendingCount: 0, reason: 'missing_task_id' };
   if (String(input.record.status) === 'cancelled') return { learned: false, pendingCount: 0, reason: 'cancelled' };
-  if (inflightVerifyTasks.has(taskId) || guardrailDistilledTasks.has(taskId)) {
+  const shortNote = (input.note ?? '').trim().slice(0, 60);
+  if (!shortNote && (guardrailDistilledTasks.has(taskId) || hasPersistedGuardrailSource(rt.memory, taskId))) {
     return { learned: false, pendingCount: 0, reason: 'already_processed' };
   }
   const built = buildVerificationFailureMaterial(input.record);
   if (!built) return { learned: false, pendingCount: 0, reason: 'no_failure_evidence' };
 
-  inflightVerifyTasks.add(taskId);
-  try {
-    const material = [
-      '【用户对本次交付明确点了「不满意/需要返工」，但未附文字说明；请结合下列客观验收疑点或过程异常复盘，不要把点踩本身记成用户偏好】',
-      built.material,
-    ].join('\n');
-    const r = await rt.memory.writePathAsync(material, 'inferred', `feedback-down:${taskId}`, {
-      persistPending: true,
-      gateClaims: true,
-      forceConfirm: true,
-      kind: 'guardrail',
-      scope: autoScopeForTask(input.record, input.botId),
-    });
-    markGuardrailDistilled(taskId);
-    if (r.needConfirm.length > 0) {
-      rt.audit.append({
-        traceId: taskId,
-        actor: 'system',
-        action: `裸点踩结合客观失败证据沉淀避坑规矩候选：待确认 ${r.needConfirm.length} 条（确认前不注入）`,
-        decision: 'record',
-        detail: { taskId, pending: r.needConfirm.length, issues: built.issues.slice(0, 5), origin: 'inferred' },
-      });
+  return runExclusiveVerify(taskId, async () => {
+    if (!shortNote && (guardrailDistilledTasks.has(taskId) || hasPersistedGuardrailSource(rt.memory, taskId))) {
+      return { learned: false, pendingCount: 0, reason: 'already_processed' as const };
     }
-    return { learned: r.needConfirm.length > 0, pendingCount: r.needConfirm.length };
-  } catch {
-    return { learned: false, pendingCount: 0 };
-  } finally {
-    inflightVerifyTasks.delete(taskId);
-  }
+    try {
+      const material = [
+        shortNote
+          ? `【用户对本次交付点了「不满意/需要返工」并补充短备注，请结合其意见与下列客观验收疑点复盘，不要把点踩本身记成用户偏好】\n用户点踩短备注原话：「${shortNote}」`
+          : '【用户对本次交付明确点了「不满意/需要返工」，但未附文字说明；请结合下列客观验收疑点或过程异常复盘，不要把点踩本身记成用户偏好】',
+        built.material,
+      ].join('\n');
+      const r = await rt.memory.writePathAsync(material, 'inferred', `feedback-down:${taskId}`, {
+        persistPending: true,
+        gateClaims: true,
+        forceConfirm: true,
+        kind: 'guardrail',
+        scope: autoScopeForTask(input.record, input.botId),
+      });
+      if (r.needConfirm.length > 0 || r.written.length > 0) markGuardrailDistilled(taskId);
+      if (r.needConfirm.length > 0) {
+        rt.audit.append({
+          traceId: taskId,
+          actor: 'system',
+          action: `点踩结合客观失败证据沉淀避坑规矩候选：待确认 ${r.needConfirm.length} 条（确认前不注入）`,
+          decision: 'record',
+          detail: { taskId, pending: r.needConfirm.length, issues: built.issues.slice(0, 5), origin: 'inferred' },
+        });
+      }
+      return { learned: r.needConfirm.length > 0, pendingCount: r.needConfirm.length };
+    } catch {
+      return { learned: false, pendingCount: 0 };
+    }
+  });
 }
 
 export async function autoLearnFromFeedbackNote(

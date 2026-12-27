@@ -447,7 +447,8 @@ export class MemorySystem {
       const fallback: MemoryEntry[] = [];
       let usedChars = 0;
       for (const e of poolForPins) {
-        if (fallback.length >= maxEntries) break;
+        // 零分词分支同样受 maxPins 约束（不能只按 maxEntries 放行整池保底规矩）
+        if (fallback.length >= maxPins) break;
         if (usedChars + e.value.length > maxChars) continue;
         fallback.push({ ...e });
         usedChars += e.value.length;

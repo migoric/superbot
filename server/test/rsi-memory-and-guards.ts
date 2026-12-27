@@ -225,6 +225,19 @@ async function main(): Promise<void> {
       text: (async () => '# 新闻周报手艺\n适用：整理每周行业动态\n\n## 标准步骤\n1. 先用 web_search 检索本周权威来源，再用 fetch_webpage 核对原文发布时间。\n2. 按主题聚类去重，每条附来源链接与日期。\n\n## 自检\n核对三条要点齐全。') as never,
     });
     ok('结构化失败后可走纯 Markdown 文本兜底生成 draft（仍 draft 待人审）', !('error' in mdProp) && mdProp.skill.status === 'draft' && mdProp.skill.name === '新闻周报手艺' && mdProp.content.includes('web_search') && !mdProp.content.includes('帮我整理本周 AI 新闻周报'));
+
+    // nameHint 显式指定名优先于模型自拟名（结构化与 Markdown 两路一致）
+    const namedStructured = await distillSkillProposal({ records: fakeRecords, skillIds: ['task_ok_1'], nameHint: '指定周报手艺' }, st, {
+      structured: (async () => ({ name: '模型自拟名', description: '测试', triggers: ['周报'], bodyMarkdown: '## 标准步骤\n1. 先核对数据来源与截止时间。\n2. 按主题归类并逐条标注出处。\n3. 最后检查字数与结构完整性。'.repeat(2) })) as never,
+      text: (async () => null) as never,
+    });
+    ok('结构化路径 nameHint 优先于模型返回的 name', !('error' in namedStructured) && namedStructured.skill.name === '指定周报手艺');
+
+    const namedMd = await distillSkillProposal({ records: fakeRecords, skillIds: ['task_ok_1'], nameHint: '指定Markdown手艺' }, st, {
+      structured: (async () => undefined) as never,
+      text: (async () => '# 模型Markdown标题\n适用：整理周报\n\n' + '## 标准步骤\n1. 先核对来源链接与发布时间是否真实可查。\n2. 按主题聚类去重并标注引用出处。\n3. 最后核对结构与字数是否满足交付要求。'.repeat(2)) as never,
+    });
+    ok('Markdown 兜底路径 nameHint 优先于 # 标题', !('error' in namedMd) && namedMd.skill.name === '指定Markdown手艺');
   }
 
   // ---------- 7. queue 串行与重启恢复 + steer 材料提取 ----------

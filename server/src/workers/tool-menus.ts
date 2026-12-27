@@ -40,7 +40,7 @@ export const WORKER_TOOL_MENUS: Record<WorkerChannel, readonly string[]> = {
 export const ROUTER_WORKER_SUMMARY_LINES: readonly string[] = [
   '- researcher 专员（找事实通道）：查资料、深度调研、找本机文件、搜文件内容、读本地材料、汇总 git 改动（挂 web_search / fetch_webpage / find_files / search_text / read_text_file / list_directory / git_changes / 只读 bash 与技能 SOP）。派网页调研让它自己用 web_search，不要指定一串 RSS 地址逐个抓。',
   '- writer 专员（素材成稿通道）：把已有素材写成成品文本（邮件、摘要、周报、润色；只读本地素材文件与 git 改动，不挂网页检索或 bash——需要外部事实时你先查清或先派 researcher 再把素材放进 brief）。',
-  '- translator 专员（纯文本翻译通道）：翻译与译成目标语言润色（纯文本通道不挂工具，text 里必须直接带原文文本而非本地文件路径，文件原文请先读出再放入 text）。',
+  '- translator 专员（纯文本翻译通道）：翻译与译成目标语言润色（纯文本通道不挂工具，text 里必须直接带原文文本而非本地文件路径；用户给文件路径时你先自己用 read_text_file 读出原文再放入 text）。',
   '- delegate 专员（自建助手纯文本 SOP 通道）：把纯文本活交给用户新建的助手，botId 取自下方名单；只加载技能 SOP，不能读本地文件、跑命令或抓网页。',
 ];
 

@@ -158,9 +158,11 @@ function planCore(text: string, bots: BotDef[]): RoutePlan {
   const ops = find('ops');
   const coder = find('coder');
 
-  // 与 router.ts 判断规则 1 对齐：只有明确的界面动作动词才预预判给妙手 screen_*；
-  // 裸「邮件」词不再进 ops（写邮件/润色邮件应落 writer，与 router.ts 规则 4 一致），「打开邮件…」仍由「打开」命中 ops。
-  if (ops && /打开|点击|点开|填写|窗口|截图/.test(text)) {
+  // 与 router.ts 判断规则 1 对齐：界面动作动词或明确的「发/发送邮件」外发动作归妙手；
+  // 裸「邮件」词不进 ops（写邮件/润色邮件落 writer）；「写一封发送给客户的邮件」因含写稿意图仍落 writer。
+  const wantsEmailSend = /发邮件|发送邮件|发出邮件|发送.{0,4}邮件|把.{0,4}邮件发|邮件.{0,4}发出去/.test(text);
+  const isEmailDrafting = /写邮件|写一封[^，。；\n]{0,10}邮件|起草[^，。；\n]{0,6}邮件|润色|改写|修改措辞/.test(text);
+  if (ops && (/打开|点击|点开|填写|窗口|截图/.test(text) || (wantsEmailSend && !isEmailDrafting))) {
     return plan(text, [stepOf(ops)], 'ops');
   }
   if (coder && /代码|bug|修复|报错|重构|脚本|函数|接口|组件|编译|测试|仓库|repo|coding/i.test(text)) {

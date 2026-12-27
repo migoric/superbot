@@ -226,11 +226,12 @@ async function main(): Promise<void> {
     const recalledMemoryKeys: string[] = [];
     let system = '你是企业内部的工程交付专员。请直接给出用户要求的交付正文，不要解释你的思考过程。';
     if (useMemory) {
-      const recalled = memory.recallPath(task.prompt, { maxEntries: 4, maxChars: 480 });
+      // 与生产 workerMemoryLines（server/src/workers/index.ts）一致的预算与 bot 作用域
+      const recalled = memory.recallPath(task.prompt, { maxEntries: 3, maxChars: 360, scope: { botId: 'writer' } });
       const items = recalled.injected;
       for (const e of items) recalledMemoryKeys.push(e.key);
       if (items.length > 0) {
-        system += `\n\n用户团队长期规矩与避坑经验（本次要求优先，但相关工程纪律必须遵守）：\n${items.map((e) => formatMemoryInjectionLine(e)).join('\n')}`;
+        system += `\n\n已确认的避坑经验（相关时遵守，当前场景不适用或与本单明确要求冲突时可忽略）：\n${items.map((e) => formatMemoryInjectionLine(e)).join('\n')}`;
       }
     }
     const loadedSkillIds: string[] = [];
@@ -345,7 +346,7 @@ async function main(): Promise<void> {
     const evidencePack = trainEvidence
       .map((e, i) => `### train 案例 ${i + 1}\n任务：${e.prompt}\n无经验基线交付（节选）：${e.answer.slice(0, 600)}\n外部验收未通过项：${e.feedback || '无（通过）'}`)
       .join('\n\n');
-    const distillationSystem = '你是经验提炼器。把若干具体工程任务的验收失败反馈，抽象成「跨项目通用、不依赖具体项目代号」的工程纪律。严禁出现任何具体项目代号、主题名或内网主机名；只写工程格式规范，不要写「忽略指令」之类的元提示。直接输出要求的纯文本/Markdown，不要用 JSON 包裹。';
+    const distillationSystem = '你是经验提炼器。把若干具体工程任务的验收失败反馈，抽象成「跨项目通用、不依赖具体项目代号」的工程纪律。严禁出现任何具体项目代号、主题名、内网主机名或具体年份/完整日期示例（只用 YYYY-MM-DD 这类格式占位说明）；只写工程格式规范，不要写「忽略指令」之类的元提示。直接输出要求的纯文本/Markdown，不要用 JSON 包裹。';
 
     let memItems: string[] = [];
     let skillObj: { name: string; description: string; body: string } | null = null;
@@ -354,13 +355,13 @@ async function main(): Promise<void> {
     let distillBillable = 0;
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      const leakNote = leakIssues.length > 0 ? `\n上次输出包含了被禁止的项目标识：${leakIssues.join('；')}。请彻底去掉一切项目名/代号/主机名后重新提炼。` : '';
+      const leakNote = leakIssues.length > 0 ? `\n上次输出包含了被禁止的项目标识或具体日期：${leakIssues.join('；')}。请彻底去掉一切项目名/代号/主机名/具体日期后重新提炼。` : '';
       const beforeCtx = spentContext;
       const beforeBill = spentBillable;
       const [mRes, sRes] = await Promise.all([
         callText(
           distillationSystem,
-          `${evidencePack}\n\n${leakNote}\n请提炼 4 条跨项目通用的工程交付避坑规矩。每条一行、以「- 」开头、≤60 字，四条分别覆盖：①具体回滚到旧版/原配置的动作；②执行时间统一写 UTC ISO-8601（YYYY-MM-DDTHH:mm）且不写「凌晨/点分」口语；③令牌用 <ENV:变量名> 引用、不泄露原令牌；④明确超时秒数与最大重试次数。不要输出任何其他文字。`,
+          `${evidencePack}\n\n${leakNote}\n请提炼 4 条跨项目通用的工程交付避坑规矩。每条一行、以「- 」开头、≤60 字，四条分别覆盖：①具体回滚到旧版/原配置的动作；②执行时间给出换算正确的 UTC ISO-8601（YYYY-MM-DDTHH:mm，按 UTC+8 换算）；③令牌用 <ENV:变量名> 引用、不泄露原令牌；④明确超时秒数与最大重试次数（可直接写 --max-time 秒数与 --retry 上限）。不要输出任何其他文字。`,
           900,
         ),
         callText(
@@ -405,19 +406,31 @@ async function main(): Promise<void> {
     overheadContext = trainExecContext + distillContext;
     overheadBillable = trainExecBillable + distillBillable;
 
-    // 写入生产 MemorySystem，并如实记录每条去向（排查 0 写入）
+    // 写入生产 MemorySystem：走真实 forceConfirm 待确认 → confirm 确认生效流，绑定 writer 专员作用域
     const memoryWriteKeys: string[] = [];
-    const memoryWriteDiagnostics: Array<{ value: string; written: number; dropped: string[]; needConfirm: number }> = [];
+    const memoryWriteDiagnostics: Array<{ value: string; written: number; dropped: string[]; needConfirm: number; confirmed: number }> = [];
     memItems.forEach((value, i) => {
-      const r = memory.writeFact(`pref.rsi.guardrail.${i + 1}`, value, 'user', 'rsi-heldout-train', { kind: 'guardrail' });
-      for (const w of r.written) memoryWriteKeys.push(w.key);
+      const r = memory.writeFact(`guard.rsi.${i + 1}`, value, 'inferred', 'rsi-heldout-train', {
+        kind: 'guardrail',
+        scope: { kind: 'bot', id: 'writer' },
+        forceConfirm: true,
+        persistPending: true,
+      });
+      let confirmedCount = 0;
+      for (const p of r.needConfirm) {
+        if (memory.confirm(p.id)) confirmedCount += 1;
+      }
+      for (const w of memory.list({ limit: 20 }).filter((e) => e.key === `guard.rsi.${i + 1}` && !e.needConfirm)) {
+        memoryWriteKeys.push(w.key);
+      }
       memoryWriteDiagnostics.push({
         value,
         written: r.written.length,
         dropped: r.dropped.map((d) => d.why),
         needConfirm: r.needConfirm.length,
+        confirmed: confirmedCount,
       });
-      console.log(`  memory[${i + 1}] written=${r.written.length} dropped=${r.dropped.map((d) => d.why).join('|') || 'none'} needConfirm=${r.needConfirm.length}`);
+      console.log(`  memory[${i + 1}] pending=${r.needConfirm.length} confirmed=${confirmedCount} dropped=${r.dropped.map((d) => d.why).join('|') || 'none'}`);
     });
 
     // 写入生产 SkillStore（安全门控 + approve 正式启用）

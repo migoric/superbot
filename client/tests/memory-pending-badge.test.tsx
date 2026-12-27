@@ -53,5 +53,6 @@ test("手机管理列表长期记忆入口直接露出待确认数量与提示",
   await app.press("id:phone-nav-manage");
   await app.waitFor("id:phone-manage-row-memory");
   await app.waitUntil(() => app.texts().includes("2 条待确认"));
-  expect(app.texts()).toContain("有自动沉淀的经验等你确认，确认后才生效");
+  expect(app.texts()).toContain("查看、补充或撤销已记住的内容");
+  expect(app.texts()).not.toContain("有自动沉淀的经验等你确认，确认后才生效");
 });

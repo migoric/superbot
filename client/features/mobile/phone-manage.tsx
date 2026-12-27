@@ -701,7 +701,7 @@ export function PhoneManage() {
                   tint="text-amber-700"
                   bg={dark() ? "rgba(245,182,109,0.18)" : "#fbeedd"}
                   title="长期记忆"
-                  sub={pendingMemoryCount() > 0 ? "有自动沉淀的经验等你确认，确认后才生效" : "查看、补充或撤销已记住的内容"}
+                  sub="查看、补充或撤销已记住的内容"
                   right={memoryData() !== null ? (pendingMemoryCount() > 0 ? `${pendingMemoryCount()} 条待确认` : `${memoryData()?.count ?? 0} 条`) : undefined}
                   testID="phone-manage-row-memory"
                   onPress={() => openPhoneManageSubpage("memory")}

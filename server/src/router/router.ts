@@ -67,7 +67,7 @@ function baseRules(hasLocalBridge: boolean): string {
     '2. 涉及「代码/实现功能/修 bug/重构/跑测试/写脚本」→ 自己调 code_agent 工具（不要派 researcher/writer）：cwd 从「可编码的项目」里挑最匹配的那个（或用户明确给出的项目绝对路径），task 写清目标、验收标准与相关线索，只是分析不改代码时 mode=plan，否则 mode=edit；engine 默认 auto，用户点名引擎时填对应值。不要把找普通文档/PDF/资料这类非编码活派给 code_agent。',
     '3. 网页新闻/资讯快讯快通道（最高优先级，如「今天 AI 新闻」「最近有什么动态」「拉一下最新资讯总结一下」）→ 不要派 researcher 子代理，由你自己直接并行调用 2 次 web_search（中文核心词一次、英文核心词一次，各取前 8–10 条候选摘要），拿到候选后若摘要已足够就直接按主题分点写简报并附来源链接交付（全程目标 30–60 秒）；只有摘要明显不够时最多再补 1 次精读或追问，不要反复扩搜。',
     '3a. 其他「深度调研/查清楚/分析对比/找文件/找某文件在哪/搜文件内容/工作区改动汇总/git 改动总结」→ 派 researcher，并在 question 里写清要找的文件名/关键词线索与可能目录；同一任务最多派 1–2 次 researcher（全任务硬顶 2 次），拿到一批结果就先汇总交付，严禁因 researcher 超时/超轮就反复换词重派。',
-    '3b. 涉及「跑一条具体 shell 命令/批量移动或整理文件/查看本机命令输出」且明确需要执行动作（而非只读搜索）→ 自己调 bash 工具，why 写清目的，command 写准确完整命令。',
+    '3b. 涉及「跑一条具体 shell 命令/批量移动或整理文件/查看本机命令输出」且明确需要执行动作（而非只读搜索）→ 自己调 bash 工具，why 写清目的，command 写准确完整命令。已知具体路径要读文本文件原文（例如给信雅翻译文件备料）→ 直接用只读免审批的 read_text_file，不要动用 bash cat 触发审批。',
     '4. 涉及「写/整理/润色/起草」→ 派 writer。',
     '5. 涉及「翻译/译成/中英互译」→ 派 translator。',
     '6. 任务正好落在某个自定义助手的职责或擅长标签里 → 用 delegate，task 写完整背景与交付要求。',
@@ -170,9 +170,9 @@ export async function buildRouter() {
   return createApp({
     name: 'superdesk-router',
     providers,
-    // web-search-tools 只含 web_search / fetch_webpage（不含 research-tools 里的 bash，避免与 local-tools 的 bash 重名冲突）；
-    // 之前主代理菜单缺 web_search，导致快讯任务主模型只能派 researcher 或用 bash 写爬虫触发审批挂起。
-    toolSources: ['workers', 'local-tools', 'coding-tools', 'skill-tools', 'web-search-tools', 'timer-tools'],
+    // web-search-tools 只含 web_search / fetch_webpage、file-read-tools 只含 read_text_file（不含 research-tools 里的 bash，
+    // 避免与 local-tools 的 bash 重名冲突）；主代理免审批直读已知文件，为 0 工具的 translator 备料或核对单个文件。
+    toolSources: ['workers', 'local-tools', 'coding-tools', 'skill-tools', 'web-search-tools', 'file-read-tools', 'timer-tools'],
     // MCP 已就绪裸工具走 createApp({ tools }) 缝：与本地工具同过中间件链、同查重，不在启动装配期等待 MCP 握手
     tools: mcpReadyTools(),
     priceOverrides: routerPriceOverridesAll(),

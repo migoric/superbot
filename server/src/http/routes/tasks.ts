@@ -228,11 +228,12 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
           taskText: titleOfRecord(cur as unknown as Record<string, unknown>),
         }).catch(() => undefined);
       } else if (body.rating === 'down') {
-        // 只点👎没写文字：若有验收疑点/打转证据则合并提炼待确认避坑规矩；与自动失败复盘按 taskId 去重
+        // 裸点👎或极短说明（1–3 字，如「太长」「错了」）：有验收疑点/打转证据时合并提炼，短备注原话不丢弃
         void autoLearnFromBareCriticism(runtime(), {
           taskId: id,
           ...(botId ? { botId } : {}),
           spaceId,
+          ...(note ? { note } : {}),
           record: cur as unknown as Record<string, unknown>,
         }).catch(() => undefined);
       }

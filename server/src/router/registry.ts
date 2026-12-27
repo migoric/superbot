@@ -12,6 +12,7 @@ import { CodingTools } from '../workers/coding.js';
 import { ResearchTools } from '../tools/research-tools.js';
 import { SkillTools } from '../tools/skill-tools.js';
 import { WebSearchTools } from '../tools/web-search-tools.js';
+import { FileReadTools } from '../tools/file-read-tools.js';
 import { TimerTools } from '../tools/timer-tools.js';
 
 export const providers: Provider[] = [
@@ -21,5 +22,6 @@ export const providers: Provider[] = [
   { provide: 'research-tools', useClass: ResearchTools },
   { provide: 'skill-tools', useClass: SkillTools },
   { provide: 'web-search-tools', useClass: WebSearchTools },
+  { provide: 'file-read-tools', useClass: FileReadTools },
   { provide: 'timer-tools', useClass: TimerTools },
 ];
