@@ -32,6 +32,55 @@ export interface StructuredCompleteOptions<S extends JsonSchema> {
   fallbackModels?: string[];
 }
 
+type StreamParams = Parameters<ModelClient['messages']['stream']>[0];
+type StreamHandle = ReturnType<ModelClient['messages']['stream']>;
+
+/**
+ * 给结构化提交客户端包一层「关闭 thinking」保护（仅 Anthropic 协议）：
+ * - 部分 Anthropic 兼容网关默认开启思考，700–900 的小 maxTokens 会被思考块吃光，导致 submit_result / 正文都没产出；
+ * - 显式带 `thinking: { type: 'disabled' }` + `temperature: 0.6`（非思考模式原生温度），agentia 适配器会把额外字段透传进请求体；
+ * - 若上游拒绝扩展字段（HTTP 400 或报文提及 thinking/temperature），去掉这两个扩展字段、
+ *   把 max_tokens 提到 ≥4096 给思考留空间后自动重发一次（与 router/deliberate.ts 已验证策略一致）。
+ */
+export function withNonThinkingGuard(client: ModelClient, protocol: ModelProtocol): ModelClient {
+  if (protocol !== 'anthropic') return client;
+  return {
+    messages: {
+      stream(params: StreamParams): StreamHandle {
+        const guarded = {
+          ...params,
+          thinking: { type: 'disabled' },
+          temperature: 0.6,
+        } as unknown as StreamParams;
+        const inner = client.messages.stream(guarded);
+        const textCbs: Array<(d: string) => void> = [];
+        return {
+          on(event: 'text', cb: (delta: string) => void): void {
+            if (event === 'text') textCbs.push(cb);
+            inner.on(event, cb);
+          },
+          async finalMessage() {
+            try {
+              return await inner.finalMessage();
+            } catch (err) {
+              if (params.signal?.aborted) throw err;
+              const status = typeof (err as { status?: unknown })?.status === 'number' ? (err as { status: number }).status : undefined;
+              const msg = err instanceof Error ? err.message : String(err);
+              if (status !== 400 && !/thinking|temperature/i.test(msg)) throw err;
+              const retryInner = client.messages.stream({
+                ...params,
+                max_tokens: Math.max(params.max_tokens, 4_096),
+              });
+              for (const cb of textCbs) retryInner.on('text', cb);
+              return retryInner.finalMessage();
+            }
+          },
+        };
+      },
+    },
+  };
+}
+
 /** 从纯文本里提取第一个平衡的 JSON 对象（字符串内引号/转义感知），失败返回 undefined */
 function extractFirstJsonObject(raw: string): unknown {
   const start = raw.indexOf('{');
@@ -67,12 +116,13 @@ export async function completeStructured<T, S extends JsonSchema = JsonSchema>(
   opts: StructuredCompleteOptions<S>,
 ): Promise<T | undefined> {
   const timeoutMs = Math.max(2_000, opts.timeoutMs ?? 30_000);
-  const client = opts.client ?? createConfiguredModelClient({
+  const rawClient = opts.client ?? createConfiguredModelClient({
     protocol: opts.protocol,
     baseURL: opts.baseURL,
     apiKey: opts.apiKey,
     timeoutMs,
   });
+  const client = withNonThinkingGuard(rawClient, opts.protocol ?? 'anthropic');
   const ac = new AbortController();
   const onCallerAbort = (): void => ac.abort();
   if (opts.signal) {
@@ -91,8 +141,9 @@ export async function completeStructured<T, S extends JsonSchema = JsonSchema>(
       tools: [],
       resultSchema: opts.schema as TypedSchema<T>,
       maxTokens: opts.maxTokens ?? 1_200,
-      maxIterations: 5,
-      retry: { maxAttempts: 2 },
+      // submit_result 正常 1–2 轮即可完成；引擎单次尝试（适配器 maxRetries 已为 0），失败走下方文本兜底而非叠着重试烧预算
+      maxIterations: 3,
+      retry: { maxAttempts: 1 },
       signal: ac.signal,
       runName: 'structured-complete',
       systemVersion: 'structured-v1',
