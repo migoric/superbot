@@ -2,38 +2,38 @@ import { cleanup, createMotion, effect, mount, Notifications, platform, signal, 
 import { Application, GlobalShortcut, Tray, Window } from "nsh/desktop";
 import { Button as BaseButton, HoverCard, ResizablePanel, ResizablePanelGroup, TitleBar } from "nsh/base";
 import hexagonIcon from "./assets/icons/hexagon.svg";
-import { API_BASE } from "./features/core/api";
+import { API_BASE } from "./features/core/api/client";
 import {
   autoEnsureLocalBackend,
   localBackendMessage,
   localBackendPhase,
   wakeLocalBackend,
-} from "./features/core/local-backend";
-import { refreshRouterConfig, routerConfig } from "./features/state/router-config";
+} from "./features/core/connection/local-backend";
+import { refreshRouterConfig, routerConfig } from "./features/state/settings/router-config";
 import { UpdateDialog } from "./features/update/update-dialog";
 import { EdgeCompanionHost } from "./features/edge/edge-companion";
 import { startAutoUpdateLoop } from "./features/update/update-controller";
 import { startCollabEventLoop } from "./features/state/collab";
-import { AutomationsView } from "./features/automations/index";
+import { AutomationsView } from "./features/automations";
 import { BotForm } from "./features/bots/bot-form";
 import { installCommands } from "./features/dispatch/commands";
-import { Composer } from "./features/dispatch/composer";
-import { GovernancePanel } from "./features/governance/index";
+import { Composer } from "./features/dispatch/composer/composer";
+import { GovernancePanel } from "./features/governance";
 import { HiveView } from "./features/bots/hive";
 import { Inspector } from "./features/board/inspector";
 import { MarketPanel } from "./features/bots/market";
-import { NowView } from "./features/board/now";
+import { NowView } from "./features/board/views/now";
 import { Palette } from "./features/dispatch/palette";
 import { PhoneApp } from "./features/mobile/phone";
 import { QuickPanel } from "./features/dispatch/quick";
-import { Rail } from "./features/board/rail";
-import { SettingsPanel } from "./features/settings/index";
-import { TaskList } from "./features/board/task-list";
-import { Toolbar } from "./features/board/toolbar";
-import { Button } from "./ui/button";
-import { BotAvatar } from "./ui/avatar";
+import { Rail } from "./features/board/views/rail";
+import { SettingsPanel } from "./features/settings";
+import { TaskList } from "./features/board/views/task-list";
+import { Toolbar } from "./features/board/views/toolbar";
+import { Button } from "./ui/controls/button";
+import { BotAvatar } from "./ui/brand/avatar";
 import { Icon } from "./ui/icon";
-import { Toaster } from "./ui/toast";
+import { Toaster } from "./ui/overlays/toast";
 import { CSS_SPRING, SPRING } from "./ui/foundation/motion";
 import { hapticImpact, hapticSelection } from "./ui/foundation/native";
 import {
@@ -549,7 +549,7 @@ export function Root() {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const loop = async () => {
-      const { ensureApiBaseHydrated } = await import("./features/core/api");
+      const { ensureApiBaseHydrated } = await import("./features/core/api/client");
       await ensureApiBaseHydrated();
       await refresh();
       if (!alive) return;

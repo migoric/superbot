@@ -34,7 +34,7 @@ async function main(): Promise<void> {
     assert.equal(r.status, 0, `${script} --check 失败: ${r.stdout}\n${r.stderr}`);
     ok(true, `${script} --check 通过`);
   }
-  const clientGen = readFileSync(join(REPO_ROOT, 'client/features/core/protocol-types.ts'), 'utf8');
+  const clientGen = readFileSync(join(REPO_ROOT, 'client/features/core/protocol/protocol-types.ts'), 'utf8');
   assert.ok(clientGen.includes('export interface TaskRecord'), '客户端 protocol-types.ts 含 TaskRecord');
   ok(true, '客户端 protocol-types.ts 由唯一真值生成');
 

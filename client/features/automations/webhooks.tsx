@@ -1,6 +1,6 @@
 import { Clipboard, effect, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
-import { Button } from "../../ui/button";
+import { Button } from "../../ui/controls/button";
 import { MONO } from "../../ui/foundation/type";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
 import { bots } from "../state/store";
@@ -11,7 +11,7 @@ import {
   postWebhook,
   rotateWebhook,
   type WebhookDto,
-} from "../core/api";
+} from "../core/api/client";
 
 export function WebhookPanel() {
   const list = signal<WebhookDto[]>([]);

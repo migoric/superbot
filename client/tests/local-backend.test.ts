@@ -11,7 +11,7 @@ import {
   summarizeCommandError,
   wakeLocalBackend,
   type LocalBackendDeps,
-} from "../features/core/local-backend";
+} from "../features/core/connection/local-backend";
 
 function fakeDeps(overrides: Partial<LocalBackendDeps> = {}) {
   const calls: string[] = [];

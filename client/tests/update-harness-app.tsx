@@ -3,7 +3,7 @@
  * nsh/test 的 open() 在独立模块上下文执行 App，这里通过 nsh/test 的 network 拦截桥（fetch 打桩）与测试主文件双向通信。
  */
 import { Text, View, mount } from "nsh";
-import { Button } from "../ui/button";
+import { Button } from "../ui/controls/button";
 import { setUpdaterBackendForTests, checkManualUpdate } from "../features/update/update-controller";
 import { UpdateDialog } from "../features/update/update-dialog";
 

@@ -8,9 +8,9 @@ import {
   memoryKindOf,
   normalizeMemoryDto,
   pendingMemoryList,
-} from "../features/core/memory-model";
-import { taskSearchHaystack } from "../features/core/board-filter";
-import { type MemoryDto } from "../features/core/api";
+} from "../features/core/protocol/memory-model";
+import { taskSearchHaystack } from "../features/core/protocol/board-filter";
+import { type MemoryDto } from "../features/core/api/client";
 
 test("共享记忆模型：统一前缀分类、待确认与生效列表不重复、缺失计数字段自动补齐", () => {
   expect(memoryKindOf({ key: "rule:writer:r1" })).toBe("guardrail");

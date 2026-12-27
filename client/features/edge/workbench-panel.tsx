@@ -3,11 +3,11 @@
 import xSvg from "../../assets/icons/breeze-x.svg";
 import copySvg from "../../assets/icons/copy.svg";
 import zapSvg from "../../assets/icons/zap.svg";
-import { BotAvatar } from "../../ui/avatar";
+import { BotAvatar } from "../../ui/brand/avatar";
 import { SHADOW_FLOAT } from "../../ui/foundation/atmosphere";
-import { type Task } from "../core/task-model";
-import { activeMentionRange, filterMentionCandidates, mentionBotInText } from "../dispatch/mention-model";
-import { steerActiveTask } from "../state/rsi";
+import { type Task } from "../core/protocol/task-model";
+import { activeMentionRange, filterMentionCandidates, mentionBotInText } from "../dispatch/composer/mention-model";
+import { steerActiveTask } from "../state/governance/rsi";
 import { actionError, botById, bots, counts, decideEdgeApproval, openSettings, submitEdgeDispatch, tasks, templates } from "../state/store";
 import { approvalSummary, doneSummaryText, edgeClipboardText, edgeClosing, edgeDeciding, edgeDraft, edgeError, edgeFocusTaskId, edgeFollowUp, edgeIncludeClipboard, edgeNotice, edgeSending, edgeTarget, edgeWorkbenchOpen, pickEdgeDoneTasks, pickEdgeRunningTasks, runningStepText, taskProgressRatio, WORKBENCH_W, pickEdgeApprovalTasks } from "./edge-state";
 import { edgePatQuip, flashNotice, MiniRing, PattableStageAvatar, TIcon } from "./edge-visuals";

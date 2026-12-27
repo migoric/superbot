@@ -7,10 +7,10 @@
  */
 import { expect, test } from "nsh/test";
 import { BASE, doneRecord, fakeSuperdesk, phone, desktop } from "./harness";
-import { formatMemberInviteText, parsePairingText } from "../features/core/pairing";
-import { matchesTaskSearch, taskSearchHaystack } from "../features/core/board-filter";
-import { toTask } from "../features/core/task-model";
-import type { TaskRecord } from "../features/core/api";
+import { formatMemberInviteText, parsePairingText } from "../features/core/connection/pairing";
+import { matchesTaskSearch, taskSearchHaystack } from "../features/core/protocol/board-filter";
+import { toTask } from "../features/core/protocol/task-model";
+import type { TaskRecord } from "../features/core/api/client";
 
 test("P1 邀请配对串：成员令牌与地址打包后 parsePairingText 一次解析还原", () => {
   const text = formatMemberInviteText({

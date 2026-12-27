@@ -2,7 +2,7 @@
  * SuperBot 前后端共享协议 DTO（唯一真值源）。
  *
  * 本文件为纯类型声明（零运行时代码）：服务端直接 import 使用；
- * 客户端的 client/features/core/protocol-types.ts 由 scripts/sync-protocol.mjs 从本文件生成，
+ * 客户端的 client/features/core/protocol/protocol-types.ts 由 scripts/sync-protocol.mjs 从本文件生成，
  * CI 通过 `node scripts/sync-protocol.mjs --check` 校验两端零漂移，禁止手改客户端生成文件。
  */
 

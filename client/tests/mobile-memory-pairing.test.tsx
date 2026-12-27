@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import { BASE, doneRecord, fakeSuperdesk, phone, desktop } from "./harness";
-import { formatPairingText, parsePairingText } from "../features/core/pairing";
-import { setApiBase, setApiKey } from "../features/core/api";
+import { formatPairingText, parsePairingText } from "../features/core/connection/pairing";
+import { setApiBase, setApiKey } from "../features/core/api/client";
 
 test("配对纯模型：桌面复制格式/深链/JSON/空格组合互相兼容，非法文本返回 null", () => {
   const url = "http://192.168.31.116:8788";

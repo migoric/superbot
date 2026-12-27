@@ -19,10 +19,10 @@ import {
   testMyPush,
   updateCollabMember,
   updateCollabSpace,
-} from "../core/api";
+} from "../core/api/client";
 
 import { lazyBoard } from "./store-bus";
-import type { ApprovalPolicy, CollabStateDto, MemberRole, MyPushInput, MyPushSettingsDto, MyPushTestResultDto, PublicMemberDto, TaskCollabDetailDto } from "../core/api";
+import type { ApprovalPolicy, CollabStateDto, MemberRole, MyPushInput, MyPushSettingsDto, MyPushTestResultDto, PublicMemberDto, TaskCollabDetailDto } from "../core/api/client";
 const loadTaskDetail = lazyBoard("loadTaskDetail");
 const refresh = lazyBoard("refresh");
 const resetSpaceViewCaches = lazyBoard("resetSpaceViewCaches");

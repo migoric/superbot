@@ -1,14 +1,14 @@
 import { createAnimatedValue, effect, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { Dialog } from "nsh/base";
 import { SHADOW_FLOAT } from "../../ui/foundation/atmosphere";
-import { IconButton } from "../../ui/button";
+import { IconButton } from "../../ui/controls/button";
 import { riseIn } from "../../ui/foundation/motion";
 import { closeSettings, connection, isCollabOwner, settingsOpen, settingsTab } from "../state/store";
 import { NavItem } from "./shared";
-import { CodeTab } from "./code-tab";
-import { ModelTab } from "./model-tab";
-import { GeneralTab } from "./general-tab";
-import { CollabTab } from "./collab-tab";
+import { CodeTab } from "./tabs/code-tab";
+import { ModelTab } from "./model/model-tab";
+import { GeneralTab } from "./tabs/general-tab";
+import { CollabTab } from "./tabs/collab-tab";
 
 /** 设置弹窗：macOS 系统设置式双栏（侧栏 bg-sidebar + 白色标题栏 + 浅灰画布上的白分组卡） */
 export function SettingsPanel() {

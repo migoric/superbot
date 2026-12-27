@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import type { TaskRecord, TraceEvent } from "../features/core/api";
+import type { TaskRecord, TraceEvent } from "../features/core/api/client";
 import {
   buildSessions,
   cleanErrorText,
@@ -28,8 +28,8 @@ import {
   toolStepLabel,
   approvalAction,
   approvalDetail,
-} from "../features/core/task-model";
-import type { Bot, Step, StepState } from "../features/core/task-model";
+} from "../features/core/protocol/task-model";
+import type { Bot, Step, StepState } from "../features/core/protocol/task-model";
 
 function rec(partial: Partial<TaskRecord> & { taskId: string }): TaskRecord {
   return { status: "running", createdAt: 1700000000000, ...partial };

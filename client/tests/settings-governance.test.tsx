@@ -8,7 +8,7 @@ import {
   fakeSuperdesk,
   desktop
 } from "./harness";
-import { API_BASE } from "../features/core/api";
+import { API_BASE } from "../features/core/api/client";
 test("桌面：准则页展示权限分级与执行记录，撤销规矩记忆同步删掉专员规矩", async () => {
   const bots = builtinBots().map((b) =>
     b.id === "translator" ? { ...b, rules: [{ id: "rule_1", text: "翻译保留术语不要意译", createdAt: 1 }] } : b,

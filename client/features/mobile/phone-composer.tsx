@@ -1,10 +1,10 @@
 import { Menu, MenuItem, Button as BaseButton, Input } from "nsh/base";
 import { effect, signal, Text, View } from "nsh";
-import { BotAvatar } from "../../ui/avatar";
-import { Button } from "../../ui/button";
+import { BotAvatar } from "../../ui/brand/avatar";
+import { Button } from "../../ui/controls/button";
 import { Icon, ToggleIcon } from "../../ui/icon";
-import { BrandIcon } from "../../ui/brand-icon";
-import { API_BASE } from "../core/api";
+import { BrandIcon } from "../../ui/brand/brand-icon";
+import { API_BASE } from "../core/api/client";
 import {
   attachmentChipLabel,
   attachmentError,
@@ -12,8 +12,8 @@ import {
   draftAttachments,
   pickAndAddAttachments,
   removeAttachmentItem,
-} from "../core/attachments";
-import { activeMentionRange, filterMentionCandidates } from "../dispatch/mention-model";
+} from "../core/api/attachments";
+import { activeMentionRange, filterMentionCandidates } from "../dispatch/composer/mention-model";
 import {
   codeEngine,
   codeSummaryLabel,
@@ -40,7 +40,7 @@ import {
   toggleDeliberateSeat,
   bots,
 } from "../state/store";
-import { phoneInputFocused } from "./phone-state";
+import { phoneInputFocused } from "./model/phone-state";
 import { glassStyle } from "../../ui/foundation/native";
 
 /**

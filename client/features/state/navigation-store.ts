@@ -8,10 +8,10 @@ import {
 
 
 import { lazyBoard } from "./store-bus";
-import { matchesTaskSearch } from "../core/board-filter";
+import { matchesTaskSearch } from "../core/protocol/board-filter";
 import { botById } from "./bots-store";
 import { collabState } from "./collab";
-import type { FilterId } from "../core/task-model";
+import type { FilterId } from "../core/protocol/task-model";
 const botFilter = lazyBoard("botFilter");
 const filter = lazyBoard("filter");
 const loadTaskDetail = lazyBoard("loadTaskDetail");

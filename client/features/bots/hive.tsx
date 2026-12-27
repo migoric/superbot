@@ -1,12 +1,12 @@
 import { Scroll, Text, View, createMotion, signal } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
-import type { HiveBotDto } from "../core/api";
-import { BotAvatar } from "../../ui/avatar";
-import { Button } from "../../ui/button";
+import type { HiveBotDto } from "../core/api/client";
+import { BotAvatar } from "../../ui/brand/avatar";
+import { Button } from "../../ui/controls/button";
 import { Icon } from "../../ui/icon";
 import { MONO } from "../../ui/foundation/type";
 import { CSS_SPRING, slideIn, springRise } from "../../ui/foundation/motion";
-import { HintTooltip } from "../../ui/tooltip";
+import { HintTooltip } from "../../ui/overlays/tooltip";
 import {
   botById,
   elapsed,

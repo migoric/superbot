@@ -5,10 +5,10 @@
 import { Scroll, Text, View } from "nsh";
 import { Dialog, Switch } from "nsh/base";
 import { SHADOW_FLOAT } from "../../ui/foundation/atmosphere";
-import { Button } from "../../ui/button";
-import { MarkdownBody } from "../board/markdown-body";
+import { Button } from "../../ui/controls/button";
+import { MarkdownBody } from "../board/content/markdown-body";
 import { riseIn } from "../../ui/foundation/motion";
-import { ProgressLine } from "../../ui/progress";
+import { ProgressLine } from "../../ui/controls/progress";
 import { formatBytes, updateProgressPercent } from "./update-model";
 import {
   autoCheckUpdates,

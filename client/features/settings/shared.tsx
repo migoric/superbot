@@ -1,7 +1,7 @@
 import { Text, View, type JSX } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, Switch } from "nsh/base";
 import { Icon, type IconName } from "../../ui/icon";
-import { HintTooltip } from "../../ui/tooltip";
+import { HintTooltip } from "../../ui/overlays/tooltip";
 import { settingsTab, isCollabOwner } from "../state/store";
 
 /** 下钻表单等独立卡（自带内边距与块间距） */

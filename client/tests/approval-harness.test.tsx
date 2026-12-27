@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
-import type { TaskRecord } from "../features/core/api";
-import { derive } from "../features/core/task-model";
+import type { TaskRecord } from "../features/core/api/client";
+import { derive } from "../features/core/protocol/task-model";
 import { desktop, fakeSuperdesk } from "./harness";
 
 const LONG_TAIL = "echo SUPERBOT_FULL_COMMAND_TAIL_OK";

@@ -1,8 +1,8 @@
 /** 右缘胶囊与工作台共用的视觉小组件（门面三态头像、拍一拍动画、进度环与提示工具） */
 
 import brandIcon from "../../assets/brand/app-icon.png";
-import { BotAvatar } from "../../ui/avatar";
-import { type Task } from "../core/task-model";
+import { BotAvatar } from "../../ui/brand/avatar";
+import { type Task } from "../core/protocol/task-model";
 import { botById, counts, tasks } from "../state/store";
 import { edgeNotice, pickEdgeApprovalTasks, pickEdgeRunningTasks } from "./edge-state";
 import { cleanup, createMotion, effect, Image, motions, platform, reduceMotion, signal, Text, View } from "nsh";

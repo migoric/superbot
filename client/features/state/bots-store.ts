@@ -15,15 +15,15 @@ import {
   postBotRule,
   deleteBot as deleteBotApi,
   postMarketInstall,
-} from "../core/api";
+} from "../core/api/client";
 import {
   ROUTER_BOT,
-} from "../core/task-model";
+} from "../core/protocol/task-model";
 
 
 import { lazyBoard } from "./store-bus";
-import type { Bot, BotMood } from "../core/task-model";
-import type { HiveBotDto, HiveResponse, MarketDto } from "../core/api";
+import type { Bot, BotMood } from "../core/protocol/task-model";
+import type { HiveBotDto, HiveResponse, MarketDto } from "../core/api/client";
 const messageOf = lazyBoard("messageOf");
 const refresh = lazyBoard("refresh");
 const refreshBotsNow = lazyBoard("refreshBotsNow");

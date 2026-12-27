@@ -1,6 +1,6 @@
 import { Scroll, Text, View, safeArea, windowSize } from "nsh";
 import { AlertDialog, Button as BaseButton } from "nsh/base";
-import { BotAvatar } from "../../ui/avatar";
+import { BotAvatar } from "../../ui/brand/avatar";
 import { Icon } from "../../ui/icon";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
 import { hapticSelection } from "../../ui/foundation/native";
@@ -13,10 +13,10 @@ import {
   removeAutomation,
   tasks,
 } from "../state/store";
-import { phoneBotProfileId } from "./phone-state";
-import { PhoneBotFormPage, PhoneBotMarketPage, PhoneBotProfilePage } from "./phone-bot-pages";
+import { phoneBotProfileId } from "./model/phone-state";
+import { PhoneBotFormPage, PhoneBotMarketPage, PhoneBotProfilePage } from "./pages/phone-bot-pages";
 
-export { PhoneAutomationsPage } from "./phone-auto-pages";
+export { PhoneAutomationsPage } from "./pages/phone-auto-pages";
 
 /** 专员网格列数纯函数：手机/外屏 2 列、内屏竖屏 3 列、内屏横屏宽屏 4 列（替代写死 w-[46%] 两列） */
 export function botsGridColumns(availableWidth: number): number {

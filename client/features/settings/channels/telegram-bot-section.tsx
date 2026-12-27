@@ -24,7 +24,7 @@ import {
   testTelegramBotToken,
   toggleTelegramBotEnabled,
   unbindTelegramBotUser,
-} from "../../state/telegram-bot";
+} from "../../state/channels/telegram-bot";
 
 const BOT_STATE_TEXT: Record<string, string> = {
   disabled: "未启用",

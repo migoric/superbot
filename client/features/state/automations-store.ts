@@ -15,14 +15,14 @@ import {
   postAutomationStructured,
   postAutomationToggle,
   postRoute,
-} from "../core/api";
+} from "../core/api/client";
 
 
 import { view } from "./navigation-store";
 
 
 import { lazyBoard } from "./store-bus";
-import type { AutomationDto, AutomationPrecheckDto, AutomationScheduleDto } from "../core/api";
+import type { AutomationDto, AutomationPrecheckDto, AutomationScheduleDto } from "../core/api/client";
 const botFilter = lazyBoard("botFilter");
 const filter = lazyBoard("filter");
 const messageOf = lazyBoard("messageOf");

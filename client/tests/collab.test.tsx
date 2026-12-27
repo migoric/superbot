@@ -1,9 +1,9 @@
 import { expect, test } from "nsh/test";
 import { BASE, desktop, doneRecord, fakeSuperdesk, phone, waitingRecord } from "./harness";
-import { setApiKey } from "../features/core/api";
+import { setApiKey } from "../features/core/api/client";
 import { authError, collabState } from "../features/state/store";
 import { activeSpaceId, myPush } from "../features/state/collab";
-import { onlyMine } from "../features/board/task-list";
+import { onlyMine } from "../features/board/views/task-list";
 
 async function resetCollabGlobals(): Promise<void> {
   onlyMine.set(false);

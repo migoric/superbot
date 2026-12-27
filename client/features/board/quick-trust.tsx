@@ -1,7 +1,7 @@
 import { signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { Button } from "../../ui/button";
-import { postGatewayTrust } from "../core/api";
+import { Button } from "../../ui/controls/button";
+import { postGatewayTrust } from "../core/api/client";
 import { gatewayPolicy, refresh, refreshGovernance, type Task } from "../state/store";
 
 /**

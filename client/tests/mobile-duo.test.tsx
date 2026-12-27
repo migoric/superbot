@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { fakeSuperdesk } from "./harness";
-import { computeDuoLayout } from "../features/mobile/duo-model";
+import { computeDuoLayout } from "../features/mobile/model/duo-model";
 
 const COVER_SA = { top: 0, right: 84, bottom: 34, left: 0 };
 const LAND_SA = { top: 0, right: 84, bottom: 34, left: 0 };

@@ -1,8 +1,8 @@
 import { cleanup, createMotion, effect, platform, signal, Text, View } from "nsh";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
-import { Button } from "../../ui/button";
+import { Button } from "../../ui/controls/button";
 import { Icon } from "../../ui/icon";
-import { Kbd } from "../../ui/kbd";
+import { Kbd } from "../../ui/controls/kbd";
 import { SHADOW_FLOAT } from "../../ui/foundation/atmosphere";
 import { SPRING, springRise } from "../../ui/foundation/motion";
 import { glassStyle } from "../../ui/foundation/native";
@@ -31,8 +31,8 @@ import {
   toggleDeliberateSeat,
   type Bot,
 } from "../state/store";
-import { handleComposerDrop, handleComposerPaste, pickAndAddAttachments } from "../core/attachments";
-import { AttachmentBar, DeliberateSuggestBar } from "./composer-extras";
+import { handleComposerDrop, handleComposerPaste, pickAndAddAttachments } from "../core/api/attachments";
+import { AttachmentBar, DeliberateSuggestBar } from "./composer/composer-extras";
 
 /**
  * 快捷派活（⇧⌘Space）：不管在干嘛，按一下就把一句话丢进蜂巢。

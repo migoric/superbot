@@ -4,8 +4,8 @@
 import { View, effect } from "nsh";
 import { GroupSection, SettingRow, Segmented } from "../shared";
 import { settingsOpen } from "../../state/store";
-import { loadTelegramSettings, stopTelegramQrPolling } from "../../state/telegram";
-import { loadTelegramBotSettings, switchTelegramMode, telegramBotView } from "../../state/telegram-bot";
+import { loadTelegramSettings, stopTelegramQrPolling } from "../../state/channels/telegram";
+import { loadTelegramBotSettings, switchTelegramMode, telegramBotView } from "../../state/channels/telegram-bot";
 import { TelegramBotSection } from "./telegram-bot-section";
 import { TelegramAccountBody } from "./telegram-account-body";
 

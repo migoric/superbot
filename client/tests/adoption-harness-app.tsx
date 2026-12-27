@@ -1,8 +1,8 @@
 import { Text, View, mount, signal } from "nsh";
-import { MarkdownBody } from "../features/board/markdown-body";
-import { ProgressLine } from "../ui/progress";
-import { Toaster, showToast, updateToast } from "../ui/toast";
-import { ImagePreviewDialog } from "../ui/image-viewer";
+import { MarkdownBody } from "../features/board/content/markdown-body";
+import { ProgressLine } from "../ui/controls/progress";
+import { Toaster, showToast, updateToast } from "../ui/overlays/toast";
+import { ImagePreviewDialog } from "../ui/overlays/image-viewer";
 import { draft, targetBotId } from "../features/state/store";
 
 const SAMPLE_MD = [

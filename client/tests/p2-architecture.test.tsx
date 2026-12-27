@@ -1,8 +1,8 @@
 import { expect, test } from "nsh/test";
-import { extractMentionDoc, pruneMentionBotIds } from "../features/dispatch/mention-model";
-import { parseAgentCards } from "../features/board/agent-card-model";
-import { buildDelegationTopology } from "../features/board/topology-model";
-import type { AgentSession } from "../features/core/task-model";
+import { extractMentionDoc, pruneMentionBotIds } from "../features/dispatch/composer/mention-model";
+import { parseAgentCards } from "../features/board/content/agent-card-model";
+import { buildDelegationTopology } from "../features/board/topology/topology-model";
+import type { AgentSession } from "../features/core/protocol/task-model";
 import { desktop, fakeSuperdesk, doneRecord, multiRecord, type FakeRecord } from "./harness";
 
 test("纯模型：extractMentionDoc 提取真实 botIds 并把提及写成 @名字", () => {

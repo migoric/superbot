@@ -1,7 +1,7 @@
 import { createMotion, Text, View } from "nsh";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
-import { BotAvatar } from "../../ui/avatar";
-import { Button, IconButton } from "../../ui/button";
+import { BotAvatar } from "../../ui/brand/avatar";
+import { Button, IconButton } from "../../ui/controls/button";
 import { Icon } from "../../ui/icon";
 import { SHADOW_FLOAT } from "../../ui/foundation/atmosphere";
 import { SPRING } from "../../ui/foundation/motion";

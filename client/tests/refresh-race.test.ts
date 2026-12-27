@@ -14,8 +14,8 @@ import {
   resetSpaceViewCaches,
   refresh,
   loadTaskDetail,
-} from "../features/state/board-store";
-import { redispatch, archiveFailedTasks } from "../features/state/task-actions";
+} from "../features/state/board/board-store";
+import { redispatch, archiveFailedTasks } from "../features/state/board/task-actions";
 
 function deferred<T>() {
   let resolve!: (v: T) => void;

@@ -1,14 +1,14 @@
 import { Scroll, Text, View, effect, signal } from "nsh";
 import type { ViewStyle } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
-import { BotAvatar } from "../../ui/avatar";
-import { BrandMark } from "../../ui/brand";
+import { BotAvatar } from "../../ui/brand/avatar";
+import { BrandMark } from "../../ui/brand/brand";
 import { Icon } from "../../ui/icon";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
 import { riseIn, waveDelay } from "../../ui/foundation/motion";
 import { hapticSelection } from "../../ui/foundation/native";
-import { ProgressLine } from "../../ui/progress";
-import { API_BASE } from "../core/api";
+import { ProgressLine } from "../../ui/controls/progress";
+import { API_BASE } from "../core/api/client";
 import {
   approve,
   approvalBlockReason,
@@ -30,15 +30,15 @@ import {
   type StepState,
   type Task,
 } from "../state/store";
-import { sortApprovals, sortDone, sortRunning, startOfToday } from "../core/board-filter";
+import { sortApprovals, sortDone, sortRunning, startOfToday } from "../core/protocol/board-filter";
 
 import {
   phoneExpandedApprovalId,
   phoneFilter,
   phoneSearchOpen,
   phoneTodayOnly,
-} from "./phone-state";
-import { openPhoneManageSubpage } from "./phone-state";
+} from "./model/phone-state";
+import { openPhoneManageSubpage } from "./model/phone-state";
 
 const STEP_LABEL: Record<StepState, string> = {
   pending: "待执行",

@@ -42,7 +42,7 @@ import {
   stopTelegramQrPolling,
   submitTelegramTwoFa,
   toggleTelegramEnabled,
-} from "../../state/telegram";
+} from "../../state/channels/telegram";
 
 const STATE_TEXT: Record<string, string> = {
   disabled: "未启用",

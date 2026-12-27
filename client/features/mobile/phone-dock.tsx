@@ -1,6 +1,6 @@
 import { Text, View, createMotion, effect, keyboardFrame } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { BotAvatar } from "../../ui/avatar";
+import { BotAvatar } from "../../ui/brand/avatar";
 import { Icon, ToggleIcon } from "../../ui/icon";
 import { SPRING, springRise } from "../../ui/foundation/motion";
 import { glassStyle, hapticImpact, hapticSelection } from "../../ui/foundation/native";
@@ -25,10 +25,10 @@ import {
   phoneSection,
   phoneBotProfileId,
   phoneManageSubpage,
-} from "./phone-state";
+} from "./model/phone-state";
 import { detailOpen } from "../state/store";
 import { PhoneDispatchInputBar } from "./phone-composer";
-import type { PhoneSection } from "./phone-state";
+import type { PhoneSection } from "./model/phone-state";
 
 /** 扇形两主钮 + 免打字速派气泡（键盘未弹时的默认非模态速派层） */
 function PhoneFanArea() {

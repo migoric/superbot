@@ -22,7 +22,7 @@ SuperBot 是一个跨 macOS / iOS 的个人 Agent 工作台：前端基于 **NSH
 
 补充约定：
 - 本机后端由 launchd 服务 `com.superbot.superdesk` 托管，监听 `127.0.0.1:8788`，运行时位于 `~/.superdesk/runtime`（独立于仓库源码，改后端代码后必须跑 `install:local` 才会生效）。
-- 修改协议 DTO：唯一事实源是 `server/src/protocol/dto.ts`，改完运行 `node scripts/sync-protocol.mjs` 生成 `client/features/core/protocol-types.ts`。**严禁手改生成文件**（文件头有 `AUTO-GENERATED` 标记，行数门禁自动豁免生成文件）。
+- 修改协议 DTO：唯一事实源是 `server/src/protocol/dto.ts`，改完运行 `node scripts/sync-protocol.mjs` 生成 `client/features/core/protocol/protocol-types.ts`。**严禁手改生成文件**（文件头有 `AUTO-GENERATED` 标记，行数门禁自动豁免生成文件）。
 - 本机运行 GUI 点击测试 `bridge-mac.ts` 会抢占鼠标操作计算器，本机交互使用时跑 `CI=1 npm run test:server` 跳过 GUI 点击（CI 环境自动跳过）。
 
 ---
@@ -87,7 +87,7 @@ channels/
 
 ### 3.2 历史大文件棘轮（Ratchet）机制
 
-仓库历史遗留了一批 >500 行的文件（如 `client/features/core/api.ts` 1883 行、`research-tools.ts` 1118 行等），全部登记在 `scripts/architecture-baseline.json`：
+仓库历史遗留了一批 >500 行的文件（如 `client/features/core/api/client.ts` 1883 行、`research-tools.ts` 1118 行等），全部登记在 `scripts/architecture-baseline.json`：
 
 1. **未在基线里的文件（所有新文件，以及已拆到 ≤500 的文件）**：超过 500 行立即报错，门禁退出码为 1。
 2. **已在基线里的历史文件**：行数只允许 **≤ 基线记录值**（只能变小，绝不能继续往里塞代码让它膨胀）。

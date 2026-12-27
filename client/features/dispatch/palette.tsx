@@ -2,13 +2,13 @@ import { Clipboard, createMotion, effect, signal, Text, View, cleanup } from "ns
 import { Command, Dialog, type CommandEntry, type CommandItem, type CommandRef } from "nsh/base";
 import { revealPath } from "nsh/desktop";
 import { Icon, type IconName } from "../../ui/icon";
-import { Kbd } from "../../ui/kbd";
+import { Kbd } from "../../ui/controls/kbd";
 import { SHADOW_FLOAT } from "../../ui/foundation/atmosphere";
 import { SPRING } from "../../ui/foundation/motion";
-import { HintTooltip } from "../../ui/tooltip";
-import { showToast } from "../../ui/toast";
-import { fetchBoard, searchFilesForPalette, type PaletteFileItem } from "../core/api";
-import { toTask, type Task } from "../core/task-model";
+import { HintTooltip } from "../../ui/overlays/tooltip";
+import { showToast } from "../../ui/overlays/toast";
+import { fetchBoard, searchFilesForPalette, type PaletteFileItem } from "../core/api/client";
+import { toTask, type Task } from "../core/protocol/task-model";
 import {
   botFilter,
   bots,

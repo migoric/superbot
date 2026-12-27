@@ -5,9 +5,9 @@
  *  - postTaskEvent / postTaskFork / fetchTaskInsights 请求路径、方法与 body 契约正确
  */
 import { expect, test } from "nsh/test";
-import { summaryOf, toTask } from "../features/core/task-model";
-import type { TaskRecord } from "../features/core/api";
-import { postTaskEvent, postTaskFork, fetchTaskInsights } from "../features/core/api";
+import { summaryOf, toTask } from "../features/core/protocol/task-model";
+import type { TaskRecord } from "../features/core/api/client";
+import { postTaskEvent, postTaskFork, fetchTaskInsights } from "../features/core/api/client";
 
 test("timer 睡眠挂起不进入待审批态，摘要显示唤醒时间；审批挂起仍为待拍板", () => {
   const wakeAt = new Date("2026-12-27T09:30:00").getTime();

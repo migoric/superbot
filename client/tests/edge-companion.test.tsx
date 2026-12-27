@@ -15,8 +15,8 @@ import {
   runningStepText,
   type Rect,
 } from "../features/edge/edge-state";
-import { activeMentionRange, filterMentionCandidates, mentionBotInText } from "../features/dispatch/mention-model";
-import type { Task } from "../features/core/task-model";
+import { activeMentionRange, filterMentionCandidates, mentionBotInText } from "../features/dispatch/composer/mention-model";
+import type { Task } from "../features/core/protocol/task-model";
 
 function runningRecord(id = "task_run_edge", title = "整理本周工作区改动"): FakeRecord {
   return {

@@ -1,6 +1,6 @@
 import { effect, Image, Scroll, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
-import { Button } from "../../ui/button";
+import { Button } from "../../ui/controls/button";
 import { Icon } from "../../ui/icon";
 import { MONO } from "../../ui/foundation/type";
 import { CSS_SPRING } from "../../ui/foundation/motion";
@@ -36,7 +36,7 @@ import {
   toggleAutomationRuns,
   type AutoPreset,
 } from "../state/store";
-import type { AutomationDto, AutomationPrecheckDto, AutomationRunDto } from "../core/api";
+import type { AutomationDto, AutomationPrecheckDto, AutomationRunDto } from "../core/api/client";
 import { WebhookPanel } from "./webhooks";
 import automationMorningImg from "../../assets/illustrations/automation-morning.jpg";
 

@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { TextView } from "nsh/base";
-import { normalizeDigestPrefixes } from "../features/board/markdown-body";
+import { normalizeDigestPrefixes } from "../features/board/content/markdown-body";
 
 const DATE_SRC = "(?:\\d{4}[-./]\\d{1,2}[-./]\\d{1,2}|\\d{1,2}[/.]\\d{1,2}|\\d{1,2}月\\d{1,2}日)";
 const EXT = [{ name: "digestMeta", pattern: `(${DATE_SRC})\\s*[｜|]\\s*([^\\s：:|｜*\\n][^：:|｜*\\n]{0,14}?)[：:]` }];

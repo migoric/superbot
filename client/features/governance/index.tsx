@@ -3,7 +3,7 @@ import { revealPath } from "nsh/desktop";
 import { Button as BaseButton, Input, Switch } from "nsh/base";
 import { MONO } from "../../ui/foundation/type";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
-import { Button } from "../../ui/button";
+import { Button } from "../../ui/controls/button";
 import { Icon } from "../../ui/icon";
 import {
   addMemoryFact,
@@ -28,9 +28,9 @@ import {
   trustConfirmTool,
   trustSaving,
 } from "../state/store";
-import { postDataBackup, fetchDataBackups, postRestoreDataBackup, type AuditDto, type GatewayPolicyDto, type MemoryDto, type TrustCandidateDto } from "../core/api";
+import { postDataBackup, fetchDataBackups, postRestoreDataBackup, type AuditDto, type GatewayPolicyDto, type MemoryDto, type TrustCandidateDto } from "../core/api/client";
 import { MemoryManagerCard, SkillWorkshopCard, SourceReachabilityCard, FeedbackLedgerCard, ExternalSessionsCard, refreshGovernanceAll } from "./rsi-sections";
-import { pendingMemoryCount } from "../state/rsi";
+import { pendingMemoryCount } from "../state/governance/rsi";
 
 const LEVEL_TEXT: Record<string, string> = {
   L0: "text-done",

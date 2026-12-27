@@ -6,8 +6,8 @@
  *   而是通过本端口的惰性代理在事件回调 / effect / computed 执行期取用 board-store 方法或 signal（类型由 `typeof import` 完整保留、运行时零 import 边）。
  * - task-actions 的 redispatch 由 settings-store 按需调用，同样经本端口转发，避免 settings → actions → dispatch → settings 循环。
  */
-export type BoardExports = typeof import("./board-store");
-export type TaskActionsExports = Pick<typeof import("./task-actions"), "redispatch">;
+export type BoardExports = typeof import("./board/board-store");
+export type TaskActionsExports = Pick<typeof import("./board/task-actions"), "redispatch">;
 
 let boardExports: Partial<BoardExports> | null = null;
 let actionsExports: Partial<TaskActionsExports> | null = null;

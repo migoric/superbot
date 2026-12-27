@@ -35,7 +35,7 @@ import {
   testFeishuDraft,
   unbindFeishuAccount,
   feishuBusyExtra,
-} from "../../state/feishu";
+} from "../../state/channels/feishu";
 
 const STATE_TEXT: Record<string, string> = {
   disabled: "未启用",

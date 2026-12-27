@@ -1,7 +1,7 @@
 import { createMotion, Scroll, Text, View } from "nsh";
 import { Button as BaseButton, Dialog, Input } from "nsh/base";
-import { BotAvatar } from "../../ui/avatar";
-import { Button, IconButton } from "../../ui/button";
+import { BotAvatar } from "../../ui/brand/avatar";
+import { Button, IconButton } from "../../ui/controls/button";
 import { Icon } from "../../ui/icon";
 import { SETTLE, SHADOW_CARD, SHADOW_FLOAT } from "../../ui/foundation/atmosphere";
 import { SPRING } from "../../ui/foundation/motion";
@@ -16,7 +16,7 @@ import {
   marketTab,
   openBotForm,
 } from "../state/store";
-import type { MarketSingleDto, MarketTeamDto } from "../core/api";
+import type { MarketSingleDto, MarketTeamDto } from "../core/api/client";
 
 /**
  * 助手市场（对照 Mira 的「助手市场」界面）——

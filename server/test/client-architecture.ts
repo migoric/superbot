@@ -3,7 +3,7 @@
  * 1. ui/ 为纯展示组件层：不依赖业务状态层 features/state，也不依赖任何 feature 视图目录；
  *    其中 ui/foundation/ 只放纯 .ts 令牌/动效/原生封装，不 import 任何 .tsx 组件；
  * 2. 状态层按领域拆分：store.ts 只做 re-export 门面（禁止重新长回上帝文件），8 个领域模块存在且单文件不超过 900 行；
- * 3. 业务 Markdown 正文唯一归属 features/board/markdown-body.tsx（不在 ui/ 留同名副本）；
+ * 3. 业务 Markdown 正文唯一归属 features/board/content/markdown-body.tsx（不在 ui/ 留同名副本）；
  * 4. 状态层循环依赖清零（含桶文件 export ... from 重导出边，仅忽略纯 type 导入）；store-bus 自身零 state 依赖；
  * 5. TypeScript 工具链锁定 7.1 主版本系列。
  */
@@ -70,14 +70,14 @@ function main(): void {
   ok(!storeText.includes('signal('), 'store.ts 不再定义业务 signal（由各领域的模块定义）');
 
   const domainModules = [
-    'board-store.ts',
+    'board/board-store.ts',
     'navigation-store.ts',
-    'dispatch-store.ts',
-    'task-actions.ts',
+    'board/dispatch-store.ts',
+    'board/task-actions.ts',
     'bots-store.ts',
     'automations-store.ts',
-    'settings-store.ts',
-    'governance-store.ts',
+    'settings/settings-store.ts',
+    'governance/governance-store.ts',
   ];
   for (const name of domainModules) {
     const p = join(stateDir, name);
@@ -87,14 +87,14 @@ function main(): void {
   }
 
   // 3. MarkdownBody 位置唯一
-  ok(existsSync(join(CLIENT_DIR, 'features/board/markdown-body.tsx')), 'MarkdownBody 位于 features/board/markdown-body.tsx');
+  ok(existsSync(join(CLIENT_DIR, 'features/board/content/markdown-body.tsx')), 'MarkdownBody 位于 features/board/content/markdown-body.tsx');
   ok(!existsSync(join(CLIENT_DIR, 'ui/markdown.tsx')), 'ui/markdown.tsx 旧路径已移除（无重复实现）');
-  ok(!existsSync(join(CLIENT_DIR, 'ui/task-checks.ts')), 'ui/task-checks.ts 已随正文移入 board/');
+  ok(!existsSync(join(CLIENT_DIR, 'ui/task-checks.ts')), 'ui/task-checks.ts 已随正文移入 board/content/');
 
   // 3b. features/ 大视图拆分后的壳文件防回弹与跨域依赖约束
   const shellBudgets: Array<[string, number]> = [
     ['features/mobile/phone.tsx', 450],
-    ['features/board/inspector.tsx', 450],
+    ['features/board/inspector/index.tsx', 450],
     ['features/edge/edge-companion.tsx', 450],
   ];
   for (const [rel, maxLines] of shellBudgets) {
@@ -103,11 +103,11 @@ function main(): void {
     const n = readFileSync(p, 'utf8').split('\n').length;
     ok(n < maxLines, `${rel} 保持薄壳（当前 ${n} 行 < ${maxLines}）`);
   }
-  for (const rel of ['features/dispatch/composer.tsx', 'features/dispatch/mention-editor.tsx']) {
+  for (const rel of ['features/dispatch/composer/composer.tsx', 'features/dispatch/composer/mention-editor.tsx']) {
     const text = readFileSync(join(CLIENT_DIR, rel), 'utf8');
-    ok(!text.includes('../edge/'), `${rel} 不反向依赖 edge/（@ 纯模型统一走 dispatch/mention-model.ts）`);
+    ok(!text.includes('../edge/'), `${rel} 不反向依赖 edge/（@ 纯模型统一走 dispatch/composer/mention-model.ts）`);
   }
-  ok(!existsSync(join(CLIENT_DIR, 'features/edge/edge-state.ts')) || !readFileSync(join(CLIENT_DIR, 'features/edge/edge-state.ts'), 'utf8').includes('activeMentionRange('), '@ 候选纯函数已归位 dispatch/mention-model.ts');
+  ok(!existsSync(join(CLIENT_DIR, 'features/edge/edge-state.ts')) || !readFileSync(join(CLIENT_DIR, 'features/edge/edge-state.ts'), 'utf8').includes('activeMentionRange('), '@ 候选纯函数已归位 dispatch/composer/mention-model.ts');
 
   // 4. TypeScript 7.1 版本约束
   const pkg = JSON.parse(readFileSync(join(SERVER_ROOT, 'package.json'), 'utf8')) as { devDependencies?: Record<string, string> };
@@ -117,24 +117,31 @@ function main(): void {
   ok(Array.isArray(tsconfig.compilerOptions?.types) && tsconfig.compilerOptions!.types!.includes('node'), 'tsconfig.json 显式声明 types: ["node"]（适配 TS 7）');
 
   // 5. 状态层循环 import 静态门禁（强连通分量 SCC 必须全部单点，无自环）
-  const stateFiles = readdirSync(stateDir).filter((n) => n.endsWith('.ts'));
-  const stateStems = new Set(stateFiles.map((n) => n.replace(/\.ts$/, '')));
+  const stateFilePaths = walkFiles(stateDir).filter((p) => p.endsWith('.ts'));
+  const stateStems = new Set(stateFilePaths.map((p) => relative(stateDir, p).replace(/\.ts$/, '').replace(/\\/g, '/')));
+  const resolveStateSpec = (fromRel: string, spec: string): string => {
+    const base = dirname(join(stateDir, fromRel));
+    return relative(stateDir, join(base, spec)).replace(/\.ts$/, '').replace(/\\/g, '/');
+  };
   const adj = new Map<string, string[]>();
-  for (const name of stateFiles) {
-    const stem = name.replace(/\.ts$/, '');
-    const raw = readFileSync(join(stateDir, name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const filePath of stateFilePaths) {
+    const stem = relative(stateDir, filePath).replace(/\.ts$/, '').replace(/\\/g, '/');
+    const raw = readFileSync(filePath, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     const deps: string[] = [];
-    for (const m of raw.matchAll(/import\s*(type\s*)?\{([^}]*)\}\s*from\s*["']\.\/([^"']+)["']/g)) {
+    for (const m of raw.matchAll(/import\s*(type\s*)?\{([^}]*)\}\s*from\s*["'](\.{1,2}\/[^"']+)["']/g)) {
       const specs = m[2]!.split(',').map((x) => x.trim()).filter(Boolean);
       const typeOnly = Boolean(m[1]) || (specs.length > 0 && specs.every((x) => x.startsWith('type ')));
-      if (!typeOnly && stateStems.has(m[3]!)) deps.push(m[3]!);
+      const target = resolveStateSpec(stem, m[3]!);
+      if (!typeOnly && stateStems.has(target)) deps.push(target);
     }
-    for (const m of raw.matchAll(/export\s*\{([^}]*)\}\s*from\s*["']\.\/([^"']+)["']/g)) {
+    for (const m of raw.matchAll(/export\s*\{([^}]*)\}\s*from\s*["'](\.{1,2}\/[^"']+)["']/g)) {
       const specs = m[1]!.split(',').map((x) => x.trim()).filter(Boolean);
-      if (!specs.every((x) => x.startsWith('type ')) && stateStems.has(m[2]!)) deps.push(m[2]!);
+      const target = resolveStateSpec(stem, m[2]!);
+      if (!specs.every((x) => x.startsWith('type ')) && stateStems.has(target)) deps.push(target);
     }
-    for (const m of raw.matchAll(/export\s*\*\s*from\s*["']\.\/([^"']+)["']/g)) {
-      if (stateStems.has(m[1]!)) deps.push(m[1]!);
+    for (const m of raw.matchAll(/export\s*\*\s*from\s*["'](\.{1,2}\/[^"']+)["']/g)) {
+      const target = resolveStateSpec(stem, m[1]!);
+      if (stateStems.has(target)) deps.push(target);
     }
     adj.set(stem, [...new Set(deps)]);
   }

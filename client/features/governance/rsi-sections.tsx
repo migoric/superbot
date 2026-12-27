@@ -2,12 +2,12 @@ import { effect, signal, Text, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { MONO } from "../../ui/foundation/type";
 import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
-import { Button } from "../../ui/button";
-import type { MemoryKind } from "../core/api";
-import { MEMORY_KIND_BADGE_CLS, MEMORY_KIND_LABEL, memoryKindOf as sharedMemoryKindOf, memoryScopeLabel, pendingMemoryList } from "../core/memory-model";
-import { postMemoryFact } from "../core/api";
+import { Button } from "../../ui/controls/button";
+import type { MemoryKind } from "../core/api/client";
+import { MEMORY_KIND_BADGE_CLS, MEMORY_KIND_LABEL, memoryKindOf as sharedMemoryKindOf, memoryScopeLabel, pendingMemoryList } from "../core/protocol/memory-model";
+import { postMemoryFact } from "../core/api/client";
 import { addMemoryFact, botById, bots, governanceError, governanceLoadError, memoryData, memoryRevoking, revokeMemoryEntry, refreshGovernance, refresh } from "../state/store";
-import { postDispatch } from "../core/api";
+import { postDispatch } from "../core/api/client";
 import {
   confirmMemoryEntry,
   rejectMemoryEntry,
@@ -36,7 +36,7 @@ import {
   skillForceAction,
   externalSessionsData,
   refreshExternalSessionsNow,
-} from "../state/rsi";
+} from "../state/governance/rsi";
 
 function Card(props: { testID: string; index?: string; title: string; note?: string; children?: ReturnType<typeof View> }) {
   return (

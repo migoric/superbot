@@ -1,5 +1,5 @@
 import { Storage, signal } from "nsh";
-import type { Task } from "../core/task-model";
+import type { Task } from "../core/protocol/task-model";
 
 /**
  * 右缘常驻助手（Edge Companion）的独立状态与布局计算。

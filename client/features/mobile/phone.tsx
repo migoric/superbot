@@ -3,13 +3,13 @@ import type { ViewStyle } from "nsh";
 import { detailOpen, phoneManageOpen, quickOpen, refresh, refreshCollabState, selectedTask } from "../state/store";
 import { QuickPanel } from "../dispatch/quick";
 import { PhoneWorkbench } from "./phone-list";
-import { PhoneDetail } from "./phone-detail";
-import { PhoneManage } from "./phone-manage";
+import { PhoneDetail } from "./detail/phone-detail";
+import { PhoneManage } from "./manage/phone-manage";
 import { PhoneAutomationsPage, PhoneBotsPage } from "./phone-sections";
 import { PhoneDockArea, PhoneDispatchPanel, PhoneSideRail } from "./phone-dock";
 import { SETTLE, surfaceAtmosphere } from "../../ui/foundation/atmosphere";
-import { computeDuoLayout } from "./duo-model";
-import { closePhoneDispatch, openPhoneManageSubpage, phoneConnectionRequested, phoneDockOpen, phoneSection } from "./phone-state";
+import { computeDuoLayout } from "./model/duo-model";
+import { closePhoneDispatch, openPhoneManageSubpage, phoneConnectionRequested, phoneDockOpen, phoneSection } from "./model/phone-state";
 
 /**
  * Tab 页内容切换容器：各 Tab 页面常驻保留状态，激活时播放 190ms 淡入 + 轻浮起（零延迟起播，遵循系统减动效）。

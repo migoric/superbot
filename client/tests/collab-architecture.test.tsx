@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { BASE, desktop, doneRecord, fakeSuperdesk, waitingRecord } from "./harness";
-import { setApiKey } from "../features/core/api";
+import { setApiKey } from "../features/core/api/client";
 import {
   activeSpaceId,
   authError,
@@ -8,7 +8,7 @@ import {
   myPush,
 } from "../features/state/collab";
 import { dispatchError } from "../features/state/store";
-import { onlyMine } from "../features/board/task-list";
+import { onlyMine } from "../features/board/views/task-list";
 
 async function cleanupGlobals(): Promise<void> {
   onlyMine.set(false);
