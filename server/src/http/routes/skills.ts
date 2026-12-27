@@ -13,6 +13,7 @@ import { replayValidateSkill, checkSkillSecurity } from '../../runtime/skill-rep
 import { buildAggregateInsights, harvestTraceSkeleton, sharedMetricsSink } from '../../runtime/rsi-evidence.js';
 import { titleOfRecord } from '../../bots/hive.js';
 import type { Trace } from '@migor/agentia';
+import { taskViewsOf } from '../../tasks/task-view.js';
 
 export function createSkillRoutes(s: HttpServices): RouteDef[] {
   const refreshAll = async (): Promise<void> => {
@@ -50,7 +51,7 @@ export function createSkillRoutes(s: HttpServices): RouteDef[] {
       pattern: '/skills/propose',
       handler: async (req, res, _ctx) => {
         const body = await readBody(req);
-        const records = (await s.runner.list()) as unknown as Array<Record<string, unknown>>;
+        const records = taskViewsOf(await s.runner.list());
         const strArr = (v: unknown): string[] | undefined =>
           Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 20) : undefined;
         const result = await distillSkillProposal(
@@ -119,7 +120,7 @@ export function createSkillRoutes(s: HttpServices): RouteDef[] {
         if (!content) return json(res, 400, { error: '找不到该版本技能内容' });
         const body = await readBody(req);
         const mode = body.mode === 'static' ? 'static' : 'simulation';
-        const records = (await s.runner.list()) as unknown as Array<Record<string, unknown>>;
+        const records = taskViewsOf(await s.runner.list());
         const report = await replayValidateSkill({ skill: meta, content, allRecords: records, mode });
         const updated = skillStore().setValidation(id, report)!;
         runtime().audit.append({
@@ -271,7 +272,7 @@ export function createSkillRoutes(s: HttpServices): RouteDef[] {
       handler: async (_req, res, ctx) => {
         const limitRaw = Number(ctx.url.searchParams.get('limit') ?? 60);
         const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(200, Math.floor(limitRaw))) : 60;
-        const records = (await s.runner.list()) as unknown as Array<Record<string, unknown>>;
+        const records = taskViewsOf(await s.runner.list());
         const traces: Trace[] = [];
         for (const r of records.slice(-limit * 2)) {
           const t = (r.result as { trace?: Trace } | undefined)?.trace;
@@ -299,7 +300,7 @@ export function createSkillRoutes(s: HttpServices): RouteDef[] {
         const limitRaw = Number(body.limit ?? 5);
         const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(20, Math.floor(limitRaw))) : 5;
         const explicitIds = Array.isArray(body.taskIds) ? body.taskIds.filter((x): x is string => typeof x === 'string').slice(0, 20) : [];
-        const records = (await s.runner.list()) as unknown as Array<Record<string, unknown>>;
+        const records = taskViewsOf(await s.runner.list());
         const byId = new Map(records.map((r) => [String(r.taskId ?? ''), r]));
         const picked: Array<Record<string, unknown>> = [];
         if (explicitIds.length > 0) {

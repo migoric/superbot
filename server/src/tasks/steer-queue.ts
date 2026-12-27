@@ -20,6 +20,7 @@ import { taskSpaceOfRecord } from './task-space.js';
 import type { DispatchSubmitOptions } from './dispatch-service.js';
 import type { CollabIdentity } from '../collab/collab-store.js';
 import type { AsyncRunner, TaskRecord } from '@migor/agentia';
+import { taskViewsOf } from './task-view.js';
 
 export interface SteerQueueItem {
   id: string;
@@ -211,7 +212,7 @@ export async function drainSteerQueueWithRunner(opts: {
   chainId?: string;
   onAudit?: (item: SteerQueueItem, ok: boolean, detail: string) => void;
 }): Promise<SteerQueueItem[]> {
-  const raw = (await opts.runner.list()) as unknown as Array<Record<string, unknown>>;
+  const raw = taskViewsOf(await opts.runner.list());
   return steerQueue().drain({
     records: opts.spaceId ? filterSpaceRecords(raw, opts.spaceId) : raw,
     submit: opts.submit,

@@ -11,6 +11,7 @@ import { installMarket, listMarket } from '../../bots/market.js';
 import { buildHive } from '../../bots/hive.js';
 import { mockTaskIdSet } from '../../tasks/task-meta.js';
 import { isMockRecord } from '../../tasks/task-space.js';
+import { taskViewsOf } from '../../tasks/task-view.js';
 
 export function createBotRoutes(s: HttpServices): RouteDef[] {
   const { runner, mock: MOCK } = s;
@@ -74,7 +75,7 @@ export function createBotRoutes(s: HttpServices): RouteDef[] {
     handler: async (req, res, ctx) => {
       const { params, url, identity, spaceId } = ctx;
       const mockSet = MOCK ? new Set<string>() : mockTaskIdSet();
-      const records = ((await runner.list()) as unknown as Array<Record<string, unknown>>).filter(
+      const records = (taskViewsOf(await runner.list())).filter(
       (r) => !isMockRecord(r, mockSet),
       );
       json(res, 200, buildHive(records, listBots(), runner.inFlight, allRules()));

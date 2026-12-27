@@ -11,6 +11,7 @@ import { pushRecipientsForTask, syncCollabUsage } from '../collab/collab-store.j
 import { publishCollabEvent } from '../collab/collab-events.js';
 import { mockTaskIdSet } from '../tasks/task-meta.js';
 import { taskSpaceOfRecord } from '../tasks/task-space.js';
+import { maybeTaskViewOf, taskViewsOf } from '../tasks/task-view.js';
 
 export function createTaskNotifier(getRunner: () => AsyncRunner, mock: boolean) {
   const pushedRemoteKeys = new Set<string>();
@@ -36,7 +37,7 @@ export function createTaskNotifier(getRunner: () => AsyncRunner, mock: boolean) 
       const stateKey = status === 'suspended' ? `${status}:${pendingCount}` : status;
       const dedupeKey = `${id}:${stateKey}`;
       const cfg = getRemoteNotify();
-      const full = (await getRunner().poll(id)) as unknown as Record<string, unknown> | undefined;
+      const full = maybeTaskViewOf(await getRunner().poll(id));
       const bb = (full?.spec as { options?: { blackboard?: Record<string, unknown> } } | undefined)?.options?.blackboard;
       const quiet = bb?.quiet === true;
       const decision = decideDelivery({ kind, events: cfg.events, quiet });
@@ -136,7 +137,7 @@ export function createTaskNotifier(getRunner: () => AsyncRunner, mock: boolean) 
     if (notifyBusy) return;
     notifyBusy = true;
     try {
-      const records = (await getRunner().list()) as unknown as Array<Record<string, unknown>>;
+      const records = taskViewsOf(await getRunner().list());
       try {
         syncCollabUsage(records);
       } catch { /* 计量异常忽略 */ }

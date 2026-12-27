@@ -3,6 +3,7 @@
  */
 import { titleOfRecord } from '../../bots/hive.js';
 import { taskSpaceOfRecord } from '../../tasks/task-space.js';
+import { maybeTaskViewOf } from '../../tasks/task-view.js';
 import { publishCollabEvent } from '../../collab/collab-events.js';
 import { runtime } from '../../runtime/index.js';
 import type { ChannelBridgeDeps } from './types.js';
@@ -63,7 +64,7 @@ export async function approveTaskByRef(
     return { ok: false, title: taskId, message: opts.text.multiMatch(ref) };
   }
 
-  const rec = (await deps.pollTask(taskId)) as unknown as Record<string, unknown> | undefined;
+  const rec = maybeTaskViewOf(await deps.pollTask(taskId));
   const title = rec ? titleOfRecord(rec) : taskId;
   if (!rec) return { ok: false, title, message: opts.text.notFound };
   const rawPending = Array.isArray(rec.pendingApprovals) ? rec.pendingApprovals : [];

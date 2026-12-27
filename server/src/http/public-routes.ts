@@ -8,6 +8,7 @@ import type { RouteDef } from './router.js';
 import { json, readBody } from './router.js';
 import type { HttpServices } from './services.js';
 import { runtime } from '../runtime/index.js';
+import { degradedSnapshot } from '../runtime/degrade.js';
 import { listBots } from '../bots/bots.js';
 import { localBridgeAvailable } from '../bridge/mac.js';
 import { sharedResourceLocks } from '../runtime/resource-scheduler.js';
@@ -39,6 +40,8 @@ export function createPublicRoutes(s: HttpServices, webRoot: string): Array<Rout
             queuedWaitingSlot: runner.queued,
             maxQueued: Number(process.env.SUPERDESK_MAX_QUEUED_TASKS ?? 100),
           },
+          // 可恢复失败的降级登记（旁路 catch 不再静默吞掉：areas>0 表示有后台能力处于降级态）
+          degraded: degradedSnapshot(),
         });
       },
     },

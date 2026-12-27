@@ -12,6 +12,7 @@ import { runtime } from '../../runtime/index.js';
 import { titleOfRecord } from '../../bots/hive.js';
 import type { TelegramBotTransport } from './bot-transport.js';
 import { streamPreviewFor } from './format.js';
+import { taskViewOf } from '../../tasks/task-view.js';
 
 interface BotTaskStreamTrack {
   chatId: string;
@@ -177,7 +178,7 @@ export class BotStreamTracker {
       const bodyText = String(result.finalText ?? result.error ?? '').trim();
       const label = status === 'succeeded' ? '✅ 任务完成' : status === 'cancelled' ? '⏹ 任务已取消' : '⚠️ 任务失败';
       const content = bodyText || '（无正文摘要，请打开 SuperBot 查看详情）';
-      const title = titleOfRecord(r as unknown as Record<string, unknown>).slice(0, 50);
+      const title = titleOfRecord(taskViewOf(r)).slice(0, 50);
       await this.ctx.sendMarkdown(info.chatId, `${label} · ${title}\n\n${content}`);
       info.notified = true;
       if (info.draftId !== undefined) this.draftToTask.delete(`${info.chatId}:${info.draftId}`);

@@ -16,6 +16,7 @@ import {
   createWebhook, findWebhookDto, listWebhooks, removeWebhook, rotateWebhookToken, updateWebhook,
 } from '../../automations/webhooks.js';
 import { localBridgeAvailable } from '../../bridge/mac.js';
+import { taskViewsOf } from '../../tasks/task-view.js';
 
 export function createAutomationRoutes(s: HttpServices): RouteDef[] {
   const { runner, mock: MOCK, submitTask } = s;
@@ -25,7 +26,7 @@ export function createAutomationRoutes(s: HttpServices): RouteDef[] {
     pattern: '/automations',
     handler: async (req, res, ctx) => {
       const { params, url, identity, spaceId } = ctx;
-      const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
+      const records = taskViewsOf(await runner.list());
       const statusById = new Map(records.map((r) => [String(r.taskId ?? ''), String(r.status ?? '')]));
       json(res, 200, {
       automations: listAutomations().filter((a) => (a.spaceId ?? DEFAULT_SPACE_ID) === spaceId).map((a) => ({

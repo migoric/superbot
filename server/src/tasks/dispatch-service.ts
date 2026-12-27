@@ -30,6 +30,7 @@ import type { CodeOptsInput, TaskAttachmentInput } from './task-input.js';
 import { buildAttachmentBlock } from './task-input.js';
 import { taskSpaceOfRecord } from './task-space.js';
 import type { DispatchRouteDecision } from './route-decision.js';
+import { taskViewsOf } from './task-view.js';
 
 export interface DispatchSubmitOptions {
   source: string;
@@ -68,7 +69,7 @@ export class DispatchService {
   }
 
   async buildContextBlock(contextId: string, spaceId = DEFAULT_SPACE_ID): Promise<string | undefined> {
-    const records = (await this.runner.list()) as unknown as Array<Record<string, unknown>>;
+    const records = taskViewsOf(await this.runner.list());
     return buildContextText(records.filter((r) => taskSpaceOfRecord(r) === spaceId), contextId);
   }
 
@@ -135,7 +136,7 @@ export class DispatchService {
 
     // ---- Stage 1: CoalesceGate（零模型合批：同 coalesceKey 已有在跑任务直接复用） ----
     if (opts.coalesce && opts.coalesceKey) {
-      const records = (await this.runner.list()) as unknown as Array<Record<string, unknown>>;
+      const records = taskViewsOf(await this.runner.list());
       const existing = findCoalescibleRecord(records, {
         coalesceKey: opts.coalesceKey,
         spaceId,
@@ -191,7 +192,7 @@ export class DispatchService {
     // 定时/自动化每次是独立周期任务，不把上一次周期结果拼进 prompt（避免「汇总今日」混入昨日结论）
     const carryContext = opts.source !== 'automation';
     const contextRecords = opts.contextId && carryContext
-      ? ((await this.runner.list()) as unknown as Array<Record<string, unknown>>).filter((r) => taskSpaceOfRecord(r) === spaceId)
+      ? (taskViewsOf(await this.runner.list())).filter((r) => taskSpaceOfRecord(r) === spaceId)
       : [];
     const compactedBlock = opts.contextId && carryContext ? buildChainContextForDispatch(contextChainId, contextRecords, tasksFileForHandoff) : undefined;
     const contextBlock = opts.contextId && carryContext ? (compactedBlock ?? buildContextText(contextRecords, opts.contextId!)) : undefined;
@@ -287,7 +288,7 @@ export class DispatchService {
           meta: { source: opts.source },
         });
         // 改派专员检测：同一承接链上一条已执行任务的显式专员与本次不同 → task_rerouted
-        const all = (await this.runner.list()) as unknown as Array<Record<string, unknown>>;
+        const all = taskViewsOf(await this.runner.list());
         const prevOnChain = all
           .filter((r) => String(r.taskId ?? '') !== rec.taskId && (r.spec as { options?: { blackboard?: Record<string, unknown> } })?.options?.blackboard?.contextId === contextChainId)
           .sort((a, b) => Number(b.createdAt ?? 0) - Number(a.createdAt ?? 0))[0];

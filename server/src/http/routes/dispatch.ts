@@ -17,6 +17,7 @@ import { buildDeliberateSeed, isDeliberateText } from '../../router/deliberate.j
 import { localBridgeAvailable } from '../../bridge/mac.js';
 import { parseAttachments, parseCodeOpts } from '../../tasks/task-input.js';
 import { taskSpaceOfRecord } from '../../tasks/task-space.js';
+import { taskViewsOf } from '../../tasks/task-view.js';
 
 export function createDispatchRoutes(s: HttpServices): RouteDef[] {
   const { runner, mock: MOCK, submitTask } = s;
@@ -31,7 +32,7 @@ export function createDispatchRoutes(s: HttpServices): RouteDef[] {
       let task = typeof body.task === 'string' ? body.task.trim() : '';
       if (!task) return json(res, 400, { error: '缺少 task' });
       try {
-      syncCollabUsage((await runner.list()) as unknown as Array<Record<string, unknown>>);
+      syncCollabUsage(taskViewsOf(await runner.list()));
       } catch { /* 计量快照读取异常不阻断派活 */ }
       const quota = checkMemberQuota(identity);
       if (!quota.ok) return json(res, quota.status, { error: quota.error });
@@ -194,7 +195,7 @@ export function createDispatchRoutes(s: HttpServices): RouteDef[] {
       if (!task) return json(res, 400, { error: '缺少 task' });
       const botId = typeof body.botId === 'string' ? body.botId : undefined;
       // 带上在飞 / 等批准的任务，做「开工查重」（duplicateOf）
-      const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
+      const records = taskViewsOf(await runner.list());
       const active = records
       .filter((r) => (r.status === 'queued' || r.status === 'running' || r.status === 'suspended') && taskSpaceOfRecord(r) === spaceId)
       .map((r) => ({ taskId: String(r.taskId ?? ''), title: titleOfRecord(r), status: String(r.status ?? '') }));

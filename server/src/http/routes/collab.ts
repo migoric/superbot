@@ -15,6 +15,7 @@ import { sendRemoteMessages } from '../../settings/remote-notify.js';
 import { titleOfRecord } from '../../bots/hive.js';
 import { flushCollabEventWaiters, waitCollabEvents, publishCollabEvent } from '../../collab/collab-events.js';
 import { taskSpaceOfRecord } from '../../tasks/task-space.js';
+import { taskViewOf, taskViewsOf } from '../../tasks/task-view.js';
 
 const pushTestTimestamps = new Map<string, number[]>();
 
@@ -25,7 +26,7 @@ export function createCollabRoutes(s: HttpServices): RouteDef[] {
     const { params, identity, spaceId } = ctx;
     const taskId = params.id;
     const cur = await runner.poll(taskId);
-    if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+    if (!cur || taskSpaceOfRecord(taskViewOf(cur)) !== spaceId) return json(res, 404, { error: '任务不存在' });
     const body = await readBody(req);
 
     if (kind === 'claim') {
@@ -50,7 +51,7 @@ export function createCollabRoutes(s: HttpServices): RouteDef[] {
           try {
             const prof = memberPushProfile(assigneeId);
             if (!prof.enabled) return;
-            const t = titleOfRecord(cur as unknown as Record<string, unknown>).slice(0, 80);
+            const t = titleOfRecord(taskViewOf(cur)).slice(0, 80);
             await sendRemoteMessages(`SuperBot：有任务指派给你`, `${identity.name} 把「${t}」指派给 ${result.value.assigneeName ?? prof.name}，打开 SuperBot 看板查看与处理。`, prof.cfg);
           } catch { /* 指派提醒失败不阻断指派操作 */ }
         })();
@@ -73,7 +74,7 @@ export function createCollabRoutes(s: HttpServices): RouteDef[] {
     handler: async (req, res, ctx) => {
       const { params, url, identity, spaceId } = ctx;
       try {
-      syncCollabUsage((await runner.list()) as unknown as Array<Record<string, unknown>>);
+      syncCollabUsage(taskViewsOf(await runner.list()));
       } catch { /* 计量快照异常不影响协作状态读取 */ }
       return json(res, 200, collabSnapshotFor(identity, spaceId));
     },
@@ -192,7 +193,7 @@ export function createCollabRoutes(s: HttpServices): RouteDef[] {
       publishCollabEvent('collab');
       runtime().audit.append({
         traceId: `collab:${Date.now().toString(36)}`, actor: 'human', action: '更新协作空间设置', decision: 'record',
-        detail: { workspace: workspace as unknown as Record<string, unknown>, by: identity.name },
+        detail: { workspace: taskViewOf(workspace), by: identity.name },
       });
       return json(res, 200, { ok: true, workspace });
       } catch (e) {

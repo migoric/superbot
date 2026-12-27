@@ -33,11 +33,11 @@ SuperBot 是一个跨 macOS / iOS 的个人 Agent 工作台：前端基于 **NSH
 
 | 目录 | 职责 | 边界约束 |
 | --- | --- | --- |
-| `main.ts` | **组合根**：创建服务、接线依赖、启动后台任务 | 只写接线，不写业务逻辑、大段格式化或正则转换 |
+| `main.ts` | **组合根**：创建服务、接线依赖、启动后台任务 | 只写接线，不写业务逻辑、大段格式化或正则转换；终态管线在 `runtime/task-finished.ts`、后台任务表在 `runtime/background-jobs.ts`、三通道桥接在 `channels/wiring.ts` |
 | `http/` | 路由（`routes/`）、请求鉴权、参数校验、HTTP 服务 | 路由层只做参数校验 + 调用领域方法 + 序列化 JSON；不写复杂业务状态机 |
 | `channels/` | **所有对外双向消息通道**（飞书、Telegram，及未来新平台） | 见 §2.2 通道分层规范 |
-| `tasks/` | 任务派发（`DispatchService` 唯一提交口）、live 流快照、任务元数据 | 所有外部来源派活统一走 `submitTask`，禁止旁路直接 new runner |
-| `runtime/` | 后台任务调度 `BackgroundJobs`、生命周期、安全 JSON 持久化、记忆、验收 | 定时器必须支持 `stop()` 清理且防重入 |
+| `tasks/` | 任务派发（`DispatchService` 唯一提交口）、live 流快照、任务元数据、`task-view.ts`（agentia `TaskRecord` 的唯一类型适配层） | 所有外部来源派活统一走 `submitTask`，禁止旁路直接 new runner；视图/终态读取记录统一用 `taskViewOf` / `taskViewsOf` / `taskOutcomeOf`，禁止散落 `as unknown as Record<string, unknown>` |
+| `runtime/` | 后台任务调度 `BackgroundJobs`、生命周期、安全 JSON 持久化、记忆、验收、任务终态管线 `task-finished.ts`、降级登记 `degrade.ts` | 定时器必须支持 `stop()` 清理且防重入；可恢复失败一律 `noteDegraded(area, err)` 登记并在 `/healthz.degraded` 可见，不写空 catch |
 | `protocol/` | DTO 单一事实源、协议契约 | 类型改动同步走 `sync-protocol.mjs` |
 | `collab/`、`bots/`、`automations/`、`coding/`、`tools/`、`mcp/`、`router/`、`settings/` | 各自领域逻辑 | 跨领域复用抽到公共模块，不互相深挖私有内部字段 |
 
@@ -83,7 +83,7 @@ channels/
 
 - **任何源码与测试 `.ts` / `.tsx` 文件不得超过 500 行**（目标 200–400 行，读起来一屏到底、不用来回滚）。仅文件头带 `AUTO-GENERATED` 的生成文件豁免。
 - 建议单个函数不超过 ~80 行；一个类只承担一个变化原因（连接生命周期、消息指令、推送通知、配置持久化是四种不同职责，应分文件）。
-- **自动门禁**：`npm run check:arch` 已接入 `npm run verify`、`server/test/architecture.ts`（因此 `verify:all` 也会跑）和 `.github/workflows/verify.yml`。
+- **自动门禁**：`npm run check:arch` 已接入 `npm run verify`、`server/test/architecture.ts`（因此 `verify:all` 也会跑）和 `.github/workflows/verify.yml`。除行数外还强制：**值级循环依赖为零**（`server/src` 与 `client/features|ui`，忽略纯 `type` 导入与 `typeof import()` 类型查询）与**复杂度棘轮**（见 §3.4）。
 
 ### 3.2 历史大文件棘轮（Ratchet）机制
 
@@ -113,13 +113,25 @@ channels/
 
 **拆分节奏**：一次只拆一个模块 → 立刻跑 `npm --prefix server run typecheck`（或 `nsh check .`）和该模块的专项测试 → 绿了再拆下一个。不要攒一堆未编译通过的半成品再一起改。
 
+### 3.4 复杂度棘轮（只降不升）
+
+`architecture-baseline.json` 的 `ratchets` 记录两项跨模块复杂度指标，门禁每次统计真实代码（剥离注释）：
+
+| 键 | 统计口径 | 约束 |
+| --- | --- | --- |
+| `runtimeCalls` | `server/src` 中 `runtime()` 全局访问器调用点总数 | 新增模块不得再调 `runtime()`；需要审计/记忆/放权时从构造参数注入（参考 `runtime/task-finished.ts`、`runtime/background-jobs.ts` 接收 `rt`） |
+| `typeEscapes` | `server/src` + `client/features` + `client/ui` 中 `as unknown as` 出现次数 | 动态字段访问走类型化适配层（如 `tasks/task-view.ts` 的 `taskViewOf` / `taskOutcomeOf`，客户端 `store-bus.ts` 惰性端口），不新增裸强转 |
+
+跑 `node scripts/check-architecture.mjs --update-baseline` 会把这两个上限收紧到当前值（只降不升），绝不帮你放宽。
+
 ---
 
 ## 4. TypeScript 与代码风格规范
 
 1. **import 全部置顶且连续**：所有 `import` 语句集中在文件顶部，`export { ... } from` 重导出放在 import 块之后。**严禁在文件中部插入 `import` 语句**（机械脚本改文件后必须检查这一点）。
 2. **桶文件（`index.ts`）显式导出**：当一个桶导出多个子模块且类型/常量名可能重名时，用显式 `export { Foo } from './a.js'` 而非多个 `export *`——TypeScript 对 `export *` 的同名冲突会**静默丢弃导出**而不报错。
-3. **类型注解清晰**：公开方法与跨模块边界不写隐式 `any`；收窄联合类型用判别字段（如 `resolved.kind === 'resolved'`）或显式三目，不硬猜属性存在。
+3. **类型注解清晰**：公开方法与跨模块边界不写隐式 `any`；收窄联合类型用判别字段（如 `resolved.kind === 'resolved'`）或显式三目，不硬猜属性存在。需要动态字段视图时走 `server/src/tasks/task-view.ts`（服务端）或 `client/features/state/store-bus.ts` 的惰性端口（客户端），不新增 `as unknown as`。
+3b. **前端同步与 API 分层**：服务端同步循环（看板自适应轮询 + 协作事件长轮询）统一放 `client/features/state/sync-loop.ts`，代次（epoch）与在途互斥状态机在零依赖的 `sync-core.ts`；不要在其他组件里自建轮询定时器。HTTP API 按领域拆在 `client/features/core/api/<domain>-api.ts`，`client.ts` 只是逐名显式重导出的兼容门面，新 API 直接加到对应领域模块并同步登记到门面。
 4. **文案与转义安全**：
    - 拼进 HTML 的外部/LLM 文本必须走 `escHtml`（转义 `& < >`），Telegram HTML 解析失败由传输层降级纯文本重发。
    - Markdown 分条必须保证 ``` 代码围栏闭合并在下一段重开（用 `shared/markdown.ts` 的 `chunkMarkdownLines`）。

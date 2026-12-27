@@ -34,6 +34,7 @@ import { taskSpaceOfRecord, isMockRecord } from '../../tasks/task-space.js';
 import { searchPaletteFiles } from '../../tasks/palette-file-search.js';
 import { toBoardSummary } from '../../protocol/conformance.js';
 import { autoLearnFromBareCriticism, autoLearnFromFeedbackNote } from '../../runtime/memory-auto-learn.js';
+import { taskViewOf, taskViewsOf } from '../../tasks/task-view.js';
 
 function matchesBoardQuery(r: Record<string, unknown>, customTitle: string | undefined, q: string): boolean {
   if (String(customTitle ?? '').toLowerCase().includes(q) || titleOfRecord(r).toLowerCase().includes(q)) return true;
@@ -82,7 +83,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
               const archivedOnly = url.searchParams.get('archived') === '1';
               const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
               const mockSet = MOCK ? new Set<string>() : mockTaskIdSet();
-              const rawRecords = (await runner.list()) as unknown as Array<Record<string, unknown>>;
+              const rawRecords = taskViewsOf(await runner.list());
 
               // 读路径优化：先按轻量字段（mock/space/status/归档）筛选，只对过滤后页项与待批项做重投影（stripTrace/collab/deliberation）
               const isOwner = identity.id === HOST_OWNER_ID;
@@ -134,9 +135,9 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const { params, url, identity, spaceId } = ctx;
       trustApprover.poke();
       const rec = await runner.poll(params.id);
-      if (!rec || taskSpaceOfRecord(rec as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      if (!rec || taskSpaceOfRecord(taskViewOf(rec)) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const full = url.searchParams.get('full') === '1';
-      const base = full ? withMeta(rec as unknown as Record<string, unknown>, identity.id) : stripTrace(rec as unknown as Record<string, unknown>, false, identity.id);
+      const base = full ? withMeta(taskViewOf(rec), identity.id) : stripTrace(taskViewOf(rec), false, identity.id);
       const delib = deliberationViewForRecord(rec);
       json(res, 200, { ...(delib ? { ...base, deliberation: delib } : base), collab: taskCollabDetail(rec.taskId) });
       return;
@@ -149,9 +150,9 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const { params, url, identity, spaceId } = ctx;
       const id = params.id;
       const cur = await runner.poll(id);
-      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      if (!cur || taskSpaceOfRecord(taskViewOf(cur)) !== spaceId) return json(res, 404, { error: '任务不存在' });
       if (cur.status === 'succeeded' || cur.status === 'failed' || cur.status === 'cancelled') {
-      return json(res, 200, { ...withMeta(cur as unknown as Record<string, unknown>, identity.id), alreadyFinished: true });
+      return json(res, 200, { ...withMeta(taskViewOf(cur), identity.id), alreadyFinished: true });
       }
       try {
       const rec = await runner.cancel(id);
@@ -170,20 +171,20 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       runtime().audit.append({
         traceId: id,
         actor: 'human',
-        action: `取消任务：${titleOfRecord(cur as unknown as Record<string, unknown>).slice(0, 48)}`,
+        action: `取消任务：${titleOfRecord(taskViewOf(cur)).slice(0, 48)}`,
         decision: 'deny',
         level: 'L1',
         detail: { previousStatus: cur.status, memberId: identity.id, memberName: identity.name },
       });
       publishCollabEvent('board', id, spaceId);
-      return json(res, 200, stripTrace(rec as unknown as Record<string, unknown>, false, identity.id));
+      return json(res, 200, stripTrace(taskViewOf(rec), false, identity.id));
       } catch (e) {
       const st = (e as { status?: number }).status;
       if (st === 409) {
         // 取消收尾途中任务刚好自己跑完了：回读真实终态，幂等返回
         const again = await runner.poll(id);
         if (again && (again.status === 'succeeded' || again.status === 'failed' || again.status === 'cancelled')) {
-          return json(res, 200, { ...withMeta(again as unknown as Record<string, unknown>, identity.id), alreadyFinished: true });
+          return json(res, 200, { ...withMeta(taskViewOf(again), identity.id), alreadyFinished: true });
         }
       }
       throw e;
@@ -197,7 +198,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const { params, spaceId, identity } = ctx;
       const id = params.id;
       const cur = await runner.poll(id);
-      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      if (!cur || taskSpaceOfRecord(taskViewOf(cur)) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const body = await readBody(req);
       if (body.rating !== 'up' && body.rating !== 'down') return json(res, 400, { error: 'rating 只能是 up（这单不错）或 down（需要返工/不满意）' });
       const note = typeof body.note === 'string' ? body.note.trim().slice(0, 400) : '';
@@ -225,7 +226,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
           note,
           rating: body.rating,
           ...(botId ? { botId } : {}),
-          taskText: titleOfRecord(cur as unknown as Record<string, unknown>),
+          taskText: titleOfRecord(taskViewOf(cur)),
         }).catch(() => undefined);
       } else if (body.rating === 'down') {
         // 裸点👎或极短说明（1–3 字，如「太长」「错了」）：有验收疑点/打转证据时合并提炼，短备注原话不丢弃
@@ -234,7 +235,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
           ...(botId ? { botId } : {}),
           spaceId,
           ...(note ? { note } : {}),
-          record: cur as unknown as Record<string, unknown>,
+          record: taskViewOf(cur),
         }).catch(() => undefined);
       }
       // 同步把人类赞/踩分挂到任务 trace 根（attachScore 标准 score 事件），供 insights 展示与后续数据筛选
@@ -256,7 +257,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const id = ctx.params.id;
       const { identity, spaceId } = ctx;
       const cur = await runner.poll(id);
-      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      if (!cur || taskSpaceOfRecord(taskViewOf(cur)) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const body = await readBody(req);
       const payload = typeof body.payload === 'string' ? body.payload.trim() : (typeof body.text === 'string' ? body.text.trim() : '');
       if (!payload) return json(res, 400, { error: 'payload（事件内容）不能为空' });
@@ -294,7 +295,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const id = ctx.params.id;
       const { identity, spaceId } = ctx;
       const cur = await runner.poll(id);
-      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      if (!cur || taskSpaceOfRecord(taskViewOf(cur)) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const quota = checkMemberQuota(identity);
       if (!quota.ok) return json(res, quota.status, { error: quota.error });
       const body = await readBody(req);
@@ -356,7 +357,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     handler: async (_req, res, ctx) => {
       const id = ctx.params.id;
       const cur = await runner.poll(id);
-      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== ctx.spaceId) return json(res, 404, { error: '任务不存在' });
+      if (!cur || taskSpaceOfRecord(taskViewOf(cur)) !== ctx.spaceId) return json(res, 404, { error: '任务不存在' });
       const trace = (cur.result as { trace?: Trace } | undefined)?.trace;
       if (!trace || !Array.isArray(trace.spans)) return json(res, 200, { insights: null, mainTurns: 0 });
       const insights = buildTaskInsights(trace);
@@ -374,7 +375,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const { params, url, identity, spaceId } = ctx;
       const id = params.id;
       const cur = await runner.poll(id);
-      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      if (!cur || taskSpaceOfRecord(taskViewOf(cur)) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const body = await readBody(req);
       let meta: { customTitle?: string; archived: boolean; pinned: boolean };
       if (identity.id === HOST_OWNER_ID) {
@@ -395,9 +396,9 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       runtime().audit.append({
       traceId: id,
       actor: 'human',
-      action: `${meta.archived ? '归档' : meta.pinned ? '置顶/更新' : '整理'}任务：${titleOfRecord(cur as unknown as Record<string, unknown>).slice(0, 36)}`,
+      action: `${meta.archived ? '归档' : meta.pinned ? '置顶/更新' : '整理'}任务：${titleOfRecord(taskViewOf(cur)).slice(0, 36)}`,
       decision: 'record',
-      detail: { meta: meta as unknown as Record<string, unknown>, memberId: identity.id, memberName: identity.name },
+      detail: { meta: taskViewOf(meta), memberId: identity.id, memberName: identity.name },
       });
       return json(res, 200, { ok: true, meta });
     },
@@ -409,7 +410,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const { params, url, identity, spaceId } = ctx;
       const approveTaskId = params.id;
       const before = await runner.poll(approveTaskId);
-      if (!before || taskSpaceOfRecord(before as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      if (!before || taskSpaceOfRecord(taskViewOf(before)) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const policyCheck = canApproveByPolicy(identity, approveTaskId);
       if (!policyCheck.ok) return json(res, policyCheck.status, { error: policyCheck.error });
       const body = await readBody(req);
@@ -425,9 +426,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       decisions[id] = { approved: Boolean(allow), ...(!allow && reason ? { reason } : {}) };
       }
       if (Object.keys(decisions).length === 0) {
-        const pending = Array.isArray((before as unknown as Record<string, unknown>).pendingApprovals)
-          ? (before as unknown as Record<string, unknown>).pendingApprovals
-          : [];
+        const pending = Array.isArray(taskViewOf(before).pendingApprovals) ? taskViewOf(before).pendingApprovals : [];
         return json(res, 400, {
           error: '缺少有效的审批 decisions：请传 { decisions: { "<tool_use_id>": true|false } }（顶层 tool_xxx: true 也可识别）',
           pendingApprovals: pending,
@@ -459,7 +458,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
         if (rejectedCount > 0) runtime().feedback.record({ ...baseFb, signal: 'tool_rejected', text: reason, meta: { rejectedCount, decidedBy } });
       } catch { /* 反馈异常不影响审批 */ }
       publishCollabEvent('board', approveTaskId, spaceId);
-      json(res, 200, stripTrace(rec as unknown as Record<string, unknown>, false, identity.id));
+      json(res, 200, stripTrace(taskViewOf(rec), false, identity.id));
       return;
     },
   },
@@ -470,7 +469,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const { params, spaceId } = ctx;
       const id = params.id;
       const cur = await runner.poll(id);
-      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      if (!cur || taskSpaceOfRecord(taskViewOf(cur)) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const snap = liveStreamFor(id);
       const runningNow = cur.status === 'running' || cur.status === 'queued';
       return json(res, 200, { ...snap, active: runningNow, phase: runningNow ? snap.phase : 'writing' });
@@ -483,9 +482,9 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const { params, spaceId } = ctx;
       const id = params.id;
       const cur = await runner.poll(id);
-      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
-      const chainId = contextIdOfRecord(cur as unknown as Record<string, unknown>) ?? id;
-      const raw = (await runner.list()) as unknown as Array<Record<string, unknown>>;
+      if (!cur || taskSpaceOfRecord(taskViewOf(cur)) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      const chainId = contextIdOfRecord(taskViewOf(cur)) ?? id;
+      const raw = taskViewsOf(await runner.list());
       const spaceRecs = raw.filter((r) => taskSpaceOfRecord(r) === spaceId);
       return json(res, 200, computeChainContextStats(spaceRecs, chainId, s.tasksFile === ':memory:' ? undefined : s.tasksFile));
     },
@@ -497,9 +496,9 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const { params, spaceId } = ctx;
       const id = params.id;
       const cur = await runner.poll(id);
-      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
-      const chainId = contextIdOfRecord(cur as unknown as Record<string, unknown>) ?? id;
-      const raw = (await runner.list()) as unknown as Array<Record<string, unknown>>;
+      if (!cur || taskSpaceOfRecord(taskViewOf(cur)) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      const chainId = contextIdOfRecord(taskViewOf(cur)) ?? id;
+      const raw = taskViewsOf(await runner.list());
       const spaceRecs = raw.filter((r) => taskSpaceOfRecord(r) === spaceId);
       const result = await compactTaskChain({ allRecords: spaceRecs, chainId, tasksFile: s.tasksFile === ':memory:' ? undefined : s.tasksFile });
       if ('error' in result) return json(res, 400, { error: result.error });
@@ -520,8 +519,8 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const { params, spaceId } = ctx;
       const id = params.id;
       const cur = await runner.poll(id);
-      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
-      const chainId = contextIdOfRecord(cur as unknown as Record<string, unknown>) ?? id;
+      if (!cur || taskSpaceOfRecord(taskViewOf(cur)) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      const chainId = contextIdOfRecord(taskViewOf(cur)) ?? id;
       const items = steerQueue().listForChain(chainId);
       return json(res, 200, { chainId, items, pendingCount: items.filter((i) => i.status === 'pending').length });
     },
@@ -535,7 +534,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const body = await readBody(req);
       const queueId = typeof body.queueId === 'string' ? body.queueId : '';
       const cur = await runner.poll(id);
-      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      if (!cur || taskSpaceOfRecord(taskViewOf(cur)) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const ok = steerQueue().cancel(queueId, spaceId);
       return json(res, ok ? 200 : 404, { ok });
     },
@@ -548,7 +547,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const { params, spaceId, identity } = ctx;
       const id = params.id;
       const cur = await runner.poll(id);
-      if (!cur || taskSpaceOfRecord(cur as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      if (!cur || taskSpaceOfRecord(taskViewOf(cur)) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const body = await readBody(req);
       const text = typeof body.text === 'string' ? body.text.trim() : '';
       if (!text) return json(res, 400, { error: '请输入要交代的指令内容' });
@@ -556,7 +555,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const quota = checkMemberQuota(identity);
       if (!quota.ok) return json(res, quota.status, { error: quota.error });
       const mode = body.mode === 'queue' ? 'queue' : 'steer';
-      const recObj = cur as unknown as Record<string, unknown>;
+      const recObj = taskViewOf(cur);
       const bb = (cur.spec as { options?: { blackboard?: Record<string, unknown> } } | undefined)?.options?.blackboard ?? {};
       const chainId = contextIdOfRecord(recObj) ?? id;
       const prevBotId = typeof bb.botId === 'string' ? bb.botId : (bb.routeDecision as { botId?: string } | undefined)?.botId;
@@ -611,8 +610,8 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
         abortChildrenForTask(id);
       }
       const settled = (await runner.poll(id)) ?? cur;
-      writeTaskHandoff(settled as unknown as Record<string, unknown>);
-      const material = extractSteerMaterial(settled as unknown as Record<string, unknown>);
+      writeTaskHandoff(taskViewOf(settled));
+      const material = extractSteerMaterial(taskViewOf(settled));
       const handoffBlock = buildHandoffBlock(chainId, s.tasksFile === ':memory:' ? undefined : s.tasksFile);
       const extraContext = [buildSteerExtraContext(material, id), handoffBlock].filter(Boolean).join('\n\n');
 
@@ -650,7 +649,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
         mode: 'steer',
         previousStatus: cur.status,
         taskId: next.taskId,
-        task: stripTrace(next as unknown as Record<string, unknown>, false, identity.id),
+        task: stripTrace(taskViewOf(next), false, identity.id),
         handoffFile: handoffFilePath(chainId, s.tasksFile === ':memory:' ? undefined : s.tasksFile),
       });
     },
@@ -662,7 +661,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const { params, url, identity, spaceId } = ctx;
       const chId = params.id;
       const chTask = await runner.poll(chId);
-      if (!chTask || taskSpaceOfRecord(chTask as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      if (!chTask || taskSpaceOfRecord(taskViewOf(chTask)) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const runRec = getCodingRun(chId);
       if (!runRec) return json(res, 200, { available: false, files: [] });
       json(res, 200, {
@@ -687,7 +686,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       if (!safe) return json(res, 400, { error: '非法文件路径' });
       const diffTaskId = params.id;
       const diffTask = await runner.poll(diffTaskId);
-      if (!diffTask || taskSpaceOfRecord(diffTask as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      if (!diffTask || taskSpaceOfRecord(taskViewOf(diffTask)) !== spaceId) return json(res, 404, { error: '任务不存在' });
       const runRec = getCodingRun(diffTaskId);
       if (!runRec) return json(res, 404, { error: '该任务没有保存编程改动快照' });
       return json(res, 200, { file: safe, diff: runRec.git.diffs[safe] ?? '（该文件超出快照容量或未被跟踪为文本，未保存 diff 正文）' });
@@ -700,8 +699,8 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const { params, url, identity, spaceId } = ctx;
       const id = params.id;
       const rec = await runner.poll(id);
-      if (!rec || taskSpaceOfRecord(rec as unknown as Record<string, unknown>) !== spaceId) return json(res, 404, { error: '任务不存在' });
-      const full = withMeta(rec as unknown as Record<string, unknown>, identity.id) as Record<string, unknown>;
+      if (!rec || taskSpaceOfRecord(taskViewOf(rec)) !== spaceId) return json(res, 404, { error: '任务不存在' });
+      const full = withMeta(taskViewOf(rec), identity.id) as Record<string, unknown>;
       const delib = deliberationViewForRecord(full);
       const view = delib ? { ...full, deliberation: delib } : full;
       if (req.method === 'POST') {
@@ -741,7 +740,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
     handler: async (req, res, ctx) => {
       const { params, url, identity, spaceId } = ctx;
       const mockSet = MOCK ? new Set<string>() : mockTaskIdSet();
-      const records = (await runner.list()) as unknown as Array<Record<string, unknown>>;
+      const records = taskViewsOf(await runner.list());
       const recent = records
       .filter((r) => !isMockRecord(r, mockSet) && taskSpaceOfRecord(r) === spaceId)
       .sort((a, b) => Number(b.createdAt ?? 0) - Number(a.createdAt ?? 0))

@@ -22,6 +22,7 @@ import {
 } from '../runtime/acceptance.js';
 import { buildEvidencePack } from '../runtime/evidence.js';
 import { summarizeRunStruggle } from '../runtime/loop-guard.js';
+import { taskViewOf } from '../tasks/task-view.js';
 
 /**
  * 识别「网页新闻/快讯汇总」轻量意图（硬通道）：这类任务要求 30–60s 内直出精炼简报，
@@ -230,12 +231,12 @@ export function createRouterCallable(opts: {
           break;
         }
         if (out && usedFallbackFrom && out.result && out.result.stopReason === 'end_turn') {
-          (out.result as unknown as Record<string, unknown>).modelFallbackFrom = usedFallbackFrom;
+          taskViewOf(out.result).modelFallbackFrom = usedFallbackFrom;
         }
         // 交付前自检：规则检查（空正文/未完成占位/超字数）+ 真实模式下一次轻量模型复核（纯文本不过可自动修订一次，绝不重跑工具）
         if (out && out.result && !deliberateSeed && (out.run?.status === 'succeeded' || out.result.stopReason === 'end_turn')) {
           try {
-            const resObj = out.result as unknown as Record<string, unknown>;
+            const resObj = taskViewOf(out.result);
             const bb = opts?.blackboard ?? {};
             const taskText =
               typeof bb.taskText === 'string' && bb.taskText
@@ -303,7 +304,7 @@ export function createRouterCallable(opts: {
         // 挣扎信号汇总（struggleSignals）与预算护栏触发审计：可观测、可归因，不改变引擎原生 stopReason
         if (out?.result) {
           try {
-            const resObj = out.result as unknown as Record<string, unknown>;
+            const resObj = taskViewOf(out.result);
             const struggle = summarizeRunStruggle(resObj.trace);
             if (struggle) {
               resObj.struggle = struggle;
