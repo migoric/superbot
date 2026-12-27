@@ -69,7 +69,7 @@ export function createSkillRoutes(s: HttpServices): RouteDef[] {
         runtime().audit.append({
           traceId: `skill:${result.skill.id}`,
           actor: 'human',
-          action: `提炼手艺候选提案「${result.skill.name}」（v${result.skill.latestVersion}，${result.distilledBy === 'llm' ? '模型蒸馏' : '模板整理'}）`,
+          action: `提炼手艺候选提案「${result.skill.name}」（v${result.skill.latestVersion}，模型蒸馏）`,
           decision: 'record',
           detail: { skillId: result.skill.id, sourceTaskIds: result.sourceTaskIds, distilledBy: result.distilledBy },
         });

@@ -216,8 +216,15 @@ async function main(): Promise<void> {
         result: { finalText: '本周 AI 行业主要有三件大事：一、模型发布；二、融资动态；三、开源生态进展。来源摘要与原文已交叉核对。'.repeat(3), trace: { spans: [{ events: [{ name: 'tool.input', body: { tool: 'web_search', input: '{"query":"AI 新闻"}' } }, { name: 'tool.input', body: { tool: 'fetch_webpage', input: '{"url":"https://example.com"}' } }] }] } },
       },
     ];
-    const prop = await distillSkillProposal({ records: fakeRecords, skillIds: ['task_ok_1'], nameHint: '新闻周报手艺' }, st);
-    ok('技能蒸馏在 LLM 不可用时用真实轨迹模板降级生成 draft 提案', !('error' in prop) && prop.distilledBy === 'template' && prop.skill.status === 'draft' && prop.content.includes('web_search'));
+    const beforeCount = st.list({ includeArchived: true }).length;
+    const failDeps = { structured: (async () => undefined) as never, text: (async () => null) as never };
+    const prop = await distillSkillProposal({ records: fakeRecords, skillIds: ['task_ok_1'], nameHint: '新闻周报手艺' }, st, failDeps);
+    ok('技能蒸馏在 LLM 不可用时明确报错且绝不写入含原任务题名的模板占位草稿', 'error' in prop && st.list({ includeArchived: true }).length === beforeCount);
+    const mdProp = await distillSkillProposal({ records: fakeRecords, skillIds: ['task_ok_1'], nameHint: '新闻周报手艺' }, st, {
+      structured: (async () => undefined) as never,
+      text: (async () => '# 新闻周报手艺\n适用：整理每周行业动态\n\n## 标准步骤\n1. 先用 web_search 检索本周权威来源，再用 fetch_webpage 核对原文发布时间。\n2. 按主题聚类去重，每条附来源链接与日期。\n\n## 自检\n核对三条要点齐全。') as never,
+    });
+    ok('结构化失败后可走纯 Markdown 文本兜底生成 draft（仍 draft 待人审）', !('error' in mdProp) && mdProp.skill.status === 'draft' && mdProp.skill.name === '新闻周报手艺' && mdProp.content.includes('web_search') && !mdProp.content.includes('帮我整理本周 AI 新闻周报'));
   }
 
   // ---------- 7. queue 串行与重启恢复 + steer 材料提取 ----------

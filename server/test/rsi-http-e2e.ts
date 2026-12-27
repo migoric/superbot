@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer as createNetServer } from 'node:net';
+import http from 'node:http';
 
 const tmp = mkdtempSync(join(tmpdir(), 'sb-rsi-http-'));
 const dataDir = join(tmp, 'data');
@@ -63,6 +64,42 @@ async function waitTaskStatus(taskId: string, want: string | string[], timeoutMs
   throw new Error(`任务 ${taskId} 等待状态 ${wants.join('/')} 超时，当前 ${last.json.status}`);
 }
 
+// 本地假 Anthropic /v1/messages 端点：只服务技能蒸馏请求（走真实 HTTP + submit_result 结构化提交），
+// 其余 utility 请求一律回 503 保持「模型不可用时确定性降级」测试语义，零外部网络调用。
+const skillBody = '## 适用场景\n撰写季度复盘与工作总结。\n\n## 标准执行步骤\n1. 汇总本季度关键目标与真实完成数据，逐项标注来源。\n2. 对照目标列出达成项与偏差项，偏差项给出可核实原因。\n3. 提炼三条下季度优先行动并明确负责人。\n\n## 交付自检\n- 数据有出处\n- 偏差有原因\n- 行动可执行\n';
+const fakeModel = http.createServer((req, res) => {
+  let raw = '';
+  req.on('data', (c) => { raw += String(c); });
+  req.on('end', () => {
+    const isSkillPrompt = raw.includes('专员手艺') || raw.includes('bodyMarkdown');
+    if (isSkillPrompt && raw.includes('submit_result')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        id: 'msg_fake_skill', type: 'message', role: 'assistant', model: 'utility-test',
+        content: [{ type: 'tool_use', id: 'tu_1', name: 'submit_result', input: { name: '季度复盘手艺', description: '撰写季度复盘与工作总结时', triggers: ['季度复盘', '工作总结'], bodyMarkdown: skillBody } }],
+        stop_reason: 'tool_use', stop_sequence: null,
+        usage: { input_tokens: 120, output_tokens: 180 },
+      }));
+      return;
+    }
+    if (isSkillPrompt) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        id: 'msg_fake_md', type: 'message', role: 'assistant', model: 'utility-test',
+        content: [{ type: 'text', text: `# 季度复盘手艺\n适用：撰写季度复盘与工作总结时\n\n${skillBody}` }],
+        stop_reason: 'end_turn', stop_sequence: null,
+        usage: { input_tokens: 120, output_tokens: 180 },
+      }));
+      return;
+    }
+    res.writeHead(503, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: 'fake utility unavailable for non-skill prompt' } }));
+  });
+});
+await new Promise<void>((r) => fakeModel.listen(0, '127.0.0.1', () => r()));
+const fakeAddr = fakeModel.address();
+const fakePort = typeof fakeAddr === 'object' && fakeAddr ? fakeAddr.port : 0;
+
 try {
   const env = { ...process.env };
   delete env.SUPERDESK_TASKS;
@@ -73,9 +110,9 @@ try {
   env.SUPERDESK_HOST = '127.0.0.1';
   env.SUPERDESK_DATA_DIR = dataDir;
   env.AGENTIA_MOCK = '1';
-  // 让任何 utility 直连模型调用立刻连接拒绝（端口 9 关闭），稳定走零延迟规则降级，测试零外部网络依赖
+  // 非技能类 utility 调用由本地假端点回 503 立即降级；技能蒸馏走假端点的真实结构化结果
   env.ANTHROPIC_API_KEY = 'test-dummy-key';
-  env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:9';
+  env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${fakePort}`;
   env.SUPERDESK_UTILITY_MODEL = 'utility-test';
   delete env.SUPERDESK_CLAUDE_SKILLS_DIR;
 
@@ -264,5 +301,7 @@ try {
     await new Promise((r) => setTimeout(r, 500));
     if (!proc.killed) proc.kill('SIGKILL');
   }
+  fakeModel.closeAllConnections?.();
+  await new Promise<void>((r) => fakeModel.close(() => r()));
   rmSync(tmp, { recursive: true, force: true });
 }
