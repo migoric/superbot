@@ -1,8 +1,8 @@
 {
   "name": "SuperBot",
   "id": "com.superbot.app",
-  "version": "0.0.13",
-  "build": 13,
+  "version": "0.0.14",
+  "build": 14,
   "updater": {
     "url": "https://migoric.github.io/superbot-releases/latest.json",
     "publicKey": "+r+xg4liblqKRI5d/ppLGHJqpQ2pIQF7d5uTvRbPMik="
