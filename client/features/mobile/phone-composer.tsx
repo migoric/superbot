@@ -3,6 +3,7 @@ import { effect, signal, Text, View } from "nsh";
 import { BotAvatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import { Icon, ToggleIcon } from "../../ui/icon";
+import { BrandIcon } from "../../ui/brand-icon";
 import { API_BASE } from "../core/api";
 import {
   attachmentChipLabel,
@@ -14,6 +15,7 @@ import {
 } from "../core/attachments";
 import { activeMentionRange, filterMentionCandidates } from "../dispatch/mention-model";
 import {
+  codeEngine,
   codeSummaryLabel,
   composerRef,
   connection,
@@ -285,7 +287,7 @@ export function PhoneDispatchInputBar(props: { onSent?: () => void }) {
       {/* 编程默认参数提示（引擎 / 模式 / 目录）与项目目录快切 */}
       <If when={codeSummaryLabel() !== null}>
         <View class="flex-row items-center gap-1.5 rounded-xl bg-secondary/60 px-2.5 py-1">
-          <Icon name="terminal" class="size-3.5 shrink-0 tint-muted-foreground" />
+          {codeEngine() !== "auto" ? <BrandIcon engine={codeEngine()} size={18} /> : <Icon name="terminal" class="size-3.5 shrink-0 tint-muted-foreground" />}
           <Menu
             presentation="auto"
             placement="top"

@@ -247,3 +247,45 @@ test("桌面：默认编程参数启动时从 superdesk 恢复，修改与重置
   );
   await app.waitFor("id:code-active-summary", { state: "gone" });
 });
+
+test("桌面：编程引擎列表与默认引擎分段按钮展示各家官方品牌图标", async () => {
+  const { routes } = fakeSuperdesk();
+  const app = await desktop(routes);
+  await app.waitFor("id:open-settings-side");
+  await app.press("id:open-settings-side");
+  await app.press("id:settings-tab-code");
+  await app.waitFor("id:coder-brand-claude");
+  for (const id of ["claude", "codex", "kimi", "deepseek"]) {
+    expect(app.shows(`id:coder-brand-${id}`)).toBe(true);
+    expect(app.shows(`id:code-engine-${id}`)).toBe(true);
+  }
+});
+
+test("桌面：发现本机 DeepSeek Harness 后展示独立 CLI 行与鲸鱼图标，未配 Key 时给配置入口", async () => {
+  const base = fakeSuperdesk();
+  const routes = {
+    ...base.routes,
+    [`GET ${BASE}/coders`]: () => ({
+      body: {
+        coders: [
+          { id: "claude", label: "Claude Code", kind: "cli", bin: "/usr/local/bin/claude", available: true, version: "2.1", ready: true },
+          { id: "dsh", label: "DeepSeek Harness", kind: "cli", bin: "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh", available: true, version: "0.3.0-rc.5", ready: false, note: "无头模式需 DeepSeek API Key" },
+        ],
+        credentials: {
+          deepseek: { configured: false, source: null, preview: null, baseUrl: "https://api.deepseek.com", model: "deepseek-chat" },
+          kimi: { configured: false, source: null, preview: null, baseUrl: "https://api.moonshot.cn/anthropic", model: "kimi-k2.5" },
+        },
+      },
+    }),
+  };
+  const app = await desktop(routes);
+  await app.waitFor("id:open-settings-side");
+  await app.press("id:open-settings-side");
+  await app.press("id:settings-tab-code");
+  await app.waitFor("id:coder-row-dsh");
+  expect(app.shows("id:coder-brand-dsh")).toBe(true);
+  expect(app.shows("id:dsh-key-open")).toBe(true);
+  expect(app.texts()).toContain("DeepSeek Harness");
+  await app.press("id:code-engine-dsh");
+  await app.waitUntil(() => app.requests().some((r) => r.method === "PATCH" && (r.body ?? "").includes('"engine":"dsh"') || r.method === "PUT" && (r.body ?? "").includes('"engine":"dsh"') || (r.url.includes("code-defaults") && (r.body ?? "").includes('"engine":"dsh"'))));
+});

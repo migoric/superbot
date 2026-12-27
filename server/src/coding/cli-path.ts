@@ -34,6 +34,8 @@ export function candidateBinDirs(): string[] {
     join(home, '.npm-global', 'bin'),
     join(home, '.yarn', 'bin'),
     join(home, 'bin'),
+    join(home, '.claude', 'local'),
+    join(home, '.codex', 'bin'),
   ];
   // nvm 下各 Node 版本的 bin 目录（最新版本优先）
   try {

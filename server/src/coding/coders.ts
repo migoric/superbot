@@ -5,13 +5,14 @@
  * - codex：本机 OpenAI Codex CLI（`codex exec` 非交互；plan 用 read-only 沙箱，edit 用 workspace-write --full-auto 沙箱）
  * - kimi：内置 API 编程 Agent（走 KIMI_API_KEY / KIMI_BASE_URL，Anthropic Messages 协议，模型默认 kimi-k2.5，无需装 CLI）
  * - deepseek：内置 API 编程 Agent（走 DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL，OpenAI 兼容协议，模型默认 deepseek-chat，无需装 CLI）
+ * - dsh：本机 DeepSeek Harness CLI（`dsh headless` 非交互无头模式；默认临时 --patch 复用本机已登录的 DeepSeek 账号 token，无登录态时回退 DEEPSEEK_API_KEY）
  *
- * `engine: 'auto'` 按 claude → codex → kimi → deepseek 顺序挑第一个 ready 的引擎；显式指定引擎时若未就绪直接报错，
+ * `engine: 'auto'` 按 claude → codex → kimi → deepseek → dsh 顺序挑第一个 ready 的引擎；显式指定引擎时若未就绪直接报错，
  * 绝不静默换引擎冒充。审批闸在 superdesk 这一层（@Tool approval:'required'）：用户批准后才会真正执行。
  */
 import { assertProjectCwd } from '../lib/path-utils.js';
-import { spawn } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { spawn, execFileSync } from 'node:child_process';
+import { accessSync, constants, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { readdir as readdirAsync, stat as statAsync } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
@@ -20,12 +21,12 @@ import { apiCoderSpec, effortBudgetOf, runApiCodingAgent, type ApiCoderId, type 
 import { enrichedPath, resolveExecutable } from './cli-path.js';
 import type { CodingSessionTurn } from './coding-sessions.js';
 
-export type CoderId = 'claude' | 'codex' | 'kimi' | 'deepseek';
+export type CoderId = 'claude' | 'codex' | 'kimi' | 'deepseek' | 'dsh';
 export type CoderEngine = CoderId | 'auto';
 export type CoderTransport = 'cli' | 'api';
 export type CodingMode = 'edit' | 'plan';
 
-export const CODER_IDS: readonly CoderId[] = ['claude', 'codex', 'kimi', 'deepseek'];
+export const CODER_IDS: readonly CoderId[] = ['claude', 'codex', 'kimi', 'deepseek', 'dsh'];
 
 export function isCoderId(v: unknown): v is CoderId {
   return typeof v === 'string' && (CODER_IDS as readonly string[]).includes(v);
@@ -37,6 +38,7 @@ export function coderEngineLabel(id: CoderId): string {
     case 'codex': return 'Codex';
     case 'kimi': return 'Kimi Code';
     case 'deepseek': return 'DeepSeek';
+    case 'dsh': return 'DeepSeek Harness';
   }
 }
 
@@ -205,6 +207,139 @@ function codexBin(): string {
   return resolveExecutable('codex', process.env.SUPERDESK_CODEX_BIN);
 }
 
+function isExecutablePath(p: string): boolean {
+  try {
+    if (!existsSync(p) || !statSync(p).isFile()) return false;
+    accessSync(p, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** DSH CLI 候选路径：PATH 里的 dsh（若已 link）+ DeepSeek Harness 桌面 App 内嵌 CLI（免手动安装 PATH 链接） */
+export function dshBin(): string {
+  const override = process.env.SUPERDESK_DSH_BIN?.trim();
+  if (override) return override;
+  const onPath = resolveExecutable('dsh');
+  if (onPath !== 'dsh' && isExecutablePath(onPath)) return onPath;
+  const extra = (process.env.SUPERDESK_DSH_EXTRA_BINS ?? '')
+    .split(':')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const appRel = join('Contents', 'Resources', 'runtime', 'cli', 'bin', 'dsh');
+  const candidates = [
+    ...extra,
+    join('/Applications', 'DeepSeek Harness.app', appRel),
+    join(homedir(), 'Applications', 'DeepSeek Harness.app', appRel),
+  ];
+  for (const p of candidates) if (isExecutablePath(p)) return p;
+  // Spotlight 兜底：App 留在 ~/Downloads 等非标准目录且未做 CLI 链接时也能找到（仅 macOS，1.5s 超时）
+  if (process.platform === 'darwin' && process.env.SUPERDESK_DSH_NO_MDFIND !== '1') {
+    try {
+      const out = execFileSync('mdfind', ['-0', 'kMDItemFSName == "DeepSeek Harness.app"'], { timeout: 1500, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      for (const appDir of out.split('\0').filter(Boolean).slice(0, 5)) {
+        const binPath = join(appDir, appRel);
+        if (isExecutablePath(binPath)) return binPath;
+      }
+    } catch { /* mdfind 不可用或超时忽略 */ }
+  }
+  return 'dsh';
+}
+
+function dshHome(): string {
+  return process.env.DSH_HOME?.trim() || join(homedir(), '.dsh');
+}
+
+/** 本机 DSH 是否已有 DeepSeek 账号登录 token（只读 ~/.dsh/.credentials.yaml，绝不外泄 token 内容） */
+export function hasDshAccountSession(): boolean {
+  try {
+    const file = join(dshHome(), '.credentials.yaml');
+    if (!existsSync(file)) return false;
+    const text = readFileSync(file, 'utf8');
+    const idx = text.indexOf('deepseek-account-platform/default:');
+    if (idx < 0) return false;
+    const rest = text.slice(idx, idx + 600);
+    const nextRec = rest.slice(1).search(/\n {0,3}\S/);
+    const block = nextRec >= 0 ? rest.slice(0, nextRec + 1) : rest;
+    return /^\s+token:\s*\S+/m.test(block);
+  } catch {
+    return false;
+  }
+}
+
+/** 读取桌面版配置的模型（如 deepseek-flash），严格白名单校验防止 YAML 注入；缺省 deepseek-flash */
+function dshAccountModel(): string {
+  const explicit = process.env.SUPERDESK_DSH_MODEL?.trim();
+  if (explicit && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(explicit)) return explicit;
+  try {
+    const f = join(dshHome(), 'profiles', 'desktop', 'cordis.patch.yml');
+    if (existsSync(f)) {
+      const text = readFileSync(f, 'utf8');
+      const idx = text.indexOf('agent-default-model');
+      if (idx >= 0) {
+        const m = text.slice(idx, idx + 400).match(/\bmodel:\s*["']?([A-Za-z0-9][A-Za-z0-9._-]*)["']?/);
+        if (m?.[1]) return m[1];
+      }
+    }
+  } catch { /* 读取失败走默认模型 */ }
+  return 'deepseek-flash';
+}
+
+/**
+ * 临时 --patch 覆盖层（用完即删，不写用户 profile）：重新启用 headless 默认关闭的 credentials/authorization/deepseek-account，
+ * 并把 desktopPlatform 设为当前桌面平台，让无头模式以桌面客户端身份复用本机已登录的账号 token。
+ */
+function writeDshAccountPatch(): string {
+  const platform = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux';
+  const model = dshAccountModel();
+  const body = [
+    '- id: credentials',
+    '  disabled: false',
+    '- id: authorization',
+    '  disabled: false',
+    '- id: deepseek-account',
+    '  disabled: false',
+    '  config:',
+    `    desktopPlatform: ${platform}`,
+    '- id: agent-default-model',
+    '  config:',
+    '    provider: deepseek-account',
+    `    model: ${model}`,
+    '',
+  ].join('\n');
+  const file = join(tmpdir(), `superbot-dsh-patch-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.yml`);
+  writeFileSync(file, body, { mode: 0o600 });
+  return file;
+}
+
+async function probeDsh(): Promise<CoderInfo> {
+  const bin = dshBin();
+  const base: CoderInfo = { id: 'dsh', label: 'DeepSeek Harness', kind: 'cli', bin: bin === 'dsh' ? '' : bin, available: false, version: null, ready: false };
+  const ver = await runProc(bin, ['--version'], { timeoutMs: 8000, env: { ...process.env, PATH: enrichedPath() } });
+  if (ver.spawnError || ver.code !== 0) {
+    return { ...base, note: '未找到 DeepSeek Harness（PATH 与 /Applications/DeepSeek Harness.app 均未发现 CLI）' };
+  }
+  const version = ver.stdout.trim().split('\n')[0]?.trim() || null;
+  if (hasDshAccountSession()) {
+    return { ...base, available: true, version, model: dshAccountModel(), ready: true };
+  }
+  if (nonEmptyKey(process.env.DEEPSEEK_API_KEY)) {
+    return { ...base, available: true, version, model: process.env.DEEPSEEK_MODEL || 'deepseek-chat', ready: true };
+  }
+  return {
+    ...base,
+    available: true,
+    version,
+    ready: false,
+    note: `已发现本机 DeepSeek Harness（v${version ?? '?'}），但尚未登录 DeepSeek 账号：打开 DeepSeek Harness 登录账号即可直接用，也可点「配置密钥…」用 API Key`,
+  };
+}
+
+function nonEmptyKey(v: string | undefined): string | undefined {
+  return v && v.trim() ? v.trim() : undefined;
+}
+
 async function probeCodex(): Promise<CoderInfo> {
   const bin = codexBin();
   const base: CoderInfo = { id: 'codex', label: 'Codex', kind: 'cli', bin, available: false, version: null, ready: false };
@@ -245,6 +380,7 @@ const ADAPTERS: Record<CoderId, () => Promise<CoderInfo>> = {
   codex: probeCodex,
   kimi: () => probeApiCoder('kimi'),
   deepseek: () => probeApiCoder('deepseek'),
+  dsh: probeDsh,
 };
 
 let detectCache: { at: number; key: string; list: CoderInfo[] } | null = null;
@@ -660,6 +796,95 @@ export async function runCodexCli(input: ClaudeCodeInput): Promise<ClaudeCodeRes
   }
 }
 
+// ---------------------------------------------------------------- DeepSeek Harness（dsh headless）
+
+function interpretDsh(r: ProcResult, bin: string, timeoutMs: number, resumeSessionId?: string): ClaudeCodeResult {
+  if (r.spawnError === 'ABORTED') {
+    throw new Error('任务已被用户取消，DeepSeek Harness 进程已终止');
+  }
+  if (r.spawnError === 'ENOENT') {
+    throw new Error(`没找到 ${bin}（DeepSeek Harness CLI）：请先安装 DeepSeek Harness 桌面版或在终端暴露 dsh 命令。`);
+  }
+  if (r.spawnError === 'ETIMEDOUT') {
+    throw new Error(`DeepSeek Harness 超过 ${Math.round(timeoutMs / 1000)}s 还没做完，已中止。可以拆小任务再派一次（SUPERDESK_CODING_TIMEOUT_MS 可调）。`);
+  }
+  const answer = r.stdout.trim();
+  if (r.code !== 0) {
+    const detail = `${answer}\n${r.stderr.trim()}`.trim() || `dsh 退出码 ${r.code}`;
+    if (/MISSING_CREDENTIAL|no API key/i.test(detail)) {
+      throw new Error('DeepSeek Harness 缺少可用凭据：请打开 DeepSeek Harness 登录 DeepSeek 账号，或在设置 → 编程引擎中配置 DeepSeek API Key。');
+    }
+    if (/AUTH|401|Authentication Fails|api key.*invalid/i.test(detail)) {
+      throw new Error(`DeepSeek Harness 的 DeepSeek API Key 鉴权失败（401）：请核对设置里保存的 DeepSeek 密钥是否有效。\n${detail.slice(0, 500)}`);
+    }
+    throw new Error(`DeepSeek Harness 没完成：${detail.slice(0, 1200)}`);
+  }
+  return {
+    text: answer || '（DeepSeek Harness 未返回文字总结）',
+    costUsd: 0,
+    turns: 0,
+    durationMs: 0,
+    sessionId: resumeSessionId ?? null,
+  };
+}
+
+export async function runDshCli(input: ClaudeCodeInput): Promise<ClaudeCodeResult> {
+  const cwd = assertProjectCwd(input.cwd);
+  const task = input.task.trim();
+  if (!task) throw new Error('task 不能为空：写清要它在项目里做什么、做到什么算完');
+  const mode: CodingMode = input.mode === 'plan' ? 'plan' : 'edit';
+  const timeoutMs = codingTimeoutMs();
+  const bin = dshBin();
+
+  const budget = effortBudgetOf(input.effort);
+  const historyText = (input.history ?? []).length
+    ? `\n\n此前同话题编程记录：\n${(input.history ?? []).map((t, i) => `${i + 1}. 需求：${t.user.slice(0, 400)}\n   结果：${t.assistant.slice(0, 600)}`).join('\n')}`
+    : '';
+  const prompt = [
+    `${task}${historyText}`,
+    '',
+    `（这是 SuperBot 统一工作台派给你的 coding 任务，工作目录就是当前项目 ${cwd}。`,
+    mode === 'plan' ? '本次是只读分析模式：不要修改任何文件。' : '本次是修改模式：修改代码后请运行最相关的测试或检查验证。',
+    `推理预算档位：${budget.label}。做完后用中文用几行说清：改了哪些文件、跑过什么验证、还有什么没做或有风险。）`,
+  ].join('\n');
+
+  const useAccount = hasDshAccountSession();
+  let patchFile: string | null = null;
+  const baseArgs = [
+    '--permission-mode', mode === 'plan' ? 'read-only' : 'workspace-write',
+    '--approval-policy', 'never',
+    ...(input.resumeSessionId ? ['--session-id', input.resumeSessionId] : []),
+    prompt,
+  ];
+  const args = useAccount
+    ? (patchFile = writeDshAccountPatch(), ['--profile', 'headless', '--patch', patchFile, ...baseArgs])
+    : ['headless', ...baseArgs];
+  const env: NodeJS.ProcessEnv = { ...process.env, PATH: enrichedPath() };
+  const apiKey = nonEmptyKey(process.env.DEEPSEEK_API_KEY);
+  if (apiKey) env.DEEPSEEK_API_KEY = apiKey;
+
+  const startedAt = Date.now();
+  let r: ClaudeCodeResult;
+  try {
+    let res = await runProc(bin, args, { cwd, timeoutMs, env, ...(input.signal ? { signal: input.signal } : {}) });
+    // 兼容较老版本 DSH：headless 尚不支持 --permission-mode / --approval-policy 时回退一次基本无头调用（外层仍有 SuperBot 审批闸）
+    if (!res.spawnError && res.code !== 0 && /--permission-mode|--approval-policy/.test(res.stderr) && /unknown (?:option|argument)|unrecognized/i.test(res.stderr)) {
+      const basicArgs = useAccount ? ['--profile', 'headless', '--patch', patchFile!, prompt] : ['headless', prompt];
+      res = await runProc(bin, basicArgs, { cwd, timeoutMs, env, ...(input.signal ? { signal: input.signal } : {}) });
+    }
+    r = interpretDsh(res, bin, timeoutMs, input.resumeSessionId);
+  } finally {
+    if (patchFile) rmSync(patchFile, { force: true });
+  }
+  const durationMs = Date.now() - startedAt;
+  const sandboxLabel = mode === 'plan' ? '只读沙箱' : '工作区沙箱';
+  return {
+    ...r,
+    durationMs,
+    text: `DeepSeek Harness 完成了（${sandboxLabel} · ${(durationMs / 1000).toFixed(1)}s）：\n${r.text.slice(0, 6000)}`,
+  };
+}
+
 // ---------------------------------------------------------------- 统一引擎选择与执行
 
 export interface CodingTaskInput {
@@ -694,7 +919,7 @@ export async function resolveCoderEngine(preference?: string): Promise<CoderInfo
 
   if (pref !== 'auto') {
     if (!isCoderId(pref)) {
-      throw new Error(`不认识的编程引擎「${pref}」：可选 auto / claude / codex / kimi / deepseek`);
+      throw new Error(`不认识的编程引擎「${pref}」：可选 auto / claude / codex / kimi / deepseek / dsh`);
     }
     if (!enabled.includes(pref)) {
       throw new Error(`编程引擎 ${coderEngineLabel(pref)} 未在 SUPERDESK_CODE_ENGINES 中启用`);
@@ -744,6 +969,10 @@ export async function runCodingTask(
   }
   if (info.kind === 'cli' && info.id === 'codex') {
     const r = await runCodexCli(common);
+    return { ...r, engine: info.id, engineLabel: info.label, transport: 'cli', tokensUsed: null };
+  }
+  if (info.kind === 'cli' && info.id === 'dsh') {
+    const r = await runDshCli(common);
     return { ...r, engine: info.id, engineLabel: info.label, transport: 'cli', tokensUsed: null };
   }
   const spec = apiCoderSpec(info.id as ApiCoderId);

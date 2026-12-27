@@ -561,7 +561,7 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
       const chainId = contextIdOfRecord(recObj) ?? id;
       const prevBotId = typeof bb.botId === 'string' ? bb.botId : (bb.routeDecision as { botId?: string } | undefined)?.botId;
       const botId = typeof body.botId === 'string' && body.botId.trim() ? body.botId.trim() : prevBotId;
-      const prevCodeOpts = bb.codeOpts as { engine?: 'auto'|'claude'|'codex'|'kimi'|'deepseek'; mode?: 'edit'|'plan'; cwd?: string } | undefined;
+      const prevCodeOpts = bb.codeOpts as { engine?: 'auto'|'claude'|'codex'|'kimi'|'deepseek'|'dsh'; mode?: 'edit'|'plan'; cwd?: string } | undefined;
       const onAudit = (item: { id: string; originTaskId: string; chainId: string }, ok: boolean, detail: string): void => {
         runtime().audit.append({
           traceId: item.originTaskId,

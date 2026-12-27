@@ -10,7 +10,7 @@ import { existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { readJsonFileSafe, writeJsonAtomic } from '../runtime/safe-json.js';
 
-export type CodeDefaultEngine = 'auto' | 'claude' | 'codex' | 'kimi' | 'deepseek';
+export type CodeDefaultEngine = 'auto' | 'claude' | 'codex' | 'kimi' | 'deepseek' | 'dsh';
 
 export interface CodeDefaults {
   engine: CodeDefaultEngine;
@@ -52,7 +52,7 @@ export interface AppSettings {
   maxRunTokens: number;
 }
 
-const ENGINES: readonly string[] = ['auto', 'claude', 'codex', 'kimi', 'deepseek'];
+const ENGINES: readonly string[] = ['auto', 'claude', 'codex', 'kimi', 'deepseek', 'dsh'];
 const MODES: readonly string[] = ['edit', 'plan'];
 const SCOPES: readonly string[] = ['all', 'approval', 'attention'];
 const REMOTE_EVENTS: readonly string[] = ['attention', 'all'];

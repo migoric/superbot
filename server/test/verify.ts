@@ -342,8 +342,8 @@ async function main(): Promise<void> {
     const kimiInfo = allCoders.find((c) => c.id === 'kimi');
     const dsInfo = allCoders.find((c) => c.id === 'deepseek');
     checks.push([
-      '/coders 返回 Claude / Codex / Kimi / DeepSeek 四引擎且区分 CLI 与内置 API',
-      allCoders.length === 4 && codexInfo?.kind === 'cli' && codexInfo?.ready === true && kimiInfo?.kind === 'api' && kimiInfo?.ready === false && dsInfo?.ready === false,
+      '/coders 返回 Claude / Codex / Kimi / DeepSeek / DeepSeek Harness 五引擎且区分 CLI 与内置 API',
+      allCoders.length === 5 && codexInfo?.kind === 'cli' && codexInfo?.ready === true && kimiInfo?.kind === 'api' && kimiInfo?.ready === false && dsInfo?.ready === false && allCoders.find((c) => c.id === 'dsh')?.kind === 'cli',
     ]);
     const codexEdit = await runCodingTask({ engine: 'codex', cwd: PROJECT_DIR, task: '修复 calc', mode: 'edit' });
     const codexEditLog = readFileSync(FAKE_CODEX_LOG, 'utf8');

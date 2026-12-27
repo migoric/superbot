@@ -2,6 +2,7 @@ import { Text, View } from "nsh";
 import { Button as BaseButton, Input, Menu, MenuItem } from "nsh/base";
 import { CARD, ENGINE_FALLBACK, ENGINES, FIELD, GroupSection, PopSelect, Segmented, SettingRow, SettingsButton as Button } from "./shared";
 import { Icon } from "../../ui/icon";
+import { BrandIcon } from "../../ui/brand-icon";
 import { MONO } from "../../ui/foundation/type";
 import {
   closeSettings,
@@ -57,7 +58,12 @@ function CodeDefaultsCard() {
         label="默认引擎"
         ctrl={
           <Segmented
-            items={ENGINES.map((e) => ({ id: e.id, label: e.label, testID: `code-engine-${e.id}` }))}
+            items={ENGINES.map((e) => ({
+              id: e.id,
+              label: e.label,
+              testID: `code-engine-${e.id}`,
+              ...(e.id !== "auto" ? { icon: <BrandIcon engine={e.id} size={14} /> } : {}),
+            }))}
             selected={codeEngine()}
             onSelect={setCodeEngine}
           />
@@ -108,7 +114,7 @@ function EngineList() {
     const list = coders();
     return ENGINE_FALLBACK.map((fb) => {
       const found = list.find((c) => c.id === fb.id);
-      return { id: fb.id, label: found?.label ?? fb.label, kind: found?.kind ?? fb.kind, model: found?.model ?? null, ready: found?.ready ?? false, note: found?.note ?? null };
+      return { id: fb.id, label: found?.label ?? fb.label, kind: found?.kind ?? fb.kind, model: found?.model ?? null, available: found?.available ?? false, ready: found?.ready ?? false, note: found?.note ?? null };
     });
   };
   const credFor = (id: string) => {
@@ -134,14 +140,15 @@ function EngineList() {
               const keyPart = r().ready ? "密钥已就绪" : "未配置密钥";
               return r().model ? `${r().model} · ${keyPart}` : keyPart;
             }
+            if (r().id === "dsh") {
+              return r().ready ? `${r().model ? `${r().model} · ` : ""}本机无头模式已就绪` : (r().note ?? "未找到 DeepSeek Harness");
+            }
             return r().ready ? `${r().model ? `${r().model} · ` : ""}本机已登录订阅` : (r().note ?? "未在 PATH 找到命令");
           };
           return (
             <View testID={`coder-row-${r().id}`} class={`min-h-[50px] flex-row items-center justify-between gap-3 px-3.5 py-2 ${i() === 0 ? "" : "border-t border-border/40"}`}>
               <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
-                <View class="size-[26px] shrink-0 items-center justify-center rounded-[7px] border border-border/50 bg-secondary/70">
-                  <Icon name={isApi() ? "cpu" : "terminal"} class={`size-3.5 ${r().ready ? "tint-primary" : "tint-muted-foreground"}`} />
-                </View>
+                <BrandIcon engine={r().id} size={30} testID={`coder-brand-${r().id}`} />
                 <View class="min-w-0 flex-1 gap-0.5">
                   <View class="flex-row items-center gap-1.5">
                     <Text class={`text-small font-medium ${r().ready ? "text-foreground" : "text-muted-foreground"}`}>{r().label}</Text>
@@ -159,7 +166,7 @@ function EngineList() {
                     <Text class="text-caption text-done">已就绪</Text>
                   </View>
                 ) : (
-                  <Text class="text-caption text-muted-foreground">{isApi() ? "未配置" : "未安装"}</Text>
+                  <Text class="text-caption text-muted-foreground">{isApi() ? "未配置" : r().id === "dsh" && r().available ? "缺密钥" : "未安装"}</Text>
                 )}
                 {isApi() ? (
                   <Button
@@ -168,6 +175,15 @@ function EngineList() {
                     variant="secondary"
                     size="sm"
                     onPress={() => openCoderKeyDialog(r().id as "deepseek" | "kimi")}
+                  />
+                ) : null}
+                {r().id === "dsh" && r().available && !r().ready ? (
+                  <Button
+                    testID="dsh-key-open"
+                    label="配置密钥…"
+                    variant="secondary"
+                    size="sm"
+                    onPress={() => openCoderKeyDialog("deepseek")}
                   />
                 ) : null}
                 <If when={cred()?.source === "saved"}>
@@ -231,7 +247,10 @@ function KeyEditor() {
         <Text class="text-small font-medium text-foreground">返回引擎设置</Text>
       </BaseButton>
       <View class={CARD}>
-        <Text class="text-body font-semibold text-foreground">{title()}</Text>
+        <View class="flex-row items-center gap-2">
+          <BrandIcon engine={engine()} size={24} />
+          <Text class="text-body font-semibold text-foreground">{title()}</Text>
+        </View>
         <If when={cred()?.source === "saved"}>
           <View class="rounded-lg bg-secondary/60 px-3 py-2">
             <Text class="text-caption text-muted-foreground">已保存密钥 {cred()?.preview ?? ""}；密钥框留空可只改模型或接口地址。</Text>

@@ -24,6 +24,7 @@ export const ENGINES: { id: string; label: string }[] = [
   { id: "codex", label: "Codex" },
   { id: "kimi", label: "Kimi" },
   { id: "deepseek", label: "DeepSeek" },
+  { id: "dsh", label: "DSH" },
 ];
 
 export const ENGINE_FALLBACK: Array<{ id: string; label: string; kind: "cli" | "api" }> = [
@@ -31,6 +32,7 @@ export const ENGINE_FALLBACK: Array<{ id: string; label: string; kind: "cli" | "
   { id: "codex", label: "Codex", kind: "cli" },
   { id: "kimi", label: "Kimi Code", kind: "api" },
   { id: "deepseek", label: "DeepSeek", kind: "api" },
+  { id: "dsh", label: "DeepSeek Harness", kind: "cli" },
 ];
 
 /** 组外小标题 + 右侧轻量动作 + 白底分组卡（macOS Ventura+ 系统设置标准分组） */
@@ -99,7 +101,7 @@ export function SettingRow(props: {
 
 /** 原生分段选择器（Segmented Control）：灰底轨道 + 白色滑块选中态，替代绿色芯片 */
 export function Segmented(props: {
-  items: Array<{ id: string; label: string; testID?: string; disabled?: boolean }>;
+  items: Array<{ id: string; label: string; testID?: string; disabled?: boolean; icon?: JSX.Element }>;
   selected: string;
   onSelect: (id: string) => void;
   disabled?: boolean;
@@ -115,10 +117,11 @@ export function Segmented(props: {
               testID={it().testID ?? `seg-${it().id}`}
               disabled={itemDisabled()}
               onPress={() => { if (!itemDisabled()) props.onSelect(it().id); }}
-              class={`h-6 shrink-0 flex-row items-center justify-center rounded-[5px] px-2.5 transition-colors duration-100 ${
+              class={`h-6 shrink-0 flex-row items-center justify-center gap-1 rounded-[5px] px-2.5 transition-colors duration-100 ${
                 on() ? "bg-card shadow-[0_1px_2px_rgba(0,0,0,0.11)]" : "hover:bg-white/50"
               }`}
             >
+              {it().icon ?? null}
               <Text class={`text-small ${on() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"} ${itemDisabled() ? "opacity-40" : ""}`}>
                 {it().label}
               </Text>

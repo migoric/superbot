@@ -187,6 +187,7 @@ export function codingEngineName(tool: string, input: Record<string, unknown>): 
     case "codex": return "Codex";
     case "kimi": return "Kimi Code";
     case "deepseek": return "DeepSeek";
+    case "dsh": return "DeepSeek Harness";
     default: return "编程 Agent";
   }
 }
@@ -378,6 +379,9 @@ export function codingCommand(tool: string, input: Record<string, unknown>): { c
   if (engine === "codex") {
     const sandbox = plan ? "read-only" : "workspace-write --full-auto";
     return { command: `codex exec --sandbox ${sandbox} --cd "${cwd}" "${task}"`, cwd };
+  }
+  if (engine === "dsh") {
+    return { command: `dsh headless --permission-mode ${plan ? "read-only" : "workspace-write"} --approval-policy never "${task}"`, cwd };
   }
   return null;
 }

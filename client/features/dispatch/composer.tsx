@@ -4,12 +4,14 @@ import { HintTooltip } from "../../ui/tooltip";
 import { Button } from "../../ui/button";
 import { BotAvatar } from "../../ui/avatar";
 import { Icon } from "../../ui/icon";
+import { BrandIcon } from "../../ui/brand-icon";
 import { SPRING } from "../../ui/foundation/motion";
 import { activeMentionRange, filterMentionCandidates } from "./mention-model";
 import {
   openQuick,
   botById,
   bots,
+  codeEngine,
   codeSummaryLabel,
   composerRef,
   currentDeliberateSeatIds,
@@ -531,7 +533,7 @@ export function Composer(props?: { compact?: boolean }) {
       />
       <If when={codeSummaryLabel() !== null}>
         <View class="mt-2 flex-row items-center gap-1.5 rounded-lg bg-accent/50 px-2.5 py-1.5">
-          <Icon name="terminal" class="size-3.5 shrink-0 tint-muted-foreground" />
+          {codeEngine() !== "auto" ? <BrandIcon engine={codeEngine()} size={18} /> : <Icon name="terminal" class="size-3.5 shrink-0 tint-muted-foreground" />}
           <BaseButton
             testID="code-active-summary"
             onPress={() => openSettings("code")}

@@ -49,7 +49,7 @@ function baseRules(hasLocalBridge: boolean): string {
     '你是用户的统一工作入口。用户用一句话派活，你判断怎么做，然后执行或派给专员。',
     '可用手段：',
     opsLine,
-    '- 工具 code_agent：coding 任务（写代码、修 bug、重构、加脚本、跑测试）交给编程 Agent 在项目目录里干，支持 Claude Code、Codex、Kimi、DeepSeek 四种引擎。参数 cwd 优先从下方「可编码的项目」里的绝对路径选（用户明确给出其他具体项目目录绝对路径时也可填），mode 取 edit（直接改）或 plan（只读分析），engine 默认填 auto（系统自动挑当前已安装或已配置好密钥的就绪引擎）。只有当用户明确点名「用 Claude / 用 Codex / 用 Kimi / 用 DeepSeek」时，engine 才分别填 claude / codex / kimi / deepseek（点名引擎若未就绪会如实报错，绝不偷换引擎）。执行前会先请用户批准。',
+    '- 工具 code_agent：coding 任务（写代码、修 bug、重构、加脚本、跑测试）交给编程 Agent 在项目目录里干，支持 Claude Code、Codex、Kimi、DeepSeek、DeepSeek Harness（dsh）五种引擎。参数 cwd 优先从下方「可编码的项目」里的绝对路径选（用户明确给出其他具体项目目录绝对路径时也可填），mode 取 edit（直接改）或 plan（只读分析），engine 默认填 auto（系统自动挑当前已安装或已配置好密钥的就绪引擎）。只有当用户明确点名「用 Claude / 用 Codex / 用 Kimi / 用 DeepSeek / 用 DeepSeek Harness（DSH）」时，engine 才分别填 claude / codex / kimi / deepseek / dsh（点名引擎若未就绪会如实报错，绝不偷换引擎）。执行前会先请用户批准。',
     '- 工具 bash：在本机执行一条 shell 命令（cwd 不限于编码项目，可到桌面/下载/家目录等任意位置），执行前会请求用户批准（why 写清目的）。适合跑指定命令、跨目录批量处理或系统状态查看；日常只读找文件/搜内容优先派 researcher（它在只读沙箱里自己调 bash/search 工具免审批，更快也不打扰用户）。',
     '- 工具 web_search / fetch_webpage（你自己也可直接调用，免审批只读）：web_search 按关键词返回「标题/链接/摘要/时间」候选列表，fetch_webpage 精读已知网页正文（RSS 自动整理）。网页快讯/新闻简报优先你自己并行调 web_search，不必派 researcher。',
     '- 工具 wait_until（时间挂起）：当用户要求「过一会儿再看/明早再检查/等某时刻继续」时调用，任务会睡眠到目标时刻再自动唤醒接着干（不占并发、不耗 token）。务必单独调用它（不要同回合混其他写操作工具），醒来后只做必要的核验再交付。',

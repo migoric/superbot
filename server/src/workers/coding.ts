@@ -59,9 +59,9 @@ export class CodingTools {
   @Tool({
     name: 'code_agent',
     description:
-      '把一项 coding 任务交给编程 Agent（支持 Claude Code / Codex / Kimi / DeepSeek 多引擎），在指定项目目录里读代码、改代码、跑测试。' +
+      '把一项 coding 任务交给编程 Agent（支持 Claude Code / Codex / Kimi / DeepSeek / DeepSeek Harness 多引擎），在指定项目目录里读代码、改代码、跑测试。' +
       'cwd 优先填 system 里「可编码的项目」列出的绝对路径（用户明确给出其他具体项目目录绝对路径时也可填，但必须是项目子目录，不能是 / 或家目录）；mode=edit 直接改文件并验证，mode=plan 只读分析给方案。' +
-      'engine 默认 auto（自动挑当前已安装/已配置好密钥的就绪引擎）；只有用户明确点名「用 Claude / 用 Codex / 用 Kimi / 用 DeepSeek」时才填对应值。' +
+      'engine 默认 auto（自动挑当前已安装/已配置好密钥的就绪引擎）；只有用户明确点名「用 Claude / 用 Codex / 用 Kimi / 用 DeepSeek / 用 DeepSeek Harness」时才填对应值。' +
       '有副作用，调用前会先让用户批准。',
     schema: {
       type: 'object',
@@ -71,8 +71,8 @@ export class CodingTools {
         mode: { type: 'string', enum: ['edit', 'plan'], description: 'edit = 直接改文件并跑命令；plan = 只读分析给方案' },
         engine: {
           type: 'string',
-          enum: ['auto', 'claude', 'codex', 'kimi', 'deepseek'],
-          description: '编程引擎：auto 自动挑选已就绪引擎；claude=Claude Code CLI；codex=Codex CLI；kimi=Kimi 内置编程 Agent；deepseek=DeepSeek 内置编程 Agent',
+          enum: ['auto', 'claude', 'codex', 'kimi', 'deepseek', 'dsh'],
+          description: '编程引擎：auto 自动挑选已就绪引擎；claude=Claude Code CLI；codex=Codex CLI；kimi=Kimi 内置编程 Agent；deepseek=DeepSeek 内置编程 Agent；dsh=DeepSeek Harness 本机 CLI（需 DEEPSEEK_API_KEY）',
         },
       },
       required: ['cwd', 'task', 'mode', 'engine'],

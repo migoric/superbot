@@ -87,7 +87,7 @@ export function closeSettings(): void {
 
 
 function applyCodeDefaults(d: CodeDefaultsDto): void {
-  if (["auto", "claude", "codex", "kimi", "deepseek"].includes(d.engine)) codeEngine.set(d.engine);
+  if (["auto", "claude", "codex", "kimi", "deepseek", "dsh"].includes(d.engine)) codeEngine.set(d.engine);
   if (d.mode === "edit" || d.mode === "plan") codeMode.set(d.mode);
   if (typeof d.cwd === "string") codeCwd.set(d.cwd);
 }
@@ -235,7 +235,7 @@ export function resetCodeDefaults(): void {
 
 export function codeSummaryLabel(): string | null {
   if (codeEngine() === "auto" && codeMode() === "edit" && !codeCwd()) return null;
-  const eng = codeEngine() === "auto" ? "自动选引擎" : codeEngine() === "claude" ? "Claude Code" : codeEngine() === "codex" ? "Codex" : codeEngine() === "kimi" ? "Kimi Code" : "DeepSeek";
+  const eng = codeEngine() === "auto" ? "自动选引擎" : codeEngine() === "claude" ? "Claude Code" : codeEngine() === "codex" ? "Codex" : codeEngine() === "kimi" ? "Kimi Code" : codeEngine() === "dsh" ? "DeepSeek Harness" : "DeepSeek";
   const mode = codeMode() === "plan" ? "只读方案" : "直接改";
   const cwd = codeCwd() ? projectName(codeCwd()) : "自动目录";
   return `${eng} · ${mode} · ${cwd}`;

@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 export interface CodeOptsInput {
-  engine?: 'auto' | 'claude' | 'codex' | 'kimi' | 'deepseek';
+  engine?: 'auto' | 'claude' | 'codex' | 'kimi' | 'deepseek' | 'dsh';
   mode?: 'edit' | 'plan';
   cwd?: string;
 }
@@ -81,7 +81,7 @@ export function parseCodeOpts(raw: unknown): CodeOptsInput | undefined {
   const out: CodeOptsInput = {};
   if (o.engine !== undefined) {
     const eng = String(o.engine);
-    if (!['auto', 'claude', 'codex', 'kimi', 'deepseek'].includes(eng)) {
+    if (!['auto', 'claude', 'codex', 'kimi', 'deepseek', 'dsh'].includes(eng)) {
       throw Object.assign(new Error(`不认识的编程引擎「${eng}」`), { status: 400 });
     }
     out.engine = eng as NonNullable<CodeOptsInput['engine']>;
