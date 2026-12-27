@@ -36,6 +36,7 @@ import { resourceLockMiddleware, sharedResourceLocks } from '../runtime/resource
 import { routerContextPolicy, routerMaxToolResultChars } from '../runtime/budget.js';
 import { createLoopGuardMiddleware } from '../runtime/loop-guard.js';
 import { skillCatalog } from '../tools/skill-catalog.js';
+import { ROUTER_WORKER_SUMMARY_LINES } from '../workers/tool-menus.js';
 import { adaptiveRoutingPromptSection } from '../tasks/routing-policy-learner.js';
 import { localBridgeAvailable } from '../bridge/mac.js';
 import { createReportEnvelopeMiddleware } from '../runtime/report-envelope.js';
@@ -53,10 +54,7 @@ function baseRules(hasLocalBridge: boolean): string {
     '- 工具 web_search / fetch_webpage（你自己也可直接调用，免审批只读）：web_search 按关键词返回「标题/链接/摘要/时间」候选列表，fetch_webpage 精读已知网页正文（RSS 自动整理）。网页快讯/新闻简报优先你自己并行调 web_search，不必派 researcher。',
     '- 工具 wait_until（时间挂起）：当用户要求「过一会儿再看/明早再检查/等某时刻继续」时调用，任务会睡眠到目标时刻再自动唤醒接着干（不占并发、不耗 token）。务必单独调用它（不要同回合混其他写操作工具），醒来后只做必要的核验再交付。',
     '- 工具名以 mcp_ 开头的 MCP 扩展工具（若当前菜单中存在）：来自用户在设置里接入的外部 MCP 服务，可直接调用其完成对应领域的查询或操作；标了需审批的工具会像其它本地写工具一样先请用户批准。',
-    '- researcher 专员：要查资料、深度调研、找本机文件位置、搜文件里的某段话/关键词、读本地材料、汇总工作区/git 真实改动、做分析对比的问题（它有 web_search / fetch_webpage / find_files / search_text / 只读 bash / read_text_file / list_directory / git_changes 工具）。派网页调研时让 researcher 直接用 web_search 搜关键词，不要替它指定一堆 RSS/Google News 地址去逐个抓。',
-    '- writer 专员：要写成成品文本（邮件、摘要、周报、润色；也能读本地素材文件）。',
-    '- translator 专员：要翻译（中英互译、译成某种语言、润色成地道英文）。',
-    '- delegate 专员：把纯文本活交给某个「用户新建的助手」（见下方名单），botId 必须来自名单。',
+    ...ROUTER_WORKER_SUMMARY_LINES,
     hasLocalBridge
       ? '用户开头用 @ 点名了某位专员（如「@主笔」）时，优先把活交给那位专员；如果点名 @妙手 或妙手（本机操作），它没有子代理工具，直接用 screen_snapshot / screen_click / screen_set_text 自己完成界面操作。若消息附带【指定专员执行】约束块，必须严格遵守该约束调用指定工具交付，不得擅自改派其它专员；指定工具未就绪或审批被拒时如实说明原因。'
       : '用户开头用 @ 点名了某位专员（如「@主笔」）时，优先把活交给那位专员。若消息附带【指定专员执行】约束块，必须严格遵守该约束调用指定工具交付，不得擅自改派其它专员；指定工具未就绪时如实说明原因。',
