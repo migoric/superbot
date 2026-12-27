@@ -40,9 +40,16 @@ const MARKDOWN_CONTEXT_MENU = [
   { id: "copyLink" },
 ];
 // 自定义内联节点：日期+分类简报前缀 → 浅灰日期+分类小胶囊；@专员名 → 专员胶囊；SB-XXXX → 任务短编号胶囊（匹配不到真实对象时在 renderCustom 里回退纯文本）
+const DATE_SRC = "(?:\\d{4}[-./]\\d{1,2}[-./]\\d{1,2}|\\d{1,2}[/.]\\d{1,2}|\\d{1,2}月\\d{1,2}日)";
+const DIGEST_EXT_PATTERN = `(${DATE_SRC})\\s*[｜|]\\s*([^\\s：:|｜*\\n][^：:|｜*\\n]{0,14}?)[：:]`;
+const DIGEST_BOLD_PREFIX_RE = new RegExp(
+  `^(\\s*[-*+]\\s+)\\*\\*(${DATE_SRC}\\s*[｜|]\\s*[^*：:\\n]{1,20}?)([：:])?\\*\\*([：:])?`,
+  "gm",
+);
+
 const MARKDOWN_EXTENSIONS = [
-  // 匹配「12/27｜开源模型：」「12/27 | 商业新方向:」这类摘要前缀，把粗体前缀拆成轻量标签排版
-  { name: "digestMeta", pattern: "(\\d{1,2}/\\d{1,2})\\s*[｜|]\\s*([^\\s：:|｜*][^：:|｜*\\n]{0,14}?)[：:]" },
+  // 匹配「12/27｜开源模型：」「2026-12-27 | 商业新方向:」「12月27日｜热瓜：」等摘要前缀，把粗体前缀拆成轻量标签排版
+  { name: "digestMeta", pattern: DIGEST_EXT_PATTERN },
   { name: "botMention", pattern: "@([^\\s@.,，。:：、!！?？;；（）()【】\\[\\]]+)" },
   { name: "taskCode", pattern: "SB-([0-9A-Za-z]{4})" },
 ];
@@ -76,7 +83,7 @@ const MARKDOWN_CLASSES = {
  */
 export function normalizeDigestPrefixes(md: string): string {
   return md.replace(
-    /^(\s*[-*+]\s+)\*\*(\d{1,2}\/\d{1,2}\s*[｜|]\s*[^*：:\n]{1,20}?)([：:])?\*\*([：:])?/gm,
+    DIGEST_BOLD_PREFIX_RE,
     (_m, bullet: string, prefix: string, colonIn?: string, colonOut?: string) => `${bullet}${prefix}${colonIn ?? colonOut ?? "："}`,
   );
 }
