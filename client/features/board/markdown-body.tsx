@@ -4,6 +4,7 @@ import type { TextViewRange, TextViewRef } from "nsh/base";
 import type { Bounds, JSX } from "nsh";
 import { quoteIntoComposer, handCodeToCoder, tasks, bots } from "../state/store";
 import { taskCode } from "../core/task-model";
+import { MONO } from "../../ui/foundation/type";
 import { HintTooltip } from "../../ui/tooltip";
 import { Icon } from "../../ui/icon";
 import { applyTaskCheckOverrides, taskCheckOverridesFor, toggleTaskCheckOverride } from "./task-checks";
@@ -38,8 +39,10 @@ const MARKDOWN_CONTEXT_MENU = [
   { id: "openLink" },
   { id: "copyLink" },
 ];
-// 自定义内联节点：@专员名 → 专员胶囊；SB-XXXX → 任务短编号胶囊（匹配不到真实对象时在 renderCustom 里回退纯文本）
+// 自定义内联节点：日期+分类简报前缀 → 浅灰日期+分类小胶囊；@专员名 → 专员胶囊；SB-XXXX → 任务短编号胶囊（匹配不到真实对象时在 renderCustom 里回退纯文本）
 const MARKDOWN_EXTENSIONS = [
+  // 匹配「12/27｜开源模型：」「12/27 | 商业新方向:」这类摘要前缀，把粗体前缀拆成轻量标签排版
+  { name: "digestMeta", pattern: "(\\d{1,2}/\\d{1,2})\\s*[｜|]\\s*([^\\s：:|｜*][^：:|｜*\\n]{0,14}?)[：:]" },
   { name: "botMention", pattern: "@([^\\s@.,，。:：、!！?？;；（）()【】\\[\\]]+)" },
   { name: "taskCode", pattern: "SB-([0-9A-Za-z]{4})" },
 ];
@@ -52,10 +55,10 @@ const MARKDOWN_CLASSES = {
   heading1: "mt-5 mb-2.5 text-[20px]",
   heading2: "mt-4 mb-2 text-[17px]",
   heading3: "mt-3.5 mb-1.5 text-[15px]",
-  // 列表列容器单独设条目间距（8px），与条目内折行行距拉开分组感；列表前后与引导句留白
-  list: "my-2 gap-2",
-  unorderedList: "gap-2",
-  orderedList: "gap-2",
+  // 列表列容器单独设条目间距（10px），与条目内折行行距拉开分组感；列表前后与引导句留白
+  list: "my-2.5 gap-2.5",
+  unorderedList: "gap-2.5",
+  orderedList: "gap-2.5",
   listItemContent: "gap-1",
   strong: "font-semibold text-foreground",
   link: "font-medium text-primary",
@@ -65,6 +68,18 @@ const MARKDOWN_CLASSES = {
   blockquote: "my-2.5 border-l-2 border-primary/35 pl-3.5 text-muted-foreground",
   rule: "my-5 border-border/50",
 };
+
+/**
+ * 把列表项行首的「**MM/DD｜分类**[：:]」或「**MM/DD｜分类[：:]**」粗体前缀剥掉 **（只去格式符、不改任何文字字符）。
+ * 模型常把冒号写在 ** 外，导致扩展 pattern 无法跨 strong 节点匹配；去掉 ** 后整段前缀落在同一文本节点，
+ * 由 digestMeta 扩展渲染成「浅灰日期 + 淡青分类胶囊」，plainText / 搜索坐标 / 复制结果保持纯净。
+ */
+export function normalizeDigestPrefixes(md: string): string {
+  return md.replace(
+    /^(\s*[-*+]\s+)\*\*(\d{1,2}\/\d{1,2}\s*[｜|]\s*[^*：:\n]{1,20}?)([：:])?\*\*([：:])?/gm,
+    (_m, bullet: string, prefix: string, colonIn?: string, colonOut?: string) => `${bullet}${prefix}${colonIn ?? colonOut ?? "："}`,
+  );
+}
 
 // searchMatches 的坐标系是 TextView.plainText 的 UTF-16 下标：按原文缓存纯文本，查询词逐字输入时不必重新解析 Markdown
 const PLAIN_CACHE = new Map<string, string>();
@@ -100,7 +115,7 @@ export function MarkdownBody(props: {
 
   const renderedMarkdown = () => {
     const key = props.taskCheckKey;
-    const base = props.text ?? "";
+    const base = normalizeDigestPrefixes(props.text ?? "");
     return key ? applyTaskCheckOverrides(base, taskCheckOverridesFor(key)) : base;
   };
 
@@ -212,6 +227,20 @@ export function MarkdownBody(props: {
         extensions={MARKDOWN_EXTENSIONS}
         // 内联自定义节点只承担视觉排版（TextView 选中文本手势拥有行内指针事件），不放假按钮
         renderCustom={(node) => {
+          if (node.name === "digestMeta") {
+            const raw = node.text ?? "";
+            const date = (node.attributes?.["1"] ?? raw.split(/[｜|]/)[0] ?? "").trim();
+            const tag = (node.attributes?.["2"] ?? raw.split(/[｜|]/)[1]?.replace(/[：:]$/, "") ?? "").trim();
+            if (!date || !tag) return <Text>{raw}</Text>;
+            return (
+              <View class="mr-1.5 flex-row items-center gap-2" style={{ verticalAlign: "middle" }}>
+                <Text class="text-[11.5px] tabular-nums text-faint" style={{ fontFamily: MONO }}>{date}</Text>
+                <View class="h-[21px] flex-row items-center justify-center rounded-full bg-[#e6f1ec] px-2">
+                  <Text class="text-[11px] font-medium leading-4 text-signal-ink">{tag}</Text>
+                </View>
+              </View>
+            );
+          }
           if (node.name === "botMention") {
             const raw = node.text ?? "";
             const name = node.attributes?.["1"] ?? raw.replace(/^@/, "");
