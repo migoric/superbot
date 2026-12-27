@@ -47,7 +47,7 @@ function RosterRow(props: { bot: () => HiveBotDto }) {
   const b = () => props.bot();
   const selected = () => hiveFocus() === b().id;
   return (
-    <View class="px-2 py-0.5">
+    <View class="px-3 py-0.5">
       <BaseButton
         testID={`hive-cell-${b().id}`}
         accessibilityLabel={`${b().name} ${b().role}`}
@@ -73,7 +73,7 @@ function RosterRow(props: { bot: () => HiveBotDto }) {
 
 function GroupLabel(props: { title: string; count: number }) {
   return (
-    <View class="mt-2 flex-row items-center justify-between px-4 pb-1 pt-2">
+    <View class="mt-2 flex-row items-center justify-between px-[22px] pb-1 pt-2">
       <Text class="text-[11px] font-semibold text-muted-foreground">{props.title}</Text>
       <Text class="text-[11px] tabular-nums text-faint">{props.count}</Text>
     </View>
@@ -114,7 +114,7 @@ function RosterPane() {
           <Icon name="breeze-plus" class="size-4 tint-foreground" />
         </BaseButton>
       </View>
-      <Text class="px-4 pb-0.5 pt-0.5 text-[10px] text-faint">TEAM · 团队协作</Text>
+      <Text class="px-[22px] pb-0.5 pt-0.5 text-[10px] text-faint">TEAM · 团队协作</Text>
 
       <Scroll class="min-h-0 flex-1">
         <View class="pb-4 pt-0.5">
@@ -136,7 +136,7 @@ function RosterPane() {
 
       <BaseButton
         onPress={() => openMarket()}
-        class="h-12 w-full shrink-0 flex-row items-center gap-2 border-t border-border/50 px-4 text-left transition-colors hover:bg-secondary/50"
+        class="h-12 w-full shrink-0 flex-row items-center gap-2.5 border-t border-border/50 px-[22px] text-left transition-colors hover:bg-secondary/50"
       >
         <Icon name="store" class="size-4 tint-muted-foreground" />
         <Text class="flex-1 text-small font-medium text-foreground">助手市场</Text>
@@ -154,7 +154,7 @@ function TaskLine(props: { task: () => Task; showBot?: boolean }) {
     <BaseButton
       testID={`hive-task-${t().id}`}
       onPress={() => openTaskFromHive(t().id)}
-      class="w-full flex-row items-center gap-2.5 border-t border-border/40 px-3.5 py-2.5 text-left transition-colors first:border-t-0 hover:bg-secondary/45"
+      class="w-full flex-row items-center gap-2.5 border-t border-border/40 px-4 py-2.5 text-left transition-colors first:border-t-0 hover:bg-secondary/45"
     >
       <If when={props.showBot !== false}>
         <BotAvatar hue={bot()?.hue ?? 1} mood={moodOfTask(t())} name={bot()?.name} botId={bot()?.id} pixelSize={26} />
@@ -180,7 +180,7 @@ function moodOfTask(t: Task): BotMood {
 function GroupCard(props: { title: string; meta?: string; children?: ReturnType<typeof View> }) {
   return (
     <View class="gap-2">
-      <View class="flex-row items-center justify-between px-1">
+      <View class="flex-row items-center justify-between">
         <Text class="text-[12px] font-semibold text-muted-foreground">{props.title}</Text>
         <If when={props.meta !== undefined}>
           <Text class="text-caption text-faint">{props.meta ?? ""}</Text>
@@ -195,7 +195,7 @@ function GroupCard(props: { title: string; meta?: string; children?: ReturnType<
 
 function KRow(props: { label: string; value: string; valueMono?: boolean; first?: boolean }) {
   return (
-    <View class={`min-h-10 flex-row items-center justify-between gap-4 px-3.5 py-2 ${props.first ? "" : "border-t border-border/40"}`}>
+    <View class={`min-h-10 flex-row items-center justify-between gap-4 px-4 py-2 ${props.first ? "" : "border-t border-border/40"}`}>
       <Text class="shrink-0 text-[12.5px] text-muted-foreground">{props.label}</Text>
       <Text
         class={`min-w-0 flex-1 text-right text-[12.5px] text-foreground ${props.valueMono ? "tabular-nums" : ""}`}
@@ -211,7 +211,7 @@ const PAT_QUIPS = ["在忙呢，材料马上好", "拍我一下，思路更顺�
 
 function BotProfile(props: { bot: () => HiveBotDto; panelW: () => number }) {
   const bot = () => props.bot();
-  const twoCol = () => props.panelW() >= 920;
+  const twoCol = () => props.panelW() >= 680;
   const recent = () => tasks().filter((t) => t.botId === bot().id).slice(0, 5);
   const trustText = () => {
     if (bot().trust === "approval") return "动手前要你批准（写操作先挂起）";
@@ -255,7 +255,7 @@ function BotProfile(props: { bot: () => HiveBotDto; panelW: () => number }) {
     <GroupCard title="权限与协作">
       <KRow first label="执行权限" value={trustText()} />
       <If when={bot().canCall.length > 0}>
-        <View class="flex-row items-start justify-between gap-4 border-t border-border/40 px-3.5 py-2.5">
+        <View class="flex-row items-start justify-between gap-4 border-t border-border/40 px-4 py-2.5">
           <Text class="shrink-0 text-[12.5px] text-muted-foreground">协作搭档</Text>
           <View class="min-w-0 flex-1 flex-row flex-wrap justify-end gap-1.5">
             <Each of={bot().canCall} key={(id) => id}>
@@ -277,7 +277,7 @@ function BotProfile(props: { bot: () => HiveBotDto; panelW: () => number }) {
 
   const skillsCard = (
     <GroupCard title="会的本事与工具">
-      <View class="gap-2 px-3.5 py-2.5">
+      <View class="gap-2 px-4 py-2.5">
         <View class="flex-row flex-wrap gap-1.5">
           <Each of={bot().skills.length > 0 ? bot().skills : ["通用文本"]} key={(s) => s}>
             {(skill) => (
@@ -304,13 +304,13 @@ function BotProfile(props: { bot: () => HiveBotDto; panelW: () => number }) {
 
   const rulesCard = (
     <View class="gap-2">
-      <View class="flex-row items-center justify-between px-1">
+      <View class="flex-row items-center justify-between">
         <Text class="text-[12px] font-semibold text-muted-foreground">长期规矩</Text>
         <Text class="text-caption tabular-nums text-faint">{`${bot().rules.length} 条`}</Text>
       </View>
       <View class="overflow-hidden rounded-[10px] border border-border/60 bg-card">
         <If when={bot().rules.length > 0} else={
-          <View class="px-3.5 py-3">
+          <View class="px-4 py-3">
             <Text testID="rules-empty" class="text-small leading-relaxed text-faint">
               还没有规矩。派活或快捷派活里说一句「以后……」，就会记成{bot().name}的长期规矩。
             </Text>
@@ -318,7 +318,7 @@ function BotProfile(props: { bot: () => HiveBotDto; panelW: () => number }) {
         }>
           <Each of={bot().rules} key={(r) => r.id}>
             {(rule, i) => (
-              <View testID={`rule-${rule().id}`} class={`flex-row items-center gap-2.5 px-3.5 py-2.5 ${i() > 0 ? "border-t border-border/40" : ""}`}>
+              <View testID={`rule-${rule().id}`} class={`flex-row items-center gap-2.5 px-4 py-2.5 ${i() > 0 ? "border-t border-border/40" : ""}`}>
                 <Text class="min-w-0 flex-1 text-small leading-relaxed text-foreground">{rule().text}</Text>
                 <BaseButton
                   testID={`rule-del-${rule().id}`}
@@ -339,7 +339,7 @@ function BotProfile(props: { bot: () => HiveBotDto; panelW: () => number }) {
   const recentCard = (
     <GroupCard title="最近经手">
       <If when={recent().length > 0} else={
-        <View class="px-3.5 py-3"><Text class="text-caption text-faint">{`${bot().name} 还没接过活`}</Text></View>
+        <View class="px-4 py-3"><Text class="text-caption text-faint">{`${bot().name} 还没接过活`}</Text></View>
       }>
         <Each of={recent()} key={(t) => t.id}>
           {(t) => <TaskLine task={t} showBot={false} />}
@@ -398,7 +398,7 @@ function BotProfile(props: { bot: () => HiveBotDto; panelW: () => number }) {
         </View>
       </View>
 
-      <View class="gap-4 p-5">
+      <View class="gap-4 px-6 pb-6 pt-4">
         <If when={twoCol()} else={
           <View class="gap-4">
             {settingsCard}
@@ -408,7 +408,7 @@ function BotProfile(props: { bot: () => HiveBotDto; panelW: () => number }) {
             {recentCard}
           </View>
         }>
-          <View class="flex-row items-start gap-5">
+          <View class="flex-row items-start gap-4">
             <View class="min-w-0 flex-1 gap-4">
               {settingsCard}
               {permCard}
@@ -437,18 +437,17 @@ function HiveLiveOverview() {
   const done = () => tasks().filter((t) => t.state === "done").slice(0, 4);
   return (
     <Scroll testID="hive-live" class="min-h-0 flex-1 bg-background">
-      <View class="mx-auto w-full max-w-[720px] gap-4 px-7 py-6">
-        <View class="flex-row items-end justify-between">
+      <View class="w-full gap-4 px-6 pb-6 pt-5">
+        <View class="flex-row items-end justify-between pb-1">
           <View>
             <Text class="text-[22px] font-semibold tracking-[-0.02em] text-foreground">团队协作现场</Text>
             <Text class="mt-1 text-small text-muted-foreground">点左侧任意专员查看档案；这里摊开此刻大家手里的活。</Text>
           </View>
-          <Text class="text-caption text-faint">点头像可「拍一拍」</Text>
         </View>
 
         <GroupCard title="在飞与待批">
           <If when={active().length > 0} else={
-            <View class="px-3.5 py-4"><Text class="text-small text-faint">眼下没有正在跑的活。点左侧专员可直接派活给它。</Text></View>
+            <View class="px-4 py-4"><Text class="text-small text-faint">眼下没有正在跑的活。点左侧专员可直接派活给它。</Text></View>
           }>
             <Each of={active()} key={(t) => t.id}>
               {(t) => <TaskLine task={t} />}
