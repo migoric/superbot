@@ -78,7 +78,7 @@ function SquadRow() {
   const runningN = () => runningList().length;
   const approvalN = () => approvalsList().length;
   return (
-    <View class="mb-4 flex-row items-center justify-between">
+    <View class="mb-4 flex-row items-center justify-between" style={{ marginLeft: -6 }}>
       <View class="flex-row flex-wrap items-center gap-x-5 gap-y-2">
         <If when={routerBot()}>
           {(b) => (
@@ -475,8 +475,8 @@ const STARTERS = [
 
 function EmptyNowWithArt() {
   return (
-    <View class="mx-auto w-full max-w-[560px] items-center pt-1">
-      <Image src={nowEmptyImg} style={{ width: "100%", height: 224, borderRadius: 12, objectFit: "cover" }} class="w-full rounded-[12px]" />
+    <View class="w-full items-center pt-1">
+      <Image src={nowEmptyImg} style={{ width: "100%", height: 248, borderRadius: 12, objectFit: "cover" }} class="w-full rounded-[12px]" />
       <Text class="mt-3.5 text-[15px] font-semibold text-foreground">此刻很安静</Text>
       <Text class="mt-1 text-caption text-muted-foreground">没有待拍板的事，也没有正在跑的任务</Text>
       <View class="mt-3 flex-row flex-wrap items-center justify-center gap-x-5 gap-y-2">
@@ -525,14 +525,16 @@ function DoneRow(props: { task: Task }) {
   );
 }
 
-/** 此刻整页唯一横向网格：滚动区与底部派活坞共用同一 maxWidth 与 px-6，左右边缘严格齐平 */
-const NOW_COL_MAX_W = 960;
+/** 此刻整页唯一横向网格：SquadRow、插画、最近动态与底部派活坞共用同一列宽与 px-6，左右边缘严格齐平 */
+const NOW_COL_MAX_W = 720;
 
 function ComposerDock() {
   return (
-    <View class="shrink-0 px-6 pb-3 pt-1.5">
-      <View class="mx-auto w-full rounded-[14px] border border-border/60 bg-card px-1.5 shadow-sm" style={{ maxWidth: NOW_COL_MAX_W }}>
-        <Composer />
+    <View class="shrink-0 pb-3 pt-2">
+      <View class="mx-auto w-full px-6" style={{ maxWidth: NOW_COL_MAX_W }}>
+        <View class="w-full rounded-[14px] border border-border/60 bg-card px-1.5 shadow-sm">
+          <Composer />
+        </View>
       </View>
     </View>
   );
@@ -543,44 +545,24 @@ export function NowView() {
   const approvals = approvalsList;
   const done = recentDone;
   const isEmpty = () => running().length === 0 && approvals().length === 0;
-  const w = signal(1200);
 
   return (
-    <View
-      class="min-h-0 flex-1 flex-col bg-background"
-      onLayout={(e) => {
-        const width = e.bounds.size.width;
-        if (width > 0 && Math.abs(w() - width) > 0.5) w.set(width);
-      }}
-    >
+    <View class="min-h-0 flex-1 flex-col bg-background">
       <Scroll class="min-h-0 flex-1">
         <View class="mx-auto w-full px-6 pb-6 pt-3.5" style={{ maxWidth: NOW_COL_MAX_W }}>
           <SquadRow />
 
           <If when={isEmpty()}>
             <EmptyNowWithArt />
+            <View class="mt-6">
+              <DoneSection done={done} />
+            </View>
           </If>
 
           <If when={!isEmpty()}>
-            <If
-              when={w() >= 1000}
-              else={
-                <View class="gap-5">
-                  <If when={approvals().length > 0}><ApprovalColumn /></If>
-                  <LiveSection running={running} done={done} />
-                </View>
-              }
-            >
-              <View class="flex-row items-start gap-5">
-                <View class="min-w-0 flex-1"><LiveSection running={running} done={done} /></View>
-                <View class="w-[336px] shrink-0"><ApprovalColumn /></View>
-              </View>
-            </If>
-          </If>
-
-          <If when={isEmpty()}>
-            <View class="mx-auto mt-6 w-full max-w-[560px]">
-              <DoneSection done={done} />
+            <View class="gap-5">
+              <If when={approvals().length > 0}><ApprovalColumn /></If>
+              <LiveSection running={running} done={done} />
             </View>
           </If>
         </View>

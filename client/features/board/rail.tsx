@@ -1,7 +1,7 @@
-import { createMotion, platform, Text, View } from "nsh";
+import { platform, Text, View } from "nsh";
 import { Button as BaseButton, Tab, Tabs } from "nsh/base";
 import { BrandMark } from "../../ui/brand";
-import { Icon, type IconName } from "../../ui/icon";
+import { Icon, ToggleIcon, type IconName } from "../../ui/icon";
 import { CSS_SPRING } from "../../ui/foundation/motion";
 import { hapticSelection } from "../../ui/foundation/native";
 import {
@@ -54,21 +54,12 @@ export function Rail() {
         <Each of={ITEMS} key={(item) => item.id}>
           {(item) => {
             const active = () => view() === item().id;
-            const iconScale = createMotion({});
             return (
               <Tab
                 testID={item().testID}
                 selected={active()}
                 onPress={() => {
                   if (!active()) hapticSelection();
-                  void iconScale.play({
-                    spring: { stiffness: 380, damping: 24, mass: 0.8 },
-                    keyframes: [
-                      { scale: 1 },
-                      { scale: 1.14 },
-                      { scale: 1 },
-                    ],
-                  });
                   item().go();
                 }}
                 class={`mx-2.5 h-[50px] flex-col items-center justify-center gap-1 rounded-[10px] transition-colors duration-200 active:scale-95 ${
@@ -76,12 +67,7 @@ export function Rail() {
                 }`}
                 style={{ transitionTimingFunction: CSS_SPRING.press }}
               >
-                <View style={iconScale.style}>
-                  <Icon
-                    name={item().icon}
-                    class={`size-[19px] ${active() ? "tint-primary" : "tint-muted-foreground"}`}
-                  />
-                </View>
+                <ToggleIcon name={item().icon} on={active} size="size-[19px]" activeTint="tint-primary" inactiveTint="tint-muted-foreground" />
                 <Text
                   class={`text-[11px] leading-4 ${
                     active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"
