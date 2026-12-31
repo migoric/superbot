@@ -183,7 +183,6 @@ export function DetailTopBar(props: {
           align="end"
           offset={6}
           popupClass={MORE_MENU_POPUP}
-          popupMacos={{ backdrop: { material: "menu", blending: "behindWindow", state: "active" } }}
           popupStartingClass={MORE_MENU_START}
           popupEndingClass={MORE_MENU_END}
           trigger={

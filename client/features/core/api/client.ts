@@ -64,6 +64,7 @@ export {
   cancelTaskQueueItem,
   fetchContextStats,
   fetchTaskLiveStream,
+  openTaskLiveStream,
   postContextCompact,
   fetchExternalSessions,
   postTaskEvent,

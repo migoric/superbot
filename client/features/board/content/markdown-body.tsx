@@ -82,6 +82,8 @@ const MARKDOWN_CLASSES = {
  * 由 digestMeta 扩展渲染成「浅灰日期 + 淡青分类胶囊」，plainText / 搜索坐标 / 复制结果保持纯净。
  */
 export function normalizeDigestPrefixes(md: string): string {
+  // 快速路径：流式正文每帧都会进来，不含 ** 或日期分隔符时直接跳过全文正则（绝大多数尾段无前缀）
+  if (!md.includes("**") || !(md.includes("｜") || md.includes("|"))) return md;
   return md.replace(
     DIGEST_BOLD_PREFIX_RE,
     (_m, bullet: string, prefix: string, colonIn?: string, colonOut?: string) => `${bullet}${prefix}${colonIn ?? colonOut ?? "："}`,

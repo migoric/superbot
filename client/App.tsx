@@ -205,11 +205,8 @@ function ContextAction(props: {
 function ContextBar() {
   const section = () => SECTION_NAME[view()] ?? "任务工作台";
   return (
-    <TitleBar
-      class="h-[52px] shrink-0 flex-row items-center gap-2 px-5"
-      macos={{ backdrop: { material: "headerView", blending: "withinWindow", state: "followsWindowActiveState" } }}
-      style={{ backgroundColor: platform.os === "macos" ? "transparent" : undefined }}
-    >
+    // 标题栏与侧栏同样用纯色填充（与根背景一致）：整条系统材质条每帧都要重新合成，不放进常驻界面
+    <TitleBar class="h-[52px] shrink-0 flex-row items-center gap-2 px-5">
       <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
         <Text class="text-subhead font-semibold tracking-[-0.01em] text-foreground">{section()}</Text>
       </View>
@@ -544,7 +541,7 @@ export function Root() {
     void Notifications.setBadge(pending).catch(() => {});
   });
 
-  // 看板自适应轮询：有任务在跑 / 圆桌在交锋时 1.5s 一次；空闲降到 5s 一次（详情由 store 按 stale 补拉）
+  // 看板自适应轮询：前台 1.5s/5s 自适应；后台暂停，协作长轮询仍负责事件刷新
   effect(() => {
     const stop = startBoardSyncLoop();
     cleanup(stop);

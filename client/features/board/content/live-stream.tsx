@@ -1,12 +1,13 @@
-import { effect, List, signal, Text, View } from "nsh";
+import { cleanup, effect, lifecycle, List, signal, Text, View, wakeCount } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "../../../ui/icon";
 import { MarkdownBody } from "./markdown-body";
 import { MONO } from "../../../ui/foundation/type";
 import { springRise } from "../../../ui/foundation/motion";
-import { fetchTaskLiveStream, type TaskLiveStreamDto, type LiveThinkingChunkDto } from "../../core/api/client";
+import { fetchTaskLiveStream, openTaskLiveStream, type TaskLiveStreamDto, type LiveThinkingChunkDto } from "../../core/api/client";
 import type { Task } from "../../state/store";
 
+/** 降级轮询间隔（旧后端 / 非事件流响应 / SSE 中断时的兜底） */
 const POLL_MS = 450;
 
 function isStreamingTask(t: Task): boolean {
@@ -21,28 +22,103 @@ function sameSnapshot(a: TaskLiveStreamDto | null, b: TaskLiveStreamDto): boolea
   return la?.id === lb?.id && la?.text.length === lb?.text.length;
 }
 
-/** 运行期间按 0.9s 拉取本地服务的实时快照；任务切换/结束时通过 effect cleanup 清定时器与在途标记 */
+function isLiveStreamDto(v: unknown): v is TaskLiveStreamDto {
+  if (!v || typeof v !== "object") return false;
+  const o = v as Record<string, unknown>;
+  return typeof o.streamText === "string" && Array.isArray(o.thinking) && typeof o.phase === "string";
+}
+
+/**
+ * 读取任务实时流（SSE）直到服务端收口。返回 true 表示服务端确实按事件流应答；
+ * 返回 false 表示拿到的是单次 JSON（旧后端），调用方据此降级轮询。
+ * 帧格式：`data: {完整快照 JSON}\n\n`，`: ping` 注释心跳与空帧直接忽略，坏帧跳过（下一帧是全量状态）。
+ */
+async function readLiveStream(
+  taskId: string,
+  signal: AbortSignal,
+  onSnapshot: (dto: TaskLiveStreamDto) => void,
+): Promise<boolean> {
+  const res = await openTaskLiveStream(taskId, signal);
+  if (!res.ok) throw new Error(`live-stream HTTP ${res.status}`);
+  const contentType = res.headers.get("content-type") ?? "";
+  const body = res.body;
+  if (!contentType.includes("text/event-stream") || !body) {
+    try {
+      const dto = (await res.json()) as unknown;
+      if (isLiveStreamDto(dto)) onSnapshot(dto);
+    } catch {
+      /* 响应不可解析时交给调用方降级 */
+    }
+    return false;
+  }
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  const flushFrame = (frame: string): void => {
+    const payload = frame
+      .split("\n")
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trim())
+      .join("");
+    if (!payload) return;
+    try {
+      const dto = JSON.parse(payload) as unknown;
+      if (isLiveStreamDto(dto)) onSnapshot(dto);
+    } catch {
+      /* 坏帧忽略，下一帧全量对齐 */
+    }
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let cut = buf.indexOf("\n\n");
+    while (cut >= 0) {
+      flushFrame(buf.slice(0, cut));
+      buf = buf.slice(cut + 2);
+      cut = buf.indexOf("\n\n");
+    }
+  }
+  if (buf.trim()) flushFrame(buf);
+  return true;
+}
+
+/**
+ * 运行期间实时跟随任务：优先 SSE 推送（服务端 60ms 合并一帧，思考与正文增量直接送达），
+ * 服务端不支持/中途断开时降级 450ms 轮询；进入后台不保持连接，回前台或系统唤醒后立即重连补帧。
+ */
 export function useLiveStream(task: () => Task) {
   const snap = signal<TaskLiveStreamDto | null>(null);
-  let lastId = "";
+  const trackedId = signal("");
+  const trackedActive = signal(false);
+  // 连接生命周期只跟随「任务 id + 是否在跑」：看板刷新带来的 steps/字段变化不打断 SSE 长连接
   effect(() => {
     const t = task();
-    const id = t.id;
-    const active = isStreamingTask(t);
-    if (id !== lastId) {
-      lastId = id;
+    if (t.id !== trackedId()) {
+      trackedId.set(t.id);
       snap.set(null);
     }
+    trackedActive.set(isStreamingTask(t));
+  });
+  effect(() => {
+    const id = trackedId();
+    const active = trackedActive();
+    const foreground = lifecycle() !== "background";
+    void wakeCount();
+    if (!id || !foreground) return;
     let stopped = false;
     let inflight = false;
-    const pull = () => {
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    const abort = new AbortController();
+    const apply = (next: TaskLiveStreamDto): void => {
+      if (stopped) return;
+      if (!sameSnapshot(snap(), next)) snap.set(next);
+    };
+    const pull = (): void => {
       if (stopped || inflight) return;
       inflight = true;
       void fetchTaskLiveStream(id)
-        .then((next) => {
-          if (stopped) return;
-          if (!sameSnapshot(snap(), next)) snap.set(next);
-        })
+        .then(apply)
         .catch(() => {
           // 旧后端或未启动路由时静默降级为静态详情，不打断页面
         })
@@ -50,11 +126,30 @@ export function useLiveStream(task: () => Task) {
           inflight = false;
         });
     };
-    pull();
-    const timer = active ? setInterval(pull, POLL_MS) : null;
+    const startPolling = (): void => {
+      if (stopped || pollTimer !== null) return;
+      pull();
+      if (active) pollTimer = setInterval(pull, POLL_MS);
+    };
+    if (active) {
+      void readLiveStream(id, abort.signal, apply)
+        .then((wasStream) => {
+          if (stopped) return;
+          // 服务端在终态收口（最后一帧 active=false）后不必再轮询，等看板状态刷新切到结果区；
+          // 流被中途截断（末帧仍 active）或旧后端不支持流时降级轮询，保证内容不迟到
+          if (wasStream && snap()?.active === false) return;
+          startPolling();
+        })
+        .catch(() => {
+          if (!stopped) startPolling();
+        });
+    } else {
+      pull();
+    }
     return () => {
       stopped = true;
-      if (timer !== null) clearInterval(timer);
+      abort.abort();
+      if (pollTimer !== null) clearInterval(pollTimer);
     };
   });
   return { snap };
@@ -67,31 +162,73 @@ function phaseLabel(phase: TaskLiveStreamDto["phase"]): string {
 }
 
 /**
- * 打字机平滑缓冲：上游网关按 ~300ms / ~30字 攒包、前端按轮询批量拿快照，
- * 直接渲染就会「一大段一大段往外蹦」。这里把到达目标文本拆成小步按固定节拍连续吐出，
- * 积压多时按比例加速追赶（约 10 个节拍内追平），追平后恢复细腻小步，绝不落后生成进度。
+ * 打字机平滑缓冲（rAF 时间切片）：
+ * - 上游按帧到达（SSE 约 60ms 一帧的整段增量），直接渲染会「一大段一大段往外蹦」；
+ *   这里把待显示部分按显示帧推进（120Hz 屏每 8.3ms、60Hz 每 16.7ms 一次，不会同帧多次重绘）。
+ * - 按帧间隔做指数收敛（时间常数 ≈ tickMs × 9.5，与旧版每拍追 1/10 的手感一致），
+ *   剩不到 1 字时直接补齐，绝不因取整停在差一点；
+ * - 只在新字可吐时挂 rAF，追平立即取消——旧版每段思考常驻 setInterval 空转，展开多段时每秒数百次空唤醒。
  */
 function useSmoothText(target: () => string, tickMs: number) {
   const shown = signal("");
   let current = "";
   let goal = "";
+  let frame: number | undefined;
+  let shownFrac = 0;
+  let lastTime = 0;
+  const tau = Math.max(16, tickMs * 9.5);
+  const stop = (): void => {
+    if (frame !== undefined) {
+      cancelAnimationFrame(frame);
+      frame = undefined;
+    }
+    lastTime = 0;
+  };
+  const step = (time: number): void => {
+    frame = undefined;
+    const dt = lastTime === 0 ? 16.7 : Math.min(50, Math.max(1, time - lastTime));
+    lastTime = time;
+    if (!goal.startsWith(current)) {
+      current = "";
+      shownFrac = 0;
+      shown.set("");
+    }
+    if (current.length >= goal.length) {
+      lastTime = 0;
+      return;
+    }
+    shownFrac += (goal.length - shownFrac) * (1 - Math.exp(-dt / tau));
+    let next = Math.floor(shownFrac);
+    if (goal.length - shownFrac < 1) {
+      shownFrac = goal.length;
+      next = goal.length;
+    }
+    if (next > current.length) {
+      current = goal.slice(0, Math.min(next, goal.length));
+      shown.set(current);
+    }
+    if (current.length < goal.length) frame = requestAnimationFrame(step);
+    else lastTime = 0;
+  };
+  const kick = (): void => {
+    if (frame === undefined && current.length < goal.length) {
+      lastTime = 0;
+      frame = requestAnimationFrame(step);
+    }
+  };
   effect(() => {
     const next = target();
     goal = next;
     if (!next || !next.startsWith(current)) {
+      stop();
       current = "";
+      shownFrac = 0;
       shown.set("");
     }
+    kick();
   });
   effect(() => {
-    const timer = setInterval(() => {
-      if (current.length >= goal.length) return;
-      const remaining = goal.length - current.length;
-      const step = Math.max(3, Math.ceil(remaining / 10));
-      current = goal.slice(0, Math.min(goal.length, current.length + step));
-      shown.set(current);
-    }, tickMs);
-    return () => clearInterval(timer);
+    cleanup(stop);
   });
   return { text: () => shown() };
 }

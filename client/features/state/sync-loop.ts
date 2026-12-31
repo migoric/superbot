@@ -5,6 +5,7 @@
  *
  * 代次语义由 ./sync-core 管理：循环本身不持有 epoch，切换空间后旧代次响应在 refresh() 内被丢弃。
  */
+import { lifecycle, wakeCount } from "nsh";
 import { ensureApiBaseHydrated, getActiveSpaceId, pollCollabEvents } from "../core/api/client";
 import { counts, refresh, tasks, tick } from "./board/board-store";
 import { refreshCollabState } from "./collab";
@@ -21,8 +22,15 @@ function hasActiveWork(): boolean {
   );
 }
 
-/** 看板自适应轮询 + 秒表：返回停止函数供 effect cleanup 调用 */
+/**
+ * 看板自适应轮询 + 秒表：返回停止函数供 effect cleanup 调用。
+ * 进入后台暂停（不空转 1.5s/5s 定时器与 1s 秒表，后台仍由协作长轮询事件驱动刷新）；
+ * 回前台或系统唤醒时在 effect 里重跑本函数（读取 lifecycle/wakeCount 建立依赖）立刻 refresh 再续节奏。
+ */
 export function startBoardSyncLoop(): () => void {
+  const background = lifecycle() === "background";
+  void wakeCount();
+  if (background) return () => undefined;
   let alive = true;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const loop = async (): Promise<void> => {

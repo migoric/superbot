@@ -177,6 +177,17 @@ export async function fetchTaskLiveStream(taskId: string): Promise<TaskLiveStrea
   return getJson<TaskLiveStreamDto>(`/tasks/${encodeURIComponent(taskId)}/live-stream`);
 }
 
+/**
+ * 打开任务实时流（SSE 推送）：后端按 Accept 协商返回 text/event-stream（60ms 合并一帧），
+ * 旧后端/中间层仍可能回单次 JSON。调用方需检查 content-type 决定读流还是降级轮询。
+ */
+export async function openTaskLiveStream(taskId: string, signal?: AbortSignal): Promise<Response> {
+  return apiFetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/live-stream`, {
+    headers: { accept: "text/event-stream" },
+    ...(signal ? { signal } : {}),
+  });
+}
+
 export async function postContextCompact(taskId: string): Promise<CompactResultDto> {
   return postJson<CompactResultDto>(`/tasks/${encodeURIComponent(taskId)}/context/compact`, {});
 }

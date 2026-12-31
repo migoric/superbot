@@ -151,7 +151,6 @@ export function PopSelect(props: {
       align="end"
       offset={4}
       popupClass="min-w-[180px] rounded-[10px] border border-border/70 bg-popover p-1 shadow-xl"
-      popupMacos={{ backdrop: { material: "menu", blending: "behindWindow", state: "active" } }}
       trigger={
         <BaseButton
           testID={props.testID}

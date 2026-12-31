@@ -197,7 +197,6 @@ function TaskRow(props: { task: () => Task; index: number }) {
       title={task().title}
       onSelect={runSystemItem}
       popupClass={MENU_POPUP}
-      popupMacos={{ backdrop: { material: "menu", blending: "behindWindow", state: "active" } }}
       popupStartingClass={MENU_START}
       popupEndingClass={MENU_END}
       backdropClass="bg-black/15"

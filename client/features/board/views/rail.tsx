@@ -1,4 +1,4 @@
-import { platform, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import { Button as BaseButton, Tab, Tabs } from "nsh/base";
 import { BrandMark } from "../../../ui/brand/brand";
 import { Icon, ToggleIcon, type IconName } from "../../../ui/icon";
@@ -36,11 +36,8 @@ export function Rail() {
     connection() === "online" ? "bg-done" : connection() === "offline" ? "bg-failed" : "bg-faint";
 
   return (
-    <View
-      class="z-10 w-[80px] shrink-0 flex-col items-center border-r border-border/60 bg-sidebar"
-      macos={{ backdrop: { material: "sidebar", blending: "withinWindow", state: "followsWindowActiveState" } }}
-      style={{ backgroundColor: platform.os === "macos" ? "transparent" : undefined }}
-    >
+    // 侧栏是面板大小的表面：按 NSH 设计指南用纯色填充，不挂整面板的系统材质（每帧重新合成，滚动帧率会掉）
+    <View class="z-10 w-[80px] shrink-0 flex-col items-center border-r border-border/60 bg-sidebar">
       <View class="h-[50px] w-full shrink-0" desktop={{ windowDrag: true }} />
 
       <View class="pb-6 pt-0.5" desktop={{ windowDrag: true }}>
