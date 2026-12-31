@@ -56,10 +56,43 @@ interface RunEntry {
 
 const byToken = new Map<string, RunEntry>();
 const tokenByTask = new Map<string, string>();
+const listenersByTask = new Map<string, Set<() => void>>();
 let seq = 0;
 
 function touch(e: RunEntry): void {
   e.touchedAt = Date.now();
+}
+
+/** 通知该任务的所有实时流订阅者（SSE 推送用）：回调失败不影响写入方 */
+function notifyLive(taskId: string): void {
+  const set = listenersByTask.get(taskId);
+  if (!set || set.size === 0) return;
+  for (const fn of [...set]) {
+    try {
+      fn();
+    } catch {
+      /* 订阅者异常隔离 */
+    }
+  }
+}
+
+/**
+ * 订阅某任务的实时快照变更（text / thinking / step / 阶段变化都会触发）。
+ * 返回退订函数；订阅本身不保存快照，由订阅者按自己的节流节奏调用 peekLiveStream 拉取。
+ */
+export function subscribeLive(taskId: string, listener: () => void): () => void {
+  let set = listenersByTask.get(taskId);
+  if (!set) {
+    set = new Set();
+    listenersByTask.set(taskId, set);
+  }
+  set.add(listener);
+  return () => {
+    const cur = listenersByTask.get(taskId);
+    if (!cur) return;
+    cur.delete(listener);
+    if (cur.size === 0) listenersByTask.delete(taskId);
+  };
 }
 
 export function currentRunToken(): string | undefined {
@@ -79,6 +112,7 @@ export function bindRunToken(taskId: string, token: string): RunEntry {
   }
   tokenByTask.set(taskId, token);
   sweepLive();
+  notifyLive(taskId);
   return e;
 }
 
@@ -100,6 +134,7 @@ export function clearLiveSteps(taskId: string): void {
   const token = tokenByTask.get(taskId);
   tokenByTask.delete(taskId);
   if (token && !tokenByTaskValueExists(token)) byToken.delete(token);
+  notifyLive(taskId);
 }
 
 function tokenByTaskValueExists(token: string): boolean {
@@ -117,6 +152,7 @@ export function pushLiveText(token: string | undefined, delta: string): void {
   e.phase = 'writing';
   // 正文开始后，后续再来的思考属于下一段思考块
   e.activeThinkingId = null;
+  notifyLive(e.taskId);
 }
 
 /** 主循环思考增量（agentia 原生 onThinking 回调喂入，实时逐片追加，无需等回合结束） */
@@ -134,23 +170,39 @@ export function pushLiveThinking(token: string | undefined, delta: string): void
     e.activeThinkingId = chunk.id;
   }
   chunk.text = (chunk.text + delta).slice(-8000);
+  notifyLive(e.taskId);
 }
 
-export function liveStreamFor(taskId: string): LiveStreamSnapshot {
-  const token = tokenByTask.get(taskId);
-  if (!token) return { active: false, phase: 'thinking', streamText: '', thinking: [], updatedAt: 0 };
-  const e = byToken.get(token);
-  if (!e) return { active: false, phase: 'thinking', streamText: '', thinking: [], updatedAt: 0 };
-  touch(e);
+const EMPTY_LIVE: LiveStreamSnapshot = { active: false, phase: 'thinking', streamText: '', thinking: [], updatedAt: 0 };
+
+function snapshotOf(e: RunEntry, touchEntry: boolean): LiveStreamSnapshot {
+  if (touchEntry) touch(e);
   const anyToolRunning = e.steps.some((s) => s.status === 'running');
-  const phase = anyToolRunning ? 'tool' : e.phase;
   return {
     active: Date.now() - e.touchedAt < 10 * 60_000,
-    phase,
+    phase: anyToolRunning ? 'tool' : e.phase,
     streamText: e.streamText,
     thinking: e.thinking.map((c) => ({ ...c })),
     updatedAt: e.touchedAt,
   };
+}
+
+export function liveStreamFor(taskId: string): LiveStreamSnapshot {
+  const token = tokenByTask.get(taskId);
+  if (!token) return EMPTY_LIVE;
+  const e = byToken.get(token);
+  if (!e) return EMPTY_LIVE;
+  // 轮询读一次即续期（与旧版行为一致）；SSE 走 peekLiveStream 避免空转续命
+  return snapshotOf(e, true);
+}
+
+/** 只读快照：不续期 TTL（SSE 推送用——推送由订阅事件驱动，空闲连接不应把旧条目一直续命） */
+export function peekLiveStream(taskId: string): LiveStreamSnapshot {
+  const token = tokenByTask.get(taskId);
+  if (!token) return EMPTY_LIVE;
+  const e = byToken.get(token);
+  if (!e) return EMPTY_LIVE;
+  return snapshotOf(e, false);
 }
 
 export function startLiveStep(token: string | undefined, tool: string, title: string, detail?: string): string | undefined {
@@ -165,6 +217,7 @@ export function startLiveStep(token: string | undefined, tool: string, title: st
   const id = `ls_${Date.now().toString(36)}_${++seq}`;
   e.steps.push({ id, tool, title, ...(detail ? { detail: detail.slice(0, 240) } : {}), status: 'running', startedAt: Date.now() });
   if (e.steps.length > 120) e.steps.splice(0, e.steps.length - 120);
+  notifyLive(e.taskId);
   return id;
 }
 
@@ -179,6 +232,7 @@ export function finishLiveStep(token: string | undefined, id: string | undefined
   s.endedAt = Date.now();
   if (detail && s.tool !== 'code_agent') s.detail = detail.slice(0, 240);
   if (!e.steps.some((x) => x.status === 'running')) e.phase = 'thinking';
+  notifyLive(e.taskId);
 }
 
 export function childSignalForRun(token: string | undefined): AbortSignal | undefined {

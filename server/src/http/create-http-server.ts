@@ -15,6 +15,7 @@ import { createPublicRoutes } from './public-routes.js';
 import { createCollabRoutes } from './routes/collab.js';
 import { createDispatchRoutes } from './routes/dispatch.js';
 import { createTaskRoutes } from './routes/tasks.js';
+import { closeLiveStreams } from './routes/live-stream.js';
 import { createSettingsRoutes } from './routes/settings.js';
 import { createGovernanceRoutes } from './routes/governance.js';
 import { createSkillRoutes } from './routes/skills.js';
@@ -42,6 +43,8 @@ export function createHttpServer(initialHost: string, services: HttpServices, we
       setTimeout(() => {
         const previousHost = listeningHost;
         rebindingRemote = true;
+        // 先结束在途 SSE 长连接，否则 server.close() 会一直等它们自然断开导致切址卡死
+        closeLiveStreams();
         void new Promise<void>((resolve) => server.close(() => resolve()))
           .then(() => new Promise<void>((resolveListen, rejectListen) => {
             const onError = (error: Error): void => rejectListen(error);
@@ -139,7 +142,10 @@ export function createHttpServer(initialHost: string, services: HttpServices, we
     }
   });
 
-  server.on('close', () => flushCollabEventWaiters());
+  server.on('close', () => {
+    closeLiveStreams();
+    flushCollabEventWaiters();
+  });
   services.httpServer = server;
   server.listen(services.port, initialHost, () => {
     console.log(`[superdesk] 统一入口已启动 http://${initialHost}:${services.port}  ${services.mock ? '(mock 模式)' : ''}`);

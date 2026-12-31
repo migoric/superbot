@@ -37,6 +37,7 @@ import { createBackgroundJobs } from './runtime/background-jobs.js';
 import { DispatchService } from './tasks/dispatch-service.js';
 import { flushCollabEventWaiters } from './collab/collab-events.js';
 import { createHttpServer } from './http/create-http-server.js';
+import { closeLiveStreams } from './http/routes/live-stream.js';
 import { startChannels, stopAllChannels } from './channels/wiring.js';
 import type { HttpServices } from './http/services.js';
 import { BackgroundJobs, installGracefulShutdown } from './runtime/lifecycle.js';
@@ -206,6 +207,7 @@ async function boot(): Promise<void> {
     server,
     jobs,
     flushEvents: () => flushCollabEventWaiters(),
+    closeStreams: () => closeLiveStreams(),
     drainRunner: () => runner.drain({ timeoutMs: 4_000 }),
     timeoutMs: 8_000,
     closeResources: async () => {

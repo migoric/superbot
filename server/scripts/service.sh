@@ -317,11 +317,11 @@ do_install() {
       CMD_LINE="$(ps -p "$p" -o command= 2>/dev/null || true)"
       case "$CMD_LINE" in
         *dist/main.js*|*src/main.ts*|*"$SVC_DIR"*main.js*)
-          echo "停止占用 8788 的旧后端进程 pid=$p（$CMD_LINE）…"
+          echo "停止占用 8788 的旧后端进程 pid=${p}（${CMD_LINE}）…"
           kill "$p" 2>/dev/null || true
           ;;
         *)
-          echo "8788 端口被非 SuperBot 后端进程 pid=$p 占用（$CMD_LINE），拒绝强杀。请先自行释放 8788 端口。" >&2
+          echo "8788 端口被非 SuperBot 后端进程 pid=${p} 占用（${CMD_LINE}），拒绝强杀。请先自行释放 8788 端口。" >&2
           exit 1
           ;;
       esac

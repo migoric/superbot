@@ -38,7 +38,7 @@
   },
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.78.0",
-    "@migor/agentia": "^0.11.3",
+    "@migor/agentia": "^0.11.4",
     "qrcode": "^1.5.4",
     "teleproto": "^1.237.1"
   },

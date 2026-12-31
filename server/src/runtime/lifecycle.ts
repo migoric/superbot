@@ -68,6 +68,8 @@ export function installGracefulShutdown(opts: {
   flushEvents: () => void;
   /** 停机退出前关闭外部连接（如 MCP 子进程连接器、反向桥） */
   closeResources?: () => Promise<void>;
+  /** 关闭 HTTP 长连接（SSE 等），避免 server.close() 一直等长连接排空 */
+  closeStreams?: () => void;
   timeoutMs?: number;
   exit?: (code: number) => void;
 }): { shutdown: (signal: string) => Promise<void> } {
@@ -88,6 +90,11 @@ export function installGracefulShutdown(opts: {
       opts.jobs.stop();
       opts.flushEvents();
       // 关闭 HTTP 监听（已有连接与 drain 并行收尾）
+      try {
+        opts.closeStreams?.();
+      } catch {
+        /* 关流异常不阻塞停机 */
+      }
       await new Promise<void>((resolve) => {
         try {
           opts.server.close(() => resolve());

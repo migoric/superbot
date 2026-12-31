@@ -65,9 +65,9 @@ export function createRouterCallable(opts: {
     }
     return client;
   };
-  // TS 7.1 收紧了上下文参数类型推断：onThinking / beforeFlush 为可选附加字段（运行时透传给 agentia）
+  // agentia 0.11.4 起 RunPolicyInput 原生声明 onThinking；beforeFlush 仍在 ExecuteRunOptions
+  // （run 层把入参透传给 executeRun，故仅这一项需要附加声明）。
   type RouterRunOptions = NonNullable<Parameters<AppCallable['run']>[1]> & {
-    onThinking?: (delta: string) => void;
     beforeFlush?: (trace: Trace, result: unknown) => void | Promise<void>;
   };
   const callable: AppCallable = {
@@ -190,15 +190,13 @@ export function createRouterCallable(opts: {
             }),
             ...(!MOCK ? { fallbacks: routerCfg.protocol === 'openai' ? routerCfg.fallbackModels.map((fm) => ({ model: fm })).filter((l) => l.model !== m) : nativeFallbackLinks(m, modelBreaker.coolingModelSet()) } : {}),
             onText: (delta: string) => {
-              (opts as { onText?: (d: string) => void } | undefined)?.onText?.(delta);
+              opts?.onText?.(delta);
               if (!MOCK && runToken) pushLiveText(runToken, delta);
             },
-            ...({
-              onThinking: (delta: string) => {
-                opts?.onThinking?.(delta);
-                if (!MOCK && runToken) pushLiveThinking(runToken, delta);
-              },
-            } as { onThinking: (delta: string) => void }),
+            onThinking: (delta: string) => {
+              opts?.onThinking?.(delta);
+              if (!MOCK && runToken) pushLiveThinking(runToken, delta);
+            },
             blackboard: { ...(opts?.blackboard ?? {}), ...(quickNews ? { quickNewsMode: true } : {}), ...(bridge ? { bridge } : {}) },
           });
           if (!MOCK) {

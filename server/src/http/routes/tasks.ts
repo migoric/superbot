@@ -21,7 +21,8 @@ import { contextIdOfRecord } from '../../tasks/context.js';
 import { extractSteerMaterial, buildSteerExtraContext } from '../../tasks/steer-context.js';
 import { steerQueue, drainSteerQueueWithRunner } from '../../tasks/steer-queue.js';
 import { computeChainContextStats, compactTaskChain } from '../../tasks/chain-compact.js';
-import { abortChildrenForTask, liveStreamFor, bindRunToken } from '../../tasks/live.js';
+import { abortChildrenForTask, bindRunToken } from '../../tasks/live.js';
+import { createLiveStreamHandler } from './live-stream.js';
 import { buildTaskInsights } from '../../runtime/rsi-evidence.js';
 import { recordTaskRequester } from '../../collab/collab-store.js';
 import { mockClient } from '../../mock.js';
@@ -465,15 +466,8 @@ export function createTaskRoutes(s: HttpServices): RouteDef[] {
   {
     method: 'GET',
     pattern: '/tasks/:id/live-stream',
-    handler: async (_req, res, ctx) => {
-      const { params, spaceId } = ctx;
-      const id = params.id;
-      const cur = await runner.poll(id);
-      if (!cur || taskSpaceOfRecord(taskViewOf(cur)) !== spaceId) return json(res, 404, { error: '任务不存在' });
-      const snap = liveStreamFor(id);
-      const runningNow = cur.status === 'running' || cur.status === 'queued';
-      return json(res, 200, { ...snap, active: runningNow, phase: runningNow ? snap.phase : 'writing' });
-    },
+    // SSE 推送 + JSON 轮询兼容的实现在 routes/live-stream.ts（长连接与节流逻辑独立成文件）
+    handler: createLiveStreamHandler(s),
   },
   {
     method: 'GET',

@@ -27,7 +27,7 @@
     "server/src/coding/code-agent.ts": 724,
     "server/src/coding/coders.ts": 1005,
     "server/src/collab/collab-store.ts": 1065,
-    "server/src/http/routes/tasks.ts": 754,
+    "server/src/http/routes/tasks.ts": 748,
     "server/src/protocol/dto.ts": 775,
     "server/src/router/deliberate.ts": 1053,
     "server/src/runtime/acceptance.ts": 550,
