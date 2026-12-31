@@ -152,11 +152,8 @@ export function PhoneDispatchInputBar(props: { onSent?: () => void }) {
       </If>
 
       <View
-        class="w-full gap-2 rounded-[24px] border border-primary/15 p-2"
-        style={{
-          ...glassStyle({ kind: "regular", blur: 24 }),
-          boxShadow: "0 8px 24px -12px rgba(20,30,26,0.22)",
-        }}
+        class="w-full gap-2 rounded-[24px] p-2"
+        style={glassStyle({ role: "bar", typing: phoneInputFocused() })}
       >
         {/* 已附带文件 chips */}
         <If when={draftAttachments().length > 0}>

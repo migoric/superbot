@@ -3,11 +3,11 @@ import type { Motion } from "nsh";
 import { GLASS_SURFACE } from "./tokens";
 
 /**
- * hold —— 磨砂玻璃卡片（liquid-glass 的 GlassCard 动词）。
+ * hold —— 清风卡片（liquid-glass 的 GlassCard 动词）。
  *
- * 卡片托住内容，边缘弯折背后的东西；live 用于移动背景。
- * 这里用 NSH 原生 glassMaterial：macOS 26+ 是真折射，旧系统退化为 backdropFilter blur。
- * 关键纪律：玻璃只给卡片外壳，内容（文字/数字）保持实色，不叠半透明底。
+ * 按 NSH Liquid Glass 设计指南：卡片/页面/设置分组一律用纯色填充（bg-card + 细边），
+ * 玻璃只留给浮在内容上的小表面（快捷面板、输入条、选中的 tab 等），避免「玻璃上再叠玻璃」
+ * 与面板大小的材质每帧重新合成。需要真玻璃的组件用 foundation/native.ts 的 glassStyle。
  */
 
 export function GlassCard(props: {

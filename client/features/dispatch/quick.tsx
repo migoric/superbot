@@ -3,7 +3,6 @@ import { Button as BaseButton, Dialog, Input } from "nsh/base";
 import { Button } from "../../ui/controls/button";
 import { Icon } from "../../ui/icon";
 import { Kbd } from "../../ui/controls/kbd";
-import { SHADOW_FLOAT } from "../../ui/foundation/atmosphere";
 import { SPRING, springRise } from "../../ui/foundation/motion";
 import { glassStyle } from "../../ui/foundation/native";
 import {
@@ -273,10 +272,10 @@ export function QuickPanel() {
       }}
       backdropClass="bg-black/30"
       accessibilityLabel="快捷派活"
-      class="relative mx-auto mt-[64px] w-[92%] max-w-[620px] overflow-hidden rounded-[26px] border border-white/40 md:mt-[84px]"
-      style={glassStyle({ kind: "regular", blur: 32 })}
+      class="relative mx-auto mt-[64px] w-[92%] max-w-[620px] overflow-hidden rounded-[26px] md:mt-[84px]"
+      style={glassStyle({ role: "bar", typing: quickDraft().length > 0 })}
     >
-      <View class="w-full flex-col" style={{ ...pop.style, boxShadow: SHADOW_FLOAT }}>
+      <View class="w-full flex-col" style={pop.style}>
 
         <View class="flex-row items-center gap-3 px-5 pb-1 pt-4">
           <View class="min-w-0 flex-1 flex-col gap-0.5">

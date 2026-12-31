@@ -49,14 +49,13 @@ export function ModeSwitch() {
   });
   return (
     <View class="relative h-8 shrink-0 flex-row items-center rounded-lg bg-secondary p-0.5">
-      {/* 滑块：Liquid Glass 透镜 + 原生弹簧位移 */}
+      {/* 滑块：Liquid Glass 透镜（regular + quiet tint，颜色不盖在玻璃上）+ 原生弹簧位移 */}
       <View
-        class="absolute left-0.5 top-0.5 h-7 w-[50px] rounded-md border border-foreground/[0.06]"
+        class="absolute left-0.5 top-0.5 h-7 w-[50px] rounded-md"
         style={{
-          ...glassStyle({ kind: "clear", blur: 12, background: "rgba(255,255,255,0.32)" }),
+          ...glassStyle({ role: "quiet" }),
           translate: [x, 0],
           pointerEvents: "none",
-          boxShadow: "0 2px 6px rgba(13, 52, 43, 0.10), 0 1px 2px rgba(13,52,43,0.06)",
         }}
       />
       <View

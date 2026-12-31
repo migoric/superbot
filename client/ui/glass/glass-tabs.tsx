@@ -41,12 +41,13 @@ export function GlassTabs(props: {
             }}
             class={`justify-center relative min-h-9 flex-row items-center gap-2.5 rounded-md px-3 py-2 transition-[transform,background-color] duration-200 active:scale-[0.98] motion-reduce:active:scale-100 ${
               props.selected === item().id
-                ? "border border-foreground/10 text-foreground"
+                ? "text-foreground"
                 : "text-muted-foreground hover:bg-foreground/[0.045]"
             }`}
             style={{
               transitionTimingFunction: SPRING.travel,
-              ...(props.selected === item().id ? glassStyle({ kind: "regular", blur: 18 }) : {}),
+              // 交互玻璃放在可按下视图本身上：按压高光/透镜才落在按钮区域
+              ...(props.selected === item().id ? glassStyle({ role: "quiet", interactive: true }) : {}),
             }}
           >
             <Text

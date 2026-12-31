@@ -31,10 +31,10 @@ export function GlassSwitch(props: {
       style={{ transitionTimingFunction: SPRING.flip }}
     >
       <View
-        class={`absolute top-[2px] size-[18px] rounded-full border border-foreground/10 transition-all duration-200 ${
+        class={`absolute top-[2px] size-[18px] rounded-full transition-all duration-200 ${
           on() ? "start-[22px] scale-110" : "start-[2px]"
         }`}
-        style={{ ...glassStyle({ kind: "clear", blur: 10 }), transitionTimingFunction: SPRING.flip }}
+        style={{ ...glassStyle({ role: "quiet" }), transitionTimingFunction: SPRING.flip, pointerEvents: "none" }}
       />
     </BaseButton>
   );

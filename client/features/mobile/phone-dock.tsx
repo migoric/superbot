@@ -244,8 +244,8 @@ function PhoneDockBar() {
   return (
     <View class="px-3 pb-1 pt-1">
       <View
-        class="h-[62px] flex-row items-center rounded-[31px] border border-white/40 px-2"
-        style={{ ...glassStyle({ kind: "regular", blur: 24 }), boxShadow: "0 6px 20px -8px rgba(20,30,26,0.2)" }}
+        class="h-[62px] flex-row items-center rounded-[31px] px-2"
+        style={glassStyle({ role: "bar" })}
       >
         {tabItem("tasks", "breeze-grid", "工作台", "phone-nav-tasks")}
         {tabItem("bots", "users", "专员", "phone-nav-bots")}
@@ -340,8 +340,8 @@ export function PhoneSideRail() {
     <View class="h-full w-full flex-col items-center justify-end pb-1">
       <View
         testID="phone-side-rail-capsule"
-        class="w-[68px] flex-col items-center gap-1 rounded-[34px] border border-white/40 px-2 py-3"
-        style={{ ...glassStyle({ kind: "regular", blur: 24 }), boxShadow: "0 8px 24px -10px rgba(20,30,26,0.22)" }}
+        class="w-[68px] flex-col items-center gap-1 rounded-[34px] px-2 py-3"
+        style={glassStyle({ role: "bar" })}
       >
         <BaseButton
           testID="phone-dock-plus"
