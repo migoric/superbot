@@ -8,13 +8,22 @@
  * - 输出逐文件耗时与总汇总，首个失败即终止并保留退出码；
  * - 支持 `--match <子串>` 只跑匹配文件，或 `--` 后传额外参数给测试脚本。
  */
-import { readdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const SERVER_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TEST_DIR = join(SERVER_ROOT, 'test');
+
+// 隔离开发者本机已保存的主模型配置（如 UI 保存了 OpenAI 协议），避免后端测试读取真实 router-config.json 误判协议。
+// 测试自身若显式设置 SUPERDESK_ROUTER_CONFIG（或外层显式传入）则优先使用测试自己的路径。
+const isolatedEnvDir = mkdtempSync(join(tmpdir(), 'superbot-test-runner-'));
+const isolatedRouterConfig = join(isolatedEnvDir, 'router-config.json');
+process.on('exit', () => {
+  try { rmSync(isolatedEnvDir, { recursive: true, force: true }); } catch { /* 清理失败不影响退出码 */ }
+});
 
 const args = process.argv.slice(2);
 let match = '';
@@ -43,7 +52,7 @@ for (const f of files) {
   process.stdout.write(`━━━ ${f} ━━━\n`);
   const r = spawnSync(process.execPath, ['--import', 'tsx', join('test', f), ...passthrough], {
     cwd: SERVER_ROOT,
-    env: process.env,
+    env: { ...process.env, SUPERDESK_ROUTER_CONFIG: process.env.SUPERDESK_ROUTER_CONFIG ?? isolatedRouterConfig },
     stdio: 'inherit',
   });
   const secs = ((Date.now() - start) / 1000).toFixed(1);

@@ -14,6 +14,8 @@ import { withRepetitionGuard } from './repetition-guard.js';
 import { runtime } from './index.js';
 import { getAppSettings } from '../settings/settings.js';
 import { anthropicTextModel } from './acceptance.js';
+import { createConfiguredModelClient, textModelFromClient } from '../router/model-client-factory.js';
+import { getRouterConfigStatus, currentRouterApiKey } from '../settings/router-config.js';
 import { currentPrimaryModel, fallbackModelsFor } from '../router/model-chain.js';
 
 export function envPositiveInt(name: string, fallback: number): number {
@@ -31,17 +33,28 @@ function envPositiveNumber(name: string): number | undefined {
 }
 
 /** 压缩摘要器：把超预算的旧前缀浓缩成保留目标/来源/结论/未决事项的事实摘要；失败由框架降级回 context editing */
-function makeSummarizer(): (historyText: string) => Promise<string> {
-  const callModel = anthropicTextModel();
+export function makeSummarizer(): (historyText: string) => Promise<string> {
+  const anthropicCall = anthropicTextModel();
   return async (historyText: string) => {
-    const model = process.env.SUPERDESK_COMPACT_MODEL?.trim() || fallbackModelsFor(currentPrimaryModel())[0] || currentPrimaryModel();
+    const st = getRouterConfigStatus();
+    const timeoutMs = 30_000;
+    const callModel = st.protocol === 'openai'
+      ? textModelFromClient(createConfiguredModelClient({
+          protocol: 'openai',
+          baseURL: st.baseUrl,
+          ...(currentRouterApiKey() ? { apiKey: currentRouterApiKey() } : {}),
+          timeoutMs,
+        }))
+      : anthropicCall;
+    const baseModel = st.protocol === 'openai' && st.model ? st.model : currentPrimaryModel();
+    const model = process.env.SUPERDESK_COMPACT_MODEL?.trim() || (st.protocol === 'openai' ? st.model || baseModel : fallbackModelsFor(baseModel)[0] || baseModel);
     const bounded =
       historyText.length > 70_000
         ? `${historyText.slice(0, 32_000)}\n\n…（中段省略）…\n\n${historyText.slice(-36_000)}`
         : historyText;
     return callModel({
       model,
-      timeoutMs: 30_000,
+      timeoutMs,
       maxTokens: 1600,
       system:
         '你是上下文压缩器。把给定的 agent 旧对话与工具往来压缩成一份精炼中文备忘（不超过 700 字），必须保留：' +
