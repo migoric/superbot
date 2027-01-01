@@ -25,7 +25,7 @@ export interface EvolvingSkillDto {
 export interface SkillValidationDto {
   version: number;
   at: number;
-  mode: "simulation" | "static";
+  mode: "simulation" | "static" | "harness";
   scoreBaseline: number;
   scoreCandidate: number;
   delta: number;
@@ -100,7 +100,7 @@ export async function postSkillEdit(
   return postJson(`/skills/${encodeURIComponent(id)}/edit`, input);
 }
 
-export async function postSkillValidate(id: string, mode: "simulation" | "static" = "simulation"): Promise<{ ok: boolean; skill: EvolvingSkillDto; validation: SkillValidationDto }> {
+export async function postSkillValidate(id: string, mode: "simulation" | "static" | "harness" = "harness"): Promise<{ ok: boolean; skill: EvolvingSkillDto; validation: SkillValidationDto }> {
   return postJson(`/skills/${encodeURIComponent(id)}/validate`, { mode });
 }
 
@@ -112,4 +112,65 @@ export async function harvestTasksApi(input: { limit?: number; taskIds?: string[
   });
   if (!res.ok) throw await httpError(res);
   return (await res.json()) as { count: number; combinedSource: string };
+}
+
+export interface SkillAutoEvolutionConfigDto {
+  enabled: boolean;
+  intervalMs: number;
+  minSourceTasks: number;
+  maxProposalsPerDay: number;
+  maxCostUsdPerDay: number;
+  repeat: number;
+  rolloutMode: "canary-first" | "direct";
+  canaryRatio: number;
+  canaryWindowMs: number;
+  maxLiveSkills: number;
+  skillCooldownMs: number;
+  allowMainModelForDistill: boolean;
+  failureSkillEnabled?: boolean;
+  minFailureTasks?: number;
+  baselineSkipThreshold?: number;
+  extendSilentCanary?: boolean;
+}
+
+export interface SkillAutoEvolutionEventDto {
+  at: number;
+  kind: string;
+  skillId?: string;
+  skillName?: string;
+  version?: number | null;
+  summary: string;
+  detail?: string;
+}
+
+export interface SkillAutoEvolutionSnapshotDto {
+  config: SkillAutoEvolutionConfigDto;
+  running: boolean;
+  runningSince: number | null;
+  lastTickAt: number;
+  lastAutoRunAt: number;
+  lastManualRunAt: number;
+  nextAutoRunAt: number;
+  lastRunSummary: string;
+  budget24h: { proposals24h: number; maxProposalsPerDay: number; costUsd24h: number; maxCostUsdPerDay: number };
+  counts: { active: number; canary: number; draft: number; paused: number; archived: number };
+  events: SkillAutoEvolutionEventDto[];
+}
+
+export async function fetchSkillAutoEvolution(): Promise<SkillAutoEvolutionSnapshotDto> {
+  return getJson<SkillAutoEvolutionSnapshotDto>("/skills/auto-evolution");
+}
+
+export async function postSkillAutoEvolutionConfig(
+  patch: Partial<SkillAutoEvolutionConfigDto>,
+): Promise<{ ok: boolean; snapshot: SkillAutoEvolutionSnapshotDto }> {
+  return postJson("/skills/auto-evolution/config", patch);
+}
+
+export async function postSkillAutoEvolutionRun(): Promise<{
+  ok: boolean;
+  result: { outcome: string; summary: string; skillId?: string };
+  snapshot: SkillAutoEvolutionSnapshotDto;
+}> {
+  return postJson("/skills/auto-evolution/run", {});
 }

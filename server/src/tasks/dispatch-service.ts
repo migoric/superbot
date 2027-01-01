@@ -88,7 +88,9 @@ export class DispatchService {
                 : '本机界面桥未接入：直接用一句话如实说明界面操作暂未开放，不要调用不存在的执行桥'
               : target.kind === 'code'
                 ? '必须调用 code_agent 工具完成编程任务（按用户要求填 engine/mode/cwd），不要自己只写建议代码了事'
-                : `必须调用 delegate 工具（botId 严格填 "${target.id}"，task 写清背景、材料与交付要求），不得传给其它 botId`;
+                : target.autoAgent
+                  ? `必须调用 ${target.autoAgent.spec.subagentName} 工具（${target.autoAgent.spec.inputKey} 写清背景、材料与交付要求；若菜单无此工具说明该专员已暂停，如实说明），不得改派给 delegate 或其它专员`
+                  : `必须调用 delegate 工具（botId 严格填 "${target.id}"，task 写清背景、材料与交付要求），不得传给其它 botId`;
     const verbatimNote =
       target.kind !== 'ops' && target.kind !== 'code'
         ? '交付纪律：调用一次上述专员工具后，把该专员返回的正文原样作为你的最终回复直接输出——不加「以下是…」之类的前言，不做二次润色、扩写或缩写（除非用户本次明确要求你汇总多份材料或压缩篇幅）。'

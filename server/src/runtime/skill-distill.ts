@@ -11,6 +11,7 @@ import { utilityComplete, utilityCompleteStructured } from '../settings/utility-
 import { findBot } from '../bots/bots.js';
 import { skillStore, composeSkillMd, type EvolvingSkill } from './skill-store.js';
 import type { SkillStore } from './skill-store.js';
+import { isInfrastructureFailureRecord } from './skill-eval/failure-filter.js';
 
 export interface SkillDraftParts {
   name: string;
@@ -98,6 +99,10 @@ export interface DistillInput {
   existingSkillId?: string;
   nameHint?: string;
   instruction?: string;
+  /** 来源模式：failure 时从失败/被点踩/验收未过任务提炼避坑红线手艺（缺省 success） */
+  sourceMode?: 'success' | 'failure';
+  /** failure 模式下各任务的具体失败/点踩原因（taskId → 原因摘要列表） */
+  failureReasons?: Record<string, string[]>;
   /** 人类反馈信号（用于排除被点踩的任务、优先选被点赞的任务） */
   feedback?: Array<{ taskId: string; signal: string }>;
 }
@@ -115,31 +120,41 @@ export async function distillSkillProposal(
     if (e.signal === 'task_praised' || e.signal === 'task_criticized') lastHumanByTask.set(e.taskId, e.signal);
   }
   const praisedIds = new Set([...lastHumanByTask.entries()].filter(([, sig]) => sig === 'task_praised').map(([tid]) => tid));
+  const failureMode = input.sourceMode === 'failure';
   const notDownvoted = input.records
-    .filter((r) => r.status === 'succeeded')
-    .filter((r) => lastHumanByTask.get(String(r.taskId ?? '')) !== 'task_criticized')
+    .filter((r) => (failureMode ? (r.status !== 'cancelled' && !isInfrastructureFailureRecord(r)) : r.status === 'succeeded'))
+    .filter((r) => failureMode || lastHumanByTask.get(String(r.taskId ?? '')) !== 'task_criticized')
     .filter((r) => {
       if (explicitIds) return explicitIds.has(String(r.taskId ?? ''));
+      if (failureMode) return r.status === 'failed' || lastHumanByTask.get(String(r.taskId ?? '')) === 'task_criticized';
       if (input.chainId) return bbOf(r).contextId === input.chainId;
       return true;
     });
-  const sourcePool = !explicitIds && !input.chainId && praisedIds.size > 0 ? notDownvoted.filter((r) => praisedIds.has(String(r.taskId ?? ''))) : notDownvoted;
+  const sourcePool = !failureMode && !explicitIds && !input.chainId && praisedIds.size > 0 ? notDownvoted.filter((r) => praisedIds.has(String(r.taskId ?? ''))) : notDownvoted;
   const candidates = sourcePool
-    .map((r) => ({ r, bb: bbOf(r), ft: String((r.result as { finalText?: unknown } | undefined)?.finalText ?? '').trim() }))
-    .filter(({ bb, ft }) => ft.length >= 30 && (!input.botId || bb.botId === input.botId || (bb.routeDecision as { botId?: string } | undefined)?.botId === input.botId))
+    .map((r) => {
+      const res = r.result as { finalText?: unknown; error?: { message?: unknown } } | undefined;
+      return { r, bb: bbOf(r), ft: String(res?.finalText ?? '').trim(), errText: String(res?.error?.message ?? '').slice(0, 300) };
+    })
+    .filter(({ bb, ft }) => (failureMode ? String(bb.taskText ?? '').length >= 8 : ft.length >= 30) && (!input.botId || bb.botId === input.botId || (bb.routeDecision as { botId?: string } | undefined)?.botId === input.botId))
     .sort((a, b) => Number(b.r.createdAt ?? 0) - Number(a.r.createdAt ?? 0))
     .slice(0, 5);
 
   if (candidates.length === 0) {
-    return { error: explicitIds ? '所选任务中没有被点踩且成功交付的样本可供提炼' : '找不到可用于提炼的成功交付记录（被点踩的任务已自动排除；请先交付并点赞几单好任务，或在详情页手动点提炼）' };
+    return { error: failureMode ? '所选失败/返工样本中找不到带明确任务文本的记录' : explicitIds ? '所选任务中没有被点踩且成功交付的样本可供提炼' : '找不到可用于提炼的成功交付记录（被点踩的任务已自动排除；请先交付并点赞几单好任务，或在详情页手动点提炼）' };
   }
 
   const sourceTaskIds = candidates.map((c) => String(c.r.taskId ?? '')).filter(Boolean);
   const effectiveBotId = input.botId ?? (candidates[0]!.bb.botId as string | undefined) ?? '';
   const botName = effectiveBotId ? findBot(effectiveBotId)?.name ?? effectiveBotId : '通用';
-  const digests = candidates.map(({ r, bb, ft }) => ({
+  const digests = candidates.map(({ r, bb, ft, errText }) => ({
     taskText: String(bb.taskText ?? '').slice(0, 600),
-    finalText: ft.slice(0, 1_800),
+    ...(failureMode
+      ? {
+          outcome: String(r.status ?? ''), finalExcerpt: ft.slice(0, 800), error: errText,
+          failureReasons: (input.failureReasons?.[String(r.taskId ?? '')] ?? []).slice(0, 5),
+        }
+      : { finalText: ft.slice(0, 1_800) }),
     tools: toolSequenceOf(r),
     source: String(bb.taskSource ?? ''),
   }));
@@ -148,11 +163,19 @@ export async function distillSkillProposal(
   const fallbackDesc = `从 ${candidates.length} 次成功交付提炼的${botName}工作方法`;
   const fallbackTriggers = digests[0]!.taskText ? digests[0]!.taskText.split(/[\s，。,、的]+/).filter((w) => w.length >= 2 && w.length <= 6).slice(0, 4) : ['工作总结', '调研'];
 
-  const commonReqs = [
-    '提炼共性流程与判断标准，不要把某一次的专有名词、一次性链接、具体人名或一次性参数当成每次必执行的步骤（典型示例可举 1 个抽象短例）；',
-    '- 若素材中包含重复检索/工具顺序，请把「更优的固定工具顺序、何时停手收口」写清楚；',
-    '- 正文用简体中文（若用户原话为英文则对应英文），控制在 350–700 字，包含适用场景、编号标准执行步骤、避坑与收口纪律、3 条以内交付自检。',
-  ];
+  const commonReqs = failureMode
+    ? [
+        '这些任务都曾失败、验收不过或被用户点踩返工：先归纳导致返工的共性根因（格式走样、约束漏执行、加多余解释、漏核对、工具误用或收口越界），再把根因转成下次必须遵守的硬约束；',
+        '- 不要把某一次的专有名词、一次性链接、具体人名或一次性错误数字当成每次必执行参数；把「failureReasons / 验收疑点」翻译成通用的前置检查与禁输出规则；',
+        '- 正文用简体中文，控制在 350–700 字，包含适用场景、编号硬约束步骤、绝对不能做的事（红线禁项）与 3–5 条交付前必过自检清单。',
+      ]
+    : [
+        '提炼共性流程与判断标准，不要把某一次的专有名词、一次性链接、具体人名或一次性参数当成每次必执行的步骤（典型示例可举 1 个抽象短例）；',
+        '- 若素材中包含重复检索/工具顺序，请把「更优的固定工具顺序、何时停手收口」写清楚；',
+        '- 正文用简体中文（若用户原话为英文则对应英文），控制在 350–700 字，包含适用场景、编号标准执行步骤、避坑与收口纪律、3 条以内交付自检。',
+      ];
+  const sceneLabel = failureMode ? '失败返工' : '成功交付';
+  const failExtraReq = failureMode ? '- triggers 给 3–6 个用户派这类活时常用的触发关键词（与返工场景一致，方便模型在同类任务提前加载避坑手艺）；' : '- triggers 给 3–6 个用户派活时常用的触发关键词（中文短语）；';
 
   // 调用方显式指定的技能名优先于模型命名（结构化与 Markdown 兜底两路一致）
   const requestedName = input.nameHint ? cleanInline(input.nameHint, 40) : '';
@@ -161,9 +184,9 @@ export async function distillSkillProposal(
   // 第一路：resultSchema 结构化提交（带 schema 强校验，不再有裸 JSON.parse 脆弱点）
   const structured = await deps.structured<{ name?: string; description?: string; triggers?: unknown; bodyMarkdown?: string }>(
     [
-      '把下面这位用户最近几单「成功交付」的真实任务轨迹摘要，提炼成一份可跨任务复用的「专员手艺」技能文档（SKILL.md 正文），目标是让同类任务下次做得更稳、更省 token、更少踩坑。',
+      `把下面这位用户最近几单「${sceneLabel}」的真实任务轨迹摘要，提炼成一份可跨任务复用的「${failureMode ? '避坑红线' : '专员手艺'}」技能文档（SKILL.md 正文），目标是让同类任务下次做得更稳、更省 token、更少踩坑。`,
       '- ' + commonReqs.join('\n- '),
-      '- triggers 给 3–6 个用户派活时常用的触发关键词（中文短语）；完成后通过 submit_result 提交结构化结果。',
+      `${failExtraReq}完成后通过 submit_result 提交结构化结果。`,
       nameReqLine,
       input.instruction ? `用户补充的提炼要求：${input.instruction}` : '',
       '',
@@ -192,7 +215,7 @@ export async function distillSkillProposal(
   if (!draft) {
     const mdRaw = await deps.text(
       [
-        '把下面这位用户最近几单「成功交付」的真实任务轨迹摘要，提炼成一份可跨任务复用的「专员手艺」SOP。',
+        `把下面这位用户最近几单「${sceneLabel}」的真实任务轨迹摘要，提炼成一份可跨任务复用的「${failureMode ? '避坑红线' : '专员手艺'}」SOP。`,
         '要求：',
         '- ' + commonReqs.join('\n- '),
         '- 严格按以下纯 Markdown 格式输出（不要用代码块包裹，不要输出 JSON）：',
@@ -232,8 +255,9 @@ export async function distillSkillProposal(
     ...(effectiveBotId ? { ownerBots: [effectiveBotId] } : {}),
     triggers: draft.triggers.length > 0 ? draft.triggers : fallbackTriggers,
     sourceTaskIds,
-    note: input.instruction || `从 ${sourceTaskIds.length} 次成功交付 LLM 蒸馏`,
+    note: input.instruction || (failureMode ? `从 ${sourceTaskIds.length} 次失败/返工任务 LLM 提炼避坑红线` : `从 ${sourceTaskIds.length} 次成功交付 LLM 蒸馏`),
     distilledBy: 'llm',
+    sourceKind: failureMode ? 'failure' : 'success',
   });
   return { skill, content: fullMd, distilledBy: 'llm', sourceTaskIds };
 }

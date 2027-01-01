@@ -38,6 +38,7 @@ import {
   refreshExternalSessionsNow,
 } from "../state/governance/rsi";
 import { InfoHint } from "../../ui/controls/info-hint";
+import { SkillAutoEvolutionPanel } from "./skill-auto-evolution";
 
 function Card(props: { testID: string; index?: string; title: string; tip?: string; children?: ReturnType<typeof View> }) {
   return (
@@ -535,10 +536,9 @@ function SkillDetailEditor() {
 export function SkillWorkshopCard() {
   const instruction = signal("");
   const botFilterId = signal<string | undefined>(undefined);
-
   return (
     <Card testID="gov-skills" index="03" title="专员手艺库" tip="从成功任务提炼；草稿不影响线上，启用后专员按需加载">
-
+      <SkillAutoEvolutionPanel />
       <View class="mb-3 gap-2 rounded-md border border-border/60 bg-background/60 p-3">
         <View class="flex-row flex-wrap items-center gap-1.5">
           <Text class="mr-1 text-caption text-faint">提炼范围：</Text>
@@ -600,7 +600,7 @@ export function SkillWorkshopCard() {
                   </View>
                   <If when={s().lastValidation !== undefined}>
                     <Text class={`mt-1.5 text-caption ${s().lastValidation?.verdict === "pass" ? "text-done" : "text-destructive"}`}>
-                      {`最近回放：${s().lastValidation?.verdict === "pass" ? "通过" : "未通过"}（${s().lastValidation?.scoreBaseline} → ${s().lastValidation?.scoreCandidate}，Δ ${(s().lastValidation?.delta ?? 0) >= 0 ? "+" : ""}${s().lastValidation?.delta}）`}
+                      {s().lastValidation?.mode === "harness" ? `沙盒回放：${s().lastValidation?.verdict === "pass" ? "通过" : "未通过"}（通过率 ${s().lastValidation?.scoreBaseline}% → ${s().lastValidation?.scoreCandidate}%）` : `最近回放：${s().lastValidation?.verdict === "pass" ? "通过" : "未通过"}（${s().lastValidation?.scoreBaseline} → ${s().lastValidation?.scoreCandidate}，Δ ${(s().lastValidation?.delta ?? 0) >= 0 ? "+" : ""}${s().lastValidation?.delta}）`}
                     </Text>
                   </If>
                   <If when={skillForceHint() === s().id}>
@@ -610,11 +610,11 @@ export function SkillWorkshopCard() {
                     <Button testID={`skill-open-${s().id}`} label="审阅 / 编辑 / 版本" variant="ghost" size="xs" onPress={() => void openSkillDetail(s().id)} />
                     <Button
                       testID={`skill-validate-${s().id}`}
-                      label={rsiBusy() === `validate:${s().id}` ? "回放中…" : "回放验证"}
+                      label={rsiBusy() === `validate:${s().id}` ? "沙盒回放中…" : "回放验证"}
                       variant="ghost"
                       size="xs"
                       disabled={rsiBusy() !== null}
-                      onPress={() => void validateSkillReplay(s().id, "simulation")}
+                      onPress={() => void validateSkillReplay(s().id, "harness")}
                     />
                     <If when={s().status !== "canary" && s().status !== "archived"}>
                       <Button testID={`skill-canary-${s().id}`} label="20% 灰度" variant="ghost" size="xs" onPress={() => void skillAction(s().id, "canary")} />

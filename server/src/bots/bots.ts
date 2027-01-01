@@ -58,9 +58,12 @@ export interface BotDef {
   /** 内置 bot 不能删除，列表里也不算「自定义」 */
   builtin?: boolean;
   createdAt?: number;
+  /** 自动进化生成的 agentia 子代理规格与生命周期（存在时走独立 @SubAgent 工具，不经 delegate） */
+  autoAgent?: AutoAgentMeta;
 }
 
 import { siblingDataPath } from '../paths.js';
+import { parseAutoAgentMeta, type AutoAgentMeta, type AutoAgentSpec, type AutoAgentStatus } from './auto-agent-spec.js';
 
 const BOTS_FILE = siblingDataPath('SUPERDESK_BOTS', 'bots.json');
 const OVERRIDES_FILE =
@@ -170,6 +173,7 @@ function loadCustoms(): BotDef[] {
             quota: b.quota === 'auto' ? ('auto' as const) : ('space' as const),
             workspace: typeof b.workspace === 'string' ? b.workspace.slice(0, 120) : '',
             canCall: Array.isArray(b.canCall) ? (b.canCall as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 8) : [],
+            autoAgent: parseAutoAgentMeta(b.autoAgent),
           }))
       : [];
   } catch {
@@ -249,7 +253,53 @@ export function deleteBot(id: string): { id: string; name: string } {
 
 /** 用户新建的纯文本 bot（Router 的 system 名单只列这些，内置的有固定工具/方法） */
 export function customBots(): BotDef[] {
-  return loadCustoms().map((b) => ({ ...b, agent: 'agentia' as const })).filter((b) => b.kind === 'text');
+  return loadCustoms().map((b) => ({ ...b, agent: 'agentia' as const })).filter((b) => b.kind === 'text' && !b.autoAgent);
+}
+
+export type UpsertAutoBotInput = Parameters<typeof upsertAutoBot>[0];
+
+/** 新增或迭代自动生成的 agentia 专员（upsertAutoBot 由进化引擎调用；同名冲突检查排除自身） */
+export function upsertAutoBot(input: {
+  botId?: string; name: string; role: string; brief: string; skills: string[]; spec: AutoAgentSpec;
+  status: AutoAgentStatus; canaryRatio?: number; sourceTaskIds: string[];
+}): BotDef {
+  const name = str(input.name, 12);
+  const role = str(input.role, 8) || '专属专家';
+  const brief = str(input.brief, 160);
+  if (!name || !brief) fail('自动专员缺少合法名字或职责说明（brief）');
+  if (listBots().some((b) => b.id !== input.botId && (b.name === name || b.id === name))) fail(`已经有一个叫「${name}」的专员`);
+  const all = listBots();
+  const usedHues = new Set(all.map((b) => b.hue));
+  const hue = [1, 2, 3, 4, 5].find((h) => !usedHues.has(h)) ?? ((all.length % 5) + 1);
+  const skills = parseSkills(input.skills);
+  const customs = loadCustoms();
+  const existing = input.botId ? customs.find((b) => b.id === input.botId) : undefined;
+  const prevMeta = existing?.autoAgent;
+  const autoAgent: AutoAgentMeta = {
+    version: prevMeta ? prevMeta.version + 1 : 1,
+    status: input.status,
+    createdBy: 'auto',
+    sourceTaskIds: input.sourceTaskIds.slice(0, 20),
+    spec: input.spec,
+    ...(input.status === 'canary' ? { canaryRatio: input.canaryRatio ?? 0.2, canaryStartedAt: prevMeta?.status === 'canary' && prevMeta.spec.subagentName === input.spec.subagentName ? prevMeta.canaryStartedAt : Date.now() } : {}),
+    ...(prevMeta && JSON.stringify(prevMeta.spec) !== JSON.stringify(input.spec) ? { prevSpec: prevMeta.spec } : {}),
+  };
+  const bot: BotDef = existing
+    ? { ...existing, name, role, brief, skills: skills.length ? skills : [role], autoAgent }
+    : { id: `bot_${randomUUID().replace(/-/g, '').slice(0, 8)}`, name, role, brief, hue, kind: 'text', builtin: false, skills: skills.length ? skills : [role], agent: 'agentia', effort: 'medium', quota: 'space', workspace: '', canCall: [], createdAt: Date.now(), autoAgent };
+  saveCustoms(existing ? customs.map((b) => (b.id === existing.id ? bot : b)) : [...customs, bot]);
+  return bot;
+}
+
+/** 修改自动专员生命周期或回滚其规格；返回 null 表示该专员不是自动进化专员 */
+export function patchAutoAgentMeta(id: string, patch: Partial<Omit<AutoAgentMeta, 'createdBy' | 'version'>> & { version?: number }): BotDef | null {
+  const customs = loadCustoms();
+  const cur = customs.find((b) => b.id === id);
+  if (!cur?.autoAgent) return null;
+  const autoAgent: AutoAgentMeta = { ...cur.autoAgent, ...patch };
+  const next = { ...cur, autoAgent };
+  saveCustoms(customs.map((b) => (b.id === id ? next : b)));
+  return next;
 }
 
 function fail(msg: string): never {

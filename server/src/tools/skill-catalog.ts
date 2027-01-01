@@ -11,6 +11,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { skillStore } from '../runtime/skill-store.js';
+import { currentSkillEvalCatalog } from '../runtime/skill-eval/eval-context.js';
 import { listProjects } from '../coding/coders.js';
 import type { SkillStore } from '../runtime/skill-store.js';
 
@@ -256,4 +257,9 @@ export function skillCatalog(): SkillCatalog {
 export function resetSkillCatalogForTest(c?: SkillCatalog): SkillCatalog {
   singleton = c ?? new SkillCatalog();
   return singleton;
+}
+
+/** 优先返回当前沙盒评测调用链绑定的隔离目录；非评测调用链返回全局单例（线上行为完全不变） */
+export function activeSkillCatalog(): SkillCatalog {
+  return currentSkillEvalCatalog() ?? skillCatalog();
 }

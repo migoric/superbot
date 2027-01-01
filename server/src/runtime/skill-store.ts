@@ -31,12 +31,14 @@ export interface SkillVersionInfo {
   sourceTaskIds: string[];
   distilledBy: 'llm' | 'template' | 'manual';
   chars: number;
+  /** 来源模式：缺省/ success = 成功交付正向提炼；failure = 失败/点踩/验收不过的避坑红线提炼 */
+  sourceKind?: 'success' | 'failure';
 }
 
 export interface SkillValidationReport {
   version: number;
   at: number;
-  mode: 'simulation' | 'static';
+  mode: 'simulation' | 'static' | 'harness';
   scoreBaseline: number;
   scoreCandidate: number;
   delta: number;
@@ -47,6 +49,8 @@ export interface SkillValidationReport {
   sampleTaskIds: string[];
   /** 是否属于模拟/静态回放（本系统所有回放都不真实执行外部写操作） */
   simulated: boolean;
+  /** 本次沙盒回放实际模型成本估算（美元，harness 模式返回；静态/提前失败为 0） */
+  costUsd?: number;
   report: string;
 }
 
@@ -113,6 +117,11 @@ export class SkillStore {
   }
 
   private readonly now: () => number;
+
+  /** 技能库根目录（纯内存 store 时为空串）；供同目录派生数据如评测集文件定位使用 */
+  get rootDir(): string {
+    return this.dir;
+  }
 
   private persist(): void {
     if (!this.dir) return;
@@ -185,6 +194,7 @@ export class SkillStore {
     sourceTaskIds?: string[];
     note?: string;
     distilledBy?: 'llm' | 'template' | 'manual';
+    sourceKind?: 'success' | 'failure';
   }): EvolvingSkill {
     const now = this.now();
     const name = input.name.trim().slice(0, 60) || '未命名手艺';
@@ -202,6 +212,7 @@ export class SkillStore {
       sourceTaskIds: (input.sourceTaskIds ?? []).slice(0, 20),
       distilledBy: input.distilledBy ?? 'manual',
       chars: input.content.length,
+      ...(input.sourceKind ? { sourceKind: input.sourceKind } : {}),
     };
     const next: EvolvingSkill = existing
       ? {

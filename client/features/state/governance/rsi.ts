@@ -24,10 +24,13 @@ import {
   cancelTaskQueueItem,
   postSkillValidate,
   fetchExternalSessions,
+  fetchSkillAutoEvolution,
+  postSkillAutoEvolutionConfig,
+  postSkillAutoEvolutionRun,
 } from "../../core/api/client";
 import { memoryData, governanceError } from "./governance-store";
 import { lazyBoard } from "../store-bus";
-import type { ExternalSessionsDto, FeedbackDto, MemoryDto, MemoryKind, MemoryScopeDto, SkillDetailDto, SkillsDto, SourceStatsDto, SteerResponseDto } from "../../core/api/client";
+import type { ExternalSessionsDto, FeedbackDto, MemoryDto, MemoryKind, MemoryScopeDto, SkillAutoEvolutionSnapshotDto, SkillDetailDto, SkillsDto, SourceStatsDto, SteerResponseDto } from "../../core/api/client";
 const refresh = lazyBoard("refresh");
 
 export const sourceStatsData = signal<SourceStatsDto | null>(null);
@@ -37,6 +40,7 @@ export const skillDetailData = signal<SkillDetailDto | null>(null);
 export const skillForceHint = signal<string | null>(null);
 export const skillForceAction = signal<"approve" | "canary">("approve");
 export const externalSessionsData = signal<ExternalSessionsDto | null>(null);
+export const skillAutoEvolution = signal<SkillAutoEvolutionSnapshotDto | null>(null);
 export const rsiBusy = signal<string | null>(null);
 export const rsiNotice = signal<string | null>(null);
 
@@ -201,7 +205,7 @@ export async function skillAction(id: string, action: "approve" | "pause" | "arc
     if (skillDetailData()?.skill.id === id) {
       skillDetailData.set(action === "archive" ? null : await fetchSkillDetail(id));
     }
-    rsiNotice.set(action === "approve" ? "已启用手艺 ✓ 专员后续匹配任务将按需加载" : action === "canary" ? "已进入灰度试用（按话题链稳定分桶试用，系统只给治理建议、回滚由你手动拍板）" : action === "rollback" ? "已回滚到指定版本 ✓" : action === "pause" ? "已暂停该手艺（不再自动加载）" : "已归档并停用该手艺");
+    rsiNotice.set(action === "approve" ? "已启用手艺 ✓ 专员后续匹配任务将按需加载" : action === "canary" ? "已进入灰度试用（按话题链稳定分桶；全自动闭环开启时系统会按观察窗自动转正或负反馈自动止损）" : action === "rollback" ? "已回滚到指定版本 ✓" : action === "pause" ? "已暂停该手艺（不再自动加载）" : "已归档并停用该手艺");
     return true;
   } catch (e) {
     if ((e as { status?: number } | null)?.status === 409 && (action === "approve" || action === "canary")) {
@@ -216,7 +220,7 @@ export async function skillAction(id: string, action: "approve" | "pause" | "arc
   }
 }
 
-export async function validateSkillReplay(id: string, mode: "simulation" | "static" = "simulation"): Promise<boolean> {
+export async function validateSkillReplay(id: string, mode: "simulation" | "static" | "harness" = "harness"): Promise<boolean> {
   if (rsiBusy() !== null) return false;
   rsiBusy.set(`validate:${id}`);
   governanceError.set(null);
@@ -227,9 +231,11 @@ export async function validateSkillReplay(id: string, mode: "simulation" | "stat
     rsiNotice.set(
       r.validation.mode === "static"
         ? `静态结构检查${r.validation.verdict === "pass" ? "通过 ✓" : "未通过 ✗"}（仅校验安全红线与步骤结构，不代表真实效果提升）`
-        : r.validation.simulated
-          ? `模型推演对比${r.validation.verdict === "pass" ? "通过 ✓" : "未通过 ✗"}（方案级模拟基线 ${r.validation.scoreBaseline} → 技能 ${r.validation.scoreCandidate}，Δ ${r.validation.delta >= 0 ? "+" : ""}${r.validation.delta}，未跑真实工具，仅供参考）`
-          : `模型推演验证未通过：${r.validation.report?.split("\n").slice(-1)[0] ?? "缺少有效模型评分样本"}`,
+        : r.validation.mode === "harness"
+          ? `沙盒真实回放${r.validation.verdict === "pass" ? "通过 ✓" : "未通过 ✗"}（任务通过率 基线 ${r.validation.scoreBaseline}% → 候选 ${r.validation.scoreCandidate}%，规则断言与留出盲测门禁）`
+          : r.validation.simulated
+            ? `模型推演对比${r.validation.verdict === "pass" ? "通过 ✓" : "未通过 ✗"}（方案级模拟基线 ${r.validation.scoreBaseline} → 技能 ${r.validation.scoreCandidate}，Δ ${r.validation.delta >= 0 ? "+" : ""}${r.validation.delta}，未跑真实工具，仅供参考）`
+            : `模型推演验证未通过：${r.validation.report?.split("\n").slice(-1)[0] ?? "缺少有效模型评分样本"}`,
     );
     return true;
   } catch (e) {
@@ -243,6 +249,48 @@ export async function validateSkillReplay(id: string, mode: "simulation" | "stat
 export async function refreshExternalSessionsNow(): Promise<void> {
   const es = await fetchExternalSessions(10, true).catch(() => null);
   if (es) externalSessionsData.set(es);
+}
+
+export async function refreshSkillAutoEvolution(): Promise<void> {
+  try {
+    skillAutoEvolution.set(await fetchSkillAutoEvolution());
+  } catch { /* 状态卡片读取失败不弹全局错误，下次进入或手动刷新自动恢复 */ }
+}
+
+export async function setSkillAutoEvolutionEnabled(enabled: boolean): Promise<boolean> {
+  if (rsiBusy() !== null) return false;
+  rsiBusy.set("skill-auto-config");
+  try {
+    const r = await postSkillAutoEvolutionConfig({ enabled });
+    skillAutoEvolution.set(r.snapshot);
+    rsiNotice.set(enabled ? "全自动手艺进化已开启：将自动提炼、沙盒验证、小流量灰度并在健康后转正（负反馈超标自动止损）" : "已暂停全自动闭环（含自动转正/自动回滚），手艺操作全部恢复由你手动控制");
+    return true;
+  } catch (e) {
+    governanceError.set(messageOf(e));
+    rsiNotice.set(messageOf(e));
+    return false;
+  } finally {
+    rsiBusy.set(null);
+  }
+}
+
+export async function runSkillAutoEvolutionNow(): Promise<boolean> {
+  if (rsiBusy() !== null) return false;
+  rsiBusy.set("skill-auto-run");
+  rsiNotice.set("全自动闭环本轮执行中：候选任务挑选 → 模型蒸馏 → 沙盒真实回放门禁（约 1 分钟，可切换页面）…");
+  try {
+    const r = await postSkillAutoEvolutionRun();
+    skillAutoEvolution.set(r.snapshot);
+    rsiNotice.set(r.result.summary);
+    await refreshSkillsList();
+    return true;
+  } catch (e) {
+    governanceError.set(messageOf(e));
+    rsiNotice.set(messageOf(e));
+    return false;
+  } finally {
+    rsiBusy.set(null);
+  }
 }
 
 export async function saveSkillDraft(id: string, content: string, approveNow: boolean): Promise<boolean> {

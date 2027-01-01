@@ -261,6 +261,13 @@ try {
     const skId = skP.json.skill.id as string;
     const lv = await req(`/skills/${skId}/validate`, 'POST', { mode: 'static' });
     ok('POST /skills/:id/validate static 模式返回安全与回放报告', lv.status === 200 && lv.json.validation && typeof lv.json.validation.verdict === 'string');
+    const esGet = await req(`/skills/${skId}/eval-suite`);
+    ok('GET /skills/:id/eval-suite 返回自动抽取的 train/holdout 用例预览', esGet.status === 200 && Array.isArray(esGet.json.suite.cases));
+    const esBad = await req(`/skills/${skId}/eval-suite`, 'POST', { cases: [{ name: 'bad_re', task: '测试任务内容', split: 'holdout', expect: { matches: '[' } }] });
+    ok('POST /skills/:id/eval-suite 对无法编译的正则返回 400', esBad.status === 400 && typeof esBad.json.error === 'string');
+    const esSave = await req(`/skills/${skId}/eval-suite`, 'POST', { cases: [{ name: 'custom_ho', task: '只输出一行：OK', split: 'holdout', expect: { ok: true, matches: '^OK$' } }] });
+    const esGet2 = await req(`/skills/${skId}/eval-suite`);
+    ok('POST /skills/:id/eval-suite 保存自定义评测集并持久化读取', esSave.status === 200 && esGet2.json.persisted === true && esGet2.json.suite.cases[0].name === 'custom_ho');
 
     // 人为写入一个 fail 回放报告 → approve 无 force 返回 409，带 force=true 放行
     const badP = await req('/skills/propose', 'POST', { taskIds: [wid], nameHint: '低质量待拦截提案' });
@@ -293,6 +300,14 @@ try {
     ok('canary 带 force=true 二次确认后允许强制灰度', canForced.status === 200 && canForced.json.skill.status === 'canary');
     await req(`/skills/${badId}/pause`, 'POST', {});
   }
+
+  // 全自动手艺进化接口（真实组合根装配引擎 + 静态路由优先于 /skills/:id）
+  const autoGet = await req('/skills/auto-evolution');
+  ok('GET /skills/auto-evolution 返回运行中引擎配置（未被 /skills/:id 吞掉）', autoGet.status === 200 && autoGet.json.config && typeof autoGet.json.config.enabled === 'boolean');
+  const autoBadCfg = await req('/skills/auto-evolution/config', 'POST', { repeat: 99 });
+  ok('POST /skills/auto-evolution/config 越界采样数被拒绝（400）', autoBadCfg.status === 400 && typeof autoBadCfg.json.error === 'string');
+  const autoOff = await req('/skills/auto-evolution/config', 'POST', { enabled: false });
+  ok('POST /skills/auto-evolution/config 可关闭总开关并持久化快照', autoOff.status === 200 && autoOff.json.snapshot.config.enabled === false);
 
   console.log(`\nRSI / steer / 手艺库 HTTP 端到端测试全部通过（${passed} 项断言）✔`);
 } finally {

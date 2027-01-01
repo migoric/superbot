@@ -205,7 +205,12 @@ export {
   postSkillEdit,
   postSkillValidate,
   harvestTasksApi,
+  fetchSkillAutoEvolution,
+  postSkillAutoEvolutionConfig,
+  postSkillAutoEvolutionRun,
 } from "./skills-api";
+export { fetchAgentEvolution, postAgentEvolutionConfig, postAgentEvolutionRun, postAgentEvolutionAction } from "./agents-api";
+export type { AutoAgentConfigDto, AutoAgentViewDto, AutoAgentEventDto, AutoAgentEvolutionDto } from "./agents-api";
 export type {
   EvolvingSkillDto,
   SkillValidationDto,
@@ -213,6 +218,9 @@ export type {
   SkillConsolidationDto,
   SkillsDto,
   SkillDetailDto,
+  SkillAutoEvolutionConfigDto,
+  SkillAutoEvolutionEventDto,
+  SkillAutoEvolutionSnapshotDto,
 } from "./skills-api";
 
 // ---- mcp-api: MCP 服务与反向桥

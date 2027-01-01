@@ -30,6 +30,10 @@ export interface BackgroundJobDeps {
   notifier: { remoteNotifyTick(): Promise<void> };
   finished: TaskFinishedPipeline;
   rebuildRouter: () => Promise<void>;
+  /** 全自动手艺进化闭环（每分钟轻量 tick：内部含本地守护与 30 分钟排程节流） */
+  autoEvolution?: { tick(): Promise<void> };
+  /** 全自动专员（Agent）进化闭环（每分钟轻量 tick：本地守护 + 默认 2 小时排程节流） */
+  agentEvolution?: { tick(): Promise<void> };
 }
 
 const HANDOFF_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -158,6 +162,32 @@ export function createBackgroundJobs(deps: BackgroundJobDeps): BackgroundJobSpec
           lastRouterRebuildMs = nowMs;
           lastRouterFeedbackSize = rt.feedback.size();
           await rebuildRouter().catch((e) => noteDegraded('jobs:router-rebuild', e));
+        }
+      },
+    },
+    {
+      name: 'skill-auto-evolution',
+      intervalMs: 60_000,
+      immediate: false,
+      run: async () => {
+        if (!deps.autoEvolution) return;
+        try {
+          await deps.autoEvolution.tick();
+        } catch (e) {
+          noteDegraded('jobs:skill-auto-evolution', e);
+        }
+      },
+    },
+    {
+      name: 'agent-auto-evolution',
+      intervalMs: 60_000,
+      immediate: false,
+      run: async () => {
+        if (!deps.agentEvolution) return;
+        try {
+          await deps.agentEvolution.tick();
+        } catch (e) {
+          noteDegraded('jobs:agent-auto-evolution', e);
         }
       },
     },

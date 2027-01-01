@@ -20,6 +20,7 @@ import { createSettingsRoutes } from './routes/settings.js';
 import { createGovernanceRoutes } from './routes/governance.js';
 import { createSkillRoutes } from './routes/skills.js';
 import { createBotRoutes } from './routes/bots.js';
+import { createAgentEvolutionRoutes } from './routes/agent-evolution.js';
 import { createAutomationRoutes } from './routes/automations.js';
 import { createCoderRoutes } from './routes/coders.js';
 import { createMcpRoutes } from './routes/mcp.js';
@@ -75,6 +76,7 @@ export function createHttpServer(initialHost: string, services: HttpServices, we
     ...createSettingsRoutes(services),
     ...createGovernanceRoutes(services),
     ...createSkillRoutes(services),
+    ...createAgentEvolutionRoutes(services),
     ...createBotRoutes(services),
     ...createAutomationRoutes(services),
     ...createCoderRoutes(services),

@@ -46,6 +46,15 @@ import { createAutomationScheduler } from './automations/scheduler.js';
 import { envPositiveInt } from './runtime/budget.js';
 import { initMcpManager, closeAllMcpServers } from './mcp/mcp-manager.js';
 import { initMcpReverse, closeMcpReverse } from './mcp/mcp-reverse.js';
+import { skillStore } from './runtime/skill-store.js';
+import { skillCatalog } from './tools/skill-catalog.js';
+import { taskViewsOf } from './tasks/task-view.js';
+import { SkillValidationRunner } from './runtime/skill-eval/validate-service.js';
+import { AutoSkillEvolutionEngine } from './runtime/skill-evolution/engine.js';
+import { defaultAutoEvolutionFile } from './runtime/skill-evolution/config.js';
+import { AutoAgentEvolutionEngine } from './runtime/agent-evolution/engine.js';
+import { defaultAutoAgentStateFile } from './runtime/agent-evolution/config.js';
+import { listBots, upsertAutoBot, patchAutoAgentMeta, deleteBot } from './bots/bots.js';
 
 initRemoteAccess();
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -163,6 +172,51 @@ async function boot(): Promise<void> {
   startChannels({ dispatch, runner });
   const automationScheduler = createAutomationScheduler({ runner, dispatch, mock: MOCK, missedGraceMs: MISSED_GRACE_MS });
 
+  // 手动回放验证与全自动手艺进化闭环共用同一沙盒协调器（同 skill 防重入、全局并发上限 2）
+  const validationRunner = new SkillValidationRunner({ maxConcurrent: 2 });
+  const sStore = skillStore();
+  const autoEvolution = new AutoSkillEvolutionEngine({
+    store: sStore,
+    validationRunner,
+    stateFile: defaultAutoEvolutionFile(sStore.rootDir),
+    listRecords: async () => taskViewsOf(await runner.list()),
+    listFeedback: () => rtBoot.feedback.list({ limit: 5_000 }),
+    refreshOnline: async () => {
+      skillCatalog().refresh();
+      await rebuildRouter();
+    },
+    audit: (entry) => {
+      rtBoot.audit.append({
+        traceId: `skill-auto:${Date.now().toString(36)}`,
+        actor: 'system',
+        action: entry.action,
+        decision: entry.decision,
+        ...(entry.detail ? { detail: entry.detail } : {}),
+      });
+    },
+  });
+
+  const agentEvolution = new AutoAgentEvolutionEngine({
+    store: sStore,
+    stateFile: defaultAutoAgentStateFile(),
+    listBots: () => listBots(),
+    saveAutoBot: (input) => upsertAutoBot(input),
+    patchAutoAgent: (id, patch) => patchAutoAgentMeta(id, patch),
+    removeBot: (id) => { deleteBot(id); },
+    listRecords: async () => taskViewsOf(await runner.list()),
+    listFeedback: () => rtBoot.feedback.list({ limit: 5_000 }),
+    refreshOnline: () => rebuildRouter(),
+    audit: (entry) => {
+      rtBoot.audit.append({
+        traceId: `agent-auto:${Date.now().toString(36)}`,
+        actor: 'system',
+        action: entry.action,
+        decision: entry.decision,
+        ...(entry.detail ? { detail: entry.detail } : {}),
+      });
+    },
+  });
+
   const services: HttpServices = {
     runner,
     store,
@@ -180,6 +234,9 @@ async function boot(): Promise<void> {
     getListeningHost: () => HOST,
     isRebindingRemote: () => false,
     scheduleRemoteRebind: () => undefined,
+    validationRunner,
+    autoEvolution,
+    agentEvolution,
   };
 
   const { server } = createHttpServer(HOST, services, join(__dirname, 'web', 'index.html'));
@@ -199,6 +256,8 @@ async function boot(): Promise<void> {
       notifier,
       finished,
       rebuildRouter,
+      autoEvolution,
+      agentEvolution,
     }),
   );
   jobs.start();

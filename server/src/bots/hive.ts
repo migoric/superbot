@@ -9,7 +9,7 @@
  * - 统计：归到该专员名下的历史任务数 / 完成 / 失败 / tokens / 成本。
  */
 import type { BotAgent, BotDef, BotEffort, BotQuota } from './bots.js';
-import { toolsOf } from './bots.js';
+import { listBots, toolsOf } from './bots.js';
 import type { Rule } from './rules.js';
 
 type Rec = Record<string, unknown>;
@@ -98,6 +98,8 @@ function workerOfTool(tool: string, input: Record<string, unknown>): string | nu
   if (tool === 'writer') return 'writer';
   if (tool === 'translator') return 'translator';
   if (tool === 'delegate') return typeof input.botId === 'string' && input.botId ? input.botId : 'assistant';
+  const autoMatch = listBots().find((b) => b.autoAgent?.spec.subagentName === tool);
+  if (autoMatch) return autoMatch.id;
   return null;
 }
 

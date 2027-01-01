@@ -10,18 +10,50 @@ import { skillStore } from '../../runtime/skill-store.js';
 import { distillSkillProposal } from '../../runtime/skill-distill.js';
 import { skillCatalog } from '../../tools/skill-catalog.js';
 import { replayValidateSkill, checkSkillSecurity } from '../../runtime/skill-replay.js';
+import { SkillValidationRunner } from '../../runtime/skill-eval/validate-service.js';
+import { loadSkillEvalSuite, buildSkillEvalSuite, validateSuiteCases, saveSkillEvalSuite, resolveSkillEvalSuite } from '../../runtime/skill-eval/eval-suite.js';
 import { buildAggregateInsights, harvestTraceSkeleton, sharedMetricsSink } from '../../runtime/rsi-evidence.js';
 import { titleOfRecord } from '../../bots/hive.js';
 import type { Trace } from '@migor/agentia';
 import { taskViewsOf } from '../../tasks/task-view.js';
 
 export function createSkillRoutes(s: HttpServices): RouteDef[] {
+  const validationRunner = s.validationRunner ?? new SkillValidationRunner();
   const refreshAll = async (): Promise<void> => {
     skillCatalog().refresh();
     await s.rebuildRouter();
   };
 
   return [
+    {
+      // 注意：路由器按注册顺序首个匹配生效，静态路径必须放在 '/skills/:id' 之前
+      method: 'GET',
+      pattern: '/skills/auto-evolution',
+      handler: async (_req, res) => {
+        if (!s.autoEvolution) return json(res, 503, { error: '全自动手艺进化服务未装配' });
+        return json(res, 200, s.autoEvolution.getSnapshot());
+      },
+    },
+    {
+      method: 'POST',
+      pattern: '/skills/auto-evolution/config',
+      handler: async (req, res) => {
+        if (!s.autoEvolution) return json(res, 503, { error: '全自动手艺进化服务未装配' });
+        const body = await readBody(req);
+        const r = s.autoEvolution.updateConfig(body);
+        if (!r.ok) return json(res, 400, { error: r.error });
+        return json(res, 200, { ok: true, snapshot: r.snapshot });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: '/skills/auto-evolution/run',
+      handler: async (_req, res) => {
+        if (!s.autoEvolution) return json(res, 503, { error: '全自动手艺进化服务未装配' });
+        const result = await s.autoEvolution.runOnceManual();
+        return json(res, 200, { ok: true, result, snapshot: s.autoEvolution.getSnapshot() });
+      },
+    },
     {
       method: 'GET',
       pattern: '/skills',
@@ -119,18 +151,58 @@ export function createSkillRoutes(s: HttpServices): RouteDef[] {
         const content = skillStore().readContent(id, { version: 'latest' });
         if (!content) return json(res, 400, { error: '找不到该版本技能内容' });
         const body = await readBody(req);
-        const mode = body.mode === 'static' ? 'static' : 'simulation';
         const records = taskViewsOf(await s.runner.list());
-        const report = await replayValidateSkill({ skill: meta, content, allRecords: records, mode });
-        const updated = skillStore().setValidation(id, report)!;
+        let report;
+        if (body.mode === 'static') {
+          report = await replayValidateSkill({ skill: meta, content, allRecords: records, mode: 'static' });
+          skillStore().setValidation(id, report);
+        } else {
+          // mode 'harness' 与兼容旧客户端的 'simulation' 统一走真实沙盒回放（不再用 LLM 脑内推演打分）
+          report = await validationRunner.run({
+            skill: meta,
+            content,
+            records,
+            store: skillStore(),
+            deps: {
+              ...(typeof body.repeat === 'number' && Number.isFinite(body.repeat) ? { repeat: body.repeat } : {}),
+              ...(body.refreshSuite === true ? { refreshSuite: true } : {}),
+            },
+          });
+        }
+        const updated = skillStore().get(id) ?? meta;
         runtime().audit.append({
           traceId: `skill:${id}`,
           actor: 'human',
-          action: `手艺「${meta.name}」回放验证：${report.verdict === 'pass' ? '通过' : '未通过'}（Δ ${report.delta}，安全 ${report.securityPass ? '过' : '不过'}）`,
+          action: `手艺「${meta.name}」${report.mode === 'static' ? '静态结构检查' : '沙盒回放验证'}：${report.verdict === 'pass' ? '通过' : '未通过'}（通过率 ${report.scoreBaseline}→${report.scoreCandidate}）`,
           decision: report.verdict === 'pass' ? 'allow' : 'deny',
           detail: { skillId: id, mode: report.mode, delta: report.delta, verdict: report.verdict },
         });
         return json(res, 200, { ok: true, skill: updated, validation: report });
+      },
+    },
+    {
+      method: 'GET',
+      pattern: '/skills/:id/eval-suite',
+      handler: async (_req, res, ctx) => {
+        const id = decodeURIComponent(ctx.params.id);
+        const meta = skillStore().get(id);
+        if (!meta) return json(res, 404, { error: '手艺不存在' });
+        const saved = loadSkillEvalSuite(skillStore().rootDir, id);
+        const suite = saved ?? buildSkillEvalSuite({ skill: meta, records: taskViewsOf(await s.runner.list()) });
+        return json(res, 200, { ok: true, suite, persisted: saved !== null });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: '/skills/:id/eval-suite',
+      handler: async (req, res, ctx) => {
+        const id = decodeURIComponent(ctx.params.id);
+        if (!skillStore().get(id)) return json(res, 404, { error: '手艺不存在' });
+        const body = await readBody(req);
+        const v = validateSuiteCases(body.cases);
+        if (!v.ok) return json(res, 400, { error: v.error });
+        saveSkillEvalSuite({ version: 1, skillId: id, updatedAt: Date.now(), cases: v.cases }, skillStore().rootDir);
+        return json(res, 200, { ok: true, saved: true, cases: v.cases });
       },
     },
     {

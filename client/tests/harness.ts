@@ -1,4 +1,4 @@
-import { open } from "nsh/test";
+import { open } from "nsh/test"; import { autoEvolutionFakeRoutes } from "./fixtures-auto-evolution";
 import {
   BASE,
   SAMPLE_FINAL,
@@ -1614,7 +1614,7 @@ function fakeSuperdesk(seed?: {
         ],
         catalog: [],
       },
-    }),
+    }), ...autoEvolutionFakeRoutes(BASE),
     [`GET ${BASE}/feedback`]: () => ({
       body: { events: [], summary7d: { totals: { up: 5, down: 1 }, byBot: [] }, summaryAll: { totals: { up: 5, down: 1 }, byBot: [] } },
     }),

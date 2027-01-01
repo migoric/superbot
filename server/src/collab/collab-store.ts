@@ -654,7 +654,7 @@ export function authorizeCollabRoute(identity: CollabIdentity, method: string, p
     || pathname === '/feedback'
     || pathname === '/web/source-stats'
     || pathname.startsWith('/web/source-stats/')
-    || pathname === '/skills'
+    || pathname === '/skills' || pathname.startsWith('/agents')
     || pathname.startsWith('/skills/')
     || pathname === '/external-sessions'
     || pathname === '/search/files');

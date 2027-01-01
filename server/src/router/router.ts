@@ -26,6 +26,8 @@ import { sharedMetricsSink } from '../runtime/rsi-evidence.js';
 import { localModelPriceOverride } from './model-client-factory.js';
 import { getRouterConfigStatus } from '../settings/router-config.js';
 import { customBots, listBots } from '../bots/bots.js';
+import { createAutoAgentProvider, createAutoAgentCanaryMiddleware, AUTO_AGENT_PROVIDER_TOKEN } from '../bots/agentia-builder.js';
+import { autoAgentRosterPrompt } from '../bots/auto-agent-spec.js';
 import { apiCoderSpec } from '../coding/code-agent.js';
 import { listProjects } from '../coding/coders.js';
 import { allRules } from '../bots/rules.js';
@@ -164,15 +166,21 @@ function routerPriceOverridesAll(): Record<string, { in: number; out: number; ca
   return base;
 }
 
+const ROUTER_TOOL_SOURCES = ['workers', 'local-tools', 'coding-tools', 'skill-tools', 'web-search-tools', 'file-read-tools', 'timer-tools'];
+
 export async function buildRouter() {
   const skillsSummary = skillCatalog().promptSummary() || '按需技能目录：可调用 list_skills 查看本机可用技能，再用 load_skill 读取全文。';
   const skillsHash = createHash('sha256').update(skillsSummary).digest('hex').slice(0, 8);
+  const autoBots = listBots().filter((b) => b.autoAgent && b.autoAgent.status !== 'paused');
+  const autoProvider = createAutoAgentProvider(autoBots);
+  const activeRoster = autoAgentRosterPrompt(listBots());
+  const rosterHash = createHash('sha256').update(activeRoster).digest('hex').slice(0, 8);
   return createApp({
     name: 'superdesk-router',
-    providers,
+    providers: autoProvider ? [...providers, autoProvider] : providers,
     // web-search-tools 只含 web_search / fetch_webpage、file-read-tools 只含 read_text_file（不含 research-tools 里的 bash，
     // 避免与 local-tools 的 bash 重名冲突）；主代理免审批直读已知文件，为 0 工具的 translator 备料或核对单个文件。
-    toolSources: ['workers', 'local-tools', 'coding-tools', 'skill-tools', 'web-search-tools', 'file-read-tools', 'timer-tools'],
+    toolSources: autoProvider ? [...ROUTER_TOOL_SOURCES, AUTO_AGENT_PROVIDER_TOKEN] : [...ROUTER_TOOL_SOURCES],
     // MCP 已就绪裸工具走 createApp({ tools }) 缝：与本地工具同过中间件链、同查重，不在启动装配期等待 MCP 握手
     tools: mcpReadyTools(),
     priceOverrides: routerPriceOverridesAll(),
@@ -199,11 +207,13 @@ export async function buildRouter() {
         });
       } catch { /* 审计异常不影响模型调用 */ }
     },
-    system: new SystemPrompt({ version: `router-2026-12-26.1+skills.${skillsHash}` }).add('role', ROUTER_SYSTEM(), true)
+    system: new SystemPrompt({ version: `router-2026-12-26.1+skills.${skillsHash}+aa.${rosterHash}` }).add('role', ROUTER_SYSTEM(), true)
       .add('skills', skillsSummary, false)
+      .add('autoAgents', activeRoster, false)
       .add('adaptiveRouting', process.env.SUPERDESK_ROUTING_POLICY_LEARNER === '1' ? adaptiveRoutingPromptSection(runtime().feedback.list({ limit: 3_000 })) : '', false),
-    // 防打转（相同检索重复拦截）+ 图 4/6 工具网关 + 资源级互斥锁 + 实时步骤追踪；挂起仍走框架 approval:'required'
+    // 灰度子代理分桶闸 → 防打转（相同检索重复拦截）+ 图 4/6 工具网关 + 资源级互斥锁 + 实时步骤追踪；挂起仍走框架 approval:'required'
     middleware: [
+      createAutoAgentCanaryMiddleware(() => listBots()),
       createLoopGuardMiddleware({
         onTrip: (info) => {
           try {

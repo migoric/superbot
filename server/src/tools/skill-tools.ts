@@ -5,7 +5,7 @@
  */
 import { Tool } from '@migor/agentia';
 import { RunContext } from '@migor/agentia';
-import { skillCatalog } from './skill-catalog.js';
+import { activeSkillCatalog } from './skill-catalog.js';
 import { taskIdForToken } from '../tasks/live.js';
 
 /** 取真实任务 taskId（runToken 只作运行令牌，若直接记进 usageLog 会导致与反馈账本的 taskId 永远匹配不上） */
@@ -40,7 +40,7 @@ export class SkillTools {
     const ctxTaskId = resolveRealTaskId(ctx);
     // 灰度桶按承接链 contextId 稳定粘滞（同一话题多轮不会一会儿进灰度一会儿出灰度）；无 contextId 兜底用 taskId
     const bucketKey = (ctx?.get('contextId') as string | undefined) || ctxTaskId;
-    const items = skillCatalog().listFiltered(input?.query, bucketKey);
+    const items = activeSkillCatalog().listFiltered(input?.query, bucketKey);
     if (items.length === 0) {
       return input?.query
         ? `没有找到匹配「${input.query}」的技能。可以不传 query 再列一次全部技能，或直接按常规方式完成任务。`
@@ -73,7 +73,7 @@ export class SkillTools {
     const ctx = RunContext.current();
     const ctxTaskId = resolveRealTaskId(ctx);
     const bucketKey = (ctx?.get('contextId') as string | undefined) || ctxTaskId;
-    const found = skillCatalog().readSkill(id, { taskId: ctxTaskId, bucketKey });
+    const found = activeSkillCatalog().readSkill(id, { taskId: ctxTaskId, bucketKey });
     if (!found) throw new Error(`找不到技能 ${id}（可能已被暂停、归档或删除），请重新调用 list_skills 查看最新清单`);
     if (found.canaryMiss) return `技能「${found.item.name}」正在小范围灰度试用，本任务未分进灰度桶。请按常规方式完成本次任务即可（无需重试加载）。`;
     // 共享到父 run 黑板：后续 @SubAgent 派出的子代理看不到主 Router 上下文，通过黑板把已加载技能要点带给子代理

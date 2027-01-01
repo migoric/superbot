@@ -23,6 +23,7 @@ import {
 import { buildEvidencePack } from '../runtime/evidence.js';
 import { summarizeRunStruggle } from '../runtime/loop-guard.js';
 import { taskViewOf } from '../tasks/task-view.js';
+import { subagentFallbackFinalText } from './final-text-fallback.js';
 
 /**
  * 识别「网页新闻/快讯汇总」轻量意图（硬通道）：这类任务要求 30–60s 内直出精炼简报，
@@ -248,7 +249,8 @@ export function createRouterCallable(opts: {
             const routeDecisionBb = bb.routeDecision as { hardCode?: unknown; codeOpts?: { mode?: string } } | undefined;
             const hardRouteBb = bb.codeHardRoute as { hard?: unknown } | undefined;
             const requireTools = (routeDecisionBb ? routeDecisionBb.hardCode === true : hardRouteBb?.hard === true) ? ['code_agent'] : [];
-            const finalTextNow = typeof resObj.finalText === 'string' ? resObj.finalText : '';
+            const rawFinalText = typeof resObj.finalText === 'string' ? resObj.finalText : '';
+            const finalTextNow = rawFinalText.trim() ? rawFinalText : subagentFallbackFinalText(resObj);
             const verified = await verifyDelivery({
               taskText,
               finalText: finalTextNow,
