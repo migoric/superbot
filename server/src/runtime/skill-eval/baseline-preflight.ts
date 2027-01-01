@@ -15,7 +15,7 @@ import { createConfiguredModelClient } from '../../router/model-client-factory.j
 import type { BotDef } from '../../bots/bots.js';
 import { autoAgentRosterPrompt } from '../../bots/auto-agent-spec.js';
 import type { SkillStore } from '../skill-store.js';
-import { buildAgentEvalCases, buildSkillEvalSuite } from './eval-suite.js';
+import { buildAgentEvalCases, buildSkillEvalSuite, ruleCoverageRatio } from './eval-suite.js';
 import { runOneVariant, writeIsolatedStore, type SeedSkillEntry } from './runner-adapter.js';
 
 export interface BaselinePreflightResult {
@@ -23,6 +23,8 @@ export interface BaselinePreflightResult {
   passRate: number;
   sampleCount: number;
   costUsd: number;
+  /** 0–1 之间：评测集中具有非平凡规则断言（非纯 ok 恒过）的样本占比 */
+  ruleCoverage: number;
 }
 
 export type BaselinePreflightOutcome = BaselinePreflightResult | { error: string };
@@ -59,7 +61,7 @@ async function runBaselineOnly(
   timer.unref?.();
   try {
     const entries: SeedSkillEntry[] = input.store.activeSkills().map(({ meta, content }) => ({
-      id: meta.id, name: meta.name, description: meta.description, content, triggers: meta.triggers, ownerBots: meta.ownerBots,
+      id: meta.id, name: meta.name, description: meta.description, content, triggers: meta.triggers, ownerBots: meta.ownerBots, status: meta.status === 'canary' ? 'canary' : 'active',
     }));
     const baseStore = writeIsolatedStore(join(tmpRoot, 'baseline'), entries);
     const base = await runOneVariant({
@@ -70,7 +72,7 @@ async function runBaselineOnly(
       ...(input.realSubagentWorkers ? { realSubagentWorkers: true } : {}),
     });
     const costUsd = Math.round(base.report.cases.reduce((a, c) => a + (typeof c.costUsd === 'number' ? c.costUsd : 0), 0) * 10000) / 10000;
-    return { passRate: base.report.passRate ?? 0, sampleCount: base.samples.length, costUsd };
+    return { passRate: base.report.passRate ?? 0, sampleCount: base.samples.length, costUsd, ruleCoverage: ruleCoverageRatio(input.cases) };
   } finally {
     clearTimeout(timer);
     try { rmSync(tmpRoot, { recursive: true, force: true }); } catch { /* 临时目录由系统回收 */ }

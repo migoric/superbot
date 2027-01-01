@@ -9,10 +9,13 @@ import { buildSkillEvalSuite } from '../skill-eval/eval-suite.js';
 import { runSkillBaselinePreflight, type BaselinePreflightOutcome } from '../skill-eval/baseline-preflight.js';
 import type { SkillValidationRunner } from '../skill-eval/validate-service.js';
 import { type AutoEvolutionConfig, type AutoEvolutionEvent, type AutoEvolutionEventKind, type AutoEvolutionState } from './config.js';
+import { noteDegraded } from '../degrade.js';
+import type { SampleRecord } from '../skill-eval/runner-adapter.js';
+import { runContentPairwiseJudge, type PairwiseJudgeInput, type PairwiseJudgeResult } from '../skill-eval/pairwise-judge.js';
 
 const DISTILL_EST_COST_USD = 0.005;
 
-export type DistillOutcome = { skill: EvolvingSkill; content: string; sourceTaskIds: string[] } | { error: string };
+export type DistillOutcome = { skill: EvolvingSkill; content: string; sourceTaskIds: string[]; costUsd?: number } | { error: string; costUsd?: number };
 
 export interface SkillCandidateContext {
   store: SkillStore;
@@ -31,6 +34,7 @@ export interface SkillCandidateContext {
   depsDistill?: (input: DistillInput, cfg: AutoEvolutionConfig) => Promise<DistillOutcome>;
   depsValidate?: (input: { skill: EvolvingSkill; content: string; records: Array<Record<string, unknown>>; repeat: number }) => Promise<SkillValidationReport>;
   depsBaselinePreflight?: (input: { skill: EvolvingSkill; records: Array<Record<string, unknown>> }) => Promise<BaselinePreflightOutcome>;
+  depsContentJudge?: (input: PairwiseJudgeInput, cfg: AutoEvolutionConfig) => Promise<PairwiseJudgeResult>;
 }
 
 export interface SkillCandidateSpec {
@@ -45,24 +49,31 @@ function gateSummaryLine(report: string): string {
   return report.split('\n').find((l) => l.startsWith('门禁判定：')) ?? report.split('\n')[0] ?? '';
 }
 
-function runDistill(input: DistillInput, ctx: SkillCandidateContext): Promise<DistillOutcome> {
+async function runDistill(input: DistillInput, ctx: SkillCandidateContext): Promise<DistillOutcome> {
   if (ctx.depsDistill) return ctx.depsDistill(input, ctx.config);
   const allowMain = ctx.config.allowMainModelForDistill;
+  let costUsd = 0;
+  const onCost = (c: number): void => { costUsd += c; };
   const wrapped: SkillDistillDeps = {
-    structured: (prompt, opts) => utilityCompleteStructured(prompt, { ...opts, allowMainFallback: allowMain }),
-    text: (prompt, opts) => utilityComplete(prompt, { ...opts, allowMainFallback: allowMain }),
+    structured: (prompt, opts) => utilityCompleteStructured(prompt, { ...opts, allowMainFallback: allowMain, onCost }),
+    text: (prompt, opts) => utilityComplete(prompt, { ...opts, allowMainFallback: allowMain, onCost }),
   };
-  return distillSkillProposal(input, ctx.store, wrapped);
+  const out = await distillSkillProposal(input, ctx.store, wrapped);
+  return { ...out, costUsd };
 }
 
-function runValidate(input: { skill: EvolvingSkill; content: string; records: Array<Record<string, unknown>>; repeat: number }, ctx: SkillCandidateContext): Promise<SkillValidationReport> {
+function runValidate(
+  input: { skill: EvolvingSkill; content: string; records: Array<Record<string, unknown>>; repeat: number },
+  ctx: SkillCandidateContext,
+  onSamples?: (s: { baseline: readonly SampleRecord[]; candidate: readonly SampleRecord[] }) => void,
+): Promise<SkillValidationReport> {
   if (ctx.depsValidate) return ctx.depsValidate(input);
   return ctx.validationRunner.run({
     skill: input.skill,
     content: input.content,
     records: input.records,
     store: ctx.store,
-    deps: { repeat: input.repeat, refreshSuite: true },
+    deps: { repeat: input.repeat, refreshSuite: true, ...(onSamples ? { onSamples } : {}) },
   });
 }
 
@@ -83,7 +94,7 @@ export async function executeSkillCandidate(cand: SkillCandidateSpec, ctx: Skill
     ...(cand.failureReasons ? { failureReasons: cand.failureReasons } : {}),
     instruction,
   }, ctx);
-  state.spendLog.push({ at: now(), costUsd: DISTILL_EST_COST_USD, kind: 'distill' });
+  state.spendLog.push({ at: now(), costUsd: out.costUsd ?? DISTILL_EST_COST_USD, kind: 'distill' });
 
   if ('error' in out) {
     const summary = `自动${failureMode ? '避坑' : ''}蒸馏未产出合格草稿：${out.error.slice(0, 140)}`;
@@ -97,7 +108,7 @@ export async function executeSkillCandidate(cand: SkillCandidateSpec, ctx: Skill
   const skillName = meta?.name ?? out.skill.name;
   if (!meta) return { outcome: 'completed', summary: '草稿保存后读取不到，已放弃本轮' };
 
-  const preview = buildSkillEvalSuite({ skill: meta, records });
+  const preview = buildSkillEvalSuite({ skill: meta, records, sourceMode: cand.sourceMode });
   const trainN = preview.cases.filter((c) => c.split === 'train').length;
   const holdoutN = preview.cases.filter((c) => c.split === 'holdout').length;
   if (trainN < 2 || holdoutN < 2) {
@@ -113,7 +124,9 @@ export async function executeSkillCandidate(cand: SkillCandidateSpec, ctx: Skill
       : await runSkillBaselinePreflight({ skill: meta, records, store: ctx.store });
     if (!('error' in pre)) {
       state.spendLog.push({ at: now(), costUsd: pre.costUsd, kind: 'eval' });
-      if (pre.passRate >= config.baselineSkipThreshold) {
+      // 仅当评测集有真实规则断言支撑时才相信基线通过率（空断言 {ok:true} 恒 100% 不得用来跳过内容类候选）
+      const trustworthy = (pre.ruleCoverage ?? 1) >= 0.5;
+      if (pre.passRate >= config.baselineSkipThreshold && trustworthy) {
         const pct = (pre.passRate * 100).toFixed(1);
         const th = Math.round(config.baselineSkipThreshold * 100);
         const summary = `「${skillName}」v${version} 基线低采样预检通过率 ${pct}% ≥ ${th}%（${pre.sampleCount} 个样本 × 1 轮，仅花 $${pre.costUsd.toFixed(4)}），裸模型已稳定达标，跳过候选对照回放并保留草稿`;
@@ -128,8 +141,9 @@ export async function executeSkillCandidate(cand: SkillCandidateSpec, ctx: Skill
   if (failureMode) state.consumedFailureTaskIds = [...new Set([...state.consumedFailureTaskIds, ...cand.taskIds])].slice(-1000);
   else if (!cand.targetSkillId) state.consumedTaskIds = [...new Set([...state.consumedTaskIds, ...cand.taskIds])].slice(-1000);
 
-  const report = await runValidate({ skill: meta, content: out.content, records, repeat: config.repeat }, ctx);
-  try { ctx.store.setValidation(meta.id, report); } catch { /* 写回失败不阻断门禁判定 */ }
+  let captured: { baseline: readonly SampleRecord[]; candidate: readonly SampleRecord[] } | undefined;
+  const report = await runValidate({ skill: meta, content: out.content, records, repeat: config.repeat }, ctx, (s) => { captured = s; });
+  try { ctx.store.setValidation(meta.id, report); } catch (e) { noteDegraded('evolution:skill-validation-save', e); }
   state.spendLog.push({ at: now(), costUsd: report.costUsd ?? 0, kind: 'eval' });
 
   const cur = ctx.store.get(meta.id);
@@ -145,8 +159,27 @@ export async function executeSkillCandidate(cand: SkillCandidateSpec, ctx: Skill
     return { outcome: 'completed', summary, skillId: meta.id };
   }
 
-  if (!hardPass || !gainOk) {
-    const reason = hardPass ? `通过率与开销无正增益（通过率 ${report.scoreBaseline}%→${report.scoreCandidate}%，token 开销 ${report.tokenOverheadPct}%）` : gateSummaryLine(report.report);
+  // 规则硬门必须过；内容盲评用于补强内容类手艺（规则通过率持平时的非劣证据），并拦截规则擦边但内容退化的候选
+  let judge: PairwiseJudgeResult | undefined;
+  if (hardPass && config.contentJudgeEnabled) {
+    if (ctx.depsContentJudge) {
+      judge = await ctx.depsContentJudge({ baselineSamples: captured?.baseline ?? [], candidateSamples: captured?.candidate ?? [] }, config);
+    } else if (captured && captured.candidate.length > 0) {
+      judge = await runContentPairwiseJudge({ baselineSamples: captured.baseline, candidateSamples: captured.candidate });
+    }
+    if (judge && judge.costUsd > 0) state.spendLog.push({ at: now(), costUsd: judge.costUsd, kind: 'eval' });
+  }
+  const judgeRescuesFlatGain = Boolean(
+    judge && judge.verdict === 'pass' && judge.candidateWins >= judge.baselineWins && report.tokenOverheadPct <= 15,
+  );
+  const effectiveGainOk = gainOk || judgeRescuesFlatGain;
+
+  if (!hardPass || !effectiveGainOk || (judge && judge.verdict === 'fail')) {
+    const reason = judge?.verdict === 'fail'
+      ? judge.summary
+      : hardPass
+        ? `通过率与开销无正增益（通过率 ${report.scoreBaseline}%→${report.scoreCandidate}%，token 开销 ${report.tokenOverheadPct}%${judge ? `；${judge.summary}` : ''}）`
+        : gateSummaryLine(report.report);
     const summary = `「${skillName}」v${version} 沙盒回放未过自动放行门：通过率 ${report.scoreBaseline}%→${report.scoreCandidate}%，${reason}；保持草稿，线上不受影响`;
     state.lastRunSummary = summary;
     ctx.recordEvent('proposal_rejected', summary, { skillId: meta.id, skillName, version, detail: gateSummaryLine(report.report).slice(0, 240) }, 'deny');
@@ -161,8 +194,11 @@ export async function executeSkillCandidate(cand: SkillCandidateSpec, ctx: Skill
     ctx.store.approve(meta.id, { version });
   }
   const statusAfter = ctx.store.get(meta.id)?.status;
-  try { await ctx.refreshOnline(); } catch { /* 路由重建失败由下一轮后台任务降级登记 */ }
-  const summary = `「${skillName}」v${version}${failureMode ? '（避坑红线手艺）' : ''}沙盒回放胜出（通过率 ${report.scoreBaseline}%→${report.scoreCandidate}%，留出盲测通过），已自动${statusAfter === 'canary' ? `进入 ${Math.round(config.canaryRatio * 100)}% 灰度试用` : '正式启用'}`;
+  try { await ctx.refreshOnline(); } catch (e) { noteDegraded('evolution:skill-candidate-refresh', e); }
+  const passBasis = gainOk
+    ? `通过率 ${report.scoreBaseline}%→${report.scoreCandidate}%`
+    : `规则通过率 ${report.scoreBaseline}%→${report.scoreCandidate}% 持平，成对盲评 ${judge?.candidateWins ?? 0}:${judge?.baselineWins ?? 0} 非劣`;
+  const summary = `「${skillName}」v${version}${failureMode ? '（避坑红线手艺）' : ''}沙盒回放胜出（${passBasis}，留出盲测通过），已自动${statusAfter === 'canary' ? `进入 ${Math.round(config.canaryRatio * 100)}% 灰度试用` : '正式启用'}`;
   state.lastRunSummary = summary;
   ctx.recordEvent('proposal_passed', summary, { skillId: meta.id, skillName, version, detail: gateSummaryLine(report.report).slice(0, 240) }, 'allow');
   return { outcome: 'completed', summary, skillId: meta.id };

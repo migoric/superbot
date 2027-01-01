@@ -89,7 +89,7 @@ export async function createSkillEvalApp(input: {
     toolSources,
     tools: [],
     priceOverrides: basePrice,
-    contextPolicy: routerContextPolicy(),
+    contextPolicy: routerContextPolicy({ onRepetition: () => { /* 沙盒内重复触发不写线上 feedback 账本 */ } }),
     maxToolResultChars: routerMaxToolResultChars(),
     maxToolConcurrency: 4,
     traceContent: 'full',

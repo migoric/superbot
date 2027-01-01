@@ -272,9 +272,9 @@ ok('沙盒回放被否决的候选不落 bots.json（零线上残留）', w2.bot
 // C3: 灰度观察窗健康 → 自动转正 active；零调用 → 自动暂停
 const subName1 = savedB1!.autoAgent!.spec.subagentName;
 clock += 13 * 3_600_000;
-w1.records = [...w1.records, taskRec('used_t1', '合同审查新任务', { status: 'succeeded', subagentUsed: subName1, at: clock - 1000 })];
+w1.records = [...w1.records, ...[1, 2, 3, 4, 5].map((i) => taskRec(`used_t${i}`, '合同审查新任务', { status: 'succeeded', subagentUsed: subName1, at: clock - 1000 }))];
 await e1.tick();
-ok('灰度观察窗满且有真实调用无点踩 → 自动转正 active', w1.bots.get(savedB1!.id)?.autoAgent?.status === 'active');
+ok('灰度观察窗满且达到最小真实调用数（5 次）无点踩 → 自动转正 active', w1.bots.get(savedB1!.id)?.autoAgent?.status === 'active');
 
 const w3 = seedFailureWorld('c3');
 const e3 = new AutoAgentEvolutionEngine(makeAgentEngineDeps('c3', w3, 'pass'));

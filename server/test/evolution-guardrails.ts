@@ -206,7 +206,7 @@ ok('Skill 灰度首个窗口零加载 → 延长观察窗而非直接转正', af
 
 clock += baseWindow + 60_000;
 await eng3.guardOnlineSkills();
-ok('Skill 灰度延长窗口期满仍零加载（无负反馈）→ 按原规则转正 active', store3.get(sk.id)?.status === 'active');
+ok('Skill 灰度延长窗口期满仍零加载 → 自动暂停而非盲转正（防零证据上线）', store3.get(sk.id)?.status === 'paused');
 
 // ---- 4. 新配置项校验 ----
 console.log('[Guardrail 4] 配置补丁校验');

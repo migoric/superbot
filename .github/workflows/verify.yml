@@ -50,12 +50,12 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.nsh
-          key: nsh-${{ runner.os }}-${{ runner.arch }}-v1
-      - name: 安装 NSH（官方安装脚本）
+          key: nsh-${{ runner.os }}-${{ runner.arch }}-v0.11.0
+      - name: 安装 NSH（锁定 v0.11.0，与 AGENTS.md 和 release.yml 对齐，防上游发版导致主干不可复现）
+        env:
+          NSH_VERSION: v0.11.0
         run: |
-          if ! command -v "$HOME/.local/bin/nsh" >/dev/null 2>&1; then
-            curl -fsSL https://nsh.dev/install.sh | sh
-          fi
+          curl -fsSL https://nsh.dev/install.sh | NSH_VERSION="$NSH_VERSION" sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: 类型检查与无头 UI 测试
         working-directory: client

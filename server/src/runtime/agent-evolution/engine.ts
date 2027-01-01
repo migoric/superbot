@@ -13,6 +13,10 @@ import type { BotDef, UpsertAutoBotInput } from '../../bots/bots.js';
 import type { AutoAgentMeta, AutoAgentSpec, AutoAgentStatus } from '../../bots/auto-agent-spec.js';
 import { recordUsedAutoAgent, validateAutoAgentSpec } from '../../bots/auto-agent-spec.js';
 import type { FeedbackEvent } from '../feedback-ledger.js';
+import { noteDegraded } from '../degrade.js';
+import { OnlineRefreshGuard } from '../online-refresh-guard.js';
+import { decideCanaryAction } from '../canary-guard.js';
+import { sliceHeadTail } from '../text-slice.js';
 import type { SkillStore } from '../skill-store.js';
 import { clusterFingerprint } from '../skill-evolution/candidates.js';
 import { buildFailurePool, type FailureTask } from '../skill-evolution/failure-candidates.js';
@@ -37,7 +41,7 @@ const FINGERPRINT_COOLDOWN_MS = 7 * 24 * 3_600_000;
 const DISTILL_EST_COST_USD = 0.006;
 const MAX_EVENTS = 50;
 
-type DistillResult = { ok: true; draft: AgentDraftParts } | { ok: false; error: string };
+type DistillResult = { ok: true; draft: AgentDraftParts; costUsd?: number } | { ok: false; error: string; costUsd?: number };
 
 export interface AutoAgentEvolutionDeps {
   store: SkillStore;
@@ -98,6 +102,8 @@ export class AutoAgentEvolutionEngine {
   private running = false;
   private readonly now: () => number;
   private recordsCache: { at: number; items: Array<Record<string, unknown>> } | null = null;
+  private readonly refreshGuard = new OnlineRefreshGuard('evolution:agent-router-refresh');
+  private readonly holdNotified = new Set<string>();
 
   constructor(private readonly deps: AutoAgentEvolutionDeps) {
     this.now = deps.now ?? Date.now;
@@ -110,7 +116,7 @@ export class AutoAgentEvolutionEngine {
 
   private persist(): void {
     if (!this.deps.stateFile) return;
-    try { saveAutoAgentFile(this.deps.stateFile, this.config, this.state); } catch { /* 内存状态机继续 */ }
+    try { saveAutoAgentFile(this.deps.stateFile, this.config, this.state); } catch (e) { noteDegraded('evolution:agent-persist', e); }
   }
 
   private recordEvent(kind: AutoAgentEventKind, summary: string, extra: { botId?: string; botName?: string; detail?: string }, decision: 'allow' | 'deny' | 'record'): void {
@@ -140,76 +146,92 @@ export class AutoAgentEvolutionEngine {
     for (const b of this.deps.listBots()) {
       const m = b.autoAgent;
       if (!m || (m.status !== 'canary' && m.status !== 'active')) continue;
-      const windowStart = m.status === 'canary' ? (m.canaryStartedAt ?? b.createdAt ?? 0) : now - 30 * 24 * 3_600_000;
-      const usedTaskIds = new Set<string>();
+      const startAt = m.status === 'canary' ? (m.canaryStartedAt ?? b.createdAt ?? now) : now - 30 * 24 * 3_600_000;
+      const windowStart = startAt;
       let calls = 0;
+      const usedTaskIds = new Set<string>();
       for (const r of records) {
         if (!recordUsedAutoAgent(r, m.spec.subagentName)) continue;
         const rAt = Number(r.createdAt ?? 0);
-        if (m.status === 'canary' && rAt > 0 && rAt < windowStart) continue;
+        if (rAt > 0 && rAt < windowStart) continue;
         calls += 1;
         const id = String(r.taskId ?? '');
         if (id) usedTaskIds.add(id);
       }
-      const pos = new Set<string>();
-      const neg = new Set<string>();
+      let pos = 0;
+      let neg = 0;
       for (const e of feedback) {
         if (e.at < windowStart || !usedTaskIds.has(e.taskId)) continue;
-        if (e.signal === 'task_praised') pos.add(e.taskId);
-        if (e.signal === 'task_criticized') neg.add(e.taskId);
+        if (e.signal === 'task_praised') pos += 1;
+        if (e.signal === 'task_criticized') neg += 1;
       }
-      const total = pos.size + neg.size;
-      const negRate = total > 0 ? neg.size / total : 0;
+      const ctrlLast = new Map<string, string>();
+      for (const e of feedback) {
+        if (e.at < windowStart || usedTaskIds.has(e.taskId)) continue;
+        if (e.signal === 'task_praised' || e.signal === 'task_criticized') ctrlLast.set(e.taskId, e.signal);
+      }
+      let cPos = 0;
+      let cNeg = 0;
+      for (const sig of ctrlLast.values()) { if (sig === 'task_praised') cPos += 1; else cNeg += 1; }
+      const controlNegShare = cPos + cNeg >= 10 ? cNeg / (cPos + cNeg) : null;
+      const d = decideCanaryAction({
+        status: m.status, windowElapsed: now - startAt >= this.config.canaryWindowMs, usedInWindow: calls,
+        pos, neg, controlNegShare, extendSilent: this.config.extendSilentCanary, alreadyExtended: Boolean(m.canaryExtended),
+        params: { minUsesForPromote: this.config.minCanaryUses },
+      });
 
-      if (m.status === 'canary') {
-        if (neg.size >= 3 && negRate >= 0.5) {
+      if (d.action === 'rollback') {
+        if (m.status === 'canary') {
           this.deps.patchAutoAgent(b.id, { status: 'paused' });
-          this.recordEvent('agent_paused', `专员「${b.name}」灰度期内 ${neg.size} 个不同任务被点踩（负向率 ${Math.round(negRate * 100)}%），已自动暂停下线`, { botId: b.id, botName: b.name }, 'deny');
-          changed += 1;
-          continue;
-        }
-        const startAt = m.canaryStartedAt ?? b.createdAt ?? now;
-        if (now - startAt >= this.config.canaryWindowMs) {
-          if (calls === 0 && this.config.extendSilentCanary && !m.canaryExtended) {
-            this.deps.patchAutoAgent(b.id, { canaryStartedAt: now, canaryExtended: true });
-            this.recordEvent('agent_canary_extended', `专员「${b.name}」首个灰度观察窗零任务调用，自动延长一个观察窗（${Math.round(this.config.canaryWindowMs / 3_600_000)}h）再决定是否暂停`, { botId: b.id, botName: b.name }, 'record');
-          } else if (calls === 0) {
-            this.deps.patchAutoAgent(b.id, { status: 'paused' });
-            this.recordEvent('agent_paused', `专员「${b.name}」灰度观察窗已满（含延长观察）但零任务调用，自动暂停避免空置占用菜单`, { botId: b.id, botName: b.name }, 'record');
-          } else {
-            this.deps.patchAutoAgent(b.id, { status: 'active' });
-            this.recordEvent('agent_canary_promoted', `专员「${b.name}」灰度观察窗健康（真实调用 ${calls} 次，点踩 ${neg.size} 个），已自动转正写入系统花名册`, { botId: b.id, botName: b.name }, 'allow');
-          }
-          changed += 1;
-        }
-      } else if (neg.size >= 4 && negRate >= 0.4) {
-        if (m.prevSpec) {
+          this.recordEvent('agent_paused', `专员「${b.name}」灰度期负反馈超标已暂停：${d.reason}`, { botId: b.id, botName: b.name }, 'deny');
+        } else if (m.prevSpec) {
           this.deps.patchAutoAgent(b.id, { spec: m.prevSpec, prevSpec: undefined, version: m.version + 1 });
-          this.recordEvent('agent_rolled_back', `专员「${b.name}」转正后点踩超标（${neg.size}/${total}），已自动回滚到上一版工作规程`, { botId: b.id, botName: b.name }, 'deny');
+          this.recordEvent('agent_rolled_back', `专员「${b.name}」转正后负反馈超标已回滚规程：${d.reason}`, { botId: b.id, botName: b.name }, 'deny');
         } else {
           this.deps.patchAutoAgent(b.id, { status: 'paused' });
-          this.recordEvent('agent_paused', `专员「${b.name}」转正后 30 天内 ${neg.size} 个任务被点踩（负向率 ${Math.round(negRate * 100)}%），已自动暂停下线`, { botId: b.id, botName: b.name }, 'deny');
+          this.recordEvent('agent_paused', `专员「${b.name}」转正后负反馈超标已暂停：${d.reason}`, { botId: b.id, botName: b.name }, 'deny');
         }
+        this.refreshGuard.markDirty();
         changed += 1;
+      } else if (d.action === 'promote') {
+        this.deps.patchAutoAgent(b.id, { status: 'active' });
+        this.recordEvent('agent_canary_promoted', `专员「${b.name}」已自动转正：${d.reason}`, { botId: b.id, botName: b.name }, 'allow');
+        this.refreshGuard.markDirty();
+        changed += 1;
+      } else if (d.action === 'extend') {
+        this.deps.patchAutoAgent(b.id, { canaryStartedAt: now, canaryExtended: true });
+        this.recordEvent('agent_canary_extended', `专员「${b.name}」延长灰度观察窗：${d.reason}`, { botId: b.id, botName: b.name }, 'record');
+      } else if (d.action === 'pause_silent') {
+        this.deps.patchAutoAgent(b.id, { status: 'paused' });
+        this.recordEvent('agent_paused', `专员「${b.name}」静默灰度自动暂停：${d.reason}`, { botId: b.id, botName: b.name }, 'record');
+        this.refreshGuard.markDirty();
+        changed += 1;
+      } else if (m.status === 'canary' && now - startAt >= this.config.canaryWindowMs && !this.holdNotified.has(`${b.id}:${startAt}`)) {
+        this.holdNotified.add(`${b.id}:${startAt}`);
+        this.recordEvent('agent_canary_advisory', `专员「${b.name}」灰度建议人工审阅：${d.reason}`, { botId: b.id, botName: b.name }, 'record');
       }
     }
-    if (changed > 0) {
-      try { await this.deps.refreshOnline(); } catch { /* 下一轮补重建 */ }
+    if (changed > 0 || this.refreshGuard.hasPending()) {
+      await this.refreshGuard.flush(() => this.deps.refreshOnline());
     }
+    this.persist();
     return changed;
   }
 
   async tick(): Promise<void> {
-    const now = this.now();
-    this.state.lastTickAt = now;
-    if (this.running || !this.config.enabled) { this.persist(); return; }
     try {
+      if (this.refreshGuard.hasPending()) await this.refreshGuard.flush(() => this.deps.refreshOnline());
+      this.state.lastTickAt = this.now();
+      if (this.running || !this.config.enabled) { this.persist(); return; }
       await this.guardOnlineAgents();
       const anchor = Math.max(this.state.lastAutoRunAt, this.state.lastManualRunAt);
-      if (anchor > 0 && now - anchor < this.config.intervalMs) { this.persist(); return; }
+      if (anchor > 0 && this.now() - anchor < this.config.intervalMs) { this.persist(); return; }
       if (this.budgetBlockReason()) { this.persist(); return; }
       await this.runProposalRound('schedule');
-    } catch { this.persist(); }
+    } catch (e) {
+      noteDegraded('evolution:agent-tick', e);
+      this.persist();
+    }
   }
 
   async runOnceManual(): Promise<AutoAgentRoundResult> {
@@ -285,7 +307,7 @@ export class AutoAgentEvolutionEngine {
     if (action === 'delete') {
       try { this.deps.removeBot(id); } catch (e) { return { ok: false, summary: e instanceof Error ? e.message : String(e) }; }
       this.recordEvent('human_action', `人工删除了自动专员「${bot.name}」`, { botId: id, botName: bot.name }, 'allow');
-      try { await this.deps.refreshOnline(); } catch { /* 后台补重建 */ }
+      await this.refreshGuard.markAndFlush(() => this.deps.refreshOnline());
       return { ok: true, summary: `已删除「${bot.name}」` };
     }
     let patch: Parameters<AutoAgentEvolutionDeps['patchAutoAgent']>[1] | null = null;
@@ -296,7 +318,7 @@ export class AutoAgentEvolutionEngine {
     if (!patch) return { ok: false, summary: `不支持的动作：${action}` };
     this.deps.patchAutoAgent(id, patch);
     this.recordEvent('human_action', `专员「${bot.name}」${label}`, { botId: id, botName: bot.name }, 'allow');
-    try { await this.deps.refreshOnline(); } catch { /* 后台补重建 */ }
+    await this.refreshGuard.markAndFlush(() => this.deps.refreshOnline());
     return { ok: true, summary: `已${label}：「${bot.name}」` };
   }
 
@@ -375,9 +397,6 @@ export class AutoAgentEvolutionEngine {
         }
       }
 
-      this.state.consumedTaskIds = [...new Set([...this.state.consumedTaskIds, ...pick.taskIds])].slice(-500);
-      this.persist();
-
       let subagentName = `agent_${createHash('sha1').update(pick.taskIds.join(',')).digest('hex').slice(0, 8)}`;
       const existingNames = new Set(existingAutoBots.map((b) => b.autoAgent?.spec.subagentName));
       if (existingNames.has(subagentName)) subagentName = `agent_${createHash('sha1').update(`${pick.taskIds.join(',')}:2`).digest('hex').slice(0, 10)}`;
@@ -389,8 +408,8 @@ export class AutoAgentEvolutionEngine {
         const f = failById.get(id);
         if (!r || !f) return [];
         return [{
-          taskText: f.user.slice(0, 500), failureReasons: f.reasons,
-          finalExcerpt: String((r.result as { finalText?: unknown } | undefined)?.finalText ?? '').slice(0, 500), status: String(r.status ?? ''),
+          taskText: sliceHeadTail(f.user, 1_000, 0.6), failureReasons: f.reasons,
+          finalExcerpt: sliceHeadTail(String((r.result as { finalText?: unknown } | undefined)?.finalText ?? ''), 1_800, 0.45), status: String(r.status ?? ''),
         }];
       });
 
@@ -398,7 +417,7 @@ export class AutoAgentEvolutionEngine {
         subagentName, sharedTerms: pick.sharedTerms, digests,
         existingBotSummaries: allBots.map((b) => `${b.name}（${b.role}）：${b.brief}｜擅长 ${b.skills.join('、')}`),
       });
-      this.state.spendLog.push({ at: this.now(), costUsd: DISTILL_EST_COST_USD, kind: 'distill' });
+      this.state.spendLog.push({ at: this.now(), costUsd: distilled.costUsd ?? DISTILL_EST_COST_USD, kind: 'distill' });
       this.persist();
 
       if (!distilled.ok) {
@@ -428,7 +447,7 @@ export class AutoAgentEvolutionEngine {
       });
       this.state.spendLog.push({ at: this.now(), costUsd: verifyRes.costUsd, kind: 'eval' });
 
-      if (trigger === 'schedule' && !this.config.enabled) {
+      if (!this.config.enabled) {
         const summary = `「${draft.name}」验证完成，但验证期间专员自动进化总开关已关闭，候选不落线上（零残留）`;
         this.state.lastRunSummary = summary;
         this.recordEvent('proposal_skipped', summary, { botName: draft.name }, 'record');
@@ -444,16 +463,19 @@ export class AutoAgentEvolutionEngine {
       }
 
       const status: AutoAgentStatus = this.config.rolloutMode === 'canary-first' ? 'canary' : 'active';
+      // 确认过门且准备落盘才正式消耗来源任务（蒸馏偶发失败/被否不再永久烧掉样本任务）
+      this.state.consumedTaskIds = [...new Set([...this.state.consumedTaskIds, ...pick.taskIds])].slice(-500);
       const saved = this.deps.saveAutoBot({
         name: draft.name, role: draft.role, brief: draft.brief, skills: draft.skills, spec: draft.spec,
         status, canaryRatio: this.config.canaryRatio, sourceTaskIds: pick.taskIds,
       });
-      try { await this.deps.refreshOnline(); } catch { /* 后台补重建 */ }
+      await this.refreshGuard.markAndFlush(() => this.deps.refreshOnline());
       const summary = `新 agentia 专员「${saved.name}」（工具 ${saved.autoAgent?.spec.subagentName}）沙盒胜出（通过率 ${verifyRes.scoreBaseline}%→${verifyRes.scoreCandidate}%，委派率 ${verifyRes.delegationPct}%），已自动${status === 'canary' ? `进入 ${Math.round(this.config.canaryRatio * 100)}% 灰度试用` : '正式启用'}`;
       this.state.lastRunSummary = summary;
       this.recordEvent('proposal_passed', summary, { botId: saved.id, botName: saved.name, detail: verifyRes.report.slice(0, 400) }, 'allow');
       return { outcome: 'completed', summary, botId: saved.id };
     } catch (e) {
+      noteDegraded('evolution:agent-round', e);
       const msg = e instanceof Error ? e.message : String(e);
       const summary = `专员自动进化本轮异常中止：${msg.slice(0, 160)}`;
       this.state.lastRunSummary = summary;

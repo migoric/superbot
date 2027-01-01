@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import type { EvalCase, EvalExpect, EvalSplit } from '@migor/agentia-harness';
 import type { EvolvingSkill } from '../skill-store.js';
 import { isInfrastructureFailureRecord } from './failure-filter.js';
+import { sliceHeadTail } from '../text-slice.js';
 
 export interface SkillEvalCaseRecord {
   readonly name: string;
@@ -67,13 +68,14 @@ export function fullTaskTextOf(r: Record<string, unknown>): string {
   const msg = spec?.messages?.[0]?.content;
   const content = typeof msg === 'string' ? msg : msg !== undefined ? JSON.stringify(msg) : '';
   const fallback = String(recordBlackboard(r).taskText ?? '');
-  return (content.trim() || fallback).slice(0, 1_600);
+  // 首尾双向截断：长文末尾常写格式/禁输出约束，纯头部截断会把它丢掉
+  return sliceHeadTail(content.trim() || fallback, 1_600, 0.6);
 }
 
 /** 用户原话（用于规则断言提取，避免系统附加包装块里的措辞干扰约束识别） */
 export function userPromptTextOf(r: Record<string, unknown>): string {
   const bb = String(recordBlackboard(r).taskText ?? '').trim();
-  return (bb || fullTaskTextOf(r)).slice(0, 2_000);
+  return sliceHeadTail(bb || fullTaskTextOf(r), 2_000, 0.6);
 }
 
 /**
@@ -160,6 +162,13 @@ export function deriveExpectFromPrompt(userText: string): EvalExpect {
     ...(notMatches.length > 0 ? { notMatches: [...new Set(notMatches)] } : {}),
     ...(Object.keys(toolCounts).length > 0 ? { toolCounts } : {}),
   };
+}
+
+/** 评测集中带非平凡规则断言（非纯 ok 恒过断言）的用例占比：预检跳过判据必须参考它，避免空断言 100% 误跳 */
+export function ruleCoverageRatio(cases: ReadonlyArray<{ expect: EvalExpect }>): number {
+  if (cases.length === 0) return 0;
+  const hit = cases.filter((c) => specificityOf(c.expect) > 0).length;
+  return Math.round((hit / cases.length) * 1000) / 1000;
 }
 
 /** 非基础断言的数量：用来优先挑选「有明确可判标准」的真实任务进入评测集 */

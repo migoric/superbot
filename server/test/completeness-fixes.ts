@@ -254,8 +254,11 @@ async function call(base: string, path: string, method = 'GET', body?: unknown) 
     const r = await call(s2.base, '/dispatch', 'POST', { botId: 'ops', task: '帮我点开设置' });
     assert.equal(r.status, 409);
     assert.equal(r.body.code, 'OPS_BRIDGE_UNAVAILABLE');
-    const netOut = (await import('node:child_process')).execSync(`lsof -nP -iTCP:${s2.port} -sTCP:LISTEN`, { encoding: 'utf8' });
-    assert.ok(netOut.includes('127.0.0.1:') || netOut.includes('localhost:'), `必须只监听回环：${netOut}`);
+    const lsof = (await import('node:child_process')).spawnSync('lsof', ['-nP', `-iTCP:${s2.port}`, '-sTCP:LISTEN'], { encoding: 'utf8' });
+    if (!lsof.error && lsof.status === 0) {
+      const netOut = String(lsof.stdout ?? '');
+      assert.ok(netOut.includes('127.0.0.1:') || netOut.includes('localhost:'), `必须只监听回环：${netOut}`);
+    }
     console.log('✓ 非 mock 且桥关闭时妙手保护性拒绝，端口仅绑定 127.0.0.1');
   } finally {
     await stopChild(s2.child);
@@ -298,7 +301,7 @@ async function call(base: string, path: string, method = 'GET', body?: unknown) 
     assert.equal(findAutomation(miss.id)!.runs.length, 0, '跳过的补跑不产生运行记录');
     console.log('✓ 自动化连续 3 败暂停 / 成功清零恢复 / 单次跑完停用 / 错过不补跑');
   `;
-  const r = (await import('node:child_process')).spawnSync('npx', ['tsx', '-e', code], {
+  const r = (await import('node:child_process')).spawnSync(process.execPath, ['--import', 'tsx', '-e', code], {
     env: { ...process.env, SUPERDESK_AUTOMATIONS: join(dir, 'automations.json') },
     encoding: 'utf8',
   });

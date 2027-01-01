@@ -11,6 +11,9 @@
  * 每手艺改版冷却、线上手艺数上限、非重入互斥、运行中途总开关关闭或版本被人改动时自动放弃上线。
  */
 import type { FeedbackEvent } from '../feedback-ledger.js';
+import { noteDegraded } from '../degrade.js';
+import { OnlineRefreshGuard } from '../online-refresh-guard.js';
+import { decideCanaryAction } from '../canary-guard.js';
 import type { DistillInput } from '../skill-distill.js';
 import type { EvolvingSkill, SkillStore, SkillValidationReport } from '../skill-store.js';
 import type { SkillValidationRunner } from '../skill-eval/validate-service.js';
@@ -46,6 +49,7 @@ export interface AutoEvolutionDeps {
   distill?: (input: DistillInput, cfg: AutoEvolutionConfig) => Promise<DistillOutcome>;
   validate?: (input: { skill: EvolvingSkill; content: string; records: Array<Record<string, unknown>>; repeat: number }) => Promise<SkillValidationReport>;
   baselinePreflight?: (input: { skill: EvolvingSkill; records: Array<Record<string, unknown>> }) => Promise<import('../skill-eval/baseline-preflight.js').BaselinePreflightOutcome>;
+  contentJudge?: (input: import('../skill-eval/pairwise-judge.js').PairwiseJudgeInput, cfg: AutoEvolutionConfig) => Promise<import('../skill-eval/pairwise-judge.js').PairwiseJudgeResult>;
 }
 
 export interface AutoEvolutionSnapshot {
@@ -82,6 +86,8 @@ export class AutoSkillEvolutionEngine {
   private state: AutoEvolutionState;
   private running = false;
   private readonly now: () => number;
+  private readonly refreshGuard = new OnlineRefreshGuard('evolution:skill-router-refresh');
+  private readonly holdNotified = new Set<string>();
 
   constructor(private readonly deps: AutoEvolutionDeps) {
     this.now = deps.now ?? Date.now;
@@ -97,7 +103,7 @@ export class AutoSkillEvolutionEngine {
     if (!this.deps.stateFile) return;
     try {
       saveAutoEvolutionFile(this.deps.stateFile, this.config, this.state);
-    } catch { /* 落盘失败不阻断内存闭环推进 */ }
+    } catch (e) { noteDegraded('evolution:skill-persist', e); }
   }
 
   private pushEvent(ev: Omit<AutoEvolutionEvent, 'at'> & { at?: number }): void {
@@ -151,30 +157,36 @@ export class AutoSkillEvolutionEngine {
     return { ok: true, snapshot: this.getSnapshot() };
   }
 
-  /** 后台每分钟调度的轻量入口：先跑守护（纯本地计算），再按间隔与预算决定是否跑一轮提案 */
+  /** 后台每分钟调度的轻量入口：先补刷欠账的线上 Router，再跑灰度守护，最后按间隔与预算决定是否提案 */
   async tick(): Promise<void> {
-    const now = this.now();
-    this.state.lastTickAt = now;
-    if (!this.config.enabled) {
+    try {
+      if (this.refreshGuard.hasPending()) await this.refreshGuard.flush(() => this.deps.refreshOnline());
+      const now = this.now();
+      this.state.lastTickAt = now;
+      if (!this.config.enabled) {
+        this.persist();
+        return;
+      }
+      await this.guardOnlineSkills();
+      if (this.running) {
+        this.persist();
+        return;
+      }
+      const anchor = Math.max(this.state.lastAutoRunAt, this.state.lastManualRunAt);
+      if (anchor > 0 && now - anchor < this.config.intervalMs) {
+        this.persist();
+        return;
+      }
+      const b = summarizeSpend24h(this.state, now);
+      if (b.proposals24h >= this.config.maxProposalsPerDay || b.costUsd24h >= this.config.maxCostUsdPerDay) {
+        this.persist();
+        return;
+      }
+      await this.runProposalRound('schedule');
+    } catch (e) {
+      noteDegraded('evolution:skill-tick', e);
       this.persist();
-      return;
     }
-    await this.guardOnlineSkills();
-    if (this.running) {
-      this.persist();
-      return;
-    }
-    const anchor = Math.max(this.state.lastAutoRunAt, this.state.lastManualRunAt);
-    if (anchor > 0 && now - anchor < this.config.intervalMs) {
-      this.persist();
-      return;
-    }
-    const b = summarizeSpend24h(this.state, now);
-    if (b.proposals24h >= this.config.maxProposalsPerDay || b.costUsd24h >= this.config.maxCostUsdPerDay) {
-      this.persist();
-      return;
-    }
-    await this.runProposalRound('schedule');
   }
 
   /** 手动立即跑一轮（跳过 interval 排程等待；预算与安全硬门仍然生效） */
@@ -182,17 +194,23 @@ export class AutoSkillEvolutionEngine {
     return this.runProposalRound('manual');
   }
 
-  /** 人类反馈守护：纯本地计算，只有真实发生转正/回滚/归档时才刷新线上 Router */
+  /** 人类反馈守护：按共享 canary-guard 判据自动止损/转正；有状态变更或欠账时统一经 refreshGuard 刷新线上 */
   async guardOnlineSkills(): Promise<number> {
     const now = this.now();
     const feedback = this.deps.listFeedback();
     const lastSig = lastHumanFeedbackMap(feedback);
     const all = this.deps.store.list({ includeArchived: false });
     let changed = 0;
+    let stateDirty = false;
 
     for (const s of all) {
       if ((s.status !== 'canary' && s.status !== 'active') || s.liveVersion === null) continue;
-      const usageIds = [...new Set((s.usageLog ?? []).filter((u) => now - u.at < 30 * 24 * 3_600_000).map((u) => u.taskId))];
+      const key = `${s.id}@${s.liveVersion}`;
+      if (s.status === 'canary' && this.state.canaryStartedAt[key] === undefined) this.state.canaryStartedAt[key] = s.updatedAt;
+      const startedAt = s.status === 'canary' ? this.state.canaryStartedAt[key]! : now - 30 * 24 * 3_600_000;
+      const windowUses = (s.usageLog ?? []).filter((u) => u.at >= startedAt);
+      const usageIds = [...new Set(windowUses.map((u) => u.taskId))];
+      const treatSet = new Set(usageIds);
       let pos = 0;
       let neg = 0;
       for (const tid of usageIds) {
@@ -200,74 +218,83 @@ export class AutoSkillEvolutionEngine {
         if (sig === 'task_praised') pos += 1;
         else if (sig === 'task_criticized') neg += 1;
       }
-      const totalDec = pos + neg;
-      const negRate = totalDec > 0 ? neg / totalDec : 0;
 
-      if (s.status === 'canary') {
-        const key = `${s.id}@${s.liveVersion}`;
-        const startedAt = this.state.canaryStartedAt[key] ?? s.updatedAt;
-        this.state.canaryStartedAt[key] = startedAt;
+      // 同期对照组（非本手艺窗口内使用任务）的人类负反馈占比：≥10 条反馈才参与差值校正
+      const ctrlLast = new Map<string, string>();
+      for (const e of feedback) {
+        if (e.at < startedAt || treatSet.has(e.taskId)) continue;
+        if (e.signal === 'task_praised' || e.signal === 'task_criticized') ctrlLast.set(e.taskId, e.signal);
+      }
+      let cPos = 0;
+      let cNeg = 0;
+      for (const sig of ctrlLast.values()) {
+        if (sig === 'task_praised') cPos += 1;
+        else cNeg += 1;
+      }
+      const controlNegShare = cPos + cNeg >= 10 ? cNeg / (cPos + cNeg) : null;
+      const windowElapsed = now - startedAt >= this.config.canaryWindowMs;
+      const d = decideCanaryAction({
+        status: s.status, windowElapsed, usedInWindow: usageIds.length, pos, neg, controlNegShare,
+        extendSilent: this.config.extendSilentCanary, alreadyExtended: Boolean(this.state.canaryExtended[key]),
+        params: { minUsesForPromote: this.config.minCanaryUses },
+      });
 
-        // 负向显著偏高：自动回滚到灰度前版本；首次上线无旧版则自动暂停止损
-        if (neg >= 3 && negRate >= 0.5) {
-          let done = false;
+      if (d.action === 'rollback') {
+        if (s.status === 'canary') {
+          let rolled = false;
           if (s.previousLiveVersion != null) {
-            const rolled = this.deps.store.rollback(s.id, s.previousLiveVersion);
-            if (rolled) {
-              done = true;
-              this.recordEvent('canary_rolled_back', `灰度手艺「${s.name}」v${s.liveVersion} 负向反馈超标（试用任务踩 ${neg}/${totalDec}），已自动回滚到原线上版本 v${rolled.liveVersion}`, { skillId: s.id, skillName: s.name, version: rolled.liveVersion }, 'allow');
+            const rb = this.deps.store.rollback(s.id, s.previousLiveVersion);
+            if (rb) {
+              rolled = true;
+              this.recordEvent('canary_rolled_back', `灰度手艺「${s.name}」已回滚到 v${rb.liveVersion}：${d.reason}`, { skillId: s.id, skillName: s.name, version: rb.liveVersion }, 'allow');
             }
           }
-          if (!done) {
+          if (!rolled) {
             this.deps.store.pause(s.id);
-            this.recordEvent('canary_paused', `灰度手艺「${s.name}」v${s.liveVersion} 负向反馈超标（试用任务踩 ${neg}/${totalDec}），首次上线无旧版可退，已自动暂停下线`, { skillId: s.id, skillName: s.name, version: s.liveVersion }, 'allow');
+            this.recordEvent('canary_paused', `灰度手艺「${s.name}」负反馈超标且首次上线无旧版可退，已自动暂停：${d.reason}`, { skillId: s.id, skillName: s.name, version: s.liveVersion }, 'allow');
           }
           this.state.skillLastAttemptAt[s.id] = now;
-          this.clearCanaryTracking(s.id);
-          changed += 1;
-          continue;
-        }
-
-        // 观察窗满且无批评超标：若本窗零加载且允许延长则先看满两个窗，否则自动转正
-        if (now - startedAt >= this.config.canaryWindowMs) {
-          const usedInWindow = (s.usageLog ?? []).filter((u) => u.at >= startedAt).length;
-          if (usedInWindow === 0 && this.config.extendSilentCanary && !this.state.canaryExtended[key]) {
-            this.state.canaryExtended[key] = true;
-            this.state.canaryStartedAt[key] = now;
-            this.recordEvent('canary_extended', `灰度手艺「${s.name}」v${s.liveVersion} 首个观察窗零加载，延长一个观察窗继续观察（避免未经线上使用直接转正）`, { skillId: s.id, skillName: s.name, version: s.liveVersion }, 'record');
-            continue;
-          }
-          if (s.previousLiveVersion != null) this.state.rollbackTargets[s.id] = s.previousLiveVersion;
-          const promoted = this.deps.store.approve(s.id, { version: s.liveVersion });
-          if (promoted) {
-            this.clearCanaryTracking(s.id);
-            this.recordEvent('canary_promoted', `灰度手艺「${s.name}」v${promoted.liveVersion} 观察窗满（人类赞 ${pos}/踩 ${neg}），已自动转正为正式启用`, { skillId: s.id, skillName: s.name, version: promoted.liveVersion }, 'allow');
-            changed += 1;
-          }
-        }
-      } else if (s.status === 'active' && neg >= 4 && negRate >= 0.4) {
-        // 正式启用后持续收到显著负反馈：回滚到晋升前版本，无旧版记录则归档下线
-        const target = this.state.rollbackTargets[s.id];
-        let rolled = target !== undefined ? this.deps.store.rollback(s.id, target) : null;
-        if (rolled) {
-          delete this.state.rollbackTargets[s.id];
-          this.recordEvent('active_rolled_back', `正式手艺「${s.name}」近期人类负反馈超标（踩 ${neg}/${totalDec}），已自动回滚到 v${rolled.liveVersion}`, { skillId: s.id, skillName: s.name, version: rolled.liveVersion }, 'allow');
         } else {
-          this.deps.store.archive(s.id);
-          rolled = null;
-          this.recordEvent('active_archived', `正式手艺「${s.name}」近期人类负反馈超标（踩 ${neg}/${totalDec}）且无安全旧版，已自动归档下线止损`, { skillId: s.id, skillName: s.name }, 'allow');
+          const target = this.state.rollbackTargets[s.id] ?? s.previousLiveVersion ?? undefined;
+          const rb = target !== undefined ? this.deps.store.rollback(s.id, target) : null;
+          if (rb) {
+            delete this.state.rollbackTargets[s.id];
+            this.recordEvent('active_rolled_back', `正式手艺「${s.name}」负反馈超标已回滚到 v${rb.liveVersion}：${d.reason}`, { skillId: s.id, skillName: s.name, version: rb.liveVersion }, 'allow');
+          } else {
+            this.deps.store.archive(s.id);
+            this.recordEvent('active_archived', `正式手艺「${s.name}」负反馈超标且无安全旧版，已自动归档止损：${d.reason}`, { skillId: s.id, skillName: s.name }, 'allow');
+          }
+          this.state.skillLastAttemptAt[s.id] = now;
         }
-        this.state.skillLastAttemptAt[s.id] = now;
+        this.clearCanaryTracking(s.id);
         changed += 1;
+      } else if (d.action === 'promote') {
+        if (s.previousLiveVersion != null) this.state.rollbackTargets[s.id] = s.previousLiveVersion;
+        const promoted = this.deps.store.approve(s.id, { version: s.liveVersion });
+        if (promoted) {
+          this.clearCanaryTracking(s.id);
+          this.recordEvent('canary_promoted', `灰度手艺「${s.name}」已自动转正：${d.reason}`, { skillId: s.id, skillName: s.name, version: promoted.liveVersion }, 'allow');
+          changed += 1;
+        }
+      } else if (d.action === 'extend') {
+        this.state.canaryExtended[key] = true;
+        this.state.canaryStartedAt[key] = now;
+        stateDirty = true;
+        this.recordEvent('canary_extended', `灰度手艺「${s.name}」延长观察窗：${d.reason}`, { skillId: s.id, skillName: s.name, version: s.liveVersion }, 'record');
+      } else if (d.action === 'pause_silent') {
+        this.deps.store.pause(s.id);
+        this.state.skillLastAttemptAt[s.id] = now;
+        this.clearCanaryTracking(s.id);
+        this.recordEvent('canary_paused', `灰度手艺「${s.name}」已自动暂停：${d.reason}`, { skillId: s.id, skillName: s.name, version: s.liveVersion }, 'record');
+        changed += 1;
+      } else if (windowElapsed && s.status === 'canary' && !this.holdNotified.has(`${key}:${startedAt}`)) {
+        this.holdNotified.add(`${key}:${startedAt}`);
+        this.recordEvent('canary_advisory', `灰度手艺「${s.name}」建议人工审阅：${d.reason}`, { skillId: s.id, skillName: s.name, version: s.liveVersion }, 'record');
       }
     }
 
-    if (changed > 0) {
-      this.persist();
-      try { await this.deps.refreshOnline(); } catch (e) { this.writeAudit('手艺自动调整后刷新线上 Router 失败', 'record', { error: e instanceof Error ? e.message : String(e) }); }
-    } else {
-      this.persist();
-    }
+    if (changed > 0 || this.refreshGuard.hasPending()) await this.refreshGuard.markAndFlush(() => this.deps.refreshOnline());
+    if (changed > 0 || stateDirty) this.persist();
     return changed;
   }
 
@@ -277,6 +304,9 @@ export class AutoSkillEvolutionEngine {
     }
     for (const k of Object.keys(this.state.canaryExtended)) {
       if (k.startsWith(`${skillId}@`)) delete this.state.canaryExtended[k];
+    }
+    for (const k of this.holdNotified) {
+      if (k.startsWith(`${skillId}@`)) this.holdNotified.delete(k);
     }
   }
 
@@ -376,11 +406,12 @@ export class AutoSkillEvolutionEngine {
         state: this.state,
         now: this.now,
         records,
-        refreshOnline: this.deps.refreshOnline,
+        refreshOnline: async () => { await this.refreshGuard.markAndFlush(() => this.deps.refreshOnline()); },
         recordEvent: (kind, summary, extra, decision) => this.recordEvent(kind, summary, extra, decision),
         ...(this.deps.distill ? { depsDistill: this.deps.distill } : {}),
         ...(this.deps.validate ? { depsValidate: this.deps.validate } : {}),
         ...(this.deps.baselinePreflight ? { depsBaselinePreflight: this.deps.baselinePreflight } : {}),
+        ...(this.deps.contentJudge ? { depsContentJudge: this.deps.contentJudge } : {}),
       });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

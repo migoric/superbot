@@ -126,14 +126,16 @@ export async function verifyAutoAgentWithHarness(input: {
     const baseStore = writeIsolatedStore(join(tmpRoot, 'baseline'), skillEntries);
     const candStore = writeIsolatedStore(join(tmpRoot, 'candidate'), skillEntries);
 
-    const base = await runOneVariant({
-      label: 'baseline', store: baseStore, cases: [...trainCases, ...holdoutCases], client: client!, model: model || 'unknown', baseUrl,
-      repeat, concurrency, caseTimeoutMs, signal: totalAc.signal, config, autoAgents: baseAutoBots, autoRosterText: baseRoster, realSubagentWorkers: true,
-    });
-    const cand = await runOneVariant({
-      label: 'candidate', store: candStore, cases: [...trainCases, ...holdoutCases], client: client!, model: model || 'unknown', baseUrl,
-      repeat, concurrency, caseTimeoutMs, signal: totalAc.signal, config, autoAgents: candAutoBots, autoRosterText: candRoster, realSubagentWorkers: true,
-    });
+    const [base, cand] = await Promise.all([
+      runOneVariant({
+        label: 'baseline', store: baseStore, cases: [...trainCases, ...holdoutCases], client: client!, model: model || 'unknown', baseUrl,
+        repeat, concurrency, caseTimeoutMs, signal: totalAc.signal, config, autoAgents: baseAutoBots, autoRosterText: baseRoster, realSubagentWorkers: true,
+      }),
+      runOneVariant({
+        label: 'candidate', store: candStore, cases: [...trainCases, ...holdoutCases], client: client!, model: model || 'unknown', baseUrl,
+        repeat, concurrency, caseTimeoutMs, signal: totalAc.signal, config, autoAgents: candAutoBots, autoRosterText: candRoster, realSubagentWorkers: true,
+      }),
+    ]);
 
     const fullGate = gate(base.report, cand.report);
     const trB = splitReport(base.report);

@@ -27,14 +27,16 @@ export interface AutoAgentEvolutionConfig {
   allowMainModelForDistill: boolean;
   /** 基线低采样预检跳过阈值（默认 0.95：裸基线通过率 ≥95% 时连蒸馏与对照回放都跳过；0 关闭预检） */
   baselineSkipThreshold: number;
-  /** 灰度首个观察窗零调用时是否延长一次观察窗再暂停（默认 true） */
+  /** 灰度观察窗满但真实调用样本不足时是否延长一次观察窗再暂停（默认 true） */
   extendSilentCanary: boolean;
+  /** 灰度自动转正所需的最小真实调用任务数（默认 5，防止 1 次调用 0 反馈盲转正） */
+  minCanaryUses: number;
 }
 
 export type AutoAgentEventKind =
   | 'agent_canary_promoted' | 'agent_canary_extended' | 'agent_paused' | 'agent_rolled_back'
   | 'proposal_passed' | 'proposal_rejected' | 'proposal_skipped' | 'proposal_failed'
-  | 'human_action' | 'config_changed';
+  | 'human_action' | 'config_changed' | 'agent_canary_advisory';
 
 export interface AutoAgentEvent {
   readonly at: number;
@@ -79,6 +81,7 @@ export const DEFAULT_AUTO_AGENT_CONFIG: AutoAgentEvolutionConfig = {
   allowMainModelForDistill: true,
   baselineSkipThreshold: 0.95,
   extendSilentCanary: true,
+  minCanaryUses: 5,
 };
 
 export function emptyAutoAgentState(): AutoAgentEvolutionState {
@@ -95,6 +98,7 @@ const NUM_RULES: Record<string, { min: number; max: number; integer?: boolean }>
   canaryWindowMs: { min: 60_000, max: 7 * 24 * 3_600_000 },
   maxLiveAgents: { min: 1, max: 20, integer: true },
   baselineSkipThreshold: { min: 0, max: 1 },
+  minCanaryUses: { min: 1, max: 50, integer: true },
 };
 
 export function patchAutoAgentConfig(base: AutoAgentEvolutionConfig, raw: Record<string, unknown>): { ok: true; value: AutoAgentEvolutionConfig } | { ok: false; error: string } {
@@ -125,6 +129,7 @@ export function patchAutoAgentConfig(base: AutoAgentEvolutionConfig, raw: Record
       case 'canaryWindowMs': next.canaryWindowMs = v; break;
       case 'maxLiveAgents': next.maxLiveAgents = v; break;
       case 'baselineSkipThreshold': next.baselineSkipThreshold = v; break;
+      case 'minCanaryUses': next.minCanaryUses = v; break;
     }
   }
   return { ok: true, value: next };

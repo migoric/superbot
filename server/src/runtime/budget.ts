@@ -67,7 +67,7 @@ export function makeSummarizer(): (historyText: string) => Promise<string> {
 }
 
 /** Router 主循环上下文策略：超预算先丢旧工具对（保留最近 keepToolPairs 对），仍超再压缩旧前缀（带滞回） */
-export function routerContextPolicy(): ContextPolicy {
+export function routerContextPolicy(opts2?: { onRepetition?: (info: { hits: number; stage: number; sample: string }) => void }): ContextPolicy {
   const opts = {
     budgetTokens: envPositiveInt('SUPERDESK_CONTEXT_BUDGET_TOKENS', 80_000),
     keepToolPairs: envPositiveInt('SUPERDESK_KEEP_TOOL_PAIRS', 6),
@@ -78,6 +78,7 @@ export function routerContextPolicy(): ContextPolicy {
   const base = process.env.SUPERDESK_COMPACT_SUMMARY === '0' ? createBudgetPolicy(opts) : createBudgetPolicy({ ...opts, summarize: makeSummarizer() });
   return withRepetitionGuard(base, {
     onTrip: ({ hits, stage, sample }) => {
+      if (opts2?.onRepetition) { opts2.onRepetition({ hits, stage, sample }); return; }
       try {
         const ctx = RunContext.current();
         const runToken = ctx?.get('runToken');

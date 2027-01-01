@@ -131,6 +131,9 @@ export interface SkillAutoEvolutionConfigDto {
   minFailureTasks?: number;
   baselineSkipThreshold?: number;
   extendSilentCanary?: boolean;
+  minCanaryUses?: number;
+  contentJudgeEnabled?: boolean;
+
 }
 
 export interface SkillAutoEvolutionEventDto {

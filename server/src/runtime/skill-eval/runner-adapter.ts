@@ -27,17 +27,26 @@ export interface SeedSkillEntry {
   readonly triggers: string[];
   readonly ownerBots: string[];
   readonly sourceTaskIds?: string[];
+  /**
+   * 播种到隔离目录的状态：缺省 'active'；canary 会以 ratio=1 固定放行（消除分桶随机噪声），
+   * 但保留 canary 元数据使其不进 promptSummary 静态系统提示，与线上灰度可见性一致。
+   */
+  readonly status?: 'active' | 'canary';
 }
 
 export interface SampleRecord {
   readonly caseName: string;
   readonly split: 'train' | 'holdout';
+  /** 完整任务输入（供内容盲评取原题，不参与门禁） */
+  readonly task: string;
   readonly tools: string[];
   readonly loadedSkillIds: string[];
   readonly bashCalls: number;
   readonly tokens: number;
   readonly durationMs: number;
   readonly textPreview: string;
+  /** 完整交付正文（上限 8000 字，供成对内容盲评使用） */
+  readonly finalText: string;
 }
 
 export interface VariantRunResult {
@@ -61,7 +70,8 @@ export function writeIsolatedStore(dir: string, entries: readonly SeedSkillEntry
       id: cleanId,
       name: e.name,
       description: e.description,
-      status: 'active',
+      status: e.status ?? 'active',
+      ...((e.status ?? 'active') === 'canary' ? { canaryRatio: 1 } : {}),
       ownerBots: e.ownerBots,
       triggers: e.triggers,
       createdAt: now,
@@ -186,6 +196,8 @@ export async function runOneVariant(input: {
       samples.push({
         caseName: ec?.name ?? task.slice(0, 24),
         split: ec?.split ?? 'train',
+        task: task.slice(0, 2_000),
+        finalText: (r.finalText ?? '').slice(0, 8_000),
         tools,
         loadedSkillIds: outcome.skills as string[],
         bashCalls: tools.filter((t) => t === 'bash').length,

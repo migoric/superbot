@@ -246,11 +246,11 @@ const h2 = createHarness('s2', makeClusterRecords('a', 8, 'research', '甲', clo
   h6.engine.updateConfig({ canaryWindowMs: 60_000 });
   const r = await h6.engine.runOnceManual();
   const id = r.skillId!;
-  h6.store.recordUse(id, 'use_canary_in_window');
+  for (let i = 0; i < 5; i++) h6.store.recordUse(id, `use_canary_in_window_${i}`);
   clock += 61_000;
   const changed = await h6.engine.guardOnlineSkills();
   const promoted = h6.store.get(id)!;
-  ok('灰度观察窗内有真实加载且无批评超标 → 满窗直接转正 active', changed === 1 && promoted.status === 'active' && promoted.liveVersion === 1);
+  ok('灰度观察窗内达到最小真实加载数（5 次）且无批评超标 → 满窗转正 active', changed === 1 && promoted.status === 'active' && promoted.liveVersion === 1);
 
   // 模拟真实使用与 4 个不同任务点踩（负向率 80%）
   for (let i = 0; i < 5; i++) {

@@ -35,13 +35,18 @@ export interface AutoEvolutionConfig {
   minFailureTasks: number;
   /** 基线低采样预检跳过阈值（默认 0.95：裸基线通过率 ≥95% 时跳过候选对照回放；0 关闭预检） */
   baselineSkipThreshold: number;
-  /** 灰度首个观察窗零加载时是否延长一次观察窗再决定转正（默认 true） */
+  /** 灰度观察窗满但真实使用样本不足时是否延长一次观察窗再下结论（默认 true） */
   extendSilentCanary: boolean;
+  /** 灰度自动转正所需的最小真实加载任务数（默认 5，防止 1 次加载 0 反馈盲转正） */
+  minCanaryUses: number;
+  /** 非纯格式/失败类手艺在规则回放通过后是否加做成对位置交换 LLM 盲评（默认 true） */
+  contentJudgeEnabled: boolean;
 }
 
 export type AutoEvolutionEventKind =
   | 'canary_promoted' | 'canary_extended' | 'canary_rolled_back' | 'canary_paused'
   | 'active_rolled_back' | 'active_archived'
+  | 'canary_advisory'
   | 'proposal_passed' | 'proposal_rejected' | 'proposal_skipped' | 'proposal_failed'
   | 'config_changed';
 
@@ -104,6 +109,8 @@ export const DEFAULT_AUTO_EVOLUTION_CONFIG: AutoEvolutionConfig = {
   minFailureTasks: 3,
   baselineSkipThreshold: 0.95,
   extendSilentCanary: true,
+  minCanaryUses: 5,
+  contentJudgeEnabled: true,
 };
 
 export function emptyAutoEvolutionState(): AutoEvolutionState {
@@ -124,6 +131,7 @@ const NUM_RULES: Record<string, { min: number; max: number; integer?: boolean }>
   canaryRatio: { min: 0.05, max: 0.9 },
   canaryWindowMs: { min: 60_000, max: 7 * 24 * 3_600_000 },
   baselineSkipThreshold: { min: 0, max: 1 },
+  minCanaryUses: { min: 1, max: 50, integer: true },
   maxLiveSkills: { min: 1, max: 30, integer: true },
   skillCooldownMs: { min: 60_000, max: 7 * 24 * 3_600_000 },
 };
@@ -144,6 +152,7 @@ export function patchAutoEvolutionConfig(
       case 'allowMainModelForDistill':
       case 'failureSkillEnabled':
       case 'extendSilentCanary':
+      case 'contentJudgeEnabled':
         if (typeof v !== 'boolean') return { ok: false, error: `${k} 必须是布尔值` };
         next[k] = v;
         break;
@@ -157,7 +166,8 @@ export function patchAutoEvolutionConfig(
       case 'canaryWindowMs':
       case 'maxLiveSkills':
       case 'skillCooldownMs':
-      case 'baselineSkipThreshold': {
+      case 'baselineSkipThreshold':
+      case 'minCanaryUses': {
         const r = NUM_RULES[k]!;
         if (typeof v !== 'number' || !Number.isFinite(v) || v < r.min || v > r.max || (r.integer && !Number.isInteger(v))) {
           return { ok: false, error: `${k} 取值须在 ${r.min}–${r.max} 之间${r.integer ? '且为整数' : ''}` };

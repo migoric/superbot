@@ -10,6 +10,7 @@ import type { JsonSchema } from '@migor/agentia';
 import { anthropicTextModel } from '../runtime/acceptance.js';
 import { createConfiguredModelClient, localModelPriceOverride, textModelFromClient } from '../router/model-client-factory.js';
 import { completeStructured } from '../runtime/structured-complete.js';
+import { estimateTextCallCostUsd } from '../runtime/cost-ledger.js';
 import { getAppSettings } from './settings.js';
 import { currentRouterApiKey, getRouterConfigStatus } from './router-config.js';
 
@@ -20,6 +21,8 @@ export interface UtilityCompleteOptions {
   /** 未配专用 utility model 时是否允许回退主模型（仅用户显式触发的动作传 true） */
   allowMainFallback?: boolean;
   model?: string;
+  /** 调用完成后回报本次成本（美元，按真实或字符估算+未定价兜底），供自动进化预算账本记账 */
+  onCost?: (costUsd: number) => void;
 }
 
 export function resolveUtilityModel(opts: Pick<UtilityCompleteOptions, 'model' | 'allowMainFallback'> = {}): {
@@ -67,7 +70,11 @@ export async function utilityComplete(prompt: string, opts: UtilityCompleteOptio
       system: opts.system ?? '你是简洁可靠的后台助手，严格按要求输出。',
       prompt,
     });
-    return typeof text === 'string' && text.trim() ? text.trim() : null;
+    const clean = typeof text === 'string' && text.trim() ? text.trim() : null;
+    if (clean && opts.onCost) {
+      opts.onCost(estimateTextCallCostUsd({ model: resolved.model, promptChars: prompt.length, outputChars: clean.length }));
+    }
+    return clean;
   } catch {
     return null;
   }
@@ -93,5 +100,6 @@ export async function utilityCompleteStructured<T>(
     maxTokens: Math.max(128, Math.min(4_096, opts.maxTokens ?? 1_000)),
     timeoutMs: Math.max(2_000, Math.min(60_000, opts.timeoutMs ?? 25_000)),
     priceOverrides: localModelPriceOverride(routerCfg.baseUrl, resolved.model),
+    ...(opts.onCost ? { onCost: opts.onCost } : {}),
   });
 }

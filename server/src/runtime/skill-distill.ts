@@ -12,6 +12,7 @@ import { findBot } from '../bots/bots.js';
 import { skillStore, composeSkillMd, type EvolvingSkill } from './skill-store.js';
 import type { SkillStore } from './skill-store.js';
 import { isInfrastructureFailureRecord } from './skill-eval/failure-filter.js';
+import { sliceHeadTail } from './text-slice.js';
 
 export interface SkillDraftParts {
   name: string;
@@ -148,13 +149,16 @@ export async function distillSkillProposal(
   const effectiveBotId = input.botId ?? (candidates[0]!.bb.botId as string | undefined) ?? '';
   const botName = effectiveBotId ? findBot(effectiveBotId)?.name ?? effectiveBotId : '通用';
   const digests = candidates.map(({ r, bb, ft, errText }) => ({
-    taskText: String(bb.taskText ?? '').slice(0, 600),
+    // failureReasons 与 outcome 放 JSON 最前突出因果证据；正文保留首尾（文末常藏超行/多余解释）
     ...(failureMode
       ? {
-          outcome: String(r.status ?? ''), finalExcerpt: ft.slice(0, 800), error: errText,
+          outcome: String(r.status ?? ''),
           failureReasons: (input.failureReasons?.[String(r.taskId ?? '')] ?? []).slice(0, 5),
+          error: errText,
+          finalExcerpt: sliceHeadTail(ft, 1_600, 0.45),
+          taskText: sliceHeadTail(String(bb.taskText ?? ''), 1_000, 0.6),
         }
-      : { finalText: ft.slice(0, 1_800) }),
+      : { taskText: sliceHeadTail(String(bb.taskText ?? ''), 800, 0.65), finalText: sliceHeadTail(ft, 1_800, 0.6) }),
     tools: toolSequenceOf(r),
     source: String(bb.taskSource ?? ''),
   }));
@@ -167,6 +171,7 @@ export async function distillSkillProposal(
     ? [
         '这些任务都曾失败、验收不过或被用户点踩返工：先归纳导致返工的共性根因（格式走样、约束漏执行、加多余解释、漏核对、工具误用或收口越界），再把根因转成下次必须遵守的硬约束；',
         '- 不要把某一次的专有名词、一次性链接、具体人名或一次性错误数字当成每次必执行参数；把「failureReasons / 验收疑点」翻译成通用的前置检查与禁输出规则；',
+        '- 失败样本的 finalExcerpt 采用首尾双向保留（中间以「中段省略」标记隔开）：文末常藏着超行、多余解释或漏收尾等问题，必须结合 failureReasons 对照首尾两段定位根因；',
         '- 正文用简体中文，控制在 350–700 字，包含适用场景、编号硬约束步骤、绝对不能做的事（红线禁项）与 3–5 条交付前必过自检清单。',
       ]
     : [

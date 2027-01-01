@@ -7,6 +7,7 @@
 import type { JsonSchema } from '@migor/agentia';
 import { utilityComplete, utilityCompleteStructured } from '../../settings/utility-model.js';
 import { validateAutoAgentSpec, type AutoAgentSpec, type AutoAgentToolMenu } from '../../bots/auto-agent-spec.js';
+import { sliceHeadTail } from '../text-slice.js';
 
 export interface AgentDraftParts {
   name: string;
@@ -90,8 +91,13 @@ function buildPrompt(input: AgentDistillInput, formatHint: string): string {
     '现有专员职责清单（避免重复）：',
     ...input.existingBotSummaries.map((s) => `- ${s}`),
     '',
-    '反复返工的任务样本摘要：',
-    JSON.stringify(input.digests, null, 2),
+    '反复返工的任务样本摘要（failureReasons 为最高优先级证据；finalExcerpt 首尾保留、中间省略，文末常藏偏差）：',
+    JSON.stringify(input.digests.map((d) => ({
+      failureReasons: d.failureReasons,
+      status: d.status,
+      taskText: sliceHeadTail(d.taskText, 1_000, 0.6),
+      finalExcerpt: sliceHeadTail(d.finalExcerpt, 1_800, 0.45),
+    })), null, 2),
   ].join('\n');
 }
 
@@ -99,9 +105,11 @@ export async function distillAgentDraft(
   input: AgentDistillInput,
   opts: { allowMainFallback: boolean },
   deps: { structured?: StructuredFn; text?: TextFn } = {},
-): Promise<{ ok: true; draft: AgentDraftParts } | { ok: false; error: string }> {
-  const structuredFn = deps.structured ?? utilityCompleteStructured;
-  const textFn = deps.text ?? utilityComplete;
+): Promise<{ ok: true; draft: AgentDraftParts; costUsd?: number } | { ok: false; error: string; costUsd?: number }> {
+  let costUsd = 0;
+  const track = (c: number): void => { costUsd += c; };
+  const structuredFn: StructuredFn = (prompt, o) => (deps.structured ?? utilityCompleteStructured)(prompt, { ...o, onCost: track });
+  const textFn: TextFn = (prompt, o) => (deps.text ?? utilityComplete)(prompt, { ...o, onCost: track });
   const system = '你是资深多智能体架构师与 agentia SubAgent 设计专家，擅长把反复失败的场景设计成有明确边界、硬约束和最小工具集的专属子代理。只通过 submit_result 提交合法结构化结果。';
 
   const s = await structuredFn(buildPrompt(input, ''), {
@@ -113,7 +121,7 @@ export async function distillAgentDraft(
   });
   if (s) {
     const p = parseAgentDraftParts(s, input.subagentName);
-    if (p.ok) return { ok: true, draft: p.value };
+    if (p.ok) return { ok: true, draft: p.value, costUsd };
   }
 
   const raw = await textFn(buildPrompt(input, '\n请只输出一个合法 JSON 对象（不要代码块围栏），字段名与含义同要求。'), {
@@ -125,8 +133,8 @@ export async function distillAgentDraft(
   const parsed = raw ? extractJsonObject(raw) : undefined;
   if (parsed !== undefined) {
     const p = parseAgentDraftParts(parsed, input.subagentName);
-    if (p.ok) return { ok: true, draft: p.value };
-    return { ok: false, error: `模型产出的专员规格未过校验：${p.error}` };
+    if (p.ok) return { ok: true, draft: p.value, costUsd };
+    return { ok: false, error: `模型产出的专员规格未过校验：${p.error}`, costUsd };
   }
-  return { ok: false, error: '模型未产出合格的新专员规格（可能未配置模型或输出未通过 schema/安全校验）' };
+  return { ok: false, error: '模型未产出合格的新专员规格（可能未配置模型或输出未通过 schema/安全校验）', costUsd };
 }

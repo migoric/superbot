@@ -17,6 +17,8 @@ export interface AutoAgentConfigDto {
   allowMainModelForDistill: boolean;
   baselineSkipThreshold?: number;
   extendSilentCanary?: boolean;
+  minCanaryUses?: number;
+
 }
 
 export interface AutoAgentViewDto {

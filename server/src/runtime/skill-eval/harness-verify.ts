@@ -26,7 +26,7 @@ import { createConfiguredModelClient } from '../../router/model-client-factory.j
 import type { SkillStore, SkillValidationReport, EvolvingSkill } from '../skill-store.js';
 import { checkSkillSecurity } from '../skill-replay.js';
 import { resolveSkillEvalSuite } from './eval-suite.js';
-import { runOneVariant, writeIsolatedStore, type SeedSkillEntry, type VariantRunResult } from './runner-adapter.js';
+import { runOneVariant, writeIsolatedStore, type SampleRecord, type SeedSkillEntry, type VariantRunResult } from './runner-adapter.js';
 
 export interface HarnessVerifyDeps {
   /** 注入模型客户端（离线测试必传；线上缺省按当前主模型配置创建） */
@@ -43,6 +43,10 @@ export interface HarnessVerifyDeps {
   refreshSuite?: boolean;
   now?: () => number;
   onProgress?: (stage: string) => void;
+  /** 候选手艺在沙盒中的可见性：canary（默认，对齐线上灰度不进静态 promptSummary）或 active */
+  candidateVisibility?: 'active' | 'canary';
+  /** 回放完成后把两侧完整样本交给调用方做内容盲评（不持久化到 SkillStore） */
+  onSamples?: (samples: { baseline: readonly SampleRecord[]; candidate: readonly SampleRecord[] }) => void;
 }
 
 function passPct(report: EvalReport | undefined): number {
@@ -210,6 +214,7 @@ export async function validateSkillWithHarness(input: {
     content,
     triggers: meta.triggers,
     ownerBots: meta.ownerBots,
+    status: meta.status === 'canary' ? 'canary' : 'active',
   }));
   const candidateEntry: SeedSkillEntry = {
     id: input.skill.id,
@@ -218,6 +223,7 @@ export async function validateSkillWithHarness(input: {
     content: input.content,
     triggers: input.skill.triggers,
     ownerBots: input.skill.ownerBots,
+    status: deps.candidateVisibility ?? 'canary',
   };
   const candidateMap = new Map<string, SeedSkillEntry>(baselineEntries.map((e) => [e.id, e]));
   candidateMap.set(candidateEntry.id, candidateEntry);
@@ -245,17 +251,19 @@ export async function validateSkillWithHarness(input: {
     const candStore = writeIsolatedStore(join(tmpRoot, 'candidate'), [...candidateMap.values()]);
     const config = loadConfig(tmpRoot);
 
-    deps.onProgress?.('基线沙盒回放中');
-    const base = await runOneVariant({
-      label: 'baseline', store: baseStore, cases: evalCases, client, model, baseUrl,
-      repeat, concurrency, caseTimeoutMs, signal: totalAc.signal, config,
-    });
-
-    deps.onProgress?.('候选沙盒回放中');
-    const cand = await runOneVariant({
-      label: 'candidate', store: candStore, cases: evalCases, client, model, baseUrl,
-      repeat, concurrency, caseTimeoutMs, signal: totalAc.signal, config,
-    });
+    // 基线与候选并发回放（两侧各自独立 ALS 技能目录与内存世界）：消除串行先跑基线带来的端点漂移/时间窗口偏差
+    deps.onProgress?.('基线与候选并发沙盒回放中');
+    const [base, cand] = await Promise.all([
+      runOneVariant({
+        label: 'baseline', store: baseStore, cases: evalCases, client, model, baseUrl,
+        repeat, concurrency, caseTimeoutMs, signal: totalAc.signal, config,
+      }),
+      runOneVariant({
+        label: 'candidate', store: candStore, cases: evalCases, client, model, baseUrl,
+        repeat, concurrency, caseTimeoutMs, signal: totalAc.signal, config,
+      }),
+    ]);
+    try { deps.onSamples?.({ baseline: base.samples, candidate: cand.samples }); } catch { /* 回调异常不影响报告 */ }
 
     const fullGate = gate(base.report, cand.report);
     const trB = splitReport(base.report);
