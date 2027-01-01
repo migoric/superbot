@@ -100,11 +100,14 @@ test("P1 桌面详情：短标题不撑满首屏、任务原文默认折叠可�
   await app.waitFor("id:task-feedback-note-hint");
 });
 
-test("P1 桌面任务页快捷派活降级为轻图标入口，仍可打开快捷浮层", async () => {
+test("桌面顶栏快捷派活跨页面保持同一形态（不再任务页图标/其他页文字），均可打开快捷浮层", async () => {
   const { routes } = fakeSuperdesk({ records: [doneRecord()] });
   const app = await desktop(routes);
   await app.waitFor("id:quick-open-top");
-  expect(app.texts()).not.toContain("快捷派活"); // tasks 视图顶栏不再重复显示实心主按钮文案
+  expect(app.texts()).toContain("快捷派活");
+  await app.press("id:nav-hive");
+  await app.waitFor("id:quick-open-top");
+  expect(app.texts()).toContain("快捷派活");
   await app.press("id:quick-open-top");
   await app.waitFor("id:quick-input");
 });

@@ -83,7 +83,7 @@ function TeamCard(props: { team: () => MarketTeamDto; index?: number }) {
   return (
     <View
       testID={`market-team-${t().id}`}
-      class={`${CARD_W} gap-2.5 rounded-[20px] border border-border/50 bg-card p-4 transition-colors duration-150 hover:border-signal/30`}
+      class={`${CARD_W} gap-2.5 rounded-lg border border-border/50 bg-card p-4 transition-colors duration-150 hover:border-signal/30`}
       style={enter.style}
     >
       <View class="flex-row items-center gap-2">
@@ -104,7 +104,7 @@ function TeamCard(props: { team: () => MarketTeamDto; index?: number }) {
               <View class="w-[70px] shrink-0 flex-row items-center gap-1">
                 <Text class="min-w-0 truncate text-small font-medium text-foreground">{b().name}</Text>
                 <If when={i() === 0}>
-                  <Text class="shrink-0 text-[10px] leading-4 text-muted-foreground">组长</Text>
+                  <Text class="shrink-0 text-caption leading-4 text-muted-foreground">组长</Text>
                 </If>
               </View>
               <Text class="min-w-0 flex-1 truncate text-small text-muted-foreground">{b().brief || b().role}</Text>
@@ -119,7 +119,7 @@ function TeamCard(props: { team: () => MarketTeamDto; index?: number }) {
           <Text class="shrink-0 text-small font-medium text-done">已在蜂巢</Text>
         </If>
         <If when={!t().installed}>
-          <Button
+          <Button variant="secondary"
             testID={`market-install-${t().id}`}
             label={busy() === `team:${t().id}` ? "添加中…" : "添加"}
             size="sm"
@@ -139,7 +139,7 @@ function SingleCard(props: { single: () => MarketSingleDto; index?: number }) {
   return (
     <View
       testID={`market-single-${s().id}`}
-      class={`${CARD_W} gap-2.5 rounded-[20px] border border-border/50 bg-card p-4 transition-colors duration-150 hover:border-signal/30`}
+      class={`${CARD_W} gap-2.5 rounded-lg border border-border/50 bg-card p-4 transition-colors duration-150 hover:border-signal/30`}
       style={enter.style}
     >
       <View class="flex-row items-center gap-2.5">
@@ -158,7 +158,7 @@ function SingleCard(props: { single: () => MarketSingleDto; index?: number }) {
           <Text class="shrink-0 text-small font-medium text-done">已在蜂巢</Text>
         </If>
         <If when={!s().installed}>
-          <Button
+          <Button variant="secondary"
             testID={`market-install-${s().id}`}
             label={busy() === `single:${s().id}` ? "添加中…" : "添加"}
             size="sm"
@@ -198,7 +198,7 @@ export function MarketPanel() {
       accessibilityLabel="助手市场"
       class="relative m-auto w-[760px] max-w-[94%]"
     >
-      <View class="w-full gap-4 rounded-[26px] border border-border/60 bg-popover p-5" style={{ ...pop.style, boxShadow: SHADOW_FLOAT }}>
+      <View class="w-full gap-4 rounded-sheet border border-border/60 bg-popover p-5" style={{ ...pop.style, boxShadow: SHADOW_FLOAT }}>
         <View class="flex-row items-start gap-3">
           <View class="min-w-0 flex-1 gap-1">
             <Text class="text-caption font-semibold tracking-[0.02em] text-faint">MARKET · 助手市场</Text>

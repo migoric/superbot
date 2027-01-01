@@ -4,6 +4,7 @@ import { Button } from "../../../ui/controls/button";
 import { StatusBadge } from "../../../ui/controls/badge";
 import { MONO } from "../../../ui/foundation/type";
 import { MarkdownBody } from "../content/markdown-body";
+import { failureCopyOf } from "../content/status-copy";
 import { LiveStreamPanel } from "../content/live-stream";
 import { SETTLE } from "../../../ui/foundation/atmosphere";
 import { enterSpec, riseIn, waveDelay } from "../../../ui/foundation/motion";
@@ -11,7 +12,6 @@ import { glassStyle, hapticSelection } from "../../../ui/foundation/native";
 import {
   approve,
   botById,
-  cleanErrorText,
   detailMode,
   redispatch,
   reject,
@@ -19,7 +19,6 @@ import {
   setDetailMode,
   type AgentSession,
   type Bot,
-  type BotMood,
   type SessionEntry,
   type StepState,
   type Task,
@@ -127,7 +126,7 @@ const STATE_DOT: Record<StepState, string> = {
   failed: "bg-failed",
 };
 
-function moodOf(state: StepState): BotMood {
+function moodOf(state: StepState): "waiting" | "working" | "failed" | "idle" {
   if (state === "blocked") return "waiting";
   if (state === "running") return "working";
   if (state === "failed") return "failed";
@@ -163,7 +162,7 @@ function ApprovalInline(props: { entry: () => SessionEntry; task: () => Task }) 
   return (
     <If when={ap() !== undefined}>
       <If when={pending()}>
-        <View class="gap-2.5 rounded-2xl border border-approval/25 bg-approval/[0.07] px-4 py-3.5">
+        <View class="gap-2.5 rounded-lg border border-approval/25 bg-approval/[0.07] px-4 py-3.5">
           <View class="flex-row items-center gap-1.5">
             <Text class="text-small font-semibold leading-4 text-approval">需要你批准</Text>
           </View>
@@ -172,7 +171,7 @@ function ApprovalInline(props: { entry: () => SessionEntry; task: () => Task }) 
               批准后继续执行这一步
             </Text>
             <Button label="拒绝" variant="ghost" size={TAP_SIZE} onPress={() => reject(props.task().id)} />
-            <Button label="批准" size={TAP_SIZE} onPress={() => approve(props.task().id)} />
+            <Button variant="primary" label="批准" size={TAP_SIZE} onPress={() => approve(props.task().id)} />
           </View>
         </View>
       </If>
@@ -232,7 +231,7 @@ function EntryRow(props: { entry: () => SessionEntry; task: () => Task; index: n
 
         {/* 编程 CLI：把真正会跑的命令和目录摊开，和审批卡同一套写法；API 引擎无单条命令时展示上方步骤说明 */}
         <If when={entry().command !== undefined}>
-          <View class="gap-1 rounded-xl border border-border/60 bg-secondary/45 px-3 py-2.5">
+          <View class="gap-1 rounded-md border border-border/60 bg-secondary/45 px-3 py-2.5">
             <View class="flex-row items-start gap-2">
               <Text class="shrink-0 text-small leading-[18px] text-signal-ink" style={{ fontFamily: MONO }}>
                 $
@@ -259,7 +258,7 @@ function EntryRow(props: { entry: () => SessionEntry; task: () => Task; index: n
         </If>
 
         <If when={entry().output !== null && entry().output !== ""}>
-          <View class="rounded-xl border border-border/50 bg-secondary/40 px-3 py-2">
+          <View class="rounded-md border border-border/50 bg-secondary/40 px-3 py-2">
             <Text
               class={`text-small leading-[18px] ${entry().state === "failed" ? "text-failed" : "text-muted-foreground"}`}
               style={{ fontFamily: MONO, numberOfLines: 8 }}
@@ -286,7 +285,7 @@ function SessionHeader(props: { session: () => AgentSession }) {
   const bot = () => botById(s().botId);
   return (
     <View class="flex-row items-center gap-2.5">
-      <BotAvatar hue={bot()?.hue ?? 1} mood={moodOf(s().state)} name={bot()?.name} size="sm" />
+      <BotAvatar hue={bot()?.hue ?? 1} name={bot()?.name} botId={bot()?.id} mood={moodOf(s().state)} pixelSize={28} />
       <View class="min-w-0 flex-1 flex-row items-baseline gap-1.5">
         <Text class="shrink-0 text-small font-semibold leading-5 text-foreground">{bot()?.name ?? s().botId}</Text>
         <Text class="min-w-0 truncate text-small leading-5 text-muted-foreground">{bot()?.role ?? ""}</Text>
@@ -313,7 +312,7 @@ function SessionCard(props: { session: () => AgentSession; task: () => Task; ind
   const failed = () => session().state === "failed";
   const enter = riseIn({ delay: waveDelay(props.index, 40), distance: 10, duration: 380 });
   return (
-    <View class="overflow-hidden rounded-[20px] border border-border/60 bg-card" style={enter.style}>
+    <View class="overflow-hidden rounded-lg border border-border/60 bg-card" style={enter.style}>
       <View class="flex-row">
         <View class="min-w-0 flex-1 gap-3 p-4">
           <SessionHeader session={session} />
@@ -379,7 +378,7 @@ function SessionCard(props: { session: () => AgentSession; task: () => Task; ind
 function PendingBlock(props: { task: () => Task }) {
   const task = () => props.task();
   return (
-    <View class="rounded-[20px] border border-approval/25 bg-approval/[0.07] px-5 py-4">
+    <View class="rounded-lg border border-approval/25 bg-approval/[0.07] px-5 py-4">
       <View class="min-w-0 flex-1 gap-2.5">
         <View class="flex-row items-center gap-1.5">
           <Text class="text-small font-semibold text-approval">需要你批准</Text>
@@ -397,7 +396,7 @@ function PendingBlock(props: { task: () => Task }) {
         <View class="flex-row items-center gap-2">
           <Text class="min-w-0 flex-1 text-small text-faint">批准后继续执行挂起的那一步</Text>
           <Button label="拒绝" variant="ghost" size={TAP_SIZE} onPress={() => reject(task().id)} />
-          <Button label="批准" size={TAP_SIZE} onPress={() => approve(task().id)} />
+          <Button variant="primary" label="批准" size={TAP_SIZE} onPress={() => approve(task().id)} />
         </View>
       </View>
     </View>
@@ -417,9 +416,9 @@ function ReplyCard(props: { task: () => Task }) {
     wasCopied = c;
   });
   return (
-    <View class="overflow-hidden rounded-[20px] border border-border/60 bg-card" style={enter.style}>
+    <View class="overflow-hidden rounded-lg border border-border/60 bg-card" style={enter.style}>
       <View class="flex-row items-center gap-2.5 border-b border-border/60 px-4 py-2.5">
-        <BotAvatar hue={router()?.hue ?? 5} mood="idle" name={router()?.name} size="sm" />
+        <BotAvatar hue={router()?.hue ?? 5} name={router()?.name} botId={router()?.id} mood="idle" pixelSize={28} />
         <View class="min-w-0 flex-1 flex-row items-baseline gap-1.5">
           <Text class="shrink-0 text-small font-semibold text-foreground">{router()?.name ?? "中枢"}</Text>
           <Text class="min-w-0 truncate text-small text-muted-foreground">{router()?.role ?? "统一入口"}</Text>
@@ -452,35 +451,25 @@ function ReplyCard(props: { task: () => Task }) {
   );
 }
 
-/** 失败区：原因 + /login 指引 + 再派一次（文档与会话两种模式共用） */
+/** 失败区：一句标题 + 一句原因 + 一行建议 + 再派一次（文档与会话两种模式共用，不露原始 JSON） */
 export function FailureBlock(props: { task: () => Task }) {
   const task = () => props.task();
-  const needsLogin = () => /登录|login/i.test(task().error ?? "");
+  const copy = () => failureCopyOf(task());
   const enter = riseIn({ distance: 10, duration: 360 });
   return (
     <View
       testID={task().cancelled ? "cancelled-block" : undefined}
-      class="gap-3 rounded-[18px] border border-border bg-card p-5"
+      class="gap-3 rounded-lg border border-border bg-card p-5"
       style={enter.style}
     >
       <View class="gap-1.5">
         <View class="flex-row items-center gap-2">
           <View class={`size-2 shrink-0 rounded-full ${task().cancelled ? "bg-faint" : "bg-failed"}`} />
-          <Text class="text-small font-semibold text-foreground">{task().cancelled ? "已取消" : "失败原因"}</Text>
+          <Text class="text-small font-semibold text-foreground">{copy().title}</Text>
         </View>
-        <Text class="min-w-0 text-body leading-[1.7] text-foreground">
-          {task().cancelled ? "这条任务已中止，执行循环与子进程已停止。" : cleanErrorText(task().error)}
-        </Text>
+        <Text class="min-w-0 text-body leading-[1.7] text-foreground">{copy().reason}</Text>
+        <Text class="min-w-0 text-small leading-relaxed text-muted-foreground">{copy().suggestion}</Text>
       </View>
-
-      <If when={needsLogin()}>
-        <View class="flex-row items-center gap-2 rounded-xl border border-border/60 bg-card px-3 py-2.5">
-          <Text class="text-caption text-faint" style={{ fontFamily: MONO }}>$</Text>
-          <Text class="min-w-0 flex-1 text-small leading-relaxed text-muted-foreground">
-            在终端运行 claude 并 /login 后，再派一次这个任务
-          </Text>
-        </View>
-      </If>
 
       <View class="flex-row items-center gap-2.5">
         <Button
@@ -491,7 +480,7 @@ export function FailureBlock(props: { task: () => Task }) {
           disabled={sending()}
           onPress={() => void redispatch(task().id)}
         />
-        <Text class="min-w-0 flex-1 truncate text-small text-faint">作为新任务重新交给 Router</Text>
+        <Text class="min-w-0 flex-1 truncate text-small text-faint">另起新任务执行</Text>
       </View>
     </View>
   );
@@ -501,7 +490,7 @@ function ParticipantChip(props: { bot: () => Bot | undefined }) {
   const bot = () => props.bot();
   return (
     <View class="flex-row items-center gap-1.5 rounded-lg border border-border/60 bg-card py-0.5 pe-2.5 ps-1">
-      <BotAvatar hue={bot()?.hue ?? 1} mood="idle" name={bot()?.name} size="sm" />
+      <BotAvatar hue={bot()?.hue ?? 1} name={bot()?.name} botId={bot()?.id} mood="idle" pixelSize={24} />
       <Text class="text-small font-medium text-foreground">{bot()?.name ?? "助手"}</Text>
       <Text class="text-caption text-faint">{bot()?.role ?? ""}</Text>
     </View>
@@ -557,7 +546,7 @@ export function TaskSession(props: { task: () => Task }) {
       </View>
 
       {/* 你的派活 */}
-      <View class="gap-1.5 rounded-[20px] bg-secondary/55 px-4 py-3.5">
+      <View class="gap-1.5 rounded-lg bg-secondary/55 px-4 py-3.5">
         <View class="flex-row items-center gap-2">
           <Text class="text-small font-semibold text-muted-foreground">你</Text>
           <View class="size-[3px] rounded-full bg-faint/60" />
@@ -587,8 +576,8 @@ export function TaskSession(props: { task: () => Task }) {
         <View class="gap-3">
           <LiveStreamPanel task={task} />
           <If when={thinking()}>
-            <View class="flex-row items-center gap-2.5 rounded-2xl border border-border/60 bg-card px-4 py-3">
-              <BotAvatar hue={router()?.hue ?? 5} mood="working" name={router()?.name} size="sm" />
+            <View class="flex-row items-center gap-2.5 rounded-lg border border-border/60 bg-card px-4 py-3">
+              <BotAvatar hue={router()?.hue ?? 5} name={router()?.name} botId={router()?.id} mood="working" pixelSize={28} />
               <Text class="min-w-0 flex-1 text-small text-muted-foreground">
                 {task().state === "queued" ? "排队中，中枢马上接手…" : "中枢正在统筹各位专员…"}
               </Text>
@@ -610,10 +599,8 @@ export function TaskSession(props: { task: () => Task }) {
         <FailureBlock task={task} />
       </If>
 
-      <View class="flex-row items-center gap-1.5 pt-1">
-        <Text class="text-caption text-faint">会话只列已落盘的记录</Text>
-        <View class="size-[2px] rounded-full bg-faint/60" />
-        <Text class="text-caption text-faint">专员的中间往返不出它的独立上下文</Text>
+      <View class="pt-1">
+        <Text class="text-caption text-faint">会话仅收录已完成消息，执行细节见「过程」</Text>
       </View>
     </View>
   );

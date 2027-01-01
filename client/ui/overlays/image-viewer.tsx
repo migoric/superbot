@@ -76,7 +76,7 @@ export function ImagePreviewDialog(props: {
       }}
       backdropClass="bg-black/55"
       accessibilityLabel="查看图片"
-      class="mx-auto mt-[56px] w-[800px] max-w-[90%] overflow-hidden rounded-2xl border border-border bg-popover p-3"
+      class="mx-auto mt-[56px] w-[800px] max-w-[90%] overflow-hidden rounded-lg border border-border bg-popover p-3"
     >
       <View class="w-full gap-2">
         <View class="flex-row items-center justify-between gap-2 px-1">
@@ -118,7 +118,7 @@ export function ImagePreviewDialog(props: {
           </BaseButton>
         </View>
         <View
-          class="w-full items-center justify-center overflow-hidden rounded-xl bg-secondary/35"
+          class="w-full items-center justify-center overflow-hidden rounded-md bg-secondary/35"
           style={{ height: 470 }}
           onLayout={({ bounds }) => {
             if (bounds.size.width > 0) viewport.set({ width: bounds.size.width, height: 470 });

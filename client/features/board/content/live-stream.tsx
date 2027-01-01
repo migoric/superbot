@@ -312,7 +312,7 @@ export function LiveStreamPanel(props: { task: () => Task }) {
       <If when={showThinkingCard()}>
         <View
           testID="live-thinking-card"
-          class="gap-3 rounded-2xl border border-border/55 bg-secondary/25 px-4 py-3.5"
+          class="gap-3 rounded-lg border border-border/55 bg-secondary/25 px-4 py-3.5"
           style={enter.style}
         >
           <BaseButton
@@ -371,7 +371,7 @@ export function LiveStreamPanel(props: { task: () => Task }) {
       </If>
 
       <If when={showLiveEmptyStatus()}>
-        <View class="flex-row items-center gap-2.5 rounded-xl border border-border/45 bg-secondary/15 px-3.5 py-2.5">
+        <View class="flex-row items-center gap-2.5 rounded-md border border-border/45 bg-secondary/15 px-3.5 py-2.5">
           <View class="size-1.5 rounded-full bg-signal animate-pulse" />
           <Text class="min-w-0 flex-1 truncate text-small text-muted-foreground">{runningStepTitle()}</Text>
           <Text class="shrink-0 text-caption tabular-nums text-faint">实时同步中</Text>
@@ -381,7 +381,7 @@ export function LiveStreamPanel(props: { task: () => Task }) {
       <If when={live() && hasStreamText()}>
         <View
           testID="live-answer-card"
-          class="gap-3 rounded-2xl border border-signal/25 bg-signal/[0.03] px-5 py-4"
+          class="gap-3 rounded-lg border border-signal/25 bg-signal/[0.03] px-5 py-4"
           style={enter.style}
         >
           <View class="flex-row items-center gap-2">

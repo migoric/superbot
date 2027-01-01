@@ -52,7 +52,7 @@ export const edgeNotice = signal<string | null>(null);
 
 /** 当前读到的剪贴板文本与是否作为附件带上 */
 export const edgeClipboardText = signal("");
-export const edgeIncludeClipboard = signal(true);
+export const edgeIncludeClipboard = signal(false); // 默认不附带剪贴板，需用户主动点击附加
 /** 追问上一条已完成任务的上下文（带 contextId 续派给原专员） */
 export const edgeFollowUp = signal<{ contextId: string; botId: string; title: string } | null>(null);
 
@@ -220,6 +220,52 @@ export function dockLayoutFor(visible: Rect): DockLayout {
   };
 }
 
+/** 折叠态原生窗口内边距：上方留给悬停提示气泡，右侧与下方留阴影/波纹余量 */
+export const FOLDED_DOCK_PAD_TOP = 44;
+export const FOLDED_DOCK_PAD_BOTTOM = 16;
+export const FOLDED_DOCK_PAD_RIGHT = 10;
+export const FOLDED_DOCK_W = 128;
+
+export interface EdgeDockFrameSpec {
+  window: Rect;
+  /** 胶囊根节点（CAPSULE_W × CAPSULE_H）在窗口内的左上角坐标 */
+  capsuleLeftInWin: number;
+  capsuleTopInWin: number;
+  cardMounted: boolean;
+}
+
+/**
+ * 原生窗口 frame 随工作台挂载状态切换（修复透明大窗口吞掉主窗口右侧点击的问题）：
+ * - 工作台未挂载：原生窗口收缩到只包胶囊 + 上方悬停提示气泡（128×218），不再向屏幕内侧伸出约 500px 隐形挡板；
+ * - 工作台挂载：恢复完整 dock 窗口；
+ * - 两种状态下胶囊在屏幕上的位置严格一致。
+ */
+export function edgeDockFrameFor(visible: Rect, cardMounted: boolean): EdgeDockFrameSpec {
+  const l = dockLayoutFor(visible);
+  const win = l.window;
+  // 展开态槽位：marginTop = capCenterY - 86，槽位高 172，胶囊高 CAPSULE_H，垂直居中 => 胶囊顶偏移 capCenterY - 79
+  const capTopInWin = l.capCenterY - 86 + Math.round((172 - CAPSULE_H) / 2);
+  const capRightScreenX = win.x + win.width;
+  const capTopScreenY = win.y + capTopInWin;
+  if (cardMounted) {
+    return {
+      window: win,
+      capsuleLeftInWin: win.width - CAPSULE_W,
+      capsuleTopInWin: capTopInWin,
+      cardMounted: true,
+    };
+  }
+  const foldedH = FOLDED_DOCK_PAD_TOP + CAPSULE_H + FOLDED_DOCK_PAD_BOTTOM;
+  const fx = Math.round(capRightScreenX - (FOLDED_DOCK_W - FOLDED_DOCK_PAD_RIGHT));
+  const fy = Math.round(capTopScreenY - FOLDED_DOCK_PAD_TOP);
+  return {
+    window: { x: fx, y: fy, width: FOLDED_DOCK_W, height: foldedH },
+    capsuleLeftInWin: FOLDED_DOCK_W - FOLDED_DOCK_PAD_RIGHT - CAPSULE_W,
+    capsuleTopInWin: FOLDED_DOCK_PAD_TOP,
+    cardMounted: false,
+  };
+}
+
 /** 最近完成的未归档任务（有产出文本，按完成时间新的在前） */
 export function pickEdgeDoneTasks(tasks: readonly Task[], limit = 2): Task[] {
   return tasks
@@ -248,12 +294,10 @@ export interface CardHeightInput {
  * 估算工作台卡片紧凑高度：高度贴合实际内容，空闲时约 420px（不再留半屏黑洞），任务多时封顶滚动。
  */
 export function estimateCardHeight(input: CardHeightInput, maxHeight = 680): number {
-  let h = 254; // 头部 60 + 输入框 108 + 起手式与底部 114 + 边距
-  if (input.hasFollowUp) h += 34;
-  if (input.runningCount > 0) h += 32 + Math.min(3, input.runningCount) * 92;
-  else h += 26; // 一行轻提示
-  if (input.approvalCount > 0) h += 32 + Math.min(4, input.approvalCount) * 116;
-  if (input.doneCount > 0) h += 32 + Math.min(2, input.doneCount) * 66;
-  h += input.runningCount > 0 || input.approvalCount > 0 ? 0 : 0;
-  return Math.round(Math.min(maxHeight, Math.max(320, h)));
+  let h = 250; // 头部 52 + 输入框 98 + 起手式 46 + 底部提示行 40 + 留白
+  if (input.hasFollowUp) h += 38;
+  if (input.approvalCount > 0) h += Math.min(4, input.approvalCount) * 112 + 8;
+  if (input.runningCount > 0) h += Math.min(3, input.runningCount) * 112 + 8;
+  if (input.doneCount > 0) h += 38 + Math.min(4, input.doneCount) * 56;
+  return Math.round(Math.min(maxHeight, Math.max(300, h)));
 }

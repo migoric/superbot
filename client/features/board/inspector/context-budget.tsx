@@ -34,7 +34,7 @@ export function ContextBudgetCard(props: { task: () => Task }) {
       .finally(() => busy.set(false));
   };
   return (
-    <View testID="context-budget-card" class="gap-2 rounded-2xl border border-border/60 bg-secondary/20 p-3.5">
+    <View testID="context-budget-card" class="gap-2 rounded-lg border border-border/60 bg-secondary/20 p-3.5">
       <View class="flex-row items-center justify-between gap-2">
         <Text class="text-small font-semibold text-foreground">上下文与 token 预算</Text>
         <Button

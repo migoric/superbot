@@ -1,5 +1,5 @@
 import { Text, View, type AnimatedNode } from "nsh";
-import { Button as BaseButton, Menu, MenuItem, MenuSeparator, Tab, Tabs } from "nsh/base";
+import { Button as BaseButton, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { Button } from "../../../ui/controls/button";
 import { Icon } from "../../../ui/icon";
 import { MONO } from "../../../ui/foundation/type";
@@ -37,7 +37,7 @@ import { exportBusy, exportMarkdownFile } from "./result";
 import { copyText } from "../views/session";
 
 const MORE_MENU_POPUP =
-  "min-w-[200px] origin-top-right rounded-[12px] border border-border/60 bg-popover/95 p-1.5 shadow-xl transition-[opacity,transform] duration-150 ease-out";
+  "min-w-[200px] origin-top-right rounded-md border border-border/60 bg-popover/95 p-1.5 shadow-xl transition-[opacity,transform] duration-150 ease-out";
 const MORE_MENU_START = "opacity-0 -translate-y-1 scale-[0.98]";
 const MORE_MENU_END = "opacity-0 scale-[0.98]";
 const MORE_MENU_ITEM =
@@ -112,61 +112,34 @@ export function DetailTopBar(props: {
           </View>
         </View>
 
-        <Tabs
-          orientation="horizontal"
-          accessibilityLabel="详情分段"
-          class="h-8 shrink-0 flex-row items-center rounded-[8px] bg-secondary p-0.5"
-          indicatorClass="inset-y-0.5 rounded-md bg-card"
-          indicatorStyle={{ boxShadow: "0 1px 2px rgba(22, 28, 25, 0.08)" }}
-        >
-          <Tab
+        {/* 结果 / 过程为一镜到底文档的页内章节跳转，会话为独立视图切换：三者同级同容器同形态 */}
+        <View class="h-8 shrink-0 flex-row items-center gap-0.5 rounded-md bg-secondary/80 p-0.5">
+          <BaseButton
             testID="detail-mode-doc"
-            selected={detailMode() === "doc" && detailTab() === "result"}
             onPress={() => props.onJumpTab("result")}
-            class="h-7 flex-row items-center justify-center rounded-md px-2.5"
+            class={`h-7 flex-row items-center justify-center rounded-sm px-2.5 ${detailMode() === "doc" && detailTab() === "result" ? "bg-card" : "hover:bg-card/50"}`}
           >
             <Text class={`text-caption leading-4 ${detailMode() === "doc" && detailTab() === "result" ? "font-semibold text-foreground" : "text-muted-foreground"}`}>结果</Text>
-          </Tab>
-          <Tab
+          </BaseButton>
+          <BaseButton
             testID="detail-tab-process"
-            selected={detailMode() === "doc" && detailTab() === "process"}
             onPress={() => props.onJumpTab("process")}
-            class="h-7 flex-row items-center justify-center rounded-md px-2.5"
+            class={`h-7 flex-row items-center justify-center rounded-sm px-2.5 ${detailMode() === "doc" && detailTab() === "process" ? "bg-card" : "hover:bg-card/50"}`}
           >
             <Text class={`text-caption leading-4 ${detailMode() === "doc" && detailTab() === "process" ? "font-semibold text-foreground" : "text-muted-foreground"}`}>过程</Text>
-          </Tab>
-          <Tab
-            testID="detail-tab-changes"
-            selected={detailMode() === "doc" && detailTab() === "changes"}
-            onPress={() => props.onJumpTab("changes")}
-            class="h-7 flex-row items-center justify-center rounded-md px-2.5"
+          </BaseButton>
+          <BaseButton
+            testID="detail-mode-session"
+            accessibilityLabel="多专员会话流"
+            tooltip={<HintTooltip text="多专员会话流" placement="bottom" />}
+            onPress={() => {
+              setDetailMode(detailMode() === "session" ? "doc" : "session");
+            }}
+            class={`h-7 flex-row items-center justify-center rounded-sm px-2.5 ${detailMode() === "session" ? "bg-card" : "hover:bg-card/50"}`}
           >
-            <Text class={`text-caption leading-4 ${detailMode() === "doc" && detailTab() === "changes" ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
-              变更
-            </Text>
-          </Tab>
-          <Tab
-            testID="detail-tab-collab"
-            selected={detailMode() === "doc" && detailTab() === "collab"}
-            onPress={() => props.onJumpTab("collab")}
-            class="h-7 flex-row items-center justify-center rounded-md px-2.5"
-          >
-            <Text class={`text-caption leading-4 ${detailMode() === "doc" && detailTab() === "collab" ? "font-semibold text-foreground" : "text-muted-foreground"}`}>协作</Text>
-          </Tab>
-        </Tabs>
-
-        <BaseButton
-          testID="detail-mode-session"
-          accessibilityLabel="多专员会话流"
-          tooltip={<HintTooltip text="多专员会话流" placement="bottom" />}
-          onPress={() => {
-            setDetailMode(detailMode() === "session" ? "doc" : "session");
-          }}
-          class={`h-8 shrink-0 flex-row items-center gap-1 rounded-[8px] px-2 transition-colors ${detailMode() === "session" ? "bg-selected" : "hover:bg-secondary"}`}
-        >
-          <Icon name="breeze-orbit" class={`size-3.5 ${detailMode() === "session" ? "tint-primary" : "tint-muted-foreground"}`} />
-          <Text class={`text-caption leading-4 ${detailMode() === "session" ? "font-semibold text-foreground" : "text-muted-foreground"}`}>会话</Text>
-        </BaseButton>
+            <Text class={`text-caption leading-4 ${detailMode() === "session" ? "font-semibold text-foreground" : "text-muted-foreground"}`}>会话</Text>
+          </BaseButton>
+        </View>
 
         <If when={isTaskActive(task()) && !isViewer()}>
           <Button
@@ -189,13 +162,22 @@ export function DetailTopBar(props: {
             <BaseButton
               testID="task-more"
               accessibilityLabel="更多任务操作"
-              class="size-8 shrink-0 flex-row items-center justify-center rounded-[8px] hover:bg-secondary"
+              class="size-8 shrink-0 flex-row items-center justify-center rounded-sm hover:bg-secondary"
               style={{ transitionTimingFunction: CSS_SPRING.press }}
             >
               <Icon name="breeze-more" class="size-4 tint-foreground" />
             </BaseButton>
           }
         >
+          <MenuItem testID="more-tab-changes" class={MORE_MENU_ITEM} onSelect={() => props.onJumpTab("changes")}>
+            <Icon name="breeze-grid" class="size-3.5 tint-muted-foreground" />
+            <Text>查看变更</Text>
+          </MenuItem>
+          <MenuItem testID="more-tab-collab" class={MORE_MENU_ITEM} onSelect={() => props.onJumpTab("collab")}>
+            <Icon name="role-bot" class="size-3.5 tint-muted-foreground" />
+            <Text>协作记录</Text>
+          </MenuItem>
+          <MenuSeparator class="mx-2 my-1 h-px bg-border/70" />
           <If when={task().state === "needs_approval" && canApproveTask(task())}>
             <MenuItem testID="more-approve" class={MORE_MENU_ITEM} onSelect={() => onMoreSelect({ id: "approve" })}>
               <Icon name="check" class="size-3.5 tint-foreground" />

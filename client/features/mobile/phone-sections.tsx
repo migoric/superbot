@@ -60,7 +60,7 @@ function PhoneBotsGrid() {
         <View class="pb-4">
           <View class="flex-row items-end justify-between px-5 pt-3 pb-3">
             <View>
-              <Text class="text-[28px] font-bold tracking-tight text-foreground">专员</Text>
+              <Text class="text-hero font-bold tracking-tight text-foreground">专员</Text>
               <Text class="mt-1 text-caption text-muted-foreground">点卡片看档案、规矩与派活</Text>
             </View>
             <View class="flex-row items-center gap-2">
@@ -92,14 +92,14 @@ function PhoneBotsGrid() {
                     hapticSelection();
                     phoneBotProfileId.set(b().id);
                   }}
-                  class="flex-col items-start justify-start gap-2.5 rounded-[20px] border border-border/50 bg-card p-3.5"
+                  class="flex-col items-start justify-start gap-2.5 rounded-lg border border-border/50 bg-card p-3.5"
                   style={{ width: cardW(), boxShadow: SHADOW_CARD }}
                 >
                   <View class="min-h-[40px] w-full flex-row items-start justify-between">
                     <BotAvatar botId={b().id} name={b().name} hue={b().hue} mood={activeFor(b().id) > 0 ? "working" : "idle"} size="md" />
                     <If when={activeFor(b().id) > 0}>
                       <View class="rounded-full bg-primary/10 px-2 py-0.5">
-                        <Text class="text-[10px] font-semibold text-primary">{`${activeFor(b().id)} 在跑`}</Text>
+                        <Text class="text-caption font-semibold text-primary">{`${activeFor(b().id)} 在跑`}</Text>
                       </View>
                     </If>
                   </View>
@@ -107,7 +107,7 @@ function PhoneBotsGrid() {
                     <Text class="text-body font-semibold text-foreground">{b().name}</Text>
                     <Text class="text-caption text-muted-foreground line-clamp-1">{b().role}</Text>
                     <If when={(b().rules?.length ?? 0) > 0}>
-                      <Text class="mt-0.5 text-[11px] text-faint">{`${b().rules?.length ?? 0} 条长期规矩`}</Text>
+                      <Text class="mt-0.5 text-caption text-faint">{`${b().rules?.length ?? 0} 条长期规矩`}</Text>
                     </If>
                   </View>
                 </BaseButton>

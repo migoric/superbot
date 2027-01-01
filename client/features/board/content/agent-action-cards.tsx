@@ -44,7 +44,7 @@ export function AgentActionCards(props: { task: () => Task; markdown: string | n
           {(card, idx) => (
             <View
               testID={`agent-decision-card-${idx()}`}
-              class="w-full flex-col gap-2.5 rounded-2xl border border-signal/25 bg-signal/[0.04] p-4"
+              class="w-full flex-col gap-2.5 rounded-lg border border-signal/25 bg-signal/[0.04] p-4"
             >
               <View class="flex-row items-center justify-between gap-2">
                 <Text class="text-caption font-semibold text-signal-ink">方案拍板</Text>
@@ -62,7 +62,7 @@ export function AgentActionCards(props: { task: () => Task; markdown: string | n
                     <BaseButton
                       testID={`agent-card-${idx()}-opt-${opt().id}`}
                       onPress={() => void runOption(idx(), opt().id)}
-                      class="w-full flex-row items-center justify-between gap-3 rounded-xl border border-border/60 bg-card px-3 py-2.5 text-left transition-colors hover:border-signal/40 hover:bg-secondary/40"
+                      class="w-full flex-row items-center justify-between gap-3 rounded-md border border-border/60 bg-card px-3 py-2.5 text-left transition-colors hover:border-signal/40 hover:bg-secondary/40"
                     >
                       <View class="min-w-0 flex-1 flex-col gap-0.5">
                         <Text class="text-small font-medium text-foreground">{opt().label}</Text>

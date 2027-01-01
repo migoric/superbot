@@ -248,10 +248,10 @@ export function CollabTab() {
   };
 
   const AVATAR_COLORS: Array<[string, string]> = [
-    ["#e3f1ec", "#0b7f6b"],
-    ["#e6eefb", "#2f6aa8"],
-    ["#fbeedd", "#9c5a13"],
-    ["#efe8f8", "#6b46a8"],
+    ["bg-tone-teal-bg", "text-tone-teal-ink"],
+    ["bg-tone-blue-bg", "text-tone-blue-ink"],
+    ["bg-tone-apricot-bg", "text-tone-apricot-ink"],
+    ["bg-tone-lilac-bg", "text-tone-lilac-ink"],
   ];
   const avatarColor = (name: string, host?: boolean): [string, string] => {
     if (host) return AVATAR_COLORS[0]!;
@@ -268,7 +268,7 @@ export function CollabTab() {
   return (
     <View testID="collab-tab" class="gap-3.5 px-5 py-4">
       <If when={collabLoadError() !== null}>
-        <View class="rounded-[10px] border border-approval/30 bg-approval/[0.06] px-3.5 py-2">
+        <View class="rounded-sm border border-approval/30 bg-approval/[0.06] px-3.5 py-2">
           <Text class="text-caption text-muted-foreground">协作状态暂未同步：{collabLoadError()}</Text>
         </View>
       </If>
@@ -388,8 +388,8 @@ export function CollabTab() {
                   <View testID={`collab-member-row-${m().id}`} class="border-t border-border/40">
                     <View class="min-h-[50px] flex-row items-center justify-between gap-3 px-3.5 py-2">
                       <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
-                        <View class="size-7 shrink-0 items-center justify-center rounded-full" style={{ backgroundColor: bg }}>
-                          <Text class="text-small font-semibold" style={{ color: fg }}>{m().name.slice(0, 1)}</Text>
+                        <View class={`size-7 shrink-0 items-center justify-center rounded-full ${bg}`}>
+                          <Text class={`text-small font-semibold ${fg}`}>{m().name.slice(0, 1)}</Text>
                         </View>
                         <View class="min-w-0 flex-1 gap-0.5">
                           <View class="flex-row items-center gap-1.5">
@@ -420,7 +420,7 @@ export function CollabTab() {
                             placement="bottom"
                             align="end"
                             offset={4}
-                            popupClass="min-w-[168px] rounded-[10px] border border-border/70 bg-popover p-1 shadow-xl"
+                            popupClass="min-w-[168px] rounded-sm border border-border/70 bg-popover p-1 shadow-xl"
                             trigger={
                               <BaseButton testID={`collab-member-more-${m().id}`} accessibilityLabel={`${m().name} 更多操作`} class="size-7 items-center justify-center rounded-md hover:bg-secondary">
                                 <Icon name="breeze-more" class="size-4 tint-muted-foreground" />
@@ -475,7 +475,7 @@ export function CollabTab() {
                     <If when={renamingId() === m().id}>
                       <View class="flex-row items-center gap-2 border-t border-border/40 bg-secondary/20 px-3.5 py-2">
                         <Input testID={`collab-member-rename-input-${m().id}`} value={renameDraft()} onChange={({ value }) => renameDraft.set(value)} onSubmit={() => void saveRename(m())} submitBehavior="submit" class={FIELD} />
-                        <Button testID={`collab-member-rename-save-${m().id}`} label="保存名字" size="sm" disabled={collabBusy() || !renameDraft().trim()} onPress={() => void saveRename(m())} />
+                        <Button variant="primary" testID={`collab-member-rename-save-${m().id}`} label="保存名字" size="sm" disabled={collabBusy() || !renameDraft().trim()} onPress={() => void saveRename(m())} />
                         <Button label="取消" variant="ghost" size="sm" onPress={() => renamingId.set(null)} />
                       </View>
                     </If>
@@ -572,7 +572,7 @@ export function CollabTab() {
                       placement="bottom"
                       align="end"
                       offset={4}
-                      popupClass="min-w-[140px] rounded-[10px] border border-border/70 bg-popover p-1 shadow-xl"
+                      popupClass="min-w-[140px] rounded-sm border border-border/70 bg-popover p-1 shadow-xl"
                       trigger={
                         <BaseButton testID={`collab-space-more-${sp().id}`} accessibilityLabel={`${sp().name} 更多操作`} class="size-7 items-center justify-center rounded-md hover:bg-secondary">
                           <Icon name="breeze-more" class="size-4 tint-muted-foreground" />
@@ -601,7 +601,7 @@ export function CollabTab() {
               <If when={renamingSpaceId() === sp().id && isCollabOwner()}>
                 <View class="flex-row items-center gap-2 border-t border-border/40 bg-secondary/20 px-3.5 py-2">
                   <Input testID={`collab-space-rename-input-${sp().id}`} value={spaceRenameDraft()} onChange={({ value }) => spaceRenameDraft.set(value)} class={FIELD} />
-                  <Button testID={`collab-space-rename-save-${sp().id}`} label="保存名称" size="sm" onPress={() => { void saveSpaceAction(sp().id, { name: spaceRenameDraft() }).then((ok) => { if (ok) renamingSpaceId.set(null); }); }} />
+                  <Button variant="primary" testID={`collab-space-rename-save-${sp().id}`} label="保存名称" size="sm" onPress={() => { void saveSpaceAction(sp().id, { name: spaceRenameDraft() }).then((ok) => { if (ok) renamingSpaceId.set(null); }); }} />
                 </View>
               </If>
             </View>
@@ -649,7 +649,7 @@ export function CollabTab() {
                 onSelect={(id) => policy.set(id as ApprovalPolicy)}
               />
               <View class="flex-1" />
-              <Button testID="collab-space-save" label={collabBusy() ? "保存中…" : "保存设置"} size="sm" disabled={collabBusy() || !spaceName().trim() || !ownerName().trim()} onPress={() => void saveCollabWorkspace({ name: spaceName(), ownerName: ownerName(), approvalPolicy: policy() })} />
+              <Button variant="primary" testID="collab-space-save" label={collabBusy() ? "保存中…" : "保存设置"} size="sm" disabled={collabBusy() || !spaceName().trim() || !ownerName().trim()} onPress={() => void saveCollabWorkspace({ name: spaceName(), ownerName: ownerName(), approvalPolicy: policy() })} />
             </View>
           </View>
         </If>

@@ -60,26 +60,26 @@ export function Rail() {
                   if (!active()) hapticSelection();
                   item().go();
                 }}
-                class={`mx-2.5 h-[50px] flex-col items-center justify-center gap-1 rounded-[10px] transition-colors duration-200 active:scale-95 ${
-                  active() ? "bg-[#dce7e0]" : "hover:bg-black/[0.04]"
+                class={`mx-2.5 h-[50px] flex-col items-center justify-center gap-1 rounded-sm transition-colors duration-200 active:scale-95 ${
+                  active() ? "bg-card" : "hover:bg-black/[0.04]"
                 }`}
                 style={{ transitionTimingFunction: CSS_SPRING.press }}
               >
                 <View class="relative">
-                  <ToggleIcon name={item().icon} on={active} size="size-[19px]" activeTint="tint-primary" inactiveTint="tint-muted-foreground" />
+                  <ToggleIcon name={item().icon} on={active} size="size-5" activeTint="tint-primary" inactiveTint="tint-foreground/70" />
                   <If when={item().id === "governance" && pendingMemoryCount() > 0}>
                     <View
                       testID="nav-governance-pending-badge"
                       class="absolute -right-2.5 -top-1.5 h-[15px] min-w-[15px] items-center justify-center rounded-full border border-approval/40 bg-approval/15 px-1"
                     >
-                      <Text class="text-[9px] font-semibold leading-[13px] text-approval">
+                      <Text class="text-caption font-semibold leading-[13px] text-approval">
                         {pendingMemoryCount() > 99 ? "99+" : String(pendingMemoryCount())}
                       </Text>
                     </View>
                   </If>
                 </View>
                 <Text
-                  class={`text-[11px] leading-4 ${
+                  class={`text-caption leading-4 ${
                     active() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"
                   }`}
                 >
@@ -96,24 +96,24 @@ export function Rail() {
           testID="open-palette-side"
           accessibilityLabel="命令面板"
           onPress={() => openPalette()}
-          class="h-10 w-[60px] flex-col items-center justify-center gap-0.5 rounded-xl transition-colors duration-150 hover:bg-foreground/[0.05] active:scale-95"
+          class="h-10 w-[60px] flex-col items-center justify-center gap-0.5 rounded-md transition-colors duration-150 hover:bg-foreground/[0.05] active:scale-95"
         >
           <Icon name="breeze-command" class="size-[15px] tint-muted-foreground" />
-          <Text class="text-[11px] leading-3 text-muted-foreground">命令</Text>
+          <Text class="text-caption leading-3 text-muted-foreground">命令</Text>
         </BaseButton>
         <BaseButton
           testID="open-settings-side"
           accessibilityLabel="设置"
           onPress={() => openSettings()}
-          class="h-10 w-[60px] flex-col items-center justify-center gap-0.5 rounded-xl transition-colors duration-150 hover:bg-foreground/[0.05] active:scale-95"
+          class="h-10 w-[60px] flex-col items-center justify-center gap-0.5 rounded-md transition-colors duration-150 hover:bg-foreground/[0.05] active:scale-95"
         >
           <Icon name="breeze-settings" class="size-4 tint-muted-foreground" />
-          <Text class="text-[11px] leading-3 text-muted-foreground">设置</Text>
+          <Text class="text-caption leading-3 text-muted-foreground">设置</Text>
         </BaseButton>
 
         <View class="mt-1.5 flex-row items-center gap-1.5" accessibilityLabel="连接状态">
           <View class={`size-1.5 rounded-full ${dotClass()}`} />
-          <Text class="text-[11px] leading-3 text-muted-foreground">
+          <Text class="text-caption leading-3 text-muted-foreground">
             {connection() === "online" ? "在线" : connection() === "offline" ? "离线" : "连接中"}
           </Text>
         </View>

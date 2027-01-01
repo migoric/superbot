@@ -61,6 +61,7 @@ import {
   tick,
   view,
 } from "./features/state/store";
+import { surfaceAtmosphere } from "./ui/foundation/atmosphere";
 
 /**
  * SuperBot —— 一个入口派活，superdesk 在背后分派给一群 bot。
@@ -94,7 +95,7 @@ function OfflineBanner() {
   return (
     <View
       testID="offline-banner"
-      class={`mx-5 mb-2 shrink-0 gap-1.5 rounded-xl border px-3.5 py-2 ${
+      class={`mx-5 mb-2 shrink-0 gap-1.5 rounded-md border px-3.5 py-2 ${
         busy() ? "border-primary/25 bg-primary/[0.07]" : "border-destructive/20 bg-destructive/[0.07]"
       }`}
     >
@@ -129,26 +130,26 @@ function OfflineBanner() {
 
 function AuthErrorBanner() {
   return (
-    <View testID="auth-error-banner" class="mx-5 mb-2 shrink-0 flex-row items-center gap-3 rounded-xl border border-approval/30 bg-approval/[0.08] px-3.5 py-2.5">
+    <View testID="auth-error-banner" class="mx-5 mb-2 shrink-0 flex-row items-center gap-3 rounded-md border border-approval/30 bg-approval/[0.08] px-3.5 py-2.5">
       <View class="size-2 shrink-0 rounded-full bg-approval" />
       <View class="min-w-0 flex-1 gap-0.5">
         <Text class="text-small font-medium text-foreground">访问凭据已失效或权限不足（服务在线）</Text>
         <Text class="text-caption text-muted-foreground">成员令牌可能已被轮换或停用，请到「通用 → 访问密钥」重新粘贴负责人发给你的令牌。</Text>
       </View>
-      <Button testID="auth-error-open-settings" label="重新填写凭据" size="sm" onPress={() => openSettings("general")} />
+      <Button variant="primary" testID="auth-error-open-settings" label="重新填写凭据" size="sm" onPress={() => openSettings("general")} />
     </View>
   );
 }
 
 function RouterSetupBanner() {
   return (
-    <View testID="router-setup-banner" class="mx-5 mb-2 shrink-0 flex-row items-center gap-3 rounded-xl border border-primary/20 bg-primary/[0.06] px-3.5 py-2.5">
+    <View testID="router-setup-banner" class="mx-5 mb-2 shrink-0 flex-row items-center gap-3 rounded-md border border-primary/20 bg-primary/[0.06] px-3.5 py-2.5">
       <View class="size-2 shrink-0 rounded-full bg-primary" />
       <View class="min-w-0 flex-1 gap-0.5">
         <Text class="text-small font-medium text-foreground">先配置派活大脑，再开始第一项任务</Text>
         <Text class="text-caption text-muted-foreground">填写主模型 API Key，测试通过后即可使用；密钥只保存在本机。</Text>
       </View>
-      <Button testID="router-setup-open" label="配置主模型" size="sm" onPress={() => openSettings("model")} />
+      <Button variant="primary" testID="router-setup-open" label="配置主模型" size="sm" onPress={() => openSettings("model")} />
     </View>
   );
 }
@@ -173,32 +174,22 @@ function ContextAction(props: {
   label: string;
   onPress: () => void;
   kind?: "plain" | "outline" | "primary";
+  accessibilityLabel?: string;
 }) {
   const kind = () => props.kind ?? "plain";
+  const variant = () => (kind() === "primary" ? "primary" : kind() === "outline" ? "secondary" : "ghost");
   return (
-    <BaseButton
+    <Button
       testID={props.testID}
+      accessibilityLabel={props.accessibilityLabel}
+      variant={variant()}
+      size="sm"
+      label={props.label}
       onPress={() => {
         if (kind() === "primary") hapticImpact("medium");
         props.onPress();
       }}
-      class={`h-8 flex-row items-center justify-center px-3.5 transition-all ${
-        kind() === "primary"
-          ? "rounded-[8px] bg-primary hover:opacity-95"
-          : kind() === "outline"
-            ? "rounded-[8px] border border-border/80 bg-card hover:bg-secondary/70"
-            : "rounded-[8px] hover:bg-foreground/[0.05]"
-      }`}
-      style={{ transitionTimingFunction: CSS_SPRING.press }}
-    >
-      <Text
-        class={`text-small font-medium ${
-          kind() === "primary" ? "text-primary-foreground" : kind() === "plain" ? "text-muted-foreground" : "text-foreground"
-        }`}
-      >
-        {props.label}
-      </Text>
-    </BaseButton>
+    />
   );
 }
 
@@ -215,16 +206,13 @@ function ContextBar() {
       <If when={view() === "hive" || view() === "tasks" || view() === "now"}>
         <ContextAction testID="bot-new" label="新专员" kind="outline" onPress={() => openBotForm()} />
       </If>
-      <If when={view() === "tasks"} else={<ContextAction testID="quick-open-top" label="快捷派活" kind="primary" onPress={() => openQuick()} />}>
-        <BaseButton
-          testID="quick-open-top"
-          accessibilityLabel="快捷派活（⇧⌘Space）"
-          onPress={() => openQuick()}
-          class="size-8 flex-row items-center justify-center rounded-[8px] transition-transform hover:bg-secondary active:scale-95"
-        >
-          <Icon name="zap" class="size-4 tint-muted-foreground" />
-        </BaseButton>
-      </If>
+      <ContextAction
+        testID="quick-open-top"
+        label="快捷派活"
+        kind="primary"
+        accessibilityLabel="快捷派活（⇧⌘Space）"
+        onPress={() => openQuick()}
+      />
     </TitleBar>
   );
 }
@@ -256,7 +244,7 @@ function TasksWorkspace() {
   return (
     <View
       testID="tasks-workspace"
-      class="min-h-0 flex-1 flex-row bg-card"
+      class="min-h-0 flex-1 flex-row bg-background"
       onLayout={(e) => {
         const w = e.bounds.size.width;
         if (w > 0 && Math.abs(wsW() - w) > 0.5) wsW.set(w);
@@ -276,16 +264,16 @@ function TasksWorkspace() {
         }}
       >
         <ResizablePanel size={leftW()} minSize={284} maxSize={420} fixed class="h-full">
-          <View testID="task-list-pane" class="h-full w-full flex-col bg-card">
+          <View testID="task-list-pane" class="h-full w-full flex-col bg-background">
             <Composer compact />
             <Toolbar />
             <TaskList />
             <View class="shrink-0 gap-1 border-t border-border/50 px-2.5 py-2">
               <View class="flex-row items-center justify-between px-1.5">
-                <Text class="text-[10px] leading-3 text-faint">按专员筛选</Text>
+                <Text class="text-caption leading-3 text-faint">按专员筛选</Text>
                 <If when={botFilter() !== null}>
                   <BaseButton testID="roster-filter-clear" onPress={() => botFilter.set(null)} class="h-4 px-1">
-                    <Text class="text-[10px] leading-3 text-primary">取消筛选</Text>
+                    <Text class="text-caption leading-3 text-primary">取消筛选</Text>
                   </BaseButton>
                 </If>
               </View>
@@ -298,7 +286,7 @@ function TasksWorkspace() {
                         placement="top"
                         offset={8}
                         openDelay={350}
-                        popupClass="w-56 rounded-[12px] border border-border bg-popover p-3"
+                        popupClass="w-56 rounded-md border border-border bg-popover p-3"
                         trigger={
                           <BaseButton
                             testID={`roster-filter-${b().id}`}
@@ -312,7 +300,7 @@ function TasksWorkspace() {
                             style={{ transitionTimingFunction: CSS_SPRING.press }}
                           >
                             <BotAvatar hue={b().hue} mood="idle" name={b().name} botId={b().id} pixelSize={16} />
-                            <Text class={`text-[11px] leading-4 ${active() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
+                            <Text class={`text-caption leading-4 ${active() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
                               {b().name}
                             </Text>
                           </BaseButton>
@@ -471,7 +459,7 @@ function DesktopApp() {
   });
 
   return (
-    <View class="relative flex-1 flex-row bg-background">
+    <View class="relative flex-1 flex-row bg-background" style={{ backgroundImage: surfaceAtmosphere() }}>
       <Rail />
       <View class="relative min-w-0 flex-1 flex-col">
         <ContextBar />

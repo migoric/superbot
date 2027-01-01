@@ -3,6 +3,7 @@ import { Button as BaseButton } from "nsh/base";
 import { Icon, type IconName } from "../icon";
 import { hapticImpact } from "../foundation/native";
 import { GLASS_SIZE, SPRING } from "./tokens";
+import { SHADOW_PRIMARY_BTN, SHADOW_SECONDARY_BTN } from "../../ui/foundation/atmosphere";
 
 /**
  * 按钮体系（v32「清风」）：
@@ -39,13 +40,13 @@ export function GlassButton(props: {
   icon?: IconName;
   iconClass?: string;
 }) {
-  const variant = () => props.variant ?? "primary";
+  const variant = () => props.variant ?? "secondary";
   const size = () => props.size ?? "md";
   const disabled = () => props.disabled ?? false;
   const shadow = () => {
     if (disabled()) return "none";
-    if (variant() === "primary") return "0 1px 2px rgba(15, 35, 28, 0.14), inset 0 1px 0 rgba(255,255,255,0.14)";
-    if (variant() === "secondary") return "0 1px 2px rgba(22, 28, 25, 0.04)";
+    if (variant() === "primary") return SHADOW_PRIMARY_BTN;
+    if (variant() === "secondary") return SHADOW_SECONDARY_BTN;
     return "none";
   };
   return (

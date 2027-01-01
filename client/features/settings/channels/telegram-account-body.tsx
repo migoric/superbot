@@ -128,7 +128,7 @@ export function TelegramAccountBody() {
           <View testID="telegram-qr-panel" class="items-center gap-2.5 border-t border-border/40 bg-secondary/20 px-3.5 py-4">
             <If when={qrStatus() === "waiting" || qrStatus() === "connecting"}>
               <If when={telegramView()?.qr.matrix.length ? true : false}>
-                <View class="rounded-xl p-2" style={{ backgroundColor: "#ffffff" }}>
+                <View class="rounded-md p-2" style={{ backgroundColor: "#ffffff" }}>
                   <Canvas
                     testID="telegram-qr-canvas"
                     style={{ width: 176, height: 176 }}
@@ -180,7 +180,7 @@ export function TelegramAccountBody() {
                 </Text>
               </View>
               <View class="flex-row items-center gap-2">
-                <Button
+                <Button variant="primary"
                   testID="telegram-qr-password-submit"
                   label={telegramPasswordSubmitting() ? "校验中…" : "确认登录"}
                   size="sm"
@@ -299,7 +299,7 @@ export function TelegramAccountBody() {
 
         <View class="flex-row items-center justify-end gap-2 border-t border-border/40 px-3.5 py-2">
           {telegramDirty() ? <Text class="text-caption text-muted-foreground">未保存</Text> : null}
-          <Button testID="telegram-save" label={telegramSaving() ? "保存中…" : "保存配置"} size="sm" disabled={telegramSaving()} onPress={() => void saveTelegramSettings()} />
+          <Button variant="primary" testID="telegram-save" label={telegramSaving() ? "保存中…" : "保存配置"} size="sm" disabled={telegramSaving()} onPress={() => void saveTelegramSettings()} />
         </View>
 
         <If when={telegramMsg() !== null}>

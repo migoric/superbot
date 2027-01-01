@@ -1,10 +1,10 @@
-import { createMotion, Text, View, signal } from "nsh";
+import { createMotion, Text, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Icon } from "../../../ui/icon";
 import { CSS_SPRING } from "../../../ui/foundation/motion";
 import { hapticSelection } from "../../../ui/foundation/native";
 import { HintTooltip } from "../../../ui/overlays/tooltip";
-import { archivingFailed, archiveFailedTasks, botFilter, collabState, filter, isViewer, query, refresh, searchRef, setFilter, tasks, visibleTasks, type FilterId } from "../../state/store";
+import { botFilter, collabState, filter, query, refresh, searchRef, setFilter, tasks, visibleTasks, type FilterId } from "../../state/store";
 import { onlyMine } from "./task-list";
 
 /**
@@ -26,9 +26,6 @@ export function Toolbar() {
     return visibleTasks().filter((t) => (t.collab?.assigneeId ?? null) === myId).length;
   };
   const spin = createMotion({});
-  const confirmArchive = signal(false);
-  let confirmTimer: ReturnType<typeof setTimeout> | null = null;
-  const failedCount = () => tasks().filter((t) => t.state === "failed" && !t.archived).length;
   const count = () => {
     const n = onlyMine() ? listMineCount() : visibleTasks().length;
     return query().trim() ? `${n} 个结果` : `${n} 个任务`;
@@ -53,14 +50,14 @@ export function Toolbar() {
                   }}
                   class="relative h-full flex-row items-center justify-center gap-1 transition-opacity hover:opacity-80"
                 >
-                  <Text class={`text-[12.5px] leading-4 ${on() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
+                  <Text class={`text-body leading-4 ${on() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>
                     {f().label}
                   </Text>
                   <If when={f().id === "approval" && approvalCount() > 0}>
-                    <Text class="text-[11px] font-semibold tabular-nums leading-4 text-approval">{approvalCount()}</Text>
+                    <Text class="text-caption font-semibold tabular-nums leading-4 text-approval">{approvalCount()}</Text>
                   </If>
                   <If when={on()}>
-                    <View class="absolute bottom-0 left-1/2 h-[2.5px] w-4 -translate-x-1/2 rounded-[2px] bg-primary" />
+                    <View class="absolute bottom-0 left-1/2 h-[2.5px] w-4 -translate-x-1/2 rounded-sm bg-primary" />
                   </If>
                 </BaseButton>
               );
@@ -86,7 +83,7 @@ export function Toolbar() {
 
       {/* 搜索槽 + 我负责 */}
       <View class="flex-row items-center gap-2 px-3 pb-2 pt-2">
-        <View class="h-8 min-w-0 flex-1 flex-row items-center gap-2 rounded-[8px] bg-secondary/80 px-2.5">
+        <View class="h-8 min-w-0 flex-1 flex-row items-center gap-2 rounded-sm bg-secondary/80 px-2.5">
           <Icon name="breeze-search" class="size-3.5 shrink-0 tint-faint" />
           <Input
             ref={searchRef}
@@ -94,7 +91,7 @@ export function Toolbar() {
             value={query()}
             onChange={({ value }) => query.set(value)}
             placeholder="搜索任务、正文或专员"
-            class="h-8 min-w-0 flex-1 bg-transparent px-0 text-[12px] text-foreground placeholder:text-faint"
+            class="h-8 min-w-0 flex-1 bg-transparent px-0 text-small text-foreground placeholder:text-faint"
           />
           <If when={query().length > 0}>
             <BaseButton
@@ -110,55 +107,25 @@ export function Toolbar() {
         <BaseButton
           testID="filter-only-mine"
           onPress={() => onlyMine.set(!onlyMine())}
-          class={`h-8 shrink-0 flex-row items-center justify-center rounded-[8px] px-2 transition-colors ${onlyMine() ? "bg-selected" : "hover:bg-secondary"}`}
+          class={`h-8 shrink-0 flex-row items-center justify-center rounded-sm px-2 transition-colors ${onlyMine() ? "bg-selected" : "hover:bg-secondary"}`}
         >
           <Text class={`text-caption leading-4 ${onlyMine() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>我负责</Text>
         </BaseButton>
       </View>
 
-      {/* 计数与批量归档小字行：满足计数与失败归档断言，视觉收敛为一行弱字 */}
-      <View class="min-h-5 flex-row items-center justify-between gap-2 px-4 pb-1">
-        <View class="flex-row items-center gap-2">
-          <Text class="text-[11px] tabular-nums text-faint">{count()}</Text>
+      {/* 仅在搜索或按专员筛选时显示上下文信息；常规计数由下方分组标题承担，批量归档收进「已结束」标题行 */}
+      <If when={query().trim().length > 0 || botFilter() !== null}>
+        <View class="min-h-5 flex-row items-center gap-2 px-4 pb-1">
+          <If when={query().trim().length > 0}>
+            <Text class="text-caption tabular-nums text-faint">{count()}</Text>
+          </If>
           <If when={botFilter() !== null}>
-            <BaseButton testID="clear-bot-filter" onPress={() => botFilter.set(null)} class="flex-row items-center gap-1 rounded px-1 hover:bg-secondary">
-              <Text class="text-[11px] text-muted-foreground">{`只看专员（点清除）`}</Text>
+            <BaseButton testID="clear-bot-filter" onPress={() => botFilter.set(null)} class="flex-row items-center gap-1 rounded-sm px-1 hover:bg-secondary">
+              <Text class="text-caption text-muted-foreground">清除专员筛选</Text>
             </BaseButton>
           </If>
         </View>
-        <If when={failedCount() > 0 && !isViewer()}>
-          <View class="flex-row items-center gap-1.5">
-            <If when={confirmArchive()}>
-              <BaseButton
-                testID="archive-failed-cancel"
-                onPress={() => confirmArchive.set(false)}
-                class="h-5 flex-row items-center rounded px-1"
-              >
-                <Text class="text-[11px] text-muted-foreground">取消</Text>
-              </BaseButton>
-            </If>
-            <BaseButton
-              testID="archive-failed-btn"
-              disabled={archivingFailed()}
-              onPress={() => {
-                if (!confirmArchive()) {
-                  confirmArchive.set(true);
-                  if (confirmTimer) clearTimeout(confirmTimer);
-                  confirmTimer = setTimeout(() => confirmArchive.set(false), 5000);
-                  return;
-                }
-                confirmArchive.set(false);
-                void archiveFailedTasks();
-              }}
-              class="h-5 flex-row items-center rounded px-1 hover:bg-secondary"
-            >
-              <Text class={`text-[11px] ${confirmArchive() ? "font-medium text-destructive" : "text-faint"}`}>
-                {archivingFailed() ? "归档中…" : confirmArchive() ? `确认归档 ${failedCount()} 条失败？` : `归档 ${failedCount()} 条失败`}
-              </Text>
-            </BaseButton>
-          </View>
-        </If>
-      </View>
+      </If>
     </View>
   );
 }

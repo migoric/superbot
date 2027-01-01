@@ -2,8 +2,7 @@ import { cleanup, Clipboard, colorScheme, effect, Scroll, signal, Text, View } f
 import { Button as BaseButton, Input, Switch } from "nsh/base";
 import { BotAvatar } from "../../../ui/brand/avatar";
 import { Button } from "../../../ui/controls/button";
-import { Icon } from "../../../ui/icon";
-import type { IconName } from "../../../ui/icon";
+import { Icon, type IconName } from "../../../ui/icon";
 import { API_BASE, API_KEY, probeBackend, setApiBase, setApiKey } from "../../core/api/client";
 import { parsePairingText } from "../../core/connection/pairing";
 import { saveVerifiedConnection } from "../../core/connection/connection-profile";
@@ -45,11 +44,12 @@ import { confirmRemoveAutomation } from "../phone-sections";
 import { PhoneMemorySection, PhoneRsiSection, PhoneSpaceSection } from "./phone-manage-extra";
 import { pendingMemoryCount } from "../../state/governance/rsi";
 import type { PhoneManageSubpage } from "../model/phone-state";
+import { SHADOW_THUMB } from "../../../ui/foundation/atmosphere";
 
 /** 分组行左侧彩色圆角图标块（iOS inset 风格） */
 function IconTile(props: { icon: IconName; tint: string; bg: string }) {
   return (
-    <View class="size-8 shrink-0 items-center justify-center rounded-[9px]" style={{ backgroundColor: props.bg }}>
+    <View class={`size-8 shrink-0 items-center justify-center rounded-sm ${props.bg}`}>
       <Icon name={props.icon} class={`size-4 ${props.tint}`} />
     </View>
   );
@@ -92,7 +92,7 @@ function GroupCard(props: { title?: string; children?: ReturnType<typeof View> }
       <If when={props.title !== undefined && props.title.length > 0}>
         <Text class="px-2 pb-1.5 text-xs font-semibold text-muted-foreground">{props.title ?? ""}</Text>
       </If>
-      <View class="gap-0 overflow-hidden rounded-[24px] border border-border/50 bg-card">
+      <View class="gap-0 overflow-hidden rounded-sheet border border-border/50 bg-card">
         {props.children}
       </View>
     </View>
@@ -148,7 +148,7 @@ function PhoneConnectionPanel() {
 
   return (
     <View class="gap-3 px-4 pb-6 pt-3" testID="phone-connection-panel">
-      <View class="flex-row items-center gap-2.5 rounded-2xl border border-primary/20 bg-primary/10 px-3.5 py-2.5">
+      <View class="flex-row items-center gap-2.5 rounded-lg border border-primary/20 bg-primary/10 px-3.5 py-2.5">
         <View class={`size-2 rounded-full ${connectionOnline() ? "bg-done" : "bg-approval"}`} />
         <View class="flex-1">
           <Text class="text-small font-semibold text-primary">{connectionOnline() ? "当前连接正常" : "尚未连接或凭据待验证"}</Text>
@@ -172,13 +172,13 @@ function PhoneConnectionPanel() {
           if (parsed.key) key.set(parsed.key);
           await save(parsed);
         })()}
-        class="h-11 flex-row items-center justify-center rounded-2xl border border-primary/25 bg-primary/10 px-4"
+        class="h-11 flex-row items-center justify-center rounded-lg border border-primary/25 bg-primary/10 px-4"
       >
         <Text class="text-small font-semibold text-primary">{busy() ? "正在测试连接…" : "粘贴配对 / 成员邀请串连接（自动填地址与密钥）"}</Text>
       </BaseButton>
 
       <Text class="px-2 text-xs font-semibold text-muted-foreground">服务参数</Text>
-      <View class="gap-0 overflow-hidden rounded-[22px] border border-border/50 bg-card">
+      <View class="gap-0 overflow-hidden rounded-lg border border-border/50 bg-card">
         <View class="gap-1.5 px-3.5 py-3">
           <Text class="text-caption text-muted-foreground">Mac 服务地址</Text>
           <Input
@@ -216,11 +216,11 @@ function PhoneConnectionPanel() {
         </View>
       </View>
 
-      <Button testID="phone-connection-save" label={busy() ? "正在测试连接…" : "测试并保存连接"} disabled={busy()} class="h-11 w-full rounded-2xl" onPress={() => void save()} />
+      <Button variant="primary" testID="phone-connection-save" label={busy() ? "正在测试连接…" : "测试并保存连接"} disabled={busy()} class="h-11 w-full rounded-lg" onPress={() => void save()} />
       <Text class="text-center text-caption text-faint">先真实探测连通性，验证通过后才写入本机存储</Text>
 
       <If when={collabState() !== null}>
-        <View testID="phone-collab-identity" class="flex-row items-center gap-2 rounded-xl border border-border/50 bg-card px-3 py-2.5">
+        <View testID="phone-collab-identity" class="flex-row items-center gap-2 rounded-md border border-border/50 bg-card px-3 py-2.5">
           <Text class="min-w-0 flex-1 text-small font-medium text-foreground">
             {`${collabState()?.me.name ?? ""} · ${roleLabel(collabState()?.me.role ?? "owner")}`}
           </Text>
@@ -234,7 +234,7 @@ function PhoneConnectionPanel() {
         <Text testID="phone-connection-feedback" class={`text-caption leading-snug ${failed() ? "text-destructive" : "text-done"}`}>{feedback()}</Text>
       </If>
 
-      <View class="overflow-hidden rounded-[22px] border border-border/50 bg-card">
+      <View class="overflow-hidden rounded-lg border border-border/50 bg-card">
         <BaseButton
           testID="phone-conn-help-toggle"
           onPress={() => helpOpen.set(!helpOpen())}
@@ -268,7 +268,7 @@ function BotsRulesSection() {
     <View class="gap-2.5 px-4 pb-6 pt-3">
       <Each of={bots().slice()} key={(b) => b.id}>
         {(b) => (
-          <View class="gap-2 rounded-2xl border border-border/50 bg-card p-3.5">
+          <View class="gap-2 rounded-lg border border-border/50 bg-card p-3.5">
             <View class="flex-row items-center gap-2.5">
               <BotAvatar hue={b().hue} mood="idle" name={b().name} botId={b().id} size="sm" />
               <View class="min-w-0 flex-1">
@@ -282,14 +282,14 @@ function BotsRulesSection() {
                   detailOpen.set(false);
                   openPhoneDispatch("fan");
                 }}
-                class="flex-row h-10 items-center justify-center rounded-xl bg-secondary px-3"
+                class="flex-row h-10 items-center justify-center rounded-md bg-secondary px-3"
               >
                 <Text class="text-caption font-medium text-foreground">派活</Text>
               </BaseButton>
               <BaseButton
                 testID={`phone-bot-rules-${b().id}`}
                 onPress={() => openRulesFor.set(openRulesFor() === b().id ? null : b().id)}
-                class="flex-row h-10 items-center justify-center rounded-xl bg-secondary px-3"
+                class="flex-row h-10 items-center justify-center rounded-md bg-secondary px-3"
               >
                 <Text class="text-caption text-foreground">{`规矩 ${b().rules?.length ?? 0}`}</Text>
               </BaseButton>
@@ -301,7 +301,7 @@ function BotsRulesSection() {
                 </If>
                 <Each of={(b().rules ?? []).slice()} key={(r) => r.id}>
                   {(r) => (
-                    <View class="flex-row items-center gap-2 rounded-xl bg-secondary/40 px-3 py-2">
+                    <View class="flex-row items-center gap-2 rounded-md bg-secondary/40 px-3 py-2">
                       <Text class="min-w-0 flex-1 text-small leading-snug text-foreground">{r().text}</Text>
                       <BaseButton
                         testID={`phone-rule-del-${r().id}`}
@@ -331,7 +331,7 @@ function AutomationsSection() {
       </If>
       <Each of={automations().slice()} key={(a) => a.id}>
         {(a) => (
-          <View class="gap-2.5 rounded-2xl border border-border/50 bg-card p-3.5">
+          <View class="gap-2.5 rounded-lg border border-border/50 bg-card p-3.5">
             <View class="flex-row items-start gap-2">
               <View class="min-w-0 flex-1 gap-0.5">
                 <Text class="text-body font-medium text-foreground">{a().title}</Text>
@@ -360,14 +360,14 @@ function AutomationsSection() {
                   phoneManageOpen.set(false);
                   phoneSubpageResetToTasks();
                 }}
-                class="flex-row h-10 items-center justify-center rounded-xl bg-secondary px-4"
+                class="flex-row h-10 items-center justify-center rounded-md bg-secondary px-4"
               >
                 <Text class="text-caption font-medium text-foreground">立即跑一次</Text>
               </BaseButton>
               <BaseButton
                 testID={`phone-auto-del-${a().id}`}
                 onPress={() => void confirmRemoveAutomation(a())}
-                class="flex-row h-10 items-center justify-center rounded-xl bg-destructive/10 px-4"
+                class="flex-row h-10 items-center justify-center rounded-md bg-destructive/10 px-4"
               >
                 <Text class="text-caption font-semibold text-destructive">删除</Text>
               </BaseButton>
@@ -388,7 +388,7 @@ function phoneSubpageResetToTasks(): void {
 function GovernanceSection() {
   return (
     <View class="gap-3 px-4 pb-6 pt-3">
-      <View class="gap-2 rounded-2xl border border-border/50 bg-card p-3.5">
+      <View class="gap-2 rounded-lg border border-border/50 bg-card p-3.5">
         <Text class="text-body font-semibold text-foreground">工具权限分级</Text>
         <Each of={Object.entries(gatewayPolicy()?.levels ?? {}).slice()} key={(row) => row[0]}>
           {(row) => (
@@ -400,7 +400,7 @@ function GovernanceSection() {
         </If>
       </View>
 
-      <View class="gap-2.5 rounded-2xl border border-border/50 bg-card p-3.5" testID="phone-trust-section">
+      <View class="gap-2.5 rounded-lg border border-border/50 bg-card p-3.5" testID="phone-trust-section">
         <View class="flex-row items-center gap-2">
           <Text class="text-body font-semibold text-foreground">免审批放权</Text>
           <View class="flex-1" />
@@ -414,7 +414,7 @@ function GovernanceSection() {
             <If
               when={c().name !== "code_agent"}
               else={
-                <View class="gap-2 rounded-xl bg-secondary/30 px-3 py-2.5">
+                <View class="gap-2 rounded-md bg-secondary/30 px-3 py-2.5">
                   <View class="gap-0.5">
                     <Text class="text-small font-semibold text-foreground">{c().label}</Text>
                     <Text class="text-caption leading-snug text-faint">
@@ -478,7 +478,7 @@ function GovernanceSection() {
                 </View>
               }
             >
-              <View class="gap-2 rounded-xl bg-secondary/30 px-3 py-2.5">
+              <View class="gap-2 rounded-md bg-secondary/30 px-3 py-2.5">
                 <View class="flex-row items-center gap-3">
                   <View class="min-w-0 flex-1 gap-0.5">
                     <Text class="text-small font-semibold text-foreground">{c().label}</Text>
@@ -492,7 +492,7 @@ function GovernanceSection() {
                     class="shrink-0"
                     trackClass="h-[26px] w-[46px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
                     thumbClass="size-[20px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[20px]"
-                    thumbStyle={{ boxShadow: "0 1px 3px rgba(0,0,0,0.2)" }}
+                    thumbStyle={{ boxShadow: SHADOW_THUMB }}
                   />
                 </View>
                 <If when={trustConfirmTool() === c().name}>
@@ -520,7 +520,7 @@ function GovernanceSection() {
         </If>
       </View>
 
-      <View class="gap-2 rounded-2xl border border-border/50 bg-card p-3.5">
+      <View class="gap-2 rounded-lg border border-border/50 bg-card p-3.5">
         <Text class="text-body font-semibold text-foreground">最近执行记录</Text>
         <Each of={(auditData()?.events ?? []).slice().reverse().slice(0, 10)} key={(e) => e.seq}>
           {(e) => (
@@ -550,7 +550,7 @@ function HelpSection() {
     <View class="gap-3 px-4 pb-6 pt-3">
       <Each of={items} key={(it) => it.title}>
         {(it) => (
-          <View class="gap-1.5 rounded-2xl border border-border/50 bg-card p-3.5">
+          <View class="gap-1.5 rounded-lg border border-border/50 bg-card p-3.5">
             <Text class="text-small font-semibold text-foreground">{it().title}</Text>
             <Text class="text-caption leading-relaxed text-muted-foreground">{it().body}</Text>
           </View>
@@ -594,8 +594,8 @@ function BackupRow() {
     <View class="gap-1">
       <ManageRow
         icon="archive"
-        tint="text-emerald-700"
-        bg="rgba(53,201,172,0.15)"
+        tint="text-tone-teal-ink"
+        bg="bg-tone-teal-bg"
         title={busy() ? "正在备份到 Mac…" : "备份数据到 Mac"}
         sub="任务、规则与记忆打包（自动跳过密钥文件）"
         testID="phone-manage-backup"
@@ -630,7 +630,7 @@ export function PhoneManage() {
         <Scroll class="flex-1" fadingEdgeLength={14}>
           <View class="pb-2.5">
           <View class="px-5 pb-3 pt-3">
-            <Text class="text-[28px] font-bold tracking-tight text-foreground">管理</Text>
+            <Text class="text-hero font-bold tracking-tight text-foreground">管理</Text>
           </View>
 
           {/* iOS 设置风格首组：连接状态一行收起（不再铺深绿大横幅与原始 IP） */}
@@ -638,8 +638,8 @@ export function PhoneManage() {
             <View class="gap-0">
               <ManageRow
                 icon="wifi"
-                tint="text-emerald-700"
-                bg={dark() ? "rgba(53,201,172,0.18)" : "#dff3ec"}
+                tint="text-tone-teal-ink"
+                bg="bg-tone-teal-bg"
                 title={connectionOnline() ? "已连接 Mac" : "连接 Mac 服务"}
                 sub={`角色：${roleLabel(collabState()?.me.role ?? "owner")}`}
                 right={authError() === null ? (connectionOnline() ? "正常" : "待连接") : "凭据失效"}
@@ -648,8 +648,8 @@ export function PhoneManage() {
               />
               <ManageRow
                 icon="breeze-shield"
-                tint="text-amber-700"
-                bg={dark() ? "rgba(245,182,109,0.18)" : "#fbeedd"}
+                tint="text-tone-apricot-ink"
+                bg="bg-tone-apricot-bg"
                 title="权限与免审批"
                 sub="工具放权与自动批准记录"
                 right={`${trustCount()} 项`}
@@ -663,8 +663,8 @@ export function PhoneManage() {
             <View class="gap-0">
               <ManageRow
                 icon="users"
-                tint="text-emerald-700"
-                bg={dark() ? "rgba(53,201,172,0.18)" : "#dff3ec"}
+                tint="text-tone-teal-ink"
+                bg="bg-tone-teal-bg"
                 title="专员长期规矩"
                 sub="「以后……」记下的长期约束"
                 right={`${bots().length} 位`}
@@ -674,7 +674,7 @@ export function PhoneManage() {
               <ManageRow
                 icon="calendar"
                 tint="text-blue-600"
-                bg={dark() ? "rgba(96,165,250,0.18)" : "#e2eefb"}
+                bg="bg-tone-blue-bg"
                 title="自动化规则"
                 sub="定时任务的运行与清理"
                 right={`${enabledAutoCount()} 个启用`}
@@ -689,7 +689,7 @@ export function PhoneManage() {
               <ManageRow
                 icon="users"
                 tint="text-indigo-600"
-                bg={dark() ? "rgba(129,140,248,0.18)" : "#e5e7fb"}
+                bg="bg-tone-lilac-bg"
                 title="协作空间与成员"
                 sub="切换工作空间、邀请成员拿令牌"
                 testID="phone-manage-row-space"
@@ -698,8 +698,8 @@ export function PhoneManage() {
               <If when={isCollabOwner()}>
                 <ManageRow
                   icon="inbox"
-                  tint="text-amber-700"
-                  bg={dark() ? "rgba(245,182,109,0.18)" : "#fbeedd"}
+                  tint="text-tone-apricot-ink"
+                  bg="bg-tone-apricot-bg"
                   title="长期记忆"
                   sub="查看、补充或撤销已记住的内容"
                   right={memoryData() !== null ? (pendingMemoryCount() > 0 ? `${pendingMemoryCount()} 条待确认` : `${memoryData()?.count ?? 0} 条`) : undefined}
@@ -709,8 +709,8 @@ export function PhoneManage() {
               </If>
               <ManageRow
                 icon="sparkles"
-                tint="text-emerald-700"
-                bg={dark() ? "rgba(53,201,172,0.18)" : "#dff3ec"}
+                tint="text-tone-teal-ink"
+                bg="bg-tone-teal-bg"
                 title="自进化（RSI）概览"
                 sub="沉淀技能版本、灰度比例与交付好评反馈"
                 testID="phone-manage-row-rsi"
@@ -727,7 +727,7 @@ export function PhoneManage() {
               <ManageRow
                 icon="breeze-command"
                 tint="text-muted-foreground"
-                bg={dark() ? "rgba(148,163,184,0.16)" : "#ecece7"}
+                bg="bg-secondary"
                 title="使用帮助与排障"
                 sub="配对、成员令牌、后台提醒说明"
                 testID="phone-manage-row-help"
@@ -743,7 +743,7 @@ export function PhoneManage() {
             <BaseButton
               testID="phone-manage-back"
               onPress={() => phoneManageSubpage.set(null)}
-              class="min-h-[44px] flex-row items-center justify-center gap-0.5 rounded-xl pr-3"
+              class="min-h-[44px] flex-row items-center justify-center gap-0.5 rounded-md pr-3"
             >
               <Icon name="chevron-left" class="size-5 tint-primary" />
               <Text class="text-small font-medium text-primary">管理</Text>

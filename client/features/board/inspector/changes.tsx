@@ -107,7 +107,7 @@ export function ChangesCard(props: { task: () => Task }) {
 
   return (
     <If when={visible()}>
-      <View testID="changes-card" class="gap-3 rounded-2xl border border-border/70 bg-secondary/20 p-4">
+      <View testID="changes-card" class="gap-3 rounded-lg border border-border/70 bg-secondary/20 p-4">
         <View class="flex-row items-baseline gap-2">
           <Text class="text-body font-semibold text-foreground">工作区改动</Text>
           <Text class="text-caption tabular-nums text-faint">{`${snapshot()?.files.length ?? 0} 个文件`}</Text>
@@ -129,7 +129,7 @@ export function ChangesCard(props: { task: () => Task }) {
                   class="w-full"
                   content={
                     <View class="pt-1.5">
-                      <View class="overflow-hidden rounded-xl border border-border/60 bg-background/80">
+                      <View class="overflow-hidden rounded-md border border-border/60 bg-background/80">
                         <If when={diffLoadingFile() === f().path}>
                           <Text class="p-3 text-caption text-muted-foreground">读取 diff…</Text>
                         </If>

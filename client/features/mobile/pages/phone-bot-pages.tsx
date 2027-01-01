@@ -2,7 +2,7 @@ import { AlertDialog, Button as BaseButton, Input } from "nsh/base";
 import { Scroll, Text, View, signal } from "nsh";
 import { BotAvatar } from "../../../ui/brand/avatar";
 import { Icon } from "../../../ui/icon";
-import { SHADOW_CARD } from "../../../ui/foundation/atmosphere";
+import { SHADOW_CARD, SHADOW_RING_PRIMARY } from "../../../ui/foundation/atmosphere";
 import {
   addBotRule,
   botById,
@@ -49,7 +49,7 @@ function SubpageHeader(props: { title: string; backTestID: string; backLabel?: s
       <BaseButton
         testID={props.backTestID}
         onPress={props.onBack}
-        class="min-h-[44px] flex-row items-center justify-center gap-0.5 rounded-xl pr-3"
+        class="min-h-[44px] flex-row items-center justify-center gap-0.5 rounded-md pr-3"
       >
         <Icon name="chevron-left" class="size-5 tint-primary" />
         <Text class="text-small font-medium text-primary">{props.backLabel ?? "返回"}</Text>
@@ -115,13 +115,13 @@ export function PhoneBotProfilePage() {
             <Scroll class="flex-1" fadingEdgeLength={12}>
               <View class="gap-3 px-4 pt-3.5 pb-4">
                 {/* 主卡：头像、名字、职责与本领导 */}
-                <View class="gap-3 rounded-[22px] border border-border/50 bg-card p-4" style={{ boxShadow: SHADOW_CARD }}>
+                <View class="gap-3 rounded-lg border border-border/50 bg-card p-4" style={{ boxShadow: SHADOW_CARD }}>
                   <View class="flex-row items-center gap-3.5">
                     <BotAvatar botId={b().id} name={b().name} hue={b().hue} mood="idle" size="lg" />
                     <View class="min-w-0 flex-1 gap-1">
                       <View class="flex-row items-center gap-2">
-                        <Text class="text-[20px] font-bold text-foreground">{b().name}</Text>
-                        <Text class="rounded bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        <Text class="text-title font-bold text-foreground">{b().name}</Text>
+                        <Text class="rounded bg-secondary px-1.5 py-0.5 text-caption text-muted-foreground">
                           {b().id === "assistant" ? "统筹入口" : b().builtin ? "内置专员" : "自建专员"}
                         </Text>
                       </View>
@@ -161,7 +161,7 @@ export function PhoneBotProfilePage() {
                     <BaseButton
                       testID="phone-bot-profile-dispatch"
                       onPress={() => dispatchToBot(b())}
-                      class="h-11 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl bg-primary"
+                      class="h-11 flex-1 flex-row items-center justify-center gap-1.5 rounded-md bg-primary"
                     >
                       <Icon name="breeze-send" class="size-4 tint-primary-foreground" />
                       <Text class="text-small font-semibold text-primary-foreground">派活给 TA</Text>
@@ -170,7 +170,7 @@ export function PhoneBotProfilePage() {
                       <BaseButton
                         testID="phone-bot-profile-edit"
                         onPress={() => openBotForm(b())}
-                        class="h-11 flex-row items-center justify-center rounded-xl border border-border bg-secondary/50 px-4"
+                        class="h-11 flex-row items-center justify-center rounded-md border border-border bg-secondary/50 px-4"
                       >
                         <Text class="text-small font-medium text-foreground">编辑设置</Text>
                       </BaseButton>
@@ -179,7 +179,7 @@ export function PhoneBotProfilePage() {
                 </View>
 
                 {/* 长期规矩 */}
-                <View class="gap-2.5 rounded-[22px] border border-border/50 bg-card p-4">
+                <View class="gap-2.5 rounded-lg border border-border/50 bg-card p-4">
                   <View class="flex-row items-center justify-between">
                     <Text class="text-body font-semibold text-foreground">长期规矩</Text>
                     <Text class="text-caption text-muted-foreground">{`${b().rules?.length ?? 0} 条`}</Text>
@@ -190,7 +190,7 @@ export function PhoneBotProfilePage() {
                   </If>
                   <Each of={(b().rules ?? []).slice()} key={(r) => r.id}>
                     {(r) => (
-                      <View class="flex-row items-center gap-2 rounded-xl bg-secondary/40 px-3 py-2">
+                      <View class="flex-row items-center gap-2 rounded-md bg-secondary/40 px-3 py-2">
                         <Text class="min-w-0 flex-1 text-small leading-snug text-foreground">{r().text}</Text>
                         <BaseButton
                           testID={`phone-profile-rule-del-${r().id}`}
@@ -212,13 +212,13 @@ export function PhoneBotProfilePage() {
                           onSubmit={() => void submitRule()}
                           submitBehavior="submit"
                           placeholder="例如：交付先给结论，再给依据"
-                          class="h-11 min-w-0 flex-1 rounded-xl border border-border/60 bg-background/60 px-3 text-small text-foreground placeholder:text-faint"
+                          class="h-11 min-w-0 flex-1 rounded-md border border-border/60 bg-background/60 px-3 text-small text-foreground placeholder:text-faint"
                         />
                         <BaseButton
                           testID="phone-profile-rule-add"
                           disabled={ruleDraft().trim().length < 3 || ruleBusy()}
                           onPress={() => void submitRule()}
-                          class={`h-11 items-center justify-center rounded-xl px-4 ${ruleDraft().trim().length >= 3 ? "bg-primary" : "bg-secondary"}`}
+                          class={`h-11 items-center justify-center rounded-md px-4 ${ruleDraft().trim().length >= 3 ? "bg-primary" : "bg-secondary"}`}
                         >
                           <Text class={`text-small font-semibold ${ruleDraft().trim().length >= 3 ? "text-primary-foreground" : "text-muted-foreground"}`}>记住</Text>
                         </BaseButton>
@@ -238,7 +238,7 @@ export function PhoneBotProfilePage() {
                     <BaseButton
                       testID="phone-bot-delete"
                       onPress={() => void confirmDelete(b())}
-                      class="h-11 w-full flex-row items-center justify-center rounded-2xl border border-destructive/25 bg-card"
+                      class="h-11 w-full flex-row items-center justify-center rounded-lg border border-destructive/25 bg-card"
                     >
                       <Text class="text-small font-semibold text-destructive">删除这位自建专员</Text>
                     </BaseButton>
@@ -270,7 +270,7 @@ export function PhoneBotFormPage() {
       />
       <Scroll class="flex-1">
         <View class="gap-3.5 px-4 pt-3.5 pb-8">
-          <View class="gap-3 rounded-[22px] border border-border/50 bg-card p-4">
+          <View class="gap-3 rounded-lg border border-border/50 bg-card p-4">
             <View class="gap-1.5">
               <Text class="text-caption font-medium text-muted-foreground">{isBuiltin() ? "名字（内置专员固定）" : "名字"}</Text>
               <If when={isBuiltin()} else={
@@ -280,10 +280,10 @@ export function PhoneBotFormPage() {
                   onChange={({ value }) => botDraftName.set(value)}
                   placeholder="2~6 个字，例如：观澜"
                   maxLength={12}
-                  class="h-11 rounded-xl border border-border/60 bg-background/60 px-3 text-small text-foreground placeholder:text-faint"
+                  class="h-11 rounded-md border border-border/60 bg-background/60 px-3 text-small text-foreground placeholder:text-faint"
                 />
               }>
-                <View class="h-11 justify-center rounded-xl bg-secondary/40 px-3"><Text class="text-small text-muted-foreground">{botDraftName()}</Text></View>
+                <View class="h-11 justify-center rounded-md bg-secondary/40 px-3"><Text class="text-small text-muted-foreground">{botDraftName()}</Text></View>
               </If>
             </View>
             <View class="gap-1.5">
@@ -295,10 +295,10 @@ export function PhoneBotFormPage() {
                   onChange={({ value }) => botDraftRole.set(value)}
                   placeholder="例如：事实核查 / 选题策划"
                   maxLength={8}
-                  class="h-11 rounded-xl border border-border/60 bg-background/60 px-3 text-small text-foreground placeholder:text-faint"
+                  class="h-11 rounded-md border border-border/60 bg-background/60 px-3 text-small text-foreground placeholder:text-faint"
                 />
               }>
-                <View class="h-11 justify-center rounded-xl bg-secondary/40 px-3"><Text class="text-small text-muted-foreground">{botDraftRole()}</Text></View>
+                <View class="h-11 justify-center rounded-md bg-secondary/40 px-3"><Text class="text-small text-muted-foreground">{botDraftRole()}</Text></View>
               </If>
             </View>
             <View class="gap-1.5">
@@ -309,7 +309,7 @@ export function PhoneBotFormPage() {
                 onChange={({ value }) => botDraftBrief.set(value)}
                 placeholder="写清楚它帮你把什么活干成什么样"
                 maxLength={160}
-                class="h-11 rounded-xl border border-border/60 bg-background/60 px-3 text-small text-foreground placeholder:text-faint"
+                class="h-11 rounded-md border border-border/60 bg-background/60 px-3 text-small text-foreground placeholder:text-faint"
               />
             </View>
             <View class="gap-1.5">
@@ -319,15 +319,15 @@ export function PhoneBotFormPage() {
                 value={botDraftSkills()}
                 onChange={({ value }) => botDraftSkills.set(value)}
                 placeholder="例如：查证，找来源，标风险"
-                class="h-11 rounded-xl border border-border/60 bg-background/60 px-3 text-small text-foreground placeholder:text-faint"
+                class="h-11 rounded-md border border-border/60 bg-background/60 px-3 text-small text-foreground placeholder:text-faint"
               />
             </View>
           </View>
 
-          <View class="gap-3 rounded-[22px] border border-border/50 bg-card p-4">
+          <View class="gap-3 rounded-lg border border-border/50 bg-card p-4">
             <View class="gap-2">
               <Text class="text-caption font-medium text-muted-foreground">推理强度</Text>
-              <View class="flex-row rounded-xl bg-secondary/80 p-1">
+              <View class="flex-row rounded-md bg-secondary/80 p-1">
                 <Each of={EFFORT_OPTIONS} key={(e) => e.id}>
                   {(e) => (
                     <BaseButton
@@ -354,7 +354,7 @@ export function PhoneBotFormPage() {
                         class="size-9 items-center justify-center rounded-full"
                         style={{
                           backgroundColor: ["#c46b4b", "#4b7f8c", "#6d6ac4", "#b05c88", "#4f8a68"][n() - 1] ?? "#4b7f8c",
-                          boxShadow: on() ? "0 0 0 3px rgba(11,127,107,0.28)" : undefined,
+                          boxShadow: on() ? SHADOW_RING_PRIMARY : undefined,
                           opacity: on() ? 1 : 0.65,
                         }}
                       >
@@ -376,7 +376,7 @@ export function PhoneBotFormPage() {
             testID="phone-bot-form-save"
             disabled={botSaving()}
             onPress={() => void submitBot()}
-            class="h-12 w-full items-center justify-center rounded-2xl bg-primary"
+            class="h-12 w-full items-center justify-center rounded-lg bg-primary"
           >
             <Text class="text-body font-semibold text-primary-foreground">{botSaving() ? "保存中…" : "保存专员"}</Text>
           </BaseButton>
@@ -418,7 +418,7 @@ export function PhoneBotMarketPage() {
           value={marketQuery()}
           onChange={({ value }) => marketQuery.set(value)}
           placeholder="搜名字、职责或成员…"
-          class="h-10 rounded-xl border border-border/60 bg-card px-3 text-small text-foreground placeholder:text-faint"
+          class="h-10 rounded-md border border-border/60 bg-card px-3 text-small text-foreground placeholder:text-faint"
         />
       </View>
       <Scroll class="flex-1">
@@ -434,7 +434,7 @@ export function PhoneBotMarketPage() {
             <View class="gap-3">
               <Each of={singles()} key={(s) => s.id}>
                 {(s) => (
-                  <View testID={`phone-market-single-${s().id}`} class="gap-2.5 rounded-[22px] border border-border/50 bg-card p-4" style={{ boxShadow: SHADOW_CARD }}>
+                  <View testID={`phone-market-single-${s().id}`} class="gap-2.5 rounded-lg border border-border/50 bg-card p-4" style={{ boxShadow: SHADOW_CARD }}>
                     <View class="flex-row items-center gap-3">
                       <BotAvatar name={s().name} hue={s().hue ?? 4} mood="idle" size="md" />
                       <View class="min-w-0 flex-1">
@@ -461,14 +461,14 @@ export function PhoneBotMarketPage() {
             <View class="gap-3">
               <Each of={teams()} key={(t) => t.id}>
                 {(t) => (
-                  <View testID={`phone-market-team-${t().id}`} class="gap-3 rounded-[22px] border border-border/50 bg-card p-4" style={{ boxShadow: SHADOW_CARD }}>
+                  <View testID={`phone-market-team-${t().id}`} class="gap-3 rounded-lg border border-border/50 bg-card p-4" style={{ boxShadow: SHADOW_CARD }}>
                     <View class="gap-1">
                       <Text class="text-body font-bold text-foreground">{t().name}</Text>
                       <Text class="text-caption text-muted-foreground">{t().tagline}</Text>
                     </View>
                     <Each of={t().bots} key={(b) => b.name}>
                       {(b) => (
-                        <View class="flex-row items-center gap-2.5 rounded-xl bg-secondary/40 px-3 py-2">
+                        <View class="flex-row items-center gap-2.5 rounded-md bg-secondary/40 px-3 py-2">
                           <BotAvatar name={b().name} hue={b().hue ?? 4} mood="idle" size="sm" />
                           <View class="min-w-0 flex-1">
                             <Text class="text-small font-semibold text-foreground">{`${b().name} · ${b().role}`}</Text>
@@ -481,7 +481,7 @@ export function PhoneBotMarketPage() {
                       testID={`phone-market-install-team-${t().id}`}
                       disabled={t().installed || marketBusy() !== null}
                       onPress={() => void installMarketItem("team", t().id)}
-                      class={`h-11 w-full items-center justify-center rounded-xl ${t().installed ? "bg-secondary/60" : "bg-primary"}`}
+                      class={`h-11 w-full items-center justify-center rounded-md ${t().installed ? "bg-secondary/60" : "bg-primary"}`}
                     >
                       <Text class={`text-small font-semibold ${t().installed ? "text-muted-foreground" : "text-primary-foreground"}`}>
                         {t().installed ? "已在蜂巢" : marketBusy() === `team:${t().id}` ? "添加中…" : `添加团队（${t().bots.length} 位）`}

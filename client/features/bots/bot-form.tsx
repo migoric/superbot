@@ -38,7 +38,7 @@ const HUES: { hue: number; dot: string }[] = [
 ];
 
 const FIELD =
-  "h-9 w-full rounded-xl border border-border/70 bg-secondary/45 px-3 text-small text-foreground transition-colors duration-200 placeholder:text-faint focus:border-signal/40 focus:bg-card";
+  "h-9 w-full rounded-md border border-border/70 bg-secondary/45 px-3 text-small text-foreground transition-colors duration-200 placeholder:text-faint focus:border-signal/40 focus:bg-card";
 
 const BARE =
   "w-full bg-transparent px-0 text-foreground placeholder:text-faint";
@@ -144,7 +144,7 @@ export function BotForm() {
       class="relative m-auto w-[560px] max-w-[94%]"
     >
       <View
-        class="w-full gap-4 rounded-[26px] border border-border/60 bg-popover p-6"
+        class="w-full gap-4 rounded-sheet border border-border/60 bg-popover p-6"
         style={{ ...pop.style, boxShadow: SHADOW_FLOAT }}
       >
         <View class="absolute end-3 top-3">
@@ -164,7 +164,7 @@ export function BotForm() {
           </Text>
         </View>
 
-        <View class="gap-3 rounded-2xl border border-border/60 bg-card p-4">
+        <View class="gap-3 rounded-lg border border-border/60 bg-card p-4">
           <View class="flex-row items-center gap-3">
             <BotAvatar hue={botDraftHue()} mood="idle" name={botDraftName().trim() || "助"} botId={botEditingId() ?? undefined} size="lg" />
             <View class="min-w-0 flex-1 gap-0.5">
@@ -185,7 +185,7 @@ export function BotForm() {
                 onChange={({ value }) => botDraftRole.set(value)}
                 onSubmit={() => void submitBot()}
                 submitBehavior="submit"
-                placeholder="角色标签（可选），比如 翻译"
+                placeholder="角色标签，比如 翻译"
                 class={`h-6 ${BARE} text-small text-muted-foreground ${isBuiltin() ? "opacity-60" : ""}`}
               />
             </View>
@@ -195,7 +195,6 @@ export function BotForm() {
           <View class="gap-1.5">
             <View class="flex-row items-baseline gap-1.5">
               <Text class="text-small font-medium text-foreground">它帮你做什么</Text>
-              <Text class="text-small text-faint">一句话，写进它的职责说明</Text>
             </View>
             <Input
               testID="bot-brief"
@@ -209,7 +208,7 @@ export function BotForm() {
           </View>
         </View>
 
-        <View class="gap-3 rounded-2xl border border-border/60 bg-card p-4">
+        <View class="gap-3 rounded-lg border border-border/60 bg-card p-4">
           <View class="flex-row items-center gap-2">
             <Text class="text-small font-medium text-foreground">运行方式</Text>
             <View class="flex-1" />
@@ -222,13 +221,13 @@ export function BotForm() {
           </View>
           <Text class="text-caption leading-relaxed text-muted-foreground">
             {isCoder()
-              ? "鲁班按任务自动或按指定引擎调度 Claude Code / Codex / Kimi / DeepSeek；推理强度真实控制它的迭代轮数与输出预算。"
-              : "独立上下文运行，带只读材料工具（读文件、列目录、看 git 改动、抓网页），不改你的本机文件。"}
+              ? "按任务选择编码引擎执行；推理强度影响迭代轮数。"
+              : "只读材料（读文件、抓网页等），不修改本机文件。"}
           </Text>
           <View class="h-px bg-border/50" />
           <ChipRow
             label="推理强度"
-            hint="真实控制思考深度、输出篇幅与编程迭代预算"
+            hint="影响思考深度与输出篇幅"
             testPrefix="bot-effort"
             options={EFFORTS}
             value={botDraftEffort}
@@ -261,10 +260,10 @@ export function BotForm() {
                 <Text class="text-small font-medium text-signal-ink">去助手市场挑现成的</Text>
               </BaseButton>
             </View>
-            <Text class="text-caption text-faint">自建专员专注纯文本产出；改代码请交给内置的鲁班</Text>
+            <Text class="text-caption text-faint">自建专员专注文本产出；改代码交给鲁班</Text>
           </View>
           <Button label="取消" variant="ghost" size="md" onPress={closeBotForm} disabled={busy()} />
-          <Button
+          <Button variant="primary"
             label={botSaving() ? (editing() ? "保存中…" : "创建中…") : editing() ? "保存" : "创建"}
             size="md"
             onPress={() => void submitBot()}
@@ -281,7 +280,7 @@ function TextFieldSkills() {
     <View class="gap-1.5">
       <View class="flex-row items-baseline gap-1.5">
         <Text class="text-small font-medium text-foreground">会的本事</Text>
-        <Text class="text-caption text-faint">可选，用逗号隔开，最多 6 个；写进分工名单，中枢按它派活</Text>
+        <Text class="text-caption text-faint">逗号分隔，最多 6 个</Text>
       </View>
       <Input
         testID="bot-skills"

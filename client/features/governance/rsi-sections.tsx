@@ -37,13 +37,14 @@ import {
   externalSessionsData,
   refreshExternalSessionsNow,
 } from "../state/governance/rsi";
+import { InfoHint } from "../../ui/controls/info-hint";
 
-function Card(props: { testID: string; index?: string; title: string; note?: string; children?: ReturnType<typeof View> }) {
+function Card(props: { testID: string; index?: string; title: string; tip?: string; children?: ReturnType<typeof View> }) {
   return (
-    <View testID={props.testID} class="rounded-[22px] border border-border/50 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
-      <View class="mb-3.5 flex-row flex-wrap items-baseline gap-2.5 border-b border-border/60 pb-3">
+    <View testID={props.testID} class="rounded-lg border border-border/50 bg-card p-5" style={{ boxShadow: SHADOW_CARD }}>
+      <View class="mb-3.5 flex-row items-center gap-1.5 border-b border-border/60 pb-3">
         <Text class="text-body font-semibold text-foreground">{props.title}</Text>
-        {props.note ? <Text class="ml-auto text-caption text-faint">{props.note}</Text> : null}
+        {props.tip ? <InfoHint text={props.tip} /> : null}
       </View>
       {props.children}
     </View>
@@ -90,23 +91,23 @@ export function MemoryManagerCard() {
   };
 
   return (
-    <Card testID="gov-memory" index="02" title="长期规矩与记忆" note="分槽管理 · 作用域隔离 · 敏感拦截">
+    <Card testID="gov-memory" index="02" title="长期规矩与记忆">
       {/* 待确认区 */}
       <View testID="memory-pending-box">
         <If when={pendingMemoryList(memoryData()).length > 0}>
-          <View class="mb-3 gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/8 p-3">
+          <View class="mb-3 gap-2 rounded-lg border border-amber-500/35 bg-amber-500/8 p-3">
             <View class="flex-row items-center justify-between">
               <Text class="text-small font-semibold text-approval">待你确认的经验（{pendingMemoryList(memoryData()).length} 条）</Text>
-              <Text class="text-caption text-muted-foreground">未确认前绝不注入任务，防止错误观点自我强化</Text>
+              <Text class="text-caption text-muted-foreground">确认后才会用于派活</Text>
             </View>
             <Each of={(memoryData()?.entries ?? []).filter((e) => e.needConfirm && !e.revoked)} key={(e) => memoryKeyOf(e)}>
               {(item) => (
-                <View testID={`memory-pending-${safeKey(memoryKeyOf(item()))}`} class="flex-row items-center gap-2 rounded-xl bg-card/90 px-3 py-2">
+                <View testID={`memory-pending-${safeKey(memoryKeyOf(item()))}`} class="flex-row items-center gap-2 rounded-md bg-card/90 px-3 py-2">
                   <View class="min-w-0 flex-1 gap-0.5">
                     <Text class="text-small font-medium text-foreground">{item().value}</Text>
                     <Text class="text-caption text-faint">置信度 {Math.round(item().confidence * 100)}% · {scopeLabel(item())}{item().isClaim ? " · 主观主张" : ""}</Text>
                   </View>
-                  <Button
+                  <Button variant="primary"
                     testID={`memory-confirm-${safeKey(memoryKeyOf(item()))}`}
                     label="确认生效"
                     size="xs"
@@ -127,7 +128,7 @@ export function MemoryManagerCard() {
       </View>
 
       {/* 新增规矩 */}
-      <View class="mb-3 gap-2 rounded-xl border border-border/60 bg-background/60 p-3">
+      <View class="mb-3 gap-2 rounded-md border border-border/60 bg-background/60 p-3">
         <View class="flex-row items-center gap-2">
           <Input
             testID="memory-add-input"
@@ -136,7 +137,7 @@ export function MemoryManagerCard() {
             placeholder="记一条规矩或偏好，比如：调研汇报先给结论再给来源"
             class="h-8 min-w-0 flex-1 bg-transparent text-small text-foreground placeholder:text-faint"
           />
-          <Button
+          <Button variant="primary"
             testID="memory-add-submit"
             label="记下"
             size="sm"
@@ -178,11 +179,11 @@ export function MemoryManagerCard() {
               multiline
               value={learnText()}
               onChange={({ value }) => learnText.set(value)}
-              placeholder="粘贴一段刚才干得好的做法、你的改稿心得或踩坑经过，AI 会提炼成跨任务可用的避坑规矩（默认先放进待确认，由你点确认才生效）"
+              placeholder="粘贴做法、改稿心得或踩坑经过，提炼成规矩"
               class="h-20 w-full rounded-lg border border-border/50 bg-card px-2.5 py-2 text-small text-foreground placeholder:text-faint"
             />
             <View class="flex-row justify-end">
-              <Button
+              <Button variant="primary"
                 testID="memory-learn-submit"
                 label={rsiBusy() === "learn-memory" ? "提炼中…" : "提炼为待确认规矩"}
                 size="sm"
@@ -231,16 +232,14 @@ export function MemoryManagerCard() {
             {(e) => {
               const k = () => KIND_META[kindOf(e())]!;
               return (
-                <View testID={`memory-row-${safeKey(memoryKeyOf(e()))}`} class="flex-row items-center gap-2.5 rounded-xl bg-secondary/35 px-3 py-2.5">
+                <View testID={`memory-row-${safeKey(memoryKeyOf(e()))}`} class="flex-row items-center gap-2.5 rounded-md bg-secondary/35 px-3 py-2.5">
                   <View class={`shrink-0 rounded-md px-1.5 py-0.5 ${k().cls}`}>
                     <Text class="text-caption font-medium">{k().label}</Text>
                   </View>
                   <View class="min-w-0 flex-1 gap-0.5">
                     <Text class="text-small font-medium leading-snug text-foreground">{e().value}</Text>
                     <View class="flex-row items-center gap-2">
-                      <Text class="truncate text-caption text-faint">
-                        {e().key.startsWith("rule:") ? "长期规矩（同步专员档案）" : `${ORIGIN_LABEL[e().origin] ?? e().origin} · ${e().source.slice(0, 40)}`}
-                      </Text>
+                      <If when={!e().key.startsWith("rule:")}><Text class="truncate text-caption text-faint">{`${ORIGIN_LABEL[e().origin] ?? e().origin} · ${e().source.slice(0, 40)}`}</Text></If>
                       {e().isClaim ? <Text class="text-caption text-approval">观点主张·非定论</Text> : null}
                     </View>
                   </View>
@@ -282,8 +281,8 @@ export function MemoryManagerCard() {
         <If when={memoryData() === null && governanceLoadError() !== null} else={
           <Text class="text-small text-faint">{memoryData() === null ? "正在读取记忆…" : "没有符合条件的记忆。可以直接记一条规矩，或点右上角「从一段经验提炼规矩」。"}</Text>
         }>
-          <View class="flex-row items-center gap-3 rounded-xl border border-approval/30 bg-approval/[0.06] px-3.5 py-2.5" testID="memory-load-error">
-            <Text class="min-w-0 flex-1 text-small text-muted-foreground">记忆列表加载失败，当前没有可显示的数据（不是空列表）。</Text>
+          <View class="flex-row items-center gap-3 rounded-md border border-approval/30 bg-approval/[0.06] px-3.5 py-2.5" testID="memory-load-error">
+            <Text class="min-w-0 flex-1 text-small text-muted-foreground">记忆列表加载失败，请稍后重试。</Text>
             <Button testID="memory-load-retry" label="重试加载" variant="secondary" size="xs" onPress={() => void refreshGovernance()} />
           </View>
         </If>
@@ -300,11 +299,8 @@ export function MemoryManagerCard() {
 
 export function SourceReachabilityCard() {
   return (
-    <Card testID="gov-source-stats" index="04" title="网页来源可达性记忆" note="跨任务持久 · 近 7 天滚动实测">
-      <View class="mb-3 flex-row items-center justify-between">
-        <Text class="min-w-0 flex-1 text-caption leading-relaxed text-muted-foreground">
-          自动记住哪些网站最近经常抓不到：搜索候选会给低可达域名打标签，并给调研员注入避坑提示；恢复后网站可手动重置。
-        </Text>
+    <Card testID="gov-source-stats" index="04" title="网页来源可达性记忆" tip="低可达网站会在搜索与抓取时自动避坑；统计近 7 天数据，可手动重置">
+      <View class="mb-3 flex-row items-center justify-end">
         <Button
           testID="source-reset-all"
           label="清空全部"
@@ -317,7 +313,7 @@ export function SourceReachabilityCard() {
         <View class="gap-1.5">
           <Each of={(sourceStatsData()?.domains ?? []).slice(0, 12)} key={(d) => d.host}>
             {(d) => (
-              <View class="flex-row items-center gap-3 rounded-xl bg-secondary/30 px-3 py-2">
+              <View class="flex-row items-center gap-3 rounded-md bg-secondary/30 px-3 py-2">
                 <Text class="min-w-0 flex-1 truncate text-small font-medium text-foreground" style={{ fontFamily: MONO }}>{d().host}</Text>
                 <Text class={`text-caption ${d().avoid ? "text-destructive" : d().successRate7d < 0.5 ? "text-approval" : "text-done"}`}>
                   {`成功率 ${Math.round(d().successRate7d * 100)}%（${d().ok7d}成/${d().fail7d}败）${d().avoid ? " · 已避坑" : ""}`}
@@ -335,7 +331,7 @@ export function SourceReachabilityCard() {
         </View>
       </If>
       <If when={(sourceStatsData()?.domains.length ?? 0) === 0}>
-        <Text class="text-small text-faint">还没有网页抓取统计。之后每次用 fetch_webpage 抓取都会自动记录成功与失败。</Text>
+        <Text class="text-small text-faint">还没有网页抓取统计。</Text>
       </If>
     </Card>
   );
@@ -366,7 +362,7 @@ function fmtClock(ts: number): string {
 export function FeedbackLedgerCard() {
   const t7 = () => feedbackData()?.summary7d.totals ?? {};
   return (
-    <Card testID="gov-feedback" index="05" title="专员反馈账本与协作信号" note="近 14 天表现已自动软参考进主代理派活提示">
+    <Card testID="gov-feedback" index="05" title="专员反馈账本与协作信号" tip="近 14 天的表现与反馈会作为派活参考">
       <View class="mb-3 flex-row flex-wrap gap-2">
         {[
           { label: "好评", val: t7().task_praised ?? 0 },
@@ -376,7 +372,7 @@ export function FeedbackLedgerCard() {
           { label: "循环护栏触发", val: t7().loop_guard_tripped ?? 0 },
           { label: "验收存疑", val: t7().acceptance_failed ?? 0 },
         ].map((item) => (
-          <View class="rounded-xl border border-border/50 bg-secondary/35 px-3 py-2">
+          <View class="rounded-md border border-border/50 bg-secondary/35 px-3 py-2">
             <Text class="text-body font-semibold tabular-nums text-foreground">{item.val}</Text>
             <Text class="text-caption text-faint">{`近7天 ${item.label}`}</Text>
           </View>
@@ -385,7 +381,7 @@ export function FeedbackLedgerCard() {
 
       <If when={(feedbackData()?.summary7d.byBot.length ?? 0) > 0}>
         <View class="mb-3 gap-1">
-          <Text class="mb-1 text-caption font-semibold text-muted-foreground">专员近 7 天表现（含人类反馈）</Text>
+          <Text class="mb-1 text-caption font-semibold text-muted-foreground">近 7 天专员表现</Text>
           <Each of={feedbackData()?.summary7d.byBot.slice(0, 8) ?? []} key={(b) => b.botId}>
             {(b) => (
               <View class="flex-row items-center justify-between rounded-lg bg-secondary/25 px-3 py-1.5">
@@ -440,7 +436,7 @@ function SkillDetailEditor() {
 
   return (
     <If when={skillDetailData() !== null}>
-      <View testID="skill-detail-panel" class="mt-3 gap-3 rounded-2xl border border-primary/35 bg-background/80 p-4">
+      <View testID="skill-detail-panel" class="mt-3 gap-3 rounded-lg border border-primary/35 bg-background/80 p-4">
         <View class="flex-row items-center justify-between gap-2">
           <Text class="min-w-0 flex-1 text-body font-semibold text-foreground">{skillDetailData()?.skill.name ?? ""}</Text>
           <Button testID="skill-detail-close" label="收起" variant="ghost" size="xs" onPress={closeSkillDetail} />
@@ -455,11 +451,11 @@ function SkillDetailEditor() {
           multiline
           value={draft()}
           onChange={({ value }) => draft.set(value)}
-          class="h-48 w-full rounded-xl border border-border/70 bg-card px-3 py-2.5 text-caption leading-relaxed text-foreground"
+          class="h-48 w-full rounded-md border border-border/70 bg-card px-3 py-2.5 text-caption leading-relaxed text-foreground"
           style={{ fontFamily: MONO }}
         />
         <If when={skillDetailData()?.skill.lastValidation !== undefined}>
-          <View testID="skill-validation-report" class="rounded-xl bg-secondary/40 p-3">
+          <View testID="skill-validation-report" class="rounded-md bg-secondary/40 p-3">
             <Text class="text-caption leading-relaxed text-foreground">{skillDetailData()?.skill.lastValidation?.report ?? ""}</Text>
           </View>
         </If>
@@ -486,7 +482,7 @@ function SkillDetailEditor() {
               if (d) void saveSkillDraft(d.skill.id, draft(), false);
             }}
           />
-          <Button
+          <Button variant="primary"
             testID="skill-save-activate"
             label={rsiBusy() === `skill:${skillDetailData()?.skill.id}` ? "处理中…" : "保存并立即启用"}
             size="sm"
@@ -511,7 +507,7 @@ function SkillDetailEditor() {
         </View>
 
         <View class="gap-1.5 border-t border-border/50 pt-2.5">
-          <Text class="text-caption font-semibold text-muted-foreground">版本历史（一键回滚到任一历史版本内容）</Text>
+          <Text class="text-caption font-semibold text-muted-foreground">版本历史</Text>
           <Each of={[...(skillDetailData()?.skill.versions ?? [])].reverse()} key={(v) => v.version}>
             {(v) => (
               <View class="flex-row items-center gap-2 rounded-lg bg-secondary/30 px-2.5 py-1.5">
@@ -541,12 +537,9 @@ export function SkillWorkshopCard() {
   const botFilterId = signal<string | undefined>(undefined);
 
   return (
-    <Card testID="gov-skills" index="03" title="专员手艺库（自进化技能）" note="成功轨迹提炼 · 人审启用 · 版本可回滚">
-      <Text class="mb-3 text-caption leading-relaxed text-muted-foreground">
-        把你拍板满意的成功做法沉淀成「手艺」（SKILL.md 步骤指南）。草稿绝不进线上；只有点「启用」后，主代理和专员才会通过 list_skills / load_skill 按需加载，不占日常上下文。
-      </Text>
+    <Card testID="gov-skills" index="03" title="专员手艺库" tip="从成功任务提炼；草稿不影响线上，启用后专员按需加载">
 
-      <View class="mb-3 gap-2 rounded-xl border border-border/60 bg-background/60 p-3">
+      <View class="mb-3 gap-2 rounded-md border border-border/60 bg-background/60 p-3">
         <View class="flex-row flex-wrap items-center gap-1.5">
           <Text class="mr-1 text-caption text-faint">提炼范围：</Text>
           <BaseButton onPress={() => botFilterId.set(undefined)} class={`flex-row items-center justify-center rounded-full px-2.5 py-1 ${botFilterId() === undefined ? "bg-primary" : "bg-secondary/60"}`}>
@@ -565,10 +558,10 @@ export function SkillWorkshopCard() {
             testID="skill-propose-instruction"
             value={instruction()}
             onChange={({ value }) => instruction.set(value)}
-            placeholder="可选补充要求：比如重点总结怎么省 token、怎么排期写稿…"
+            placeholder="补充提炼侧重（可选），如省 token、排期…"
             class="h-8 min-w-0 flex-1 rounded-lg bg-card px-2.5 text-small text-foreground placeholder:text-faint"
           />
-          <Button
+          <Button variant="primary"
             testID="skill-propose-btn"
             label={rsiBusy() === "propose-skill" ? "提炼中…" : "从成功任务提炼提案"}
             size="sm"
@@ -590,7 +583,7 @@ export function SkillWorkshopCard() {
               const st = () => SKILL_STATUS_META[s().status] ?? SKILL_STATUS_META.draft!;
               const pendingNew = () => s().liveVersion !== null && s().latestVersion !== s().liveVersion;
               return (
-                <View testID={`skill-row-${s().id}`} class="rounded-xl border border-border/50 bg-secondary/25 p-3">
+                <View testID={`skill-row-${s().id}`} class="rounded-md border border-border/50 bg-secondary/25 p-3">
                   <View class="flex-row items-center gap-2.5">
                     <View class={`shrink-0 rounded-md px-1.5 py-0.5 ${st().cls}`}>
                       <Text class="text-caption font-medium">{s().status === "canary" ? `${st().label} ${Math.round((s().canaryRatio ?? 0.2) * 100)}%` : st().label}</Text>
@@ -627,10 +620,10 @@ export function SkillWorkshopCard() {
                       <Button testID={`skill-canary-${s().id}`} label="20% 灰度" variant="ghost" size="xs" onPress={() => void skillAction(s().id, "canary")} />
                     </If>
                     <If when={skillForceHint() === s().id}>
-                      <Button testID={`skill-force-${s().id}`} label={skillForceAction() === "canary" ? "强制灰度" : "强制启用"} size="xs" onPress={() => void skillAction(s().id, skillForceAction(), true)} />
+                      <Button variant="primary" testID={`skill-force-${s().id}`} label={skillForceAction() === "canary" ? "强制灰度" : "强制启用"} size="xs" onPress={() => void skillAction(s().id, skillForceAction(), true)} />
                     </If>
                     <If when={s().status !== "active" || pendingNew()}>
-                      <Button
+                      <Button variant="primary"
                         testID={`skill-approve-${s().id}`}
                         label={s().liveVersion !== null ? `启用最新 v${s().latestVersion}` : "启用上手"}
                         size="xs"
@@ -651,18 +644,18 @@ export function SkillWorkshopCard() {
         </View>
       </If>
       <If when={(skillsData()?.skills.length ?? 0) === 0}>
-        <Text class="text-small text-faint">还没有沉淀的手艺。先在旁边跑一次顺手的任务，再回来点「从成功任务提炼提案」。</Text>
+        <Text class="text-small text-faint">还没有沉淀的手艺。</Text>
       </If>
 
       <If when={(skillsData()?.consolidation?.unused.length ?? 0) > 0 || (skillsData()?.consolidation?.overlapping.length ?? 0) > 0}>
         <Text testID="skill-consolidation-hint" class="mt-3 text-caption leading-relaxed text-muted-foreground">
-          {`手艺库盘点建议：${skillsData()?.consolidation?.unused.length ?? 0} 个启用/暂停超两周零调用的手艺可考虑归档，${skillsData()?.consolidation?.overlapping.length ?? 0} 组手艺触发词高度重叠建议合并（保持技能库精简防膨胀）。`}
+          {`手艺库盘点建议：${skillsData()?.consolidation?.unused.length ?? 0} 个启用/暂停超两周零调用的手艺可考虑归档，${skillsData()?.consolidation?.overlapping.length ?? 0} 组手艺触发词高度重叠建议合并。`}
         </Text>
       </If>
 
       <If when={(skillsData()?.catalog.filter((c) => c.source === "claude").length ?? 0) > 0}>
         <Text testID="claude-skills-count" class="mt-3 text-caption text-muted-foreground">
-          已发现本机 Claude Code 技能 {skillsData()?.catalog.filter((c) => c.source === "claude").length ?? 0} 个：全部纳入 list_skills / load_skill 按需目录，只有被点名的技能才会读入全文。
+已发现本机 Claude Code 技能 {skillsData()?.catalog.filter((c) => c.source === "claude").length ?? 0} 个
         </Text>
       </If>
 
@@ -674,18 +667,15 @@ export function SkillWorkshopCard() {
 
 export function ExternalSessionsCard() {
   return (
-    <Card testID="gov-external-sessions" index="06" title="外部 Claude Code 会话（只读）" note="只读扫描本机会话记录 · 不修改原文件">
-      <View class="mb-3 flex-row items-center justify-between gap-2">
-        <Text class="min-w-0 flex-1 text-caption leading-relaxed text-muted-foreground">
-          自动聚合你在终端里用 Claude Code 最近进行的会话（项目、分支与摘要）。看中了可以一键交给 SuperBot 专员接着干。
-        </Text>
+    <Card testID="gov-external-sessions" index="06" title="外部 Claude Code 会话" tip="聚合终端里的 Claude Code 会话，可交给专员接力；只读不改原文件">
+      <View class="mb-3 flex-row items-center justify-end gap-2">
         <Button testID="external-sessions-refresh" label="刷新" variant="ghost" size="xs" onPress={() => void refreshExternalSessionsNow()} />
       </View>
       <If when={(externalSessionsData()?.sessions.length ?? 0) > 0}>
         <View class="gap-2">
           <Each of={(externalSessionsData()?.sessions ?? []).slice(0, 8)} key={(s) => s.id}>
             {(s) => (
-              <View class="flex-col gap-1.5 rounded-xl border border-border/50 bg-secondary/25 p-3">
+              <View class="flex-col gap-1.5 rounded-md border border-border/50 bg-secondary/25 p-3">
                 <View class="flex-row items-center gap-2">
                   <Text class="min-w-0 flex-1 truncate text-small font-semibold text-foreground">
                     {`${s().projectDirLabel}${s().gitBranch ? ` · ${s().gitBranch}` : ""}`}
@@ -707,7 +697,7 @@ export function ExternalSessionsCard() {
                       const text = `请接着外部 Claude Code 会话的进展继续处理（只读参考以下摘要，不要假装你亲身跑过终端会话）：\n项目目录：${session.cwd || "未知"}\n原会话主题：${session.summary}\n最近进展：${session.lastReply ?? "无"}\n请先核对当前工作区真实状态再继续推进。`;
                       void postDispatch(text, { source: "external-session" })
                         .then(async () => {
-                          rsiNotice.set("已把外部会话背景接力派给专员 ✓ 切到「任务」看板查看进度");
+                          rsiNotice.set("已接力派给专员，切到「任务」查看进度");
                           await refresh().catch(() => undefined);
                         })
                         .catch(() => rsiNotice.set("接力派活失败，请检查本机服务连接"));
@@ -720,7 +710,7 @@ export function ExternalSessionsCard() {
         </View>
       </If>
       <If when={(externalSessionsData()?.sessions.length ?? 0) === 0}>
-        <Text class="text-small text-faint">暂未扫描到本机 Claude Code 历史会话（~/.claude/projects 下暂无可用 .jsonl 记录）。</Text>
+        <Text class="text-small text-faint">暂未扫描到本机 Claude Code 历史会话。</Text>
       </If>
     </Card>
   );

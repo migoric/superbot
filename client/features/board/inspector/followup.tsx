@@ -164,10 +164,10 @@ export function FollowUpBar(props: { task: () => Task }) {
         </If>
 
         <If when={approvalWaiting()}>
-          <Text testID="followup-approval-guide" class="text-caption text-faint">拍板前也可先写补充：选「跑完接着交代」会在批准后接着跑，或直接在上方附意见退回。</Text>
+          <Text testID="followup-approval-guide" class="text-caption text-faint">可写补充让批准后接着跑，或附意见退回。</Text>
         </If>
 
-        <View class="flex-row items-center gap-2 rounded-[12px] border border-border/80 bg-card px-3 py-1 focus-within:border-primary/45">
+        <View class="flex-row items-center gap-2 rounded-md border border-border/80 bg-card px-3 py-1 focus-within:border-primary/45">
           <Icon name="breeze-spark" class="size-3.5 shrink-0 tint-primary" />
           <Input
             ref={(r) => {
@@ -188,7 +188,7 @@ export function FollowUpBar(props: { task: () => Task }) {
               : "追问一句接着改，或划选正文引用段落…"}
             class="h-9 min-w-0 flex-1 bg-transparent px-0 text-small text-foreground placeholder:text-faint"
           />
-          <Button
+          <Button variant="primary"
             testID="followup-send"
             label={followUpSending() || steerBusy() ? "派出中…" : active() ? (steerMode() === "queue" ? "加入队列" : "中止重开") : "接着交代"}
             size="sm"

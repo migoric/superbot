@@ -21,6 +21,7 @@
 import { readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
 import { join, relative, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { scanDesignTokens } from './design-tokens.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BASELINE_PATH = join(REPO_ROOT, 'scripts/architecture-baseline.json');
@@ -95,9 +96,14 @@ for (const rel of prodFiles) {
   const escapes = text.match(/\bas unknown as\b/g);
   if (escapes) typeEscapesTotal += escapes.length;
 }
+const design = scanDesignTokens(REPO_ROOT);
 const ratchetSpecs = [
   { key: 'runtimeCalls', label: 'runtime() 全局访问器调用点', current: runtimeCallsTotal },
   { key: 'typeEscapes', label: 'as unknown as 类型逃逸强转', current: typeEscapesTotal },
+  { key: 'designFontSizes', label: '越界字号（text-[Npx]）', current: design.counts.designFontSizes },
+  { key: 'designRadii', label: '越界圆角（rounded-[Npx]）', current: design.counts.designRadii },
+  { key: 'designColorClasses', label: '任意值颜色类（bg-[#…] 等）', current: design.counts.designColorClasses },
+  { key: 'designColorLiterals', label: '内联颜色字面量（#hex / rgba）', current: design.counts.designColorLiterals },
 ];
 
 if (process.argv.includes('--update-baseline')) {
@@ -124,6 +130,11 @@ for (const spec of ratchetSpecs) {
   } else if (spec.current > cap) {
     errors.push(`${spec.label}总数 ${spec.current} 超过棘轮上限 ${cap}（只允许下降：请删减调用/强转，或改用显式依赖注入与任务视图适配层）`);
   }
+}
+
+errors.push(...design.errors);
+for (const line of design.details) {
+  errors.push(`设计令牌违规：${line}（字号用 text-caption/small/body/subhead/title/hero，圆角用 rounded-sm/md/lg/pill/sheet，颜色用 theme.json 语义令牌）`);
 }
 
 for (const { rel, lineCount, isGenerated } of fileMetas) {

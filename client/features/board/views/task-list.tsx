@@ -1,21 +1,23 @@
-import { Image, Scroll, Text, View } from "nsh";
+import { Scroll, signal, Text, View } from "nsh";
 import type { MenuButtonItem } from "nsh/base";
 import { Button as BaseButton, ContextMenu, Dialog, Input, MenuItem, MenuSeparator } from "nsh/base";
-import botanicalSpotImg from "../../../assets/illustrations/botanical-spot.png";
-import { BotAvatar } from "../../../ui/brand/avatar";
 import { Icon } from "../../../ui/icon";
+import { MONO } from "../../../ui/foundation/type";
+import { BotAvatar } from "../../../ui/brand/avatar";
+import { statusWordOf } from "../content/status-copy";
 import { springRise, waveDelay } from "../../../ui/foundation/motion";
 import { hapticSelection } from "../../../ui/foundation/native";
 import { Button } from "../../../ui/controls/button";
 import {
   actionError,
+  archivingFailed,
+  archiveFailedTasks,
   approve,
   botById,
   canApproveTask,
   collabState,
   isViewer,
   botFilter,
-  taskMood,
   cancelTask,
   closeRenameTask,
   connection,
@@ -34,7 +36,6 @@ import {
   selectedTask,
   selectTask,
   submitRenameTask,
-  summaryOf,
   taskRenameDraft,
   taskRenameSaving,
   taskRenamingId,
@@ -44,6 +45,7 @@ import {
   view,
   visibleTasks,
   type Task,
+  taskMood,
 } from "../../state/store";
 
 /**
@@ -58,11 +60,11 @@ const SECTIONS: { id: string; title: string; match: (t: Task) => boolean }[] = [
 ];
 
 const MENU_POPUP =
-  "min-w-[188px] origin-top-left rounded-2xl border border-border/60 bg-popover/85 p-1.5 shadow-xl transition-[opacity,transform] duration-150 ease-out";
+  "min-w-[188px] origin-top-left rounded-lg border border-border/60 bg-popover/85 p-1.5 shadow-xl transition-[opacity,transform] duration-150 ease-out";
 const MENU_START = "opacity-0 -translate-y-1 scale-[0.98]";
 const MENU_END = "opacity-0 scale-[0.98]";
 const MENU_ITEM =
-  "h-8 flex-row items-center gap-2 rounded-xl px-2.5 text-small text-foreground transition-colors duration-100 hover:bg-accent focus:bg-accent active:bg-selected";
+  "h-8 flex-row items-center gap-2 rounded-md px-2.5 text-small text-foreground transition-colors duration-100 hover:bg-accent focus:bg-accent active:bg-selected";
 
 /** 「我负责」筛选信号统一由 board-store 持有；此处再导出兼容旧 import 路径 */
 export { onlyMine };
@@ -130,63 +132,47 @@ function TaskRow(props: { task: () => Task; index: number }) {
           if (!selected()) hapticSelection();
           selectTask(task().id);
         }}
-        class={`w-full flex-row items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 ${
-          selected() ? "bg-selected" : "hover:bg-secondary/60"
+        class={`relative w-full flex-row items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors duration-150 ${
+          selected() ? "bg-selected" : "hover:bg-foreground/[0.05]"
         }`}
       >
-        <BotAvatar
-          hue={bot()?.hue ?? 1}
-          mood={taskMood(task())}
-          name={bot()?.name}
-          botId={bot()?.id}
-          pixelSize={34}
-        />
+        <BotAvatar hue={bot()?.hue ?? 1} mood={taskMood(task())} name={bot()?.name} botId={bot()?.id} pixelSize={34} />
         <View class="min-w-0 flex-1 gap-0.5">
           <Text
-            class={`truncate text-[12.8px] leading-[18px] ${selected() ? "font-semibold" : "font-medium"} text-foreground`}
+            class="truncate text-body font-medium leading-[18px] text-foreground"
             style={{ numberOfLines: 1 }}
           >
             {task().title}
           </Text>
-          <View class="flex-row items-center gap-1">
+          {/* 第二行只留「两字状态词 + 专员」；角色状态由左侧头像表情与小圆点表达 */}
+          <View class="flex-row items-center gap-1.5">
+            <Text class="shrink-0 text-caption leading-4 text-muted-foreground">{statusWordOf(task())}</Text>
+            <Text class="shrink-0 text-caption leading-4 text-faint">·</Text>
+            <Text class="shrink-0 text-caption leading-4 text-muted-foreground">{bot()?.name ?? "中枢"}</Text>
             <If when={task().pinned === true}>
-              <Text class="shrink-0 text-[10px] leading-4 text-muted-foreground">置顶</Text>
-              <Text class="shrink-0 text-[11px] leading-4 text-faint">·</Text>
+              <Text class="shrink-0 text-caption leading-4 text-faint">·</Text>
+              <Text class="shrink-0 text-caption leading-4 text-faint">置顶</Text>
             </If>
-            <Text class="shrink-0 text-[11px] leading-4 text-muted-foreground">{bot()?.name ?? "中枢"}</Text>
             <If when={task().source === "automation" || task().taskSource === "automation"}>
-              <Text class="shrink-0 text-[11px] leading-4 text-faint">· 定时</Text>
+              <Text class="shrink-0 text-caption leading-4 text-faint">·</Text>
+              <Text class="shrink-0 text-caption leading-4 text-faint">定时</Text>
             </If>
             <If when={(task().collab?.assigneeName ?? "") !== ""}>
-              <Text testID={`task-assignee-badge-${task().id}`} class="shrink-0 text-[11px] leading-4 text-muted-foreground">
+              <Text testID={`task-assignee-badge-${task().id}`} class="shrink-0 text-caption leading-4 text-muted-foreground">
                 {`· ${task().collab?.assigneeName ?? ""}`}
               </Text>
             </If>
             <If when={(task().collab?.notesCount ?? 0) > 0}>
-              <Text testID={`task-notes-badge-${task().id}`} class="shrink-0 text-[11px] leading-4 text-faint">{`· 备注 ${task().collab?.notesCount ?? 0}`}</Text>
+              <Text testID={`task-notes-badge-${task().id}`} class="shrink-0 text-caption leading-4 text-faint">{`· 备注 ${task().collab?.notesCount ?? 0}`}</Text>
             </If>
-            <Text
-              class="min-w-0 flex-1 truncate text-[11px] leading-4 text-faint"
-              style={{ numberOfLines: 1 }}
-            >
-              {`· ${summaryOf(task())}`}
-            </Text>
           </View>
         </View>
 
-        <View class="shrink-0 flex-row items-center gap-1.5">
-          <If when={task().state === "failed"}>
-            <View class={`size-1.5 rounded-full ${task().cancelled ? "bg-faint" : "bg-failed"}`} />
-          </If>
-          <If when={waiting()}>
-            <View class="size-1.5 rounded-full bg-approval" />
-          </If>
-          <Text class="text-[11px] tabular-nums leading-4 text-faint">
-            {task().state === "done" || task().state === "failed"
-              ? formatClock(task().finishedAt ?? task().createdAt)
-              : elapsed(task())}
-          </Text>
-        </View>
+        <Text class="shrink-0 text-caption tabular-nums leading-4 text-faint" style={{ fontFamily: MONO }}>
+          {task().state === "done" || task().state === "failed"
+            ? formatClock(task().finishedAt ?? task().createdAt)
+            : elapsed(task())}
+        </Text>
       </BaseButton>
     </View>
   );
@@ -262,6 +248,42 @@ function TaskRow(props: { task: () => Task; index: number }) {
   );
 }
 
+function FailedArchiveButton() {
+  const confirmArchive = signal(false);
+  let confirmTimer: ReturnType<typeof setTimeout> | null = null;
+  const failedCount = () => tasks().filter((t) => t.state === "failed" && !t.archived).length;
+  return (
+    <If when={failedCount() > 0 && !isViewer()}>
+      <View class="flex-row items-center gap-1">
+        <If when={confirmArchive()}>
+          <BaseButton testID="archive-failed-cancel" onPress={() => confirmArchive.set(false)} class="h-5 flex-row items-center rounded-sm px-1 hover:bg-secondary">
+            <Text class="text-caption text-muted-foreground">取消</Text>
+          </BaseButton>
+        </If>
+        <BaseButton
+          testID="archive-failed-btn"
+          disabled={archivingFailed()}
+          onPress={() => {
+            if (!confirmArchive()) {
+              confirmArchive.set(true);
+              if (confirmTimer) clearTimeout(confirmTimer);
+              confirmTimer = setTimeout(() => confirmArchive.set(false), 5000);
+              return;
+            }
+            confirmArchive.set(false);
+            void archiveFailedTasks();
+          }}
+          class="h-5 flex-row items-center rounded-sm px-1 hover:bg-secondary"
+        >
+          <Text class={`text-caption ${confirmArchive() ? "font-medium text-destructive" : "text-faint"}`}>
+            {archivingFailed() ? "归档中…" : confirmArchive() ? `确认归档 ${failedCount()} 条失败？` : `归档 ${failedCount()} 条失败`}
+          </Text>
+        </BaseButton>
+      </View>
+    </If>
+  );
+}
+
 function Section(props: { id: string; title: string; match: (t: Task) => boolean }) {
   const rows = () => listBaseTasks().filter(props.match);
   const dotColor = () => (props.id === "approval" ? "bg-approval" : props.id === "running" ? "bg-primary" : "");
@@ -273,9 +295,14 @@ function Section(props: { id: string; title: string; match: (t: Task) => boolean
             <If when={props.id !== "ended"}>
               <View class={`size-1.5 rounded-full ${dotColor()}`} />
             </If>
-            <Text class="shrink-0 text-[11px] font-semibold text-muted-foreground">{props.title}</Text>
+            <Text class="shrink-0 text-caption font-semibold text-muted-foreground">{props.title}</Text>
           </View>
-          <Text class="shrink-0 text-[11px] tabular-nums text-faint">{rows().length}</Text>
+          <View class="flex-row items-center gap-2">
+            <If when={props.id === "ended"}>
+              <FailedArchiveButton />
+            </If>
+            <Text class="shrink-0 text-caption tabular-nums text-faint">{rows().length}</Text>
+          </View>
         </View>
         <View>
           <Each of={rows()} key={(t) => t.id}>
@@ -293,8 +320,8 @@ function Skeleton() {
       <View class="gap-2.5 px-5 pt-5">
         <Each of={[0, 1, 2]} key={(n) => String(n)}>
           {(n) => (
-            <View class="flex-row items-center gap-3 rounded-2xl bg-secondary/35 p-3">
-              <View class="size-[26px] shrink-0 rounded-[9px] bg-secondary animate-pulse" />
+            <View class="flex-row items-center gap-3 rounded-lg bg-secondary/35 p-3">
+              <View class="size-[26px] shrink-0 rounded-sm bg-secondary animate-pulse" />
               <View class="min-w-0 flex-1 flex-col gap-2">
                 <View class={`h-3 rounded-full bg-secondary animate-pulse ${n() === 0 ? "w-40" : n() === 1 ? "w-32" : "w-44"}`} />
                 <View class="h-2.5 w-24 rounded-full bg-secondary animate-pulse" />
@@ -313,7 +340,7 @@ function Empty() {
   return (
     <If when={listBaseTasks().length === 0 && connection() !== "connecting"}>
       <View class="items-center px-6 py-10" style={enter.style}>
-        <Image src={botanicalSpotImg} style={{ width: 112, height: 112, objectFit: "contain" }} />
+        <View class="mb-3"><BotAvatar botId="assistant" name="中枢" hue={1} mood="idle" pixelSize={56} /></View>
         <Text class="mt-1 text-body font-semibold text-foreground">{searching() ? "没有匹配的任务" : "这里还没有任务"}</Text>
         <Text class="mt-1.5 text-center text-small leading-relaxed text-muted-foreground">
           {onlyMine() && !query().trim() ? "「我负责」筛选开启中，还没有指派给你的任务" : searching() ? "换个关键词，或者清空搜索" : "在上面输入一句话，或点右上角「快捷派活」，它就会出现在这里"}
@@ -335,7 +362,7 @@ function RenameDialog() {
       accessibilityLabel="重命名任务"
       class="relative m-auto w-[420px] max-w-[90%]"
     >
-      <View class="gap-3 rounded-2xl border border-border/60 bg-popover p-5">
+      <View class="gap-3 rounded-lg border border-border/60 bg-popover p-5">
         <Text class="text-body font-semibold text-popover-foreground">重命名任务</Text>
         <Text class="text-caption text-muted-foreground">只改界面上的显示名，不动原始派活内容与执行记录。</Text>
         <Input
@@ -344,11 +371,11 @@ function RenameDialog() {
           onChange={({ value }) => taskRenameDraft.set(value)}
           onSubmit={() => void submitRenameTask()}
           submitBehavior="submit"
-          class="h-10 rounded-xl border border-border bg-background/60 px-3 text-body text-foreground placeholder:text-faint"
+          class="h-10 rounded-md border border-border bg-background/60 px-3 text-body text-foreground placeholder:text-faint"
         />
         <View class="flex-row items-center justify-end gap-2 pt-1">
           <Button label="取消" variant="ghost" size="sm" onPress={closeRenameTask} disabled={taskRenameSaving()} />
-          <Button
+          <Button variant="primary"
             testID="task-rename-save"
             label={taskRenameSaving() ? "保存中…" : "保存"}
             size="sm"
@@ -365,7 +392,7 @@ export function TaskList() {
   return (
     <View class="relative min-h-0 flex-1">
       <If when={actionError() !== null}>
-        <View class="mx-3 mb-1 flex-row items-center gap-2 rounded-xl bg-destructive/10 px-3 py-2">
+        <View class="mx-3 mb-1 flex-row items-center gap-2 rounded-md bg-destructive/10 px-3 py-2">
           <Text testID="task-action-error" class="min-w-0 flex-1 text-small text-destructive">{actionError() ?? ""}</Text>
           <BaseButton onPress={() => actionError.set(null)} class="flex-row size-5 items-center justify-center rounded-md hover:bg-destructive/10">
             <Icon name="breeze-x" class="size-3 tint-destructive" />

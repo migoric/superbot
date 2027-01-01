@@ -31,7 +31,7 @@ export function CollabSection(props: { task: () => Task }) {
   };
 
   return (
-    <View testID="task-collab-card" class="gap-3 rounded-2xl border border-border/50 bg-secondary/10 p-4">
+    <View testID="task-collab-card" class="gap-3 rounded-lg border border-border/50 bg-secondary/10 p-4">
       <View class="flex-row items-center gap-2">
         <Text class="text-body font-semibold text-foreground">协作与跟进</Text>
         <View class="flex-1" />
@@ -96,7 +96,7 @@ export function CollabSection(props: { task: () => Task }) {
         </If>
         <Each of={notes()} key={(n) => n.id}>
           {(n) => (
-            <View class="gap-1 rounded-xl bg-card/80 px-3 py-2.5 border border-border/40">
+            <View class="gap-1 rounded-md bg-card/80 px-3 py-2.5 border border-border/40">
               <View class="flex-row items-center gap-2">
                 <Text class="text-small font-semibold text-foreground">{n().authorName}</Text>
                 <Text class="text-caption text-faint">{formatClock(n().createdAt)}</Text>
@@ -114,7 +114,7 @@ export function CollabSection(props: { task: () => Task }) {
             bots={() => bots().filter((b) => b.kind !== "router" && b.id !== "router")}
             value={noteText}
             onChange={(text) => noteText.set(text)}
-            placeholder="写一条协作备注（输入 @ 点名专员，成员都能看见）…"
+            placeholder="写一条协作备注，@ 点名专员…"
           />
         </View>
         <Button

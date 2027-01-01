@@ -416,7 +416,7 @@ export function Palette() {
       }}
       backdropClass="bg-black/30"
       accessibilityLabel="命令面板"
-      class="relative mx-auto mt-[92px] w-[540px] overflow-hidden rounded-[26px] border border-border/60 bg-popover"
+      class="relative mx-auto mt-[92px] w-[540px] overflow-hidden rounded-sheet border border-border/60 bg-popover"
     >
       <View class="w-full flex-col" style={{ ...pop.style, boxShadow: SHADOW_FLOAT }}>
         <Command
@@ -440,7 +440,7 @@ export function Palette() {
           searchBarClass="h-14 flex-row items-center gap-3 border-b border-border/60 px-4"
           searchClass="h-11 flex-1 bg-transparent px-0 text-body text-foreground placeholder:text-faint"
           listClass="h-[352px] p-1.5"
-          itemClass="group h-10 flex-row items-center rounded-xl px-2.5 transition-colors duration-100 hover:bg-secondary focus:bg-secondary active:bg-selected"
+          itemClass="group h-10 flex-row items-center rounded-md px-2.5 transition-colors duration-100 hover:bg-secondary focus:bg-secondary active:bg-selected"
           groupClass="px-2.5 pt-2 pb-1 text-caption font-semibold text-faint"
           separator={false}
           renderItem={renderRow}

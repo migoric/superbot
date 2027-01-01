@@ -34,7 +34,7 @@ test("桌面：自动化视图一句话建定时任务，可暂停、立即跑�
   const app = await desktop(routes);
   await app.waitFor("text:给李伟回复报价邮件");
   await app.press("id:nav-automations");
-  await app.waitFor("text:AUTOMATIONS · 定时任务");
+  await app.waitFor("id:automations-seg-schedule");
   await app.waitFor("id:automation-empty");
   await app.type("id:automation-input", "每天早上 9 点，把昨天的工作区改动汇总成几句话发给我");
   // 建前预览：一句话被 /route 听成「做什么 / 运行时间 / 交给谁」，核对再建
@@ -65,6 +65,9 @@ test("桌面：自动化视图一句话建定时任务，可暂停、立即跑�
   // 回到自动化列表删除
   await app.press("id:nav-automations");
   await app.waitFor("id:automation-auto_0");
+  await app.press("id:automation-delete-auto_0");
+  await app.waitFor("text:确认删除");
+  expect(app.requests().some((r) => r.method === "DELETE")).toBe(false);
   await app.press("id:automation-delete-auto_0");
   await app.waitFor("id:automation-empty");
   const del = app.requests().find((r) => r.method === "DELETE" && r.url.endsWith("/automations/auto_0"));
@@ -102,7 +105,7 @@ test("桌面：快捷派活说「以后……」显示长期规矩提示、按�
   await app.waitFor("text:以后翻译都保留术语，不要意译");
   // 蜂巢里信雅的档案多了一条长期规矩
   await app.press("id:nav-hive");
-  await app.waitFor("text:TEAM · 团队协作");
+  await app.waitFor("text:全部专员");
   await app.press("id:hive-cell-translator");
   await app.waitFor("id:hive-detail");
   await app.waitFor("text:翻译都保留术语，不要意译");

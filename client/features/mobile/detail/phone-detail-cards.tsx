@@ -23,10 +23,10 @@ import {
   submitTaskNote,
   taskCollabBusy,
   taskCollabError,
-  taskDetails,
-  type Task,
+  taskDetails, type Task,
 } from "../../state/store";
 import { QuickTrustRow } from "../../board/quick-trust";
+import { SHADOW_CARD_SOFT } from "../../../ui/foundation/atmosphere";
 
 export function DetailApprovalCard(props: { task: () => Task }) {
   const task = () => props.task();
@@ -41,7 +41,7 @@ export function DetailApprovalCard(props: { task: () => Task }) {
     reasonOpen.set(false);
   });
   return (
-    <View class="gap-3 rounded-[20px] border border-approval/35 bg-approval/[0.06] p-3.5">
+    <View class="gap-3 rounded-lg border border-approval/35 bg-approval/[0.06] p-3.5">
       <View class="flex-row items-center gap-2">
         <View class="size-2 rounded-full bg-approval animate-pulse" />
         <Text class="text-small font-bold text-approval">{canApproveTask(task()) ? "需要你批准" : "等待有权限的成员批准"}</Text>
@@ -59,17 +59,17 @@ export function DetailApprovalCard(props: { task: () => Task }) {
                   <Text class="text-small leading-relaxed text-muted-foreground">{approval().detail}</Text>
                 </If>
               }>
-                <View class="rounded-xl border border-border/60 bg-card px-3 py-2.5">
+                <View class="rounded-md border border-border/60 bg-card px-3 py-2.5">
                   <Text testID="approval-raw-text" class="font-mono text-xs leading-relaxed text-foreground">{approval().rawText ?? ""}</Text>
                 </View>
               </If>
             }>
-              <View class="gap-1.5 rounded-xl border border-border/60 bg-card px-3 py-2.5">
+              <View class="gap-1.5 rounded-md border border-border/60 bg-card px-3 py-2.5">
                 <Text testID="approval-raw-command" class="font-mono text-xs leading-5 text-foreground">
                   <Text class="text-primary">{"$ "}</Text>{approval().command ?? ""}
                 </Text>
                 <If when={(approval().cwd ?? "") !== ""}>
-                  <Text class="font-mono text-[10px] text-faint">{approval().cwd}</Text>
+                  <Text class="font-mono text-caption text-faint">{approval().cwd}</Text>
                 </If>
               </View>
             </If>
@@ -87,10 +87,10 @@ export function DetailApprovalCard(props: { task: () => Task }) {
 
       <If when={canApproveTask(task())} else={<Text class="text-xs text-muted-foreground">{approvalBlockReason(task())}</Text>}>
         <View class="flex-row items-center gap-2.5 pt-1">
-          <BaseButton onPress={() => reject(task().id)} class="h-11 w-20 flex-row items-center justify-center rounded-xl bg-secondary">
+          <BaseButton onPress={() => reject(task().id)} class="h-11 w-20 flex-row items-center justify-center rounded-md bg-secondary">
             <Text class="text-small font-semibold text-foreground">拒绝</Text>
           </BaseButton>
-          <BaseButton onPress={() => approve(task().id)} class="h-11 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl bg-primary">
+          <BaseButton onPress={() => approve(task().id)} class="h-11 flex-1 flex-row items-center justify-center gap-1.5 rounded-md bg-primary">
             <Icon name="check" class="size-4 tint-primary-foreground" />
             <Text class="text-body font-semibold text-primary-foreground">批准</Text>
           </BaseButton>
@@ -101,12 +101,12 @@ export function DetailApprovalCard(props: { task: () => Task }) {
         <BaseButton
           testID="phone-reject-reason-toggle"
           onPress={() => reasonOpen.set(!reasonOpen())}
-          class="h-11 flex-row items-center justify-center rounded-xl border border-border/50 bg-card"
+          class="h-11 flex-row items-center justify-center rounded-md border border-border/50 bg-card"
         >
           <Text class="text-small font-medium text-muted-foreground">{reasonOpen() ? "收起修改意见" : "附修改意见退回"}</Text>
         </BaseButton>
         <If when={reasonOpen()}>
-          <View class="gap-2 rounded-xl border border-border/60 bg-card p-2.5">
+          <View class="gap-2 rounded-md border border-border/60 bg-card p-2.5">
             <Input
               testID="phone-detail-reason-input"
               value={reasonText()}
@@ -121,7 +121,7 @@ export function DetailApprovalCard(props: { task: () => Task }) {
                 reasonText.set("");
                 reasonOpen.set(false);
               }}
-              class={`h-10 flex-row items-center justify-center self-end rounded-xl px-4 ${reasonText().trim().length > 0 ? "bg-primary" : "bg-secondary"}`}
+              class={`h-10 flex-row items-center justify-center self-end rounded-md px-4 ${reasonText().trim().length > 0 ? "bg-primary" : "bg-secondary"}`}
             >
               <Text class={`text-small font-semibold ${reasonText().trim().length > 0 ? "text-primary-foreground" : "text-muted-foreground"}`}>按意见退回</Text>
             </BaseButton>
@@ -159,7 +159,7 @@ export function PhoneCollabSection(props: { task: () => Task }) {
   };
 
   return (
-    <View testID="phone-collab-card" class="gap-2.5 rounded-[20px] border border-border/60 bg-card p-3.5">
+    <View testID="phone-collab-card" class="gap-2.5 rounded-lg border border-border/60 bg-card p-3.5">
       <View class="flex-row items-center gap-2">
         <Text class="text-small font-semibold text-foreground">协作与跟进</Text>
         <View class="flex-1" />
@@ -206,7 +206,7 @@ export function PhoneCollabSection(props: { task: () => Task }) {
       <View testID="phone-task-notes-list" class="gap-1.5">
         <Each of={notes()} key={(n) => n.id}>
           {(n) => (
-            <View class="gap-0.5 rounded-xl bg-secondary/40 px-3 py-2">
+            <View class="gap-0.5 rounded-md bg-secondary/40 px-3 py-2">
               <Text class="text-xs font-medium text-foreground">{n().authorName}</Text>
               <Text class="text-small leading-relaxed text-foreground">{n().text}</Text>
             </View>
@@ -221,13 +221,13 @@ export function PhoneCollabSection(props: { task: () => Task }) {
           onSubmit={() => void sendNote()}
           submitBehavior="submit"
           placeholder="写一条协作备注…"
-          class="h-10 min-w-0 flex-1 rounded-xl bg-secondary/60 px-3 text-small text-foreground placeholder:text-faint"
+          class="h-10 min-w-0 flex-1 rounded-md bg-secondary/60 px-3 text-small text-foreground placeholder:text-faint"
         />
         <BaseButton
           testID="phone-task-note-submit"
           disabled={noteText().trim().length === 0 || taskCollabBusy() !== null}
           onPress={() => void sendNote()}
-          class={`h-10 items-center justify-center rounded-xl px-4 ${noteText().trim().length > 0 && taskCollabBusy() === null ? "bg-primary" : "bg-secondary"}`}
+          class={`h-10 items-center justify-center rounded-md px-4 ${noteText().trim().length > 0 && taskCollabBusy() === null ? "bg-primary" : "bg-secondary"}`}
         >
           <Text class={`text-small font-semibold ${noteText().trim().length > 0 && taskCollabBusy() === null ? "text-primary-foreground" : "text-muted-foreground"}`}>发送</Text>
         </BaseButton>
@@ -317,8 +317,8 @@ export function PhoneFollowUp(props: { task: () => Task }) {
         <Text testID="phone-followup-error" class="px-1 text-caption text-destructive">{error() || followUpError() || ""}</Text>
       </If>
       <View
-        class="flex-row items-center gap-2 rounded-[24px] border border-border/60 px-2.5 py-1.5"
-        style={{ boxShadow: "0 6px 20px -8px rgba(0,0,0,0.14)" }}
+        class="flex-row items-center gap-2 rounded-sheet border border-border/60 px-2.5 py-1.5"
+        style={{ boxShadow: SHADOW_CARD_SOFT }}
       >
         <Input
           testID="followup-input"
@@ -361,7 +361,7 @@ export function PhoneVerificationCard(props: { task: () => Task }) {
     }
   };
   return (
-    <View testID="phone-verification-card" class="gap-2 rounded-[20px] border border-border/50 bg-card p-3.5">
+    <View testID="phone-verification-card" class="gap-2 rounded-lg border border-border/50 bg-card p-3.5">
       <View class="flex-row flex-wrap items-center gap-2">
         <Text class="text-body font-semibold text-foreground">交付核对</Text>
         <Text
@@ -414,7 +414,7 @@ export function PhoneVerificationCard(props: { task: () => Task }) {
         </BaseButton>
       </View>
       <If when={noteOpen()}>
-        <View class="gap-1.5 rounded-xl bg-secondary/40 px-3 py-2">
+        <View class="gap-1.5 rounded-md bg-secondary/40 px-3 py-2">
           <View class="flex-row items-center gap-2">
             <Input
               testID="phone-task-feedback-note"
@@ -427,7 +427,7 @@ export function PhoneVerificationCard(props: { task: () => Task }) {
               <Text class="text-caption font-semibold text-primary-foreground">提交</Text>
             </BaseButton>
           </View>
-          <Text testID="phone-task-feedback-hint" class="text-[11px] leading-snug text-faint">
+          <Text testID="phone-task-feedback-hint" class="text-caption leading-snug text-faint">
             改进说明只影响下次偏好与记忆，不改本单结果；要改当前交付请用下方「接着交代」。
           </Text>
         </View>
@@ -462,13 +462,13 @@ export function PhoneChangesPanel(props: {
   return (
     <View testID="phone-changes-panel" class="gap-3 px-3.5 pt-3 pb-6">
       <If when={(props.data()?.files.length ?? 0) === 0}>
-        <View class="rounded-2xl border border-border/50 bg-card p-5">
+        <View class="rounded-lg border border-border/50 bg-card p-5">
           <Text class="text-center text-small text-muted-foreground">
             {props.data() === null ? "正在读取代码改动…" : "这条任务没有代码文件改动快照"}
           </Text>
         </View>
       </If>
-      <View class="gap-1.5 rounded-[20px] border border-border/50 bg-card p-2.5">
+      <View class="gap-1.5 rounded-lg border border-border/50 bg-card p-2.5">
         <Each of={props.data()?.files ?? []} key={(f) => f.path}>
           {(f) => {
             const on = () => props.selectedFile() === f().path;
@@ -476,9 +476,9 @@ export function PhoneChangesPanel(props: {
               <BaseButton
                 testID={`phone-change-file-${encodeURIComponent(f().path)}`}
                 onPress={() => props.onSelectFile(f().path)}
-                class={`min-h-[48px] w-full flex-row items-center gap-2 rounded-xl px-2.5 ${on() ? "bg-primary/10" : "bg-transparent"}`}
+                class={`min-h-[48px] w-full flex-row items-center gap-2 rounded-md px-2.5 ${on() ? "bg-primary/10" : "bg-transparent"}`}
               >
-                <Text class={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${f().status === "added" ? "bg-done/15 text-done" : f().status === "deleted" ? "bg-destructive/10 text-destructive" : "bg-secondary text-muted-foreground"}`}>
+                <Text class={`rounded px-1.5 py-0.5 text-caption font-semibold ${f().status === "added" ? "bg-done/15 text-done" : f().status === "deleted" ? "bg-destructive/10 text-destructive" : "bg-secondary text-muted-foreground"}`}>
                   {f().status === "added" ? "新增" : f().status === "deleted" ? "删除" : "修改"}
                 </Text>
                 <Text class={`min-w-0 flex-1 truncate text-left font-mono text-xs ${on() ? "text-primary font-semibold" : "text-foreground"}`}>{f().path}</Text>
@@ -490,14 +490,14 @@ export function PhoneChangesPanel(props: {
         </Each>
       </View>
       <If when={props.selectedFile() !== null}>
-        <View class="gap-2 rounded-[20px] border border-border/50 bg-card p-3">
+        <View class="gap-2 rounded-lg border border-border/50 bg-card p-3">
           <Text class="font-mono text-xs font-semibold text-foreground">{props.selectedFile() ?? ""}</Text>
           <If when={props.loadingDiff()} else={
             <If when={props.diff().length > 0} else={<Text class="text-caption text-faint">没有可展示的文本 diff</Text>}>
-              <View class="gap-0.5 rounded-xl bg-secondary/50 p-2.5">
+              <View class="gap-0.5 rounded-md bg-secondary/50 p-2.5">
                 <Each of={lines()} key="index">
                   {(line) => (
-                    <Text class={`font-mono text-[11px] leading-4 ${lineClass(line())}`}>{line() || " "}</Text>
+                    <Text class={`font-mono text-caption leading-4 ${lineClass(line())}`}>{line() || " "}</Text>
                   )}
                 </Each>
                 <If when={props.diff().split("\n").length > 260}>

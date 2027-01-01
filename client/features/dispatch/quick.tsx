@@ -4,7 +4,7 @@ import { Button } from "../../ui/controls/button";
 import { Icon } from "../../ui/icon";
 import { Kbd } from "../../ui/controls/kbd";
 import { SPRING, springRise } from "../../ui/foundation/motion";
-import { glassStyle } from "../../ui/foundation/native";
+import { SHADOW_FLOAT } from "../../ui/foundation/atmosphere";
 import {
   botById,
   bots,
@@ -63,7 +63,7 @@ function PlanLine() {
       class={
         bare()
           ? "px-3 py-1"
-          : "gap-1.5 rounded-2xl bg-secondary/60 px-3.5 py-2.5"
+          : "gap-1.5 rounded-lg bg-secondary/60 px-3.5 py-2.5"
       }
     >
       <View class="min-h-[18px] flex-row flex-wrap items-center gap-1.5">
@@ -171,7 +171,7 @@ function TemplateChips() {
   return (
     <View class="gap-1.5" style={enter.style}>
       <Text class="text-small font-semibold text-muted-foreground">起手式</Text>
-      <View class="flex-row flex-wrap gap-1.5">
+      <View class="flex-row flex-wrap gap-2">
         <Each of={templates()} key={(t) => t.id}>
           {(tpl) => (
             <BaseButton
@@ -180,10 +180,10 @@ function TemplateChips() {
                 quickDraft.set(tpl().prompt);
                 quickRef()?.focus();
               }}
-              class="justify-center h-8 flex-row items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 transition-colors duration-150 hover:bg-secondary/60"
+              class="w-[272px] flex-col items-start justify-center rounded-md border border-border/70 bg-card px-3 py-2 text-left transition-colors duration-150 hover:bg-secondary/50"
             >
               <Text class="text-small font-medium text-foreground">{tpl().label}</Text>
-              <Text class="text-caption text-faint">{tpl().prompt.slice(0, 12)}…</Text>
+              <Text class="mt-0.5 w-full truncate text-caption text-muted-foreground">{tpl().prompt}</Text>
             </BaseButton>
           )}
         </Each>
@@ -206,10 +206,9 @@ function RecentRow() {
                 quickDraft.set(r().title);
                 quickRef()?.focus();
               }}
-              class="h-9 w-full flex-row items-center gap-2 rounded-xl px-2.5 transition-colors duration-100 hover:bg-secondary/60 active:bg-selected"
+              class="h-9 w-full flex-row items-center gap-2 rounded-md px-2.5 transition-colors duration-100 hover:bg-secondary/60 active:bg-selected"
             >
-              <Text class="text-caption text-faint">↻</Text>
-              <Text class="min-w-0 flex-1 truncate text-small text-muted-foreground">{r().title}</Text>
+                            <Text class="min-w-0 flex-1 truncate text-small text-muted-foreground">{r().title}</Text>
               <Text class="shrink-0 text-caption text-faint">再派一次</Text>
             </BaseButton>
           )}
@@ -272,8 +271,8 @@ export function QuickPanel() {
       }}
       backdropClass="bg-black/30"
       accessibilityLabel="快捷派活"
-      class="relative mx-auto mt-[64px] w-[92%] max-w-[620px] overflow-hidden rounded-[26px] md:mt-[84px]"
-      style={glassStyle({ role: "bar", typing: quickDraft().length > 0 })}
+      class="relative mx-auto mt-[64px] w-[92%] max-w-[620px] overflow-hidden rounded-sheet border border-border bg-popover md:mt-[84px]"
+      style={{ boxShadow: SHADOW_FLOAT, borderCurve: "continuous" }}
     >
       <View class="w-full flex-col" style={pop.style}>
 
@@ -295,7 +294,7 @@ export function QuickPanel() {
         </View>
 
         <View class="px-5 pb-1 pt-2">
-          <View class="overflow-hidden rounded-xl border border-border/70 bg-card/75 transition-colors duration-150 focus-within:border-signal/40">
+          <View class="overflow-hidden rounded-md border border-border bg-card transition-colors duration-150 focus-within:border-signal/50">
             <View class="min-h-[54px] flex-row items-center gap-2 px-4" onFileDrop={handleComposerDrop}>
               <Input
                 ref={quickRef}
@@ -329,19 +328,18 @@ export function QuickPanel() {
                   deliberateMode.set(!deliberateMode());
                   previewQuickSoon(quickDraft(), quickTarget());
                 }}
-                class={`justify-center h-8 shrink-0 flex-row items-center gap-1 rounded-full px-2.5 transition-colors duration-150 ${
+                class={`justify-center h-8 shrink-0 flex-row items-center gap-1 rounded-md px-2.5 transition-colors duration-150 ${
                   deliberateMode() ? "bg-primary" : "bg-secondary/70 hover:bg-secondary"
                 }`}
               >
-                <Icon name="sparkles" class={`size-3 ${deliberateMode() ? "tint-primary-foreground" : "tint-muted-foreground"}`} />
                 <Text class={`text-caption font-medium ${deliberateMode() ? "text-primary-foreground" : "text-muted-foreground"}`}>
                   圆桌
                 </Text>
               </BaseButton>
-              <Button
+              <Button variant="primary"
                 testID="quick-send"
                 label={sendLabel()}
-                size="md"
+                size="sm"
                 disabled={!hasDraft() || quickSending()}
                 onPress={() => {
                   void submitQuick();
@@ -428,7 +426,7 @@ export function QuickPanel() {
           </If>
 
           <If when={seatsOpen() && isDelib()}>
-            <View testID="quick-seats-panel" class="gap-2 rounded-xl border border-border/70 bg-card/80 p-2.5">
+            <View testID="quick-seats-panel" class="gap-2 rounded-md border border-border/70 bg-card/80 p-2.5">
               <View class="flex-row items-center gap-2">
                 <Text class="min-w-0 flex-1 text-caption text-muted-foreground">{`勾选上桌专员（2–5 位 · 已选 ${currentDeliberateSeatIds().length} 位）`}</Text>
                 <If when={deliberateBotIds() !== null}>

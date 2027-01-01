@@ -98,7 +98,7 @@ test("桌面：新建专员只提交真生效的本事与推理强度（无 Clau
   expect(req?.body).not.toContain('"workspace"');
   expect(req?.body).not.toContain('"quota"');
   await app.press("id:nav-hive");
-  await app.waitFor("text:TEAM · 团队协作");
+  await app.waitFor("text:全部专员");
   await app.press("id:hive-cell-bot_new_5");
   await app.waitFor("id:hive-detail");
   expect(app.texts().some((t) => t.includes("Agentia") && t.includes("推理高"))).toBe(true);

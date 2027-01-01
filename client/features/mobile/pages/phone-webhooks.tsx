@@ -73,14 +73,14 @@ export function PhoneWebhooksPanel() {
   return (
     <View class="gap-3 px-4 pb-8 pt-2" testID="phone-webhooks-panel">
       <If when={!isCollabOwner()}>
-        <View class="rounded-2xl border border-border/50 bg-card p-4">
+        <View class="rounded-lg border border-border/50 bg-card p-4">
           <Text class="text-small leading-relaxed text-muted-foreground">Webhook 属于外部触发配置，仅限负责人查看与管理。</Text>
         </View>
       </If>
 
       <If when={isCollabOwner()}>
         <If when={issued() !== null}>
-          <View testID="phone-webhook-issued" class="gap-2 rounded-[20px] border border-primary/30 bg-primary/[0.06] p-3.5">
+          <View testID="phone-webhook-issued" class="gap-2 rounded-lg border border-primary/30 bg-primary/[0.06] p-3.5">
             <View class="flex-row items-center gap-2">
               <Text class="flex-1 text-small font-semibold text-foreground">「{issued()?.name ?? ""}」的访问令牌（仅显示这一次）</Text>
             </View>
@@ -92,14 +92,14 @@ export function PhoneWebhooksPanel() {
                   const i = issued();
                   if (i) void copyCurl(i, i.token);
                 }}
-                class="h-10 flex-1 items-center justify-center rounded-xl bg-primary"
+                class="h-10 flex-1 items-center justify-center rounded-md bg-primary"
               >
                 <Text class="text-caption font-semibold text-primary-foreground">复制调用 curl 示例</Text>
               </BaseButton>
               <BaseButton
                 testID="phone-webhook-dismiss-token"
                 onPress={() => issued.set(null)}
-                class="h-10 items-center justify-center rounded-xl bg-secondary px-3"
+                class="h-10 items-center justify-center rounded-md bg-secondary px-3"
               >
                 <Text class="text-caption text-foreground">我已保存</Text>
               </BaseButton>
@@ -108,7 +108,7 @@ export function PhoneWebhooksPanel() {
         </If>
 
         {/* 新建表单 */}
-        <View class="gap-2.5 rounded-[20px] border border-border/50 bg-card p-3.5">
+        <View class="gap-2.5 rounded-lg border border-border/50 bg-card p-3.5">
           <Text class="text-body font-semibold text-foreground">接入外部事件</Text>
           <Text class="text-caption leading-relaxed text-muted-foreground">让 GitHub、CI、监控或脚本主动派活；每条 Webhook 用独立 token，外部内容只作为数据读取。</Text>
           <Input
@@ -116,14 +116,14 @@ export function PhoneWebhooksPanel() {
             value={name()}
             onChange={({ value }) => name.set(value)}
             placeholder="名称，例如：线上报错分析"
-            class="h-11 rounded-xl border border-border bg-background/60 px-3 text-small text-foreground placeholder:text-faint"
+            class="h-11 rounded-md border border-border bg-background/60 px-3 text-small text-foreground placeholder:text-faint"
           />
           <Input
             testID="phone-wh-task"
             value={task()}
             onChange={({ value }) => task.set(value)}
             placeholder="收到事件后做什么，例如：总结报错并给排查顺序"
-            class="h-11 rounded-xl border border-border bg-background/60 px-3 text-small text-foreground placeholder:text-faint"
+            class="h-11 rounded-md border border-border bg-background/60 px-3 text-small text-foreground placeholder:text-faint"
           />
           <Scroll horizontal class="w-full">
             <View class="flex-row items-center gap-1.5 py-0.5">
@@ -151,7 +151,7 @@ export function PhoneWebhooksPanel() {
             testID="phone-wh-create"
             disabled={busy()}
             onPress={() => void create()}
-            class="h-11 w-full items-center justify-center rounded-xl bg-primary"
+            class="h-11 w-full items-center justify-center rounded-md bg-primary"
           >
             <Text class="text-small font-semibold text-primary-foreground">{busy() ? "创建中…" : "生成 Webhook"}</Text>
           </BaseButton>
@@ -169,12 +169,12 @@ export function PhoneWebhooksPanel() {
 
         <Each of={list()} key={(w) => w.id}>
           {(w) => (
-            <View testID={`phone-wh-row-${w().id}`} class="gap-2.5 rounded-[20px] border border-border/50 bg-card p-3.5">
+            <View testID={`phone-wh-row-${w().id}`} class="gap-2.5 rounded-lg border border-border/50 bg-card p-3.5">
               <View class="flex-row items-center gap-2.5">
                 <View class="min-w-0 flex-1">
                   <Text class="text-body font-semibold text-foreground">{w().name}</Text>
                   <Text class="mt-0.5 text-caption text-muted-foreground" style={{ numberOfLines: 2 }}>{w().task}</Text>
-                  <Text class="mt-1 font-mono text-[11px] text-faint">{`${w().path} · 令牌 ${w().tokenPreview} · 触发 ${w().triggerCount} 次`}</Text>
+                  <Text class="mt-1 font-mono text-caption text-faint">{`${w().path} · 令牌 ${w().tokenPreview} · 触发 ${w().triggerCount} 次`}</Text>
                 </View>
                 <Switch
                   testID={`phone-wh-toggle-${w().id}`}
@@ -193,7 +193,7 @@ export function PhoneWebhooksPanel() {
                       issued.set({ id: r.webhook.id, name: r.webhook.name, path: r.webhook.path, token: r.token });
                     }).catch(() => error.set("轮换令牌失败"));
                   }}
-                  class="h-10 items-center justify-center rounded-xl bg-secondary px-3"
+                  class="h-10 items-center justify-center rounded-md bg-secondary px-3"
                 >
                   <Text class="text-caption text-foreground">轮换令牌</Text>
                 </BaseButton>
@@ -215,7 +215,7 @@ export function PhoneWebhooksPanel() {
                       if (issued()?.id === w().id) issued.set(null);
                     }).catch(() => undefined);
                   }}
-                  class="h-10 items-center justify-center rounded-xl bg-destructive/10 px-3"
+                  class="h-10 items-center justify-center rounded-md bg-destructive/10 px-3"
                 >
                   <Icon name="x" class="size-3.5 tint-destructive" />
                   <Text class="ml-1 text-caption font-medium text-destructive">删除</Text>

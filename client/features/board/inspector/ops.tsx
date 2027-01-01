@@ -103,13 +103,12 @@ export function TaskAgentOpsPanel(props: { task: () => Task }) {
       <If when={isTimerSleep()}>
         <View
           testID="task-sleep-card"
-          class="gap-3 rounded-2xl border border-border/70 bg-secondary/30 p-4"
+          class="gap-3 rounded-lg border border-border/70 bg-secondary/30 p-4"
         >
           <View class="gap-1">
             <Text class="text-small font-semibold text-foreground">
               {`睡眠中${t().wakeAt ? ` · 预计 ${hmOf(t().wakeAt!)} 唤醒` : ""}`}
             </Text>
-            <Text class="text-caption text-muted-foreground">到点自动继续；也可以发消息叫它提前起来</Text>
           </View>
           <View class="flex-row items-center gap-2">
             <Input
@@ -138,10 +137,9 @@ export function TaskAgentOpsPanel(props: { task: () => Task }) {
       </If>
 
       <If when={isTerminal() && (insights() !== null || mainTurns() > 0)}>
-        <View testID="task-insights-card" class="gap-3 rounded-2xl border border-border/60 bg-secondary/15 p-4">
+        <View testID="task-insights-card" class="gap-3 rounded-lg border border-border/60 bg-secondary/15 p-4">
           <View class="flex-row items-center justify-between gap-2">
             <Text class="text-small font-semibold text-foreground">运行归因与实验</Text>
-            <Text class="text-caption text-faint">基于真实调用树计算</Text>
           </View>
           <If when={insights()}>
             <Text class="text-caption leading-relaxed text-muted-foreground">
@@ -173,7 +171,7 @@ export function TaskAgentOpsPanel(props: { task: () => Task }) {
 
           <If when={!isViewer() && mainTurns() > 0}>
             <View class="flex-row items-center justify-between gap-2 border-t border-border/40 pt-2.5">
-              <Text class="text-caption text-muted-foreground">某一步方向跑偏了？保留前面的工具成果，从中间换指令重跑</Text>
+              <Text class="text-caption text-muted-foreground">保留已有进度，换指令重跑</Text>
               <Button
                 testID="task-fork-toggle"
                 label={forkOpen() ? "收起" : "从中间轮分叉重跑"}
@@ -193,7 +191,7 @@ export function TaskAgentOpsPanel(props: { task: () => Task }) {
                   multiline
                   value={forkInstruction()}
                   onChange={({ value }) => forkInstruction.set(value)}
-                  placeholder="填写分叉后的新指令（例如：不用刚才那个库，改用原生 fetch 实现）"
+                  placeholder="例如：不用刚才那个库，改用原生 fetch"
                   class={`${FIELD} h-20 py-2`}
                 />
                 <View class="flex-row items-center justify-end gap-2">

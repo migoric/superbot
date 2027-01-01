@@ -37,7 +37,7 @@ export function SettingsPanel() {
     >
       <View
         testID="settings-panel"
-        class="h-[700px] w-full flex-row overflow-hidden rounded-[14px] border border-border/80 bg-background"
+        class="h-[700px] w-full flex-row overflow-hidden rounded-md border border-border/80 bg-background"
         style={{ ...pop.style, boxShadow: SHADOW_FLOAT }}
       >
         <View class="w-[206px] shrink-0 flex-col border-r border-border/60 bg-sidebar px-3 pb-3.5 pt-5">

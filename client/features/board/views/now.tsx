@@ -1,7 +1,6 @@
-import { Image, Scroll, Text, View, effect, signal } from "nsh";
+import { Scroll, Text, View, effect, signal } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { copyText } from "./session";
-import nowEmptyImg from "../../../assets/illustrations/now-empty.jpg";
 import { Composer } from "../../dispatch/composer/composer";
 import { QuickTrustRow } from "../quick-trust";
 import { BotAvatar } from "../../../ui/brand/avatar";
@@ -30,8 +29,8 @@ import {
   setFilter,
   summaryOf,
   tasks,
-  taskMood,
   type Task,
+  taskMood,
 } from "../../state/store";
 
 /**
@@ -88,7 +87,7 @@ function SquadRow() {
               class="flex-row items-center gap-1.5 rounded-md py-0.5 hover:bg-secondary/60"
             >
               <BotAvatar hue={b().hue} mood={moodFor(b().id)} name={b().name} botId={b().id} pixelSize={28} />
-              <Text class="text-[12px] font-medium text-foreground">{b().name}</Text>
+              <Text class="text-small font-medium text-foreground">{b().name}</Text>
             </BaseButton>
           )}
         </If>
@@ -102,7 +101,7 @@ function SquadRow() {
                 style={{ transitionTimingFunction: CSS_SPRING.press }}
               >
                 <BotAvatar hue={b().hue} mood={m()} name={b().name} botId={b().id} pixelSize={28} />
-                <Text class="text-[12px] font-medium text-foreground">{b().name}</Text>
+                <Text class="text-small font-medium text-foreground">{b().name}</Text>
               </BaseButton>
             );
           }}
@@ -147,7 +146,7 @@ function InlineSupplement(props: { task: () => Task; onClose: () => void }) {
       .finally(() => busy.set(false));
   };
   return (
-    <View class="mt-2.5 gap-2 rounded-[10px] bg-secondary/45 p-2.5">
+    <View class="mt-2.5 gap-2 rounded-sm bg-secondary/45 p-2.5">
       <View class="flex-row items-center justify-between">
         <View class="flex-row items-center rounded-md bg-secondary p-0.5">
           <BaseButton
@@ -196,7 +195,7 @@ function InlineSupplement(props: { task: () => Task; onClose: () => void }) {
           placeholder="补充一句要求或修正方向…"
           class="h-8 min-w-0 flex-1 rounded-md border border-border/70 bg-card px-2.5 text-small text-foreground placeholder:text-faint"
         />
-        <Button
+        <Button variant="primary"
           label={busy() ? "提交中…" : mode() === "queue" ? "加入队列" : "中止重开"}
           size="sm"
           disabled={busy() || text().trim().length === 0}
@@ -232,12 +231,12 @@ function LiveRow(props: { task: () => Task; index: number }) {
           onPress={() => openTaskInWorkspace(task().id)}
           class="min-w-0 flex-1 flex-col items-start text-left"
         >
-          <Text class="w-full truncate text-[12.8px] font-medium leading-[18px] text-foreground" style={{ numberOfLines: 1 }}>
+          <Text class="w-full truncate text-body font-medium leading-[18px] text-foreground" style={{ numberOfLines: 1 }}>
             {task().title}
           </Text>
-          <Text class="mt-0.5 w-full truncate text-[11px] leading-4 text-faint" style={{ numberOfLines: 1 }}>{subText()}</Text>
+          <Text class="mt-0.5 w-full truncate text-caption leading-4 text-faint" style={{ numberOfLines: 1 }}>{subText()}</Text>
         </BaseButton>
-        <Text class="shrink-0 text-[11px] tabular-nums text-faint">{elapsed(task())}</Text>
+        <Text class="shrink-0 text-caption tabular-nums text-faint">{elapsed(task())}</Text>
         <BaseButton
           testID={`now-expand-${task().id}`}
           onPress={() => openState.set(!openState())}
@@ -253,7 +252,7 @@ function LiveRow(props: { task: () => Task; index: number }) {
             <View class="size-1.5 rounded-full bg-primary" />
             <Text class="min-w-0 flex-1 truncate text-caption text-muted-foreground" style={{ fontFamily: MONO }}>{summaryOf(task())}</Text>
           </View>
-          <View class="gap-2 rounded-[10px] bg-card">
+          <View class="gap-2 rounded-sm bg-card">
             <LiveStreamPreview task={task} />
           </View>
           <View class="flex-row items-center justify-between">
@@ -282,8 +281,8 @@ function LiveStreamPreview(props: { task: () => Task }) {
     return summaryOf(t);
   };
   return (
-    <View class="rounded-[8px] bg-secondary/35 px-3 py-2.5">
-      <Text class="text-[12px] leading-5 text-foreground">{text()}</Text>
+    <View class="rounded-sm bg-secondary/35 px-3 py-2.5">
+      <Text class="text-small leading-5 text-foreground">{text()}</Text>
     </View>
   );
 }
@@ -303,39 +302,39 @@ function ApprovalFocusCard(props: { task: () => Task }) {
   return (
     <View
       testID={`now-approval-${task().id}`}
-      class="overflow-hidden rounded-[12px] border border-approval/30 bg-card"
+      class="overflow-hidden rounded-md border border-approval/30 bg-card"
       style={springRise({ distance: 8 }).style}
     >
       <View class="p-3.5">
         <View class="flex-row items-center gap-2.5">
           <BotAvatar hue={bot()?.hue ?? 1} mood="waiting" name={bot()?.name} botId={bot()?.id} pixelSize={36} />
           <View class="min-w-0 flex-1">
-            <Text class="truncate text-[13px] font-semibold text-foreground">{`${bot()?.name ?? "专员"} · ${task().pending[0]?.action ?? "请求确认操作"}`}</Text>
-            <Text class="mt-0.5 text-[11px] text-faint">{pendingCount() > 1 ? `本任务含 ${pendingCount()} 条操作 · 批准从挂起点继续` : "批准后从挂起点继续执行"}</Text>
+            <Text class="truncate text-body font-semibold text-foreground">{`${bot()?.name ?? "专员"} · ${task().pending[0]?.action ?? "请求确认操作"}`}</Text>
+            <Text class="mt-0.5 text-caption text-faint">{pendingCount() > 1 ? `本任务含 ${pendingCount()} 条操作 · 批准从挂起点继续` : "批准后从挂起点继续执行"}</Text>
           </View>
           <Text class="shrink-0 text-caption tabular-nums text-faint">{`已等 ${elapsed(task())}`}</Text>
         </View>
 
-        {/* 深色终端命令块：全量列出每条命令 */}
-        <View class="mt-2.5 rounded-[8px] bg-[#1c2723] px-3 py-2.5">
+        {/* 命令块：全量列出每条命令（与审批卡同款的浅底等宽字体井） */}
+        <View class="mt-2.5 rounded-sm bg-secondary/50 px-3 py-2.5">
           <View class="mb-1.5 flex-row items-center justify-between">
-            <Text class="text-[10px] text-[#8aa398]" style={{ fontFamily: MONO }}>{`${pendingCount()} 条操作 · bash`}</Text>
-            <BaseButton onPress={copyCommands} class="rounded p-0.5 hover:bg-white/10">
-              <Icon name="copy" class="size-3 tint-[#a7bdb4]" />
+            <Text class="text-caption text-muted-foreground" style={{ fontFamily: MONO }}>{`${pendingCount()} 条操作 · bash`}</Text>
+            <BaseButton onPress={copyCommands} class="rounded p-0.5 hover:bg-border/40">
+              <Icon name="copy" class="size-3 tint-muted-foreground" />
             </BaseButton>
           </View>
           <Each of={task().pending} key={(p) => p.id}>
             {(p, idx) => (
               <View class="flex-row items-start gap-2 py-0.5">
-                <Text class="w-4 shrink-0 text-[11px] text-[#7dd3b0]" style={{ fontFamily: MONO }}>{`${idx() + 1}`}</Text>
-                <Text class="min-w-0 flex-1 text-[11.5px] leading-[1.6] text-[#eef3f0]" style={{ fontFamily: MONO }}>
+                <Text class="w-4 shrink-0 text-caption text-faint" style={{ fontFamily: MONO }}>{`${idx() + 1}`}</Text>
+                <Text class="min-w-0 flex-1 text-caption leading-[1.6] text-foreground" style={{ fontFamily: MONO }}>
                   {p().command ?? p().rawText ?? p().action}
                 </Text>
               </View>
             )}
           </Each>
           <If when={(task().pending[0]?.cwd ?? "") !== ""}>
-            <Text class="mt-1 truncate text-[10px] text-[#8aa398]" style={{ fontFamily: MONO }}>{`cwd: ${task().pending[0]?.cwd ?? ""}`}</Text>
+            <Text class="mt-1 truncate text-caption text-faint" style={{ fontFamily: MONO }}>{`cwd: ${task().pending[0]?.cwd ?? ""}`}</Text>
           </If>
         </View>
 
@@ -361,7 +360,7 @@ function ApprovalFocusCard(props: { task: () => Task }) {
           </View>
           <View class="flex-row items-center gap-2">
             <Button label="拒绝" variant="secondary" size="sm" disabled={busy()} onPress={() => reject(task().id)} />
-            <Button
+            <Button variant="primary"
               label={busy() ? "处理中…" : pendingCount() > 1 ? `批准这 ${pendingCount()} 条` : "批准"}
               size="sm"
               disabled={busy()}
@@ -419,13 +418,13 @@ function ApprovalColumn() {
       <View class="flex-row items-center justify-between">
         <View class="flex-row items-center gap-1.5">
           <View class="size-1.5 rounded-full bg-approval" />
-          <Text class="text-[12px] font-semibold text-foreground">等你拍板</Text>
+          <Text class="text-small font-semibold text-foreground">等你拍板</Text>
         </View>
         <Text class="text-caption tabular-nums text-faint">{`${list().length} 单`}</Text>
       </View>
 
       <If when={focused()} else={
-        <View class="rounded-[12px] border border-border/60 bg-card px-3.5 py-4">
+        <View class="rounded-md border border-border/60 bg-card px-3.5 py-4">
           <Text class="text-small font-medium text-foreground">没有等你拍板的事</Text>
           <Text class="mt-1 text-caption text-faint">专员遇到写操作或敏感动作时会先挂起，到这里请你决定。</Text>
         </View>
@@ -434,7 +433,7 @@ function ApprovalColumn() {
       </If>
 
       <If when={others().length > 0}>
-        <View class="overflow-hidden rounded-[10px] border border-border/60 bg-card">
+        <View class="overflow-hidden rounded-sm border border-border/60 bg-card">
           <Each of={showAll() ? others() : others().slice(0, 3)} key={(t) => t.id}>
             {(t, i) => {
               const b = () => botById(t().botId);
@@ -445,10 +444,10 @@ function ApprovalColumn() {
                   class={`w-full flex-row items-center gap-2.5 px-3 py-2 text-left hover:bg-secondary/50 ${i() > 0 ? "border-t border-border/40" : ""}`}
                 >
                   <BotAvatar hue={b()?.hue ?? 1} mood="waiting" name={b()?.name} botId={b()?.id} pixelSize={22} />
-                  <Text class="min-w-0 flex-1 truncate text-[12px] text-foreground">
+                  <Text class="min-w-0 flex-1 truncate text-small text-foreground">
                     {`${b()?.name ?? ""} · ${t().pending[0]?.action ?? t().title}`}
                   </Text>
-                  <Text class="shrink-0 text-[10.5px] tabular-nums text-faint">{`等 ${elapsed(t())}`}</Text>
+                  <Text class="shrink-0 text-caption tabular-nums text-faint">{`等 ${elapsed(t())}`}</Text>
                 </BaseButton>
               );
             }}
@@ -473,11 +472,11 @@ const STARTERS = [
   "看看今天杭州的新闻和适合下午出门的活动",
 ];
 
-function EmptyNowWithArt() {
+function EmptyNow() {
   return (
-    <View class="w-full items-center pt-1">
-      <Image src={nowEmptyImg} style={{ width: "100%", height: 248, borderRadius: 12, objectFit: "cover" }} class="w-full rounded-[12px]" />
-      <Text class="mt-3.5 text-[15px] font-semibold text-foreground">此刻很安静</Text>
+    <View class="w-full items-center pt-4 pb-2">
+      <BotAvatar botId="assistant" name="中枢" hue={1} mood="idle" pixelSize={72} />
+      <Text class="mt-3 text-subhead font-semibold text-foreground">此刻很安静</Text>
       <Text class="mt-1 text-caption text-muted-foreground">没有待拍板的事，也没有正在跑的任务</Text>
       <View class="mt-3 flex-row flex-wrap items-center justify-center gap-x-5 gap-y-2">
         <Each of={STARTERS} key={(s) => s}>
@@ -512,15 +511,15 @@ function DoneRow(props: { task: Task }) {
       onPress={() => openTaskInWorkspace(t().id)}
       class="w-full flex-row items-center gap-2.5 rounded-md py-2 text-left hover:bg-secondary/50"
     >
-      <Text class="w-9 shrink-0 text-[11px] tabular-nums text-faint" style={{ fontFamily: MONO }}>
+      <Text class="w-9 shrink-0 text-caption tabular-nums text-faint" style={{ fontFamily: MONO }}>
         {formatClock(t().finishedAt ?? t().createdAt)}
       </Text>
       <BotAvatar hue={bot()?.hue ?? 1} mood={failed() ? "failed" : "idle"} name={bot()?.name} botId={bot()?.id} pixelSize={22} />
-      <Text class="min-w-0 flex-1 truncate text-[12.5px] text-foreground" style={{ numberOfLines: 1 }}>{t().title}</Text>
+      <Text class="min-w-0 flex-1 truncate text-body text-foreground" style={{ numberOfLines: 1 }}>{t().title}</Text>
       <If when={tag() !== null}>
-        <Text class={`shrink-0 text-[11px] ${failed() ? "text-failed" : "text-faint"}`}>{tag() ?? ""}</Text>
+        <Text class={`shrink-0 text-caption ${failed() ? "text-failed" : "text-faint"}`}>{tag() ?? ""}</Text>
       </If>
-      <Text class="shrink-0 text-[11px] tabular-nums text-muted-foreground">{elapsed(t())}</Text>
+      <Text class="shrink-0 text-caption tabular-nums text-muted-foreground">{elapsed(t())}</Text>
     </BaseButton>
   );
 }
@@ -532,7 +531,7 @@ function ComposerDock() {
   return (
     <View class="shrink-0 pb-3 pt-2">
       <View class="mx-auto w-full px-6" style={{ maxWidth: NOW_COL_MAX_W }}>
-        <View class="w-full rounded-[14px] border border-border/60 bg-card px-1.5 shadow-sm">
+        <View class="w-full rounded-md border border-border/60 bg-card px-1.5 shadow-sm">
           <Composer />
         </View>
       </View>
@@ -553,7 +552,7 @@ export function NowView() {
           <SquadRow />
 
           <If when={isEmpty()}>
-            <EmptyNowWithArt />
+            <EmptyNow />
             <View class="mt-6">
               <DoneSection done={done} />
             </View>
@@ -579,16 +578,16 @@ function LiveSection(props: { running: () => Task[]; done: () => Task[] }) {
       <View class="mb-2 flex-row items-center justify-between">
         <View class="flex-row items-center gap-1.5">
           <View class="size-1.5 rounded-full bg-primary" />
-          <Text class="text-[12px] font-semibold text-foreground">正在发生</Text>
+          <Text class="text-small font-semibold text-foreground">正在发生</Text>
         </View>
         <Text class="text-caption tabular-nums text-faint">{`${props.running().length} 单在跑`}</Text>
       </View>
       <If when={props.running().length > 0} else={
-        <View class="rounded-[10px] border border-border/60 bg-card px-3.5 py-3">
+        <View class="rounded-sm border border-border/60 bg-card px-3.5 py-3">
           <Text class="text-caption text-faint">当前没有在跑的任务{approvalsList().length > 0 ? "，拍板后会接着执行" : ""}</Text>
         </View>
       }>
-        <View class="rounded-[10px] border border-border/60 bg-card">
+        <View class="rounded-sm border border-border/60 bg-card">
           <Each of={props.running()} key={(t) => t.id}>
             {(t, i) => <LiveRow task={t} index={i()} />}
           </Each>
@@ -606,8 +605,8 @@ function DoneSection(props: { done: () => Task[] }) {
   return (
     <View>
       <View class="mb-1.5 flex-row items-center justify-between gap-2">
-        <Text class="shrink-0 text-[12px] font-semibold text-foreground">最近动态</Text>
-        <Text class="min-w-0 flex-1 truncate text-right text-[11px] text-faint">
+        <Text class="shrink-0 text-small font-semibold text-foreground">最近动态</Text>
+        <Text class="min-w-0 flex-1 truncate text-right text-caption text-faint">
           {`今日已完成 ${todaySummary().done} 件 · 其中静默产出 ${todaySummary().quiet} 件`}
         </Text>
       </View>

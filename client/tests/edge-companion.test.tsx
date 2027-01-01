@@ -4,10 +4,12 @@ import { BASE, fakeSuperdesk, waitingRecord, doneRecord, type FakeRecord } from 
 import {
   CARD_GAP,
   CAPSULE_W,
+  CAPSULE_H,
   EDGE_MARGIN,
   capsuleRectFor,
   workbenchRectFor,
   dockLayoutFor,
+  edgeDockFrameFor,
   estimateCardHeight,
   pickEdgeRunningTasks,
   pickEdgeApprovalTasks,
@@ -123,7 +125,23 @@ test("右缘工作台：胶囊在跑/待批读数正确，悬停滑出快捷派�
   }
 });
 
-test("右缘工作台：输入派活带专员与剪贴板附件，主窗口不跳任务，派出后草稿清空并出提示", async () => {
+test("右缘工作台：剪贴板默认不附带且不会自动读，点附件按钮后才带附件派活", async () => {
+  const { routes } = fakeSuperdesk({ records: [runningRecord()] });
+  const app = await open("./edge-harness-app.tsx", {
+    platform: "macos", width: 1280, height: 800, network: routes as any, clipboard: "剪贴板里的私密草稿内容",
+  });
+  await app.waitFor("id:edge-workbench");
+  expect(app.shows("id:edge-clipboard-chip")).toBe(false);
+  await app.type("id:edge-input", "只派这一句");
+  await app.submit("id:edge-input");
+  await app.waitFor("id:edge-notice");
+  const first = app.requests().find((r) => r.method === "POST" && r.url === `${BASE}/dispatch`);
+  const body = JSON.parse(String(first?.body ?? "{}"));
+  expect(body.task).toBe("只派这一句");
+  expect(body.attachments).toBeUndefined();
+});
+
+test("右缘工作台：手动附加剪贴板后带专员与附件派活，主窗口不跳任务", async () => {
   const { routes } = fakeSuperdesk({ records: [runningRecord()] });
   const app = await open("./edge-harness-app.tsx", {
     platform: "macos",
@@ -137,6 +155,12 @@ test("右缘工作台：输入派活带专员与剪贴板附件，主窗口不�
   await app.press("id:edge-target-picker");
   await app.waitFor("id:edge-target-translator");
   await app.press("id:edge-target-coder");
+  expect(app.shows("id:edge-clipboard-chip")).toBe(false);
+  await app.press("id:edge-clipboard-pick");
+  await app.waitFor("id:edge-clipboard-chip");
+  await app.press("id:edge-clipboard-remove");
+  await app.waitFor("id:edge-clipboard-chip", { state: "gone" });
+  await app.press("id:edge-clipboard-pick");
   await app.waitFor("id:edge-clipboard-chip");
 
   await app.type("id:edge-input", "定位一下端口被占用是谁干的");
@@ -311,15 +335,17 @@ test("胶囊水滴交互层挂载且不遮挡按钮：点选胶囊按钮仍正�
   await app.waitUntil(() => app.texts().includes("1") || app.value("id:harness-main-count") === "1");
 });
 
-test("门面头像状态：空闲切回 App 图标睡觉态，有活在跑则切回专员玩偶", async () => {
+test("门面头像状态：空闲切回玩偶小憩态，有活在跑则切回专员玩偶", async () => {
   const idleRoutes = fakeSuperdesk({ records: [] }).routes;
   const app = await open("./edge-harness-app.tsx", { platform: "macos", width: 1280, height: 800, network: idleRoutes as any, clipboard: "" });
   await app.waitFor("id:edge-sleep-avatar");
-  expect(app.texts()).toContain("小憩中 · 有活随时叫醒我");
+  expect(app.texts()).not.toContain("小憩中 · 有活随时叫醒我");
+  expect(app.shows("id:edge-wb-badge-running")).toBe(false);
 
   const busyRoutes = fakeSuperdesk({ records: [runningRecord()] }).routes;
   const app2 = await open("./edge-harness-app.tsx", { platform: "macos", width: 1280, height: 800, network: busyRoutes as any, clipboard: "" });
   await app2.waitFor("id:edge-running-task_run_edge");
+  await app2.waitFor("id:edge-wb-badge-running");
   expect(app2.shows("id:edge-sleep-avatar")).toBe(false);
 });
 
@@ -348,4 +374,25 @@ test("高度估算：空闲态紧凑、有任务时增长且不超过上限", ()
   expect(idle).toBeLessThan(420);
   expect(busy).toBeGreaterThan(idle);
   expect(busy).toBeLessThanOrEqual(680);
+});
+
+test("右缘窗口折叠时收缩到胶囊槽位且与展开时胶囊屏幕坐标完全一致", () => {
+  const vb = { x: 0, y: 30, width: 1920, height: 1050 };
+  const expanded = edgeDockFrameFor(vb, true);
+  const folded = edgeDockFrameFor(vb, false);
+
+  // 展开时胶囊右边缘贴窗口右边缘；折叠窗口宽只有 128，不再覆盖主窗口右上角大片区域
+  expect(expanded.window.width).toBeGreaterThan(400);
+  expect(folded.window.width).toBeLessThanOrEqual(128);
+  expect(folded.window.x).toBeGreaterThan(expanded.window.x + 300);
+
+  // 折叠/展开两种原生 frame 下，胶囊屏幕坐标分毫不差
+  const expCapRight = expanded.window.x + expanded.capsuleLeftInWin + CAPSULE_W;
+  const foldCapRight = folded.window.x + folded.capsuleLeftInWin + CAPSULE_W;
+  expect(foldCapRight).toBe(expCapRight);
+  const expCapTop = expanded.window.y + expanded.capsuleTopInWin;
+  const foldCapTop = folded.window.y + folded.capsuleTopInWin;
+  expect(foldCapTop).toBe(expCapTop);
+  expect(folded.capsuleTopInWin - 8 - 32).toBeGreaterThanOrEqual(0);
+  expect(folded.capsuleTopInWin + CAPSULE_H).toBeLessThanOrEqual(folded.window.height);
 });

@@ -87,7 +87,7 @@ export function FeishuCard() {
         <If when={feishuQrOpen()}>
           <View testID="feishu-qr-panel" class="items-center gap-2.5 border-t border-border/40 bg-secondary/20 px-3.5 py-4">
             <If when={feishuQr().status === "waiting" && feishuQr().matrix.length > 0}>
-              <View class="rounded-xl p-2" style={{ backgroundColor: "#ffffff" }}>
+              <View class="rounded-md p-2" style={{ backgroundColor: "#ffffff" }}>
                 <Canvas
                   testID="feishu-qr-canvas"
                   style={{ width: 176, height: 176 }}
@@ -140,7 +140,7 @@ export function FeishuCard() {
         </If>
 
         <View class="gap-2 border-t border-border/40 bg-secondary/20 px-3.5 py-2.5">
-          <Text class="text-caption text-muted-foreground">手动填写凭证（扫码接入后自动填入，无需修改）</Text>
+          <Text class="text-caption text-muted-foreground">手动填写凭证</Text>
           <View class="flex-row items-center gap-2">
             <Text class="w-20 text-caption text-muted-foreground">App ID</Text>
             <Input
@@ -229,7 +229,7 @@ export function FeishuCard() {
         <View class="flex-row items-center justify-end gap-2 border-t border-border/40 px-3.5 py-2">
           {feishuDirty() ? <Text class="text-caption text-muted-foreground">未保存</Text> : null}
           <Button testID="feishu-test" label={feishuTesting() ? "测试中…" : "测试连接"} variant="secondary" size="sm" disabled={feishuTesting()} onPress={() => void testFeishuDraft()} />
-          <Button testID="feishu-save" label={feishuSaving() ? "保存中…" : "保存并连接"} size="sm" disabled={feishuSaving()} onPress={() => void saveFeishuSettings()} />
+          <Button variant="primary" testID="feishu-save" label={feishuSaving() ? "保存中…" : "保存并连接"} size="sm" disabled={feishuSaving()} onPress={() => void saveFeishuSettings()} />
         </View>
 
         <If when={feishuMsg() !== null}>

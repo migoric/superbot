@@ -48,7 +48,7 @@ function EdgeHarnessApp() {
               {
                 runningCount: pickEdgeRunningTasks(tasks(), 3).length,
                 approvalCount: pickEdgeApprovalTasks(tasks(), 4).length,
-                doneCount: pickEdgeDoneTasks(tasks(), 2).length,
+                doneCount: pickEdgeDoneTasks(tasks(), 4).length,
                 hasFollowUp: edgeFollowUp() !== null,
               },
               680,

@@ -16,8 +16,8 @@ export const MATERIAL = {
 export const GLASS_SURFACE = "bg-card border border-border/70";
 
 export const GLASS_SIZE = {
-  xs: "h-7 rounded-lg px-2.5 text-small",
-  sm: "h-8 rounded-lg px-3 text-small",
-  md: "h-10 rounded-xl px-4 text-body",
-  lg: "h-11 rounded-xl px-5 text-subhead",
+  xs: "h-7 rounded-sm px-2.5 text-small",
+  sm: "h-8 rounded-sm px-3 text-small",
+  md: "h-10 rounded-md px-4 text-body",
+  lg: "h-11 rounded-md px-5 text-subhead",
 } as const;

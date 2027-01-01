@@ -71,12 +71,12 @@ function PhoneAutomationEditor() {
       <View class="gap-3 px-4 pb-8 pt-2" testID="phone-auto-form">
         <View class="flex-row items-center justify-between">
           <Text class="text-body font-bold text-foreground">{autoEditingId() ? "编辑定时任务" : "新建定时任务"}</Text>
-          <BaseButton testID="phone-auto-form-cancel" onPress={() => autoFormOpen.set(false)} class="h-10 items-center justify-center rounded-xl bg-secondary px-3">
+          <BaseButton testID="phone-auto-form-cancel" onPress={() => autoFormOpen.set(false)} class="h-10 items-center justify-center rounded-md bg-secondary px-3">
             <Text class="text-caption font-medium text-foreground">取消</Text>
           </BaseButton>
         </View>
 
-        <View class="gap-3 rounded-[20px] border border-border/50 bg-card p-3.5">
+        <View class="gap-3 rounded-lg border border-border/50 bg-card p-3.5">
           <View class="gap-1.5">
             <Text class="text-caption text-muted-foreground">要定时执行的指令</Text>
             <Input
@@ -84,7 +84,7 @@ function PhoneAutomationEditor() {
               value={autoStructTitle()}
               onChange={({ value }) => autoStructTitle.set(value)}
               placeholder="例如：汇总工作区昨日改动，给出风险点"
-              class="h-11 rounded-xl border border-border/60 bg-background/60 px-3 text-small text-foreground placeholder:text-faint"
+              class="h-11 rounded-md border border-border/60 bg-background/60 px-3 text-small text-foreground placeholder:text-faint"
             />
           </View>
 
@@ -137,7 +137,7 @@ function PhoneAutomationEditor() {
                 value={autoStructTime()}
                 onChange={({ value }) => autoStructTime.set(value)}
                 placeholder="09:00"
-                class="h-11 rounded-xl border border-border/60 bg-background/60 px-3 font-mono text-small text-foreground"
+                class="h-11 rounded-md border border-border/60 bg-background/60 px-3 font-mono text-small text-foreground"
               />
             </View>
           </If>
@@ -166,7 +166,7 @@ function PhoneAutomationEditor() {
                 value={autoStructRunAtText()}
                 onChange={({ value }) => autoStructRunAtText.set(value)}
                 placeholder="2026-12-26 18:00"
-                class="h-11 rounded-xl border border-border/60 bg-background/60 px-3 font-mono text-small text-foreground"
+                class="h-11 rounded-md border border-border/60 bg-background/60 px-3 font-mono text-small text-foreground"
               />
             </View>
           </If>
@@ -192,7 +192,7 @@ function PhoneAutomationEditor() {
                 value={autoPrecheckValue()}
                 onChange={({ value }) => autoPrecheckValue.set(value)}
                 placeholder={autoPrecheckType() === "command" ? "例如：git status --porcelain" : "https://example.com/changelog"}
-                class="h-11 rounded-xl border border-border/60 bg-background/60 px-3 font-mono text-xs text-foreground"
+                class="h-11 rounded-md border border-border/60 bg-background/60 px-3 font-mono text-xs text-foreground"
               />
             </If>
           </View>
@@ -205,7 +205,7 @@ function PhoneAutomationEditor() {
           testID="phone-auto-save"
           disabled={automationSaving()}
           onPress={() => void saveAutomationStructured()}
-          class="h-12 w-full items-center justify-center rounded-2xl bg-primary"
+          class="h-12 w-full items-center justify-center rounded-lg bg-primary"
         >
           <Text class="text-body font-semibold text-primary-foreground">{automationSaving() ? "保存中…" : "保存定时任务"}</Text>
         </BaseButton>
@@ -224,7 +224,7 @@ function ScheduleList() {
     <Scroll class="flex-1">
       <View class="pb-4">
         <If when={automations().length === 0}>
-          <View class="mx-4 items-center gap-2.5 rounded-[20px] border border-border/40 bg-card px-5 py-10">
+          <View class="mx-4 items-center gap-2.5 rounded-lg border border-border/40 bg-card px-5 py-10">
             <View class="size-11 items-center justify-center rounded-full bg-primary/10">
               <Icon name="clock" class="size-5 tint-primary" />
             </View>
@@ -237,7 +237,7 @@ function ScheduleList() {
           <Each of={automations()} key={(a) => a.id}>
             {(a) => (
               <View
-                class="flex-row items-center gap-2 rounded-[20px] border border-border/50 bg-card py-3 pl-3.5 pr-2.5"
+                class="flex-row items-center gap-2 rounded-lg border border-border/50 bg-card py-3 pl-3.5 pr-2.5"
                 style={{ boxShadow: SHADOW_CARD }}
               >
                 <BaseButton
@@ -255,7 +255,7 @@ function ScheduleList() {
                   placement="bottom"
                   align="end"
                   offset={4}
-                  popupClass="min-w-[200px] rounded-2xl border border-border/60 bg-popover p-1.5 shadow-xl"
+                  popupClass="min-w-[200px] rounded-lg border border-border/60 bg-popover p-1.5 shadow-xl"
                   trigger={
                     <BaseButton
                       testID={`phone-auto-menu-${a().id}`}
@@ -269,7 +269,7 @@ function ScheduleList() {
                   <MenuItem
                     testID={`phone-auto-menu-edit-${a().id}`}
                     onSelect={() => openAutomationEditor(a())}
-                    class="min-h-[44px] flex-row items-center gap-2.5 rounded-xl px-3 text-small text-foreground active:bg-secondary"
+                    class="min-h-[44px] flex-row items-center gap-2.5 rounded-md px-3 text-small text-foreground active:bg-secondary"
                   >
                     <Icon name="pencil" class="size-4 tint-primary" />
                     <Text class="text-small text-foreground">编辑任务</Text>
@@ -277,7 +277,7 @@ function ScheduleList() {
                   <MenuItem
                     testID={`phone-auto-menu-run-${a().id}`}
                     onSelect={() => void runNow(a().id)}
-                    class="min-h-[44px] flex-row items-center gap-2.5 rounded-xl px-3 text-small text-foreground active:bg-secondary"
+                    class="min-h-[44px] flex-row items-center gap-2.5 rounded-md px-3 text-small text-foreground active:bg-secondary"
                   >
                     <Icon name="activity" class="size-4 tint-primary" />
                     <Text class="text-small text-foreground">立即跑一次</Text>
@@ -286,7 +286,7 @@ function ScheduleList() {
                     testID={`phone-auto-menu-del-${a().id}`}
                     destructive
                     onSelect={() => void confirmRemoveAutomationMobile(a())}
-                    class="min-h-[44px] flex-row items-center gap-2.5 rounded-xl px-3 text-small active:bg-secondary"
+                    class="min-h-[44px] flex-row items-center gap-2.5 rounded-md px-3 text-small active:bg-secondary"
                   >
                     <Icon name="x" class="size-4 tint-destructive" />
                     <Text class="text-small font-medium text-destructive">删除任务</Text>
@@ -315,7 +315,7 @@ export function PhoneAutomationsPage() {
     <View class="flex-1 bg-transparent">
       <View class="flex-row items-end justify-between px-5 pt-3 pb-3">
         <View class="gap-1">
-          <Text class="text-[28px] font-bold tracking-tight text-foreground">自动化</Text>
+          <Text class="text-hero font-bold tracking-tight text-foreground">自动化</Text>
           <Text class="text-caption text-muted-foreground">到点自动开工，或让外部事件触发</Text>
         </View>
         <If when={phoneAutoTab() === "schedule"}>

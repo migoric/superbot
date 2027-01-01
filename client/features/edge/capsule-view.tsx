@@ -10,6 +10,7 @@ import { StageAvatar, TIcon } from "./edge-visuals";
 import { cleanup, createMotion, effect, reduceMotion, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
+import { SHADOW_LIFT, edgeHex } from "../../ui/foundation/atmosphere";
 
 /**
  * 右缘窄胶囊纯视图：收起态分清「在跑数」和「待批角标」，悬停向左滑出快捷入口。
@@ -24,7 +25,7 @@ export function EdgeCapsuleView(props: {
   const lift = createMotion({ initial: { scale: 1 } });
   effect(() => {
     if (props.expanded && !reduceMotion()) {
-      void lift.play({ spring: SPRING.snappy, keyframes: [{ scale: 1.04 }] });
+      void lift.play({ spring: SPRING.snappy, keyframes: [{ scale: 1.03 }] });
     } else {
       void lift.play({ spring: SPRING.snappy, keyframes: [{ scale: 1 }] });
     }
@@ -42,7 +43,7 @@ export function EdgeCapsuleView(props: {
       duration: 680,
       easing: "easeOut",
       keyframes: [
-        { opacity: 0.55, scale: 0.96 },
+        { opacity: 0.35, scale: 0.96 },
         { opacity: 0, scale: 1.44 },
       ],
     });
@@ -51,7 +52,7 @@ export function EdgeCapsuleView(props: {
       duration: 780,
       easing: "easeOut",
       keyframes: [
-        { opacity: 0.4, scale: 0.96 },
+        { opacity: 0.25, scale: 0.96 },
         { opacity: 0, scale: 1.62 },
       ],
     });
@@ -150,8 +151,8 @@ export function EdgeCapsuleView(props: {
           style={{
             ...tipIn.style,
             position: "absolute",
-            right: CAPSULE_W + 4,
-            top: Math.round(CAPSULE_H / 2) - 16,
+            right: 0,
+            bottom: CAPSULE_H + 8,
             zIndex: 30,
           }}
         >
@@ -163,11 +164,11 @@ export function EdgeCapsuleView(props: {
               props.onOpenWorkbench(counts().approval > 0);
             }}
             class={`justify-center flex-row items-center gap-1.5 rounded-full border px-2.5 py-1.5 ${
-              counts().approval > 0 ? "border-[#6e5424] bg-[#2b2314]" : "border-[#3d6e5b] bg-[#182d24]"
+              counts().approval > 0 ? "border-edge-warn/30 bg-edge-bg" : "border-edge-border-soft bg-edge-bg"
             }`}
           >
-            <TIcon src={zapSvg} color={counts().approval > 0 ? "#fbbf24" : "#6ee7b7"} size={12} />
-            <Text class={`text-caption font-semibold ${counts().approval > 0 ? "text-[#fde68a]" : "text-[#d7f2e5]"}`}>
+            <TIcon src={zapSvg} color={counts().approval > 0 ? edgeHex().warn : edgeHex().accent} size={12} />
+            <Text class={`text-caption font-medium ${counts().approval > 0 ? "text-edge-warn" : "text-edge-ink"}`}>
               {counts().approval > 0 ? `${counts().approval > 99 ? "99+" : counts().approval} 待拍板` : "快捷派活"}
             </Text>
           </BaseButton>
@@ -186,8 +187,8 @@ export function EdgeCapsuleView(props: {
             width: CAPSULE_W + 6,
             height: CAPSULE_H + 6,
             borderRadius: 999,
-            borderWidth: 2,
-            borderColor: "#6ee7b7",
+            borderWidth: 1,
+            borderColor: edgeHex().accent,
             pointerEvents: "none",
             transformOrigin: "center",
             opacity: ripple1.opacity,
@@ -202,8 +203,8 @@ export function EdgeCapsuleView(props: {
             width: CAPSULE_W + 6,
             height: CAPSULE_H + 6,
             borderRadius: 999,
-            borderWidth: 1.2,
-            borderColor: "#b8f7da",
+            borderWidth: 1,
+            borderColor: edgeHex().border,
             pointerEvents: "none",
             transformOrigin: "center",
             opacity: ripple2.opacity,
@@ -213,24 +214,11 @@ export function EdgeCapsuleView(props: {
         <View style={{ ...droplet.style, width: CAPSULE_W, height: CAPSULE_H, transformOrigin: "center" }}>
           <View
             testID="edge-capsule-body"
-            class={`rounded-full border bg-[#15241e] flex-col items-center overflow-hidden ${
-              props.expanded ? "border-[#4f8f76]" : "border-[#2d4a3e]"
+            class={`rounded-full border bg-edge-bg flex-col items-center overflow-hidden ${
+              props.expanded ? "border-edge-border" : "border-edge-border-soft"
             }`}
-            style={{ ...capMotion.style, width: CAPSULE_W, height: CAPSULE_H }}
+            style={{ ...capMotion.style, width: CAPSULE_W, height: CAPSULE_H, boxShadow: SHADOW_LIFT }}
           >
-            {/* 水滴高光膜 */}
-            <View
-              style={{
-                position: "absolute",
-                top: 4,
-                left: 6,
-                right: 6,
-                height: 54,
-                borderRadius: 99,
-                backgroundImage: "linear-gradient(180deg, rgba(220, 255, 236, 0.14), rgba(220, 255, 236, 0))",
-                pointerEvents: "none",
-              }}
-            />
             <BaseButton
               testID="edge-logo-btn"
               accessibilityLabel="打开 SuperBot 主窗口"
@@ -238,12 +226,12 @@ export function EdgeCapsuleView(props: {
                 splashDroplet();
                 props.onOpenMain();
               }}
-              class="flex-row mt-2 size-10 items-center justify-center rounded-full hover:bg-[#1d352b] transition-transform active:scale-95"
+              class="flex-row mt-2 size-10 items-center justify-center rounded-full hover:bg-edge-surface transition-transform active:scale-95"
             >
               <StageAvatar pixelSize={34} />
             </BaseButton>
 
-            <View class="my-2 h-px w-5 bg-[#2d4a3e]" />
+            <View class="my-2 h-px w-5 bg-edge-border-soft" />
 
             <BaseButton
               testID="edge-running-btn"
@@ -252,14 +240,14 @@ export function EdgeCapsuleView(props: {
                 stretchDroplet();
                 props.onOpenWorkbench(false);
               }}
-              class="justify-center flex-row items-center gap-1 rounded-full px-2 py-1.5 hover:bg-[#1d352b] transition-transform active:scale-95"
+              class="justify-center flex-row items-center gap-1 rounded-full px-2 py-1.5 hover:bg-edge-surface transition-transform active:scale-95"
             >
               <View
-                class={`size-1.5 rounded-full ${counts().running > 0 ? "bg-[#34d399]" : "bg-[#4b675b]"}`}
+                class={`size-1.5 rounded-full ${counts().running > 0 ? "bg-edge-ok" : "bg-edge-border"}`}
                 style={dotGlow.style}
               />
               <If when={counts().running > 0}>
-                <Text testID="edge-running-count" class="text-small font-bold text-[#6ee7b7]">
+                <Text testID="edge-running-count" class="text-small font-semibold text-edge-ink-bright">
                   {String(counts().running)}
                 </Text>
               </If>
@@ -273,19 +261,19 @@ export function EdgeCapsuleView(props: {
                   stretchDroplet();
                   props.onOpenWorkbench(true);
                 }}
-                class="justify-center flex-row items-center gap-1 rounded-xl px-1.5 py-1.5 hover:bg-[#1d352b] transition-transform active:scale-95"
+                class="justify-center flex-row items-center gap-1 rounded-md px-1.5 py-1.5 hover:bg-edge-surface transition-transform active:scale-95"
               >
                 <TIcon
                   src={counts().approval > 0 ? alertSvg : inboxSvg}
-                  color={counts().approval > 0 ? "#fbbf24" : "#8ba69a"}
+                  color={counts().approval > 0 ? edgeHex().warn : edgeHex().ink}
                   size={16}
                 />
                 <If when={counts().approval > 0}>
                   <View
-                    class="min-w-[16px] items-center justify-center rounded-full bg-[#f59e0b] px-1"
+                    class="min-w-[16px] items-center justify-center rounded-full bg-edge-warn-bg px-1"
                     style={badgePop.style}
                   >
-                    <Text testID="edge-approval-badge" class="text-[10px] font-bold text-[#1a1205]">
+                    <Text testID="edge-approval-badge" class="text-caption font-semibold text-edge-warn">
                       {counts().approval > 99 ? "99+" : String(counts().approval)}
                     </Text>
                   </View>

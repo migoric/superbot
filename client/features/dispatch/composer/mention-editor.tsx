@@ -163,12 +163,12 @@ export function MentionRichEditor(props: {
         testID={props.testID}
         placeholder={props.placeholder ?? "写一条内容，输入 @ 可点名专员…"}
         onCompositionChange={({ composing: c }) => composing.set(c)}
-        class={props.class ?? "min-h-[38px] max-h-[120px] w-full rounded-xl border border-border/70 bg-card px-3 py-2 text-small text-foreground"}
+        class={props.class ?? "min-h-[38px] max-h-[120px] w-full rounded-md border border-border/70 bg-card px-3 py-2 text-small text-foreground"}
       />
       <If when={menuOpen()}>
-        <View testID="mention-editor-menu" class="flex-col rounded-xl border border-border bg-popover p-1.5 shadow-lg">
+        <View testID="mention-editor-menu" class="flex-col rounded-md border border-border bg-popover p-1.5 shadow-lg">
           <View class="mb-1 flex-row items-center justify-between px-2 pt-0.5">
-            <Text class="text-caption font-medium text-foreground">点名专员（原子提及 · Backspace 整块删）</Text>
+            <Text class="text-caption font-medium text-foreground">输入 @ 点名专员</Text>
             <Text class="text-caption text-faint">↑↓ 选择 · 回车填入 · Esc 收起</Text>
           </View>
           <Each of={candidates()} key={(b: MentionBotItem) => b.id}>

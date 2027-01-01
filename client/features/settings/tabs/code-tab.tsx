@@ -192,7 +192,7 @@ function EngineList() {
                     placement="bottom"
                     align="end"
                     offset={4}
-                    popupClass="min-w-[140px] rounded-[10px] border border-border/70 bg-popover p-1 shadow-xl"
+                    popupClass="min-w-[140px] rounded-sm border border-border/70 bg-popover p-1 shadow-xl"
                     trigger={
                       <BaseButton
                         testID={`coder-more-${r().id}`}

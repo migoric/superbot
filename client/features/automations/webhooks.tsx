@@ -112,10 +112,10 @@ export function WebhookPanel() {
         <Text class="text-small text-muted-foreground">让 GitHub、CI、监控或脚本主动派活。每条 Webhook 用独立 token，外部内容只作为数据读取。</Text>
       </View>
 
-      <View class="gap-3 rounded-[22px] border border-border/50 bg-card p-4" style={{ boxShadow: SHADOW_CARD }}>
+      <View class="gap-3 rounded-lg border border-border/50 bg-card p-4" style={{ boxShadow: SHADOW_CARD }}>
         <View class="flex-row gap-3">
-          <Input testID="webhook-name-input" value={name()} onChange={({ value }) => name.set(value)} placeholder="名称，例如：线上报错分析" class="h-10 min-w-0 flex-1 rounded-xl border border-border bg-background/50 px-3 text-body text-foreground" />
-          <Input testID="webhook-task-input" value={task()} onChange={({ value }) => task.set(value)} placeholder="收到事件后做什么，例如：总结报错并给排查顺序" class="h-10 min-w-0 flex-[2] rounded-xl border border-border bg-background/50 px-3 text-body text-foreground" />
+          <Input testID="webhook-name-input" value={name()} onChange={({ value }) => name.set(value)} placeholder="名称，例如：线上报错分析" class="h-10 min-w-0 flex-1 rounded-md border border-border bg-background/50 px-3 text-body text-foreground" />
+          <Input testID="webhook-task-input" value={task()} onChange={({ value }) => task.set(value)} placeholder="收到事件后做什么，例如：总结报错并给排查顺序" class="h-10 min-w-0 flex-[2] rounded-md border border-border bg-background/50 px-3 text-body text-foreground" />
         </View>
         <View class="flex-row items-center gap-3">
           <Input
@@ -123,7 +123,7 @@ export function WebhookPanel() {
             value={targetTaskId()}
             onChange={({ value }) => targetTaskId.set(value)}
             placeholder="可选：要叫醒的挂起任务 ID（填入后不再新建任务，直接把事件投递给它并提前叫醒）"
-            class="h-10 min-w-0 flex-1 rounded-xl border border-border bg-background/50 px-3 text-caption text-foreground"
+            class="h-10 min-w-0 flex-1 rounded-md border border-border bg-background/50 px-3 text-caption text-foreground"
           />
         </View>
         <View class="flex-row flex-wrap items-center gap-1.5">
@@ -133,12 +133,12 @@ export function WebhookPanel() {
             {(b) => <Button testID={`webhook-bot-${b().id}`} label={b().name} size="xs" variant={botId() === b().id ? "primary" : "secondary"} onPress={() => botId.set(b().id)} />}
           </Each>
           <View class="flex-1" />
-          <Button testID="webhook-create" label={busy() ? "创建中…" : "生成 Webhook"} size="sm" disabled={busy()} onPress={() => void create()} />
+          <Button variant="primary" testID="webhook-create" label={busy() ? "创建中…" : "生成 Webhook"} size="sm" disabled={busy()} onPress={() => void create()} />
         </View>
       </View>
 
       <If when={issued() !== null}>
-        <View class="gap-2 rounded-2xl border border-approval/30 bg-approval/[0.06] p-4" testID="webhook-issued-token-card">
+        <View class="gap-2 rounded-lg border border-approval/30 bg-approval/[0.06] p-4" testID="webhook-issued-token-card">
           <Text class="text-small font-semibold text-foreground">请立即保存 token —— 完整值只显示这一次</Text>
           <Text testID="webhook-issued-token" class="text-caption text-foreground" style={{ fontFamily: MONO }}>{issued()?.token ?? ""}</Text>
           <Text class="text-caption text-muted-foreground">请求地址：POST {list().find((w) => w.id === issued()?.id)?.path ?? ""}，请求头：x-webhook-token。外部访问需让发送方能连到这台 Mac（局域网或 Tailscale）。</Text>
@@ -168,7 +168,7 @@ export function WebhookPanel() {
       <View class="gap-2">
         <Each of={list()} key={(item) => item.id}>
           {(item) => (
-            <View class="flex-row items-center gap-3 rounded-2xl border border-border/50 bg-card px-4 py-3" testID={`webhook-row-${item().id}`}>
+            <View class="flex-row items-center gap-3 rounded-lg border border-border/50 bg-card px-4 py-3" testID={`webhook-row-${item().id}`}>
               <View class="min-w-0 flex-1 gap-1">
                 <Text class="text-body font-medium text-foreground">{item().name}</Text>
                 <Text class="truncate text-caption text-muted-foreground">{`${item().targetTaskId ? `叫醒 ${item().targetTaskId} · ` : ""}${item().task} · POST ${item().path}`}</Text>

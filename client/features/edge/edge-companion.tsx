@@ -5,7 +5,7 @@
 
 import { openTaskInDesktop, tasks } from "../state/store";
 import { EdgeCapsuleView } from "./capsule-view";
-import { CAPSULE_W, CARD_GAP, dockLayoutFor, edgeCardMounted, edgeClosing, edgeEnabled, edgeError, edgeFocusTaskId, edgeFollowUp, edgeHovered, edgePresentNonce, edgeWorkbenchOpen, estimateCardHeight, hydrateEdgePrefs, pickEdgeApprovalTasks, pickEdgeDoneTasks, pickEdgeRunningTasks, type Rect } from "./edge-state";
+import { CAPSULE_H, CAPSULE_W, CARD_GAP, dockLayoutFor, edgeCardMounted, edgeClosing, edgeDockFrameFor, edgeEnabled, edgeError, edgeFocusTaskId, edgeFollowUp, edgeHovered, edgePresentNonce, edgeWorkbenchOpen, estimateCardHeight, hydrateEdgePrefs, pickEdgeApprovalTasks, pickEdgeDoneTasks, pickEdgeRunningTasks, type Rect } from "./edge-state";
 import { IS_DESKTOP, showMainWindow, clearEdgeNotice } from "./edge-visuals";
 import { EdgeWorkbenchPanel } from "./workbench-panel";
 import { cleanup, effect, signal, View } from "nsh";
@@ -23,9 +23,10 @@ function primaryVisibleRect(): Rect {
 
 /**
  * 右缘常驻单窗口宿主（Edge Dock）：
- * - 只创建一个原生 overlay 窗口，定位后永不 resize / move；透明区域靠 box-none 穿透给下层软件，不占桌面；
- * - 悬停展开胶囊、点开 morph 拉出工作台全部是同一 React 树内的纯 GPU transform / opacity 动画；
- * - 关闭工作台只播反向形变后卸载卡片视图，原生窗口保留待命，下次打开零创建开销。
+ * - 只创建一个原生 overlay 窗口；工作台未挂载时原生窗口收缩到胶囊槽位大小，
+ *   避免透明大窗口在原生层拦截鼠标、挡住主窗口右侧按钮与滚动（实测 box-none 不能穿透原生 NSWindow）；
+ * - 折叠 / 展开切换时窗口内坐标系平移，但胶囊屏幕坐标保持不变，卡片仍从胶囊位置 morph 长出；
+ * - 关闭工作台播完 170ms 收拢动画、卸载卡片后再缩回窄窗口，避免动画中途跳帧。
  */
 export function EdgeCompanionHost() {
   if (!IS_DESKTOP) return <If when={false}>{null}</If>;
@@ -34,12 +35,17 @@ export function EdgeCompanionHost() {
   let hoverTimer: ReturnType<typeof setTimeout> | null = null;
   let closeTimer: ReturnType<typeof setTimeout> | null = null;
   let closeSeq = 0;
+  let lastFrameKey = "";
 
   const syncWindowFrame = () => {
     const w = dockWin() ?? Window.get("edge-dock");
     if (!w || !edgeEnabled()) return;
-    const target = dockLayoutFor(primaryVisibleRect()).window;
-    w.setBounds({ origin: { x: target.x, y: target.y }, size: { width: target.width, height: target.height } });
+    const target = edgeDockFrameFor(primaryVisibleRect(), edgeCardMounted()).window;
+    const key = `${target.x},${target.y},${target.width},${target.height}`;
+    if (key !== lastFrameKey) {
+      lastFrameKey = key;
+      w.setBounds({ origin: { x: target.x, y: target.y }, size: { width: target.width, height: target.height } });
+    }
     if (!w.state()?.visible) w.show();
   };
 
@@ -117,9 +123,10 @@ export function EdgeCompanionHost() {
     syncWindowFrame();
   });
 
-  // 显示器变化时校准一次常驻窗口 frame（平时悬停、开合完全不碰 setBounds）
+  // 显示器变化或工作台卡片挂载/卸载时同步原生窗口 frame（悬停本身不改窗口尺寸）
   effect(() => {
     displays();
+    edgeCardMounted();
     if (edgeEnabled()) syncWindowFrame();
   });
 
@@ -184,7 +191,7 @@ function EdgeDockSurface() {
       {
         runningCount: pickEdgeRunningTasks(tasks(), 3).length,
         approvalCount: pickEdgeApprovalTasks(tasks(), 4).length,
-        doneCount: pickEdgeDoneTasks(tasks(), 2).length,
+        doneCount: pickEdgeDoneTasks(tasks(), 4).length,
         hasFollowUp: edgeFollowUp() !== null,
       },
       layout().cardHeight,
@@ -195,6 +202,7 @@ function EdgeDockSurface() {
     layout().cardWidth + CARD_GAP + CAPSULE_W / 2,
     layout().capCenterY - cardTop(),
   ];
+  const foldedSpec = () => edgeDockFrameFor(primaryVisibleRect(), false);
 
   const onHoverChange = (hovered: boolean) => {
     // 延迟逻辑与宿主一致：80ms 内滑入、220ms 后收回
@@ -230,8 +238,35 @@ function EdgeDockSurface() {
     }
   };
 
+  const foldedCapsule = (
+    <If when={!edgeCardMounted()}>
+      <View testID="edge-dock-root" class="relative h-full w-full" style={{ pointerEvents: "box-none" }}>
+        <View
+          style={{
+            position: "absolute",
+            left: edgeDockFrameFor(primaryVisibleRect(), false).capsuleLeftInWin,
+            top: edgeDockFrameFor(primaryVisibleRect(), false).capsuleTopInWin,
+            width: CAPSULE_W,
+            height: CAPSULE_H,
+            pointerEvents: "box-none",
+          }}
+        >
+          <EdgeCapsuleView
+            expanded={edgeHovered()}
+            onOpenMain={() => showMainWindow()}
+            onOpenWorkbench={(focusApprovals) => openWorkbench(focusApprovals)}
+            onHoverChange={onHoverChange}
+          />
+        </View>
+      </View>
+    </If>
+  );
+
   return (
-    <View testID="edge-dock-root" class="h-full w-full flex-row items-start" style={{ pointerEvents: "box-none" }}>
+    <>
+      {foldedCapsule}
+      <If when={edgeCardMounted()}>
+        <View testID="edge-dock-root" class="h-full w-full flex-row items-start" style={{ pointerEvents: "box-none" }}>
       {/* 左列：固定槽位宽度，开合不改变右侧胶囊位置；外层透明区 box-none 穿透 */}
       <View
         class="flex-col"
@@ -242,8 +277,7 @@ function EdgeDockSurface() {
           pointerEvents: "box-none",
         }}
       >
-        <If when={edgeCardMounted()}>
-          <EdgeWorkbenchPanel
+        <EdgeWorkbenchPanel
             origin={originInCard()}
             onClose={() => edgeWorkbenchOpen.set(false)}
             onOpenMain={() => {
@@ -256,7 +290,6 @@ function EdgeDockSurface() {
               showMainWindow();
             }}
           />
-        </If>
       </View>
 
       {/* 右列：胶囊槽位，右对齐，收起与悬停展开右缘永远对齐同一屏幕坐标 */}
@@ -277,6 +310,8 @@ function EdgeDockSurface() {
           onHoverChange={onHoverChange}
         />
       </View>
-    </View>
+        </View>
+      </If>
+    </>
   );
 }

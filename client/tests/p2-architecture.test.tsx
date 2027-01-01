@@ -97,8 +97,35 @@ test("拓扑布局：无会话不显示；有会话时节点不重叠且连线�
     for (const e of g.edges) {
       expect(g.nodes.some((n) => n.id === e.fromId)).toBe(true);
       expect(g.nodes.some((n) => n.id === e.toId)).toBe(true);
+      // 分支曲线 x 单调限制在根卡右缘与子卡左缘之间的走廊内，不穿卡也不出界
+      expect(e.x2).toBeGreaterThan(e.x1);
+      const rootRight = g.nodes[0]!.x + g.nodes[0]!.w;
+      const minCardX = Math.min(...g.nodes.slice(1).map((n) => n.x));
+      expect(e.x1).toBeGreaterThanOrEqual(rootRight);
+      expect(e.x2).toBeLessThanOrEqual(minCardX);
     }
+    // 星型总线：所有子卡同一列，汇流排位于根卡与子卡之间的走廊内
+    const root = g.nodes[0]!;
+    const agents = g.nodes.slice(1);
+    expect(g.trunk).not.toBeNull();
+    expect(g.trunk!.spineX).toBeGreaterThanOrEqual(root.x + root.w);
+    expect(g.trunk!.spineX).toBeLessThanOrEqual(agents[0]!.x);
+    for (const n of agents) expect(n.x).toBe(agents[0]!.x);
   }
+
+  // 委派聚在前、内置工具组垫底且不与「中枢」重名；根节点状态跟随任务真实状态而非写死已完成
+  const mixed: AgentSession[] = [
+    sessions[0]!,
+    { id: "tools", botId: "assistant", kind: "tool", state: "done", at: 2, ask: null, report: null, entries: [{ id: "t1", label: "读取文件", state: "done", at: 2, note: null, ask: null, output: null }] },
+    sessions[1]!,
+  ];
+  const mg = buildDelegationTopology({ botId: "assistant", state: "running", sessions: mixed }, [], 680);
+  expect(mg.nodes[1]!.kind === "agent" && mg.nodes[2]!.kind === "agent" && mg.nodes[3]!.id === "tools").toBe(true);
+  expect(mg.nodes[3]!.name).toBe("内置工具");
+  expect(mg.nodes[0]!.state).toBe("running");
+  const capped = buildDelegationTopology({ botId: "assistant", sessions }, [], 680, 3);
+  expect(capped.nodes.length).toBe(4);
+  expect(capped.overflow).toBe(2);
 });
 
 test("协作备注 RichEditor：输入 @ 弹出候选、点选生成专员胶囊、提交备注回写 @名字 且清空编辑器、Backspace 原子删除", async () => {
@@ -206,4 +233,38 @@ test("多专员委派拓扑在详情页实渲染并画出专员节点", async ()
   await app.waitFor("id:delegation-topology");
   expect(app.shows("id:topology-node-root")).toBe(true);
   expect(app.texts().some((t) => t === "知微")).toBe(true);
+});
+
+test("协作拓扑：派发给 10+ 个会话时默认折叠超出的会话，展开后全部渲染且内置工具排末尾", async () => {
+  const events: Record<string, unknown>[] = [];
+  const pushCall = (i: number, tool: string, input: Record<string, unknown>, out: string) => {
+    events.push({ time: i * 10, name: "tool.input", body: { tool, tool_use_id: `tu_${i}`, input: JSON.stringify(input) } });
+    events.push({ time: i * 10 + 5, name: "tool.output", body: { tool, tool_use_id: `tu_${i}`, ok: true, content: out } });
+  };
+  for (let i = 0; i < 11; i++) {
+    if (i === 2) pushCall(100, "web_search", { query: "ns h" }, "ok");
+    pushCall(i, "delegate", { botId: i % 2 === 0 ? "research" : "writer", task: `第 ${i} 个子任务` }, "done");
+  }
+  const rec = {
+    ...doneRecord(),
+    taskId: "task_topo_many",
+    status: "succeeded",
+    spec: { messages: [{ role: "user", content: "并行派发 11 个调研与写作子任务" }] },
+    result: { finalText: "全部完成", trace: { spans: [{ kind: "llm.turn", name: "deepseek", events }] } },
+  } as unknown as FakeRecord;
+  const { routes } = fakeSuperdesk({ records: [rec] });
+  const app = await desktop(routes);
+  await app.waitFor("id:task-task_topo_many");
+  await app.press("id:task-task_topo_many");
+  await app.waitFor("id:delegation-topology");
+  // 共 12 段会话，默认只展示 8 段且委派排在前面（内置工具被排到第 9 段故折叠）
+  await app.waitFor("text:8 / 12 个会话");
+  expect(app.shows("id:delegation-topology-expand")).toBe(true);
+  expect(app.shows("id:topology-node-session:router-tools")).toBe(false);
+  await app.press("id:delegation-topology-expand");
+  await app.waitFor("id:topology-node-session:router-tools");
+  expect(app.texts()).toContain("内置工具");
+  expect(app.texts()).toContain("收起");
+  await app.press("id:delegation-topology-expand");
+  await app.waitFor("id:topology-node-session:router-tools", { state: "gone" });
 });

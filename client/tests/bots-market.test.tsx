@@ -70,7 +70,7 @@ test("桌面：侧栏「蜂巢」进入专员蜂窝，点信雅出档案，再�
   const app = await desktop(routes);
   await app.waitFor("text:给李伟回复报价邮件");
   await app.press("id:nav-hive");
-  await app.waitFor("text:TEAM · 团队协作");
+  await app.waitFor("text:全部专员");
   expect(app.shows("id:hive-cell-assistant")).toBe(true);
   expect(app.shows("id:hive-cell-research")).toBe(true);
   expect(app.shows("id:hive-cell-translator")).toBe(true);
@@ -103,7 +103,7 @@ test("桌面：新建专员可以填「会的本事」，随 /bots 提交并在�
   expect(req?.body).toContain('"skills":["中英互译","保留术语"]');
   // 蜂巢里多了这位自建专员，点开档案能看到它的本事
   await app.press("id:nav-hive");
-  await app.waitFor("text:TEAM · 团队协作");
+  await app.waitFor("text:全部专员");
   await app.press("id:hive-cell-bot_new_5");
   await app.waitFor("id:hive-detail");
   expect(app.texts()).toContain("中英互译");
@@ -115,7 +115,7 @@ test("桌面：蜂巢里点在飞任务直接跳回任务工作区并打开详�
   const app = await desktop(routes);
   await app.waitFor("text:给李伟回复报价邮件");
   await app.press("id:nav-hive");
-  await app.waitFor("text:TEAM · 团队协作");
+  await app.waitFor("text:全部专员");
   await app.waitFor("id:hive-task-task_wait");
   await app.press("id:hive-task-task_wait");
   await app.waitFor("text:需要你批准");
@@ -141,7 +141,7 @@ test("桌面：蜂巢档案显示助手设置与长期规矩，删规矩走 DELE
   const app = await desktop(routes);
   await app.waitFor("text:知微");
   await app.press("id:nav-hive");
-  await app.waitFor("text:TEAM · 团队协作");
+  await app.waitFor("text:全部专员");
   await app.press("id:hive-cell-bot_new_5");
   await app.waitFor("id:hive-detail");
   await app.waitFor("text:助手设置");
@@ -198,7 +198,7 @@ test("桌面：助手市场浮层添加内容团 → POST /market/install，蜂�
   await app.waitFor("id:market-team-content", { state: "gone" });
   // 蜂巢里多了观澜、明鉴、琢玉；组长观澜档案里能点「可以调用」跳到成员
   await app.press("id:nav-hive");
-  await app.waitFor("text:TEAM · 团队协作");
+  await app.waitFor("text:全部专员");
   expect(app.shows("id:hive-cell-bot_new_5")).toBe(true);
   await app.press("id:hive-cell-bot_new_5");
   await app.waitFor("id:hive-detail");
@@ -258,7 +258,7 @@ test("桌面：命令面板能切到自动化视图、打开助手市场", async
   await app.type("id:palette-input", "自动化");
   await app.waitFor("id:palette-view-automations");
   await app.press("id:palette-view-automations");
-  await app.waitFor("text:AUTOMATIONS · 定时任务");
+  await app.waitFor("id:automations-seg-schedule");
   await app.keyboard.press("mod+k");
   await app.waitFor("id:palette-input");
   await app.type("id:palette-input", "助手市场");

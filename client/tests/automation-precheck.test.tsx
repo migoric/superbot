@@ -75,7 +75,7 @@ test("桌面：自定义排期可配置网页变化预检创建、编辑清空�
   await app.type("id:automation-title-input", "空命令预检测试");
   await app.press("id:automation-precheck-type-command");
   expect(
-    app.texts().includes("预检在内核只读 bash 沙箱里执行（禁写盘/禁联网），退出码 0 才派活；手动「立即跑一次」不经过预检。"),
+    app.texts().includes("命令退出码为 0 才派活；手动「立即跑一次」不经过预检。"),
   ).toBe(true);
   const postsBefore = app.requests().filter((r) => r.method === "POST" && r.url.endsWith("/automations")).length;
   await app.press("id:automation-save-structured");

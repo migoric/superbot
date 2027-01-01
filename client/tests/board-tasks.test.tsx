@@ -99,8 +99,8 @@ test("桌面：工具栏搜索按内容过滤列表，清除后恢复", async ()
   await app.waitFor("text:1 个结果");
   expect(app.shows("text:帮我打开邮件写一封测试邮件")).toBe(false);
   await app.press("id:search-clear");
-  await app.waitFor("text:2 个任务");
-  await app.waitFor("text:帮我打开邮件写一封测试邮件");
+  await app.waitFor("text:1 个结果", { state: "gone" });
+  await app.waitFor("text:给李伟回复报价邮件");
 });
 
 test("桌面：⌘F 聚焦搜索框，直接敲键盘就能过滤", async () => {
@@ -138,8 +138,8 @@ test("桌面：失败任务给出 /login 指引，再派一次会 POST /dispatch
   };
   const { routes } = fakeSuperdesk({ records: [failed] });
   const app = await desktop(routes);
-  await app.waitFor("text:失败原因");
-  await app.waitFor("text:在终端运行 claude 并 /login 后，再派一次这个任务");
+  await app.waitFor("text:需要重新登录");
+  await app.waitFor("text:在终端完成登录后再派一次。");
   await app.press("id:retry-task");
   await app.waitFor("text:需要你批准");
   const req = app.requests().find((r) => r.method === "POST" && r.url.endsWith("/dispatch"));
@@ -292,10 +292,10 @@ test("桌面：快速来回切侧栏视图，旧页面元素不残留", async ()
   await app.press("id:nav-automations");
   await app.press("id:nav-governance");
   await app.waitFor("id:gov-gateway");
-  expect(app.shows("text:TEAM · 团队协作")).toBe(false);
+  expect(app.shows("text:全部专员")).toBe(false);
   expect(app.shows("id:automation-input")).toBe(false);
   await app.press("id:nav-hive");
-  await app.waitFor("text:TEAM · 团队协作");
+  await app.waitFor("text:全部专员");
   expect(app.shows("id:gov-gateway")).toBe(false);
 });
 
@@ -469,9 +469,7 @@ test("桌面：失败任务 403 显示人话指引，两段式确认一键批量
   expect(app.texts().some((t) => t.includes("归档 3 条失败"))).toBe(true);
 
   await app.press("id:task-task_fail_a");
-  await app.waitUntil(() => app.texts().some((t) => t.includes("模型网关额度或权限受限")), { timeout: 5000 }).catch(async () => {
-    await app.waitFor("text:模型网关额度或权限受限");
-  });
+  await app.waitFor("text:网关拒绝了这次请求");
 
   await app.press("id:archive-failed-btn");
   await app.waitFor("text:确认归档 3 条失败？");

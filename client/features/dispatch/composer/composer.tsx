@@ -85,7 +85,7 @@ function SeatPicker() {
   };
   const count = () => currentDeliberateSeatIds().length;
   return (
-    <View testID="composer-deliberate-seats" class="gap-2 rounded-xl border border-border/70 bg-card/80 p-2.5">
+    <View testID="composer-deliberate-seats" class="gap-2 rounded-md border border-border/70 bg-card/80 p-2.5">
       <View class="flex-row items-center gap-2">
         <Text class="min-w-0 flex-1 text-caption text-muted-foreground">{`勾选上桌专员（2–5 位 · 已选 ${count()} 位）`}</Text>
         <If when={deliberateBotIds() !== null}>
@@ -331,7 +331,7 @@ function SendButton(props: { sending: () => boolean; label: () => string; onPres
   });
   return (
     <View style={pop.style}>
-      <Button testID="composer-send" label={props.label()} onPress={props.onPress} disabled={props.sending()} size="sm" class="h-7 rounded-[8px] px-2.5 text-small" />
+      <Button variant="primary" testID="composer-send" label={props.label()} onPress={props.onPress} disabled={props.sending()} size="sm" class="h-7 rounded-sm px-2.5 text-small" />
     </View>
   );
 }
@@ -415,7 +415,7 @@ export function Composer(props?: { compact?: boolean }) {
           <Text testID="dispatch-error" class="text-small leading-snug text-destructive">{dispatchError() ?? ""}</Text>
         </View>
       </If>
-      <View class={`flex-row items-center gap-2 rounded-[10px] border ${compact() ? "border-border/80 bg-card" : "border-border/70 bg-card"} ${compact() ? "h-10 px-2.5" : "h-11 px-3"} transition-colors duration-150 focus-within:border-primary/45`}>
+      <View class={`flex-row items-center gap-2 rounded-sm border ${compact() ? "border-border/80 bg-card" : "border-border/70 bg-card"} ${compact() ? "h-10 px-2.5" : "h-11 px-3"} transition-colors duration-150 focus-within:border-primary/45`}>
         <Icon name="breeze-spark" class="size-3.5 shrink-0 tint-primary" />
         <Input
           ref={composerRef}
@@ -443,7 +443,7 @@ export function Composer(props?: { compact?: boolean }) {
           submitBehavior="submit"
           returnKeyType="send"
           placeholder={deliberateMode() ? (compact() ? "抛出议题…" : "抛出想争论清楚的议题…") : (compact() ? "交给团队一件事…" : "此刻想派个什么活？说一句话就行…（输入 @ 点名专员）")}
-          class={`${compact() ? "h-9 text-[12.5px]" : "h-10 text-body"} min-w-0 flex-1 bg-transparent px-0 text-foreground placeholder:text-faint`}
+          class={`${compact() ? "h-9 text-body" : "h-10 text-body"} min-w-0 flex-1 bg-transparent px-0 text-foreground placeholder:text-faint`}
         />
         <If when={compact()}>
           <BaseButton
@@ -467,7 +467,7 @@ export function Composer(props?: { compact?: boolean }) {
           }}
           class={`size-7 shrink-0 items-center justify-center rounded-md transition-colors duration-150 ${deliberateMode() ? "bg-primary" : "hover:bg-secondary"}`}
         >
-          <Icon name="sparkles" class={`size-3.5 ${deliberateMode() ? "tint-primary-foreground" : "tint-muted-foreground"}`} />
+          <Icon name="breeze-orbit" class={`size-3.5 ${deliberateMode() ? "tint-primary-foreground" : "tint-muted-foreground"}`} />
         </BaseButton>
         <BaseButton
           testID="composer-attach"
@@ -488,7 +488,7 @@ export function Composer(props?: { compact?: boolean }) {
       <If when={mentionMenuOpen()}>
         <View
           testID="composer-mention-menu"
-          class="mt-1.5 flex-col rounded-xl border border-border bg-popover p-1.5 shadow-lg"
+          class="mt-1.5 flex-col rounded-md border border-border bg-popover p-1.5 shadow-lg"
         >
           <View class="mb-1 flex-row items-center justify-between px-2 pt-0.5">
             <Text class="text-caption font-medium text-foreground">点名专员</Text>
@@ -532,7 +532,7 @@ export function Composer(props?: { compact?: boolean }) {
         content={<RouteBar />}
       />
       <If when={codeSummaryLabel() !== null}>
-        <View class="mt-2 flex-row items-center gap-1.5 rounded-lg bg-accent/50 px-2.5 py-1.5">
+        <View class="mt-2 flex-row items-center gap-1.5 rounded-md bg-secondary/70 px-2.5 py-1.5">
           {codeEngine() !== "auto" ? <BrandIcon engine={codeEngine()} size={18} /> : <Icon name="terminal" class="size-3.5 shrink-0 tint-muted-foreground" />}
           <BaseButton
             testID="code-active-summary"

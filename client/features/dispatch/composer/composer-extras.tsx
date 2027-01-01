@@ -50,7 +50,7 @@ export function DeliberateSuggestBar(props: { source: "composer" | "quick"; plan
 
   return (
     <If when={suggest() !== null}>
-      <View testID={`${props.source}-deliberate-suggest`} class="flex-row items-center gap-2.5 rounded-xl bg-accent/65 px-3 py-2">
+      <View testID={`${props.source}-deliberate-suggest`} class="flex-row items-center gap-2.5 rounded-md bg-accent/65 px-3 py-2">
         <View class="size-1.5 shrink-0 rounded-full bg-signal" />
         <Text class="min-w-0 flex-1 text-caption leading-snug text-foreground">
           {`${suggest()?.names.join("、") ?? "几位专员"} 可以先交锋一轮再定稿——这题有取舍`}

@@ -56,12 +56,12 @@ const MARKDOWN_EXTENSIONS = [
 
 const MARKDOWN_CLASSES = {
   // 正文用温润深墨灰（比死黑 #1c2523 浅一档），让真正的粗体（保留近黑 semibold）有前后层次
-  root: "text-[#2e3b36]",
+  root: "text-prose-ink",
   paragraph: "leading-[1.75]",
   heading: "font-semibold text-foreground tracking-[-0.01em]",
-  heading1: "mt-5 mb-2.5 text-[20px]",
-  heading2: "mt-4 mb-2 text-[17px]",
-  heading3: "mt-3.5 mb-1.5 text-[15px]",
+  heading1: "mt-5 mb-2.5 text-title",
+  heading2: "mt-4 mb-2 text-subhead",
+  heading3: "mt-3.5 mb-1.5 text-subhead",
   // 列表列容器单独设条目间距（10px），与条目内折行行距拉开分组感；列表前后与引导句留白
   list: "my-2.5 gap-2.5",
   unorderedList: "gap-2.5",
@@ -69,9 +69,9 @@ const MARKDOWN_CLASSES = {
   listItemContent: "gap-1",
   strong: "font-semibold text-foreground",
   link: "font-medium text-primary",
-  code: "rounded bg-secondary/70 px-1 py-0.5 text-[12.5px] text-foreground",
-  codeBlockCode: "text-[12.5px] leading-[1.65]",
-  codeBlock: "my-2 rounded-[10px] border-border/70",
+  code: "rounded bg-secondary/70 px-1 py-0.5 text-body text-foreground",
+  codeBlockCode: "text-body leading-[1.65]",
+  codeBlock: "my-2 rounded-sm border-border/70",
   blockquote: "my-2.5 border-l-2 border-primary/35 pl-3.5 text-muted-foreground",
   rule: "my-5 border-border/50",
 };
@@ -243,9 +243,9 @@ export function MarkdownBody(props: {
             if (!date || !tag) return <Text>{raw}</Text>;
             return (
               <View class="mr-1.5 flex-row items-center gap-2" style={{ verticalAlign: "middle" }}>
-                <Text class="text-[11.5px] tabular-nums text-faint" style={{ fontFamily: MONO }}>{date}</Text>
-                <View class="h-[21px] flex-row items-center justify-center rounded-full bg-[#e6f1ec] px-2">
-                  <Text class="text-[11px] font-medium leading-4 text-signal-ink">{tag}</Text>
+                <Text class="text-caption tabular-nums text-faint" style={{ fontFamily: MONO }}>{date}</Text>
+                <View class="h-[21px] flex-row items-center justify-center rounded-full bg-accent px-2">
+                  <Text class="text-caption font-medium leading-4 text-signal-ink">{tag}</Text>
                 </View>
               </View>
             );
@@ -257,7 +257,7 @@ export function MarkdownBody(props: {
             if (!b) return <Text>{raw}</Text>;
             return (
               <View class="align-middle h-5 flex-row items-center rounded-full bg-signal/10 px-1.5" style={{ verticalAlign: "middle" }}>
-                <Text class="text-[13px] font-medium leading-5 text-signal-ink">{`@${name}`}</Text>
+                <Text class="text-body font-medium leading-5 text-signal-ink">{`@${name}`}</Text>
               </View>
             );
           }
@@ -268,7 +268,7 @@ export function MarkdownBody(props: {
             if (!known) return <Text>{raw}</Text>;
             return (
               <View class="h-5 flex-row items-center rounded-md bg-secondary px-1.5" style={{ verticalAlign: "middle" }}>
-                <Text class="font-mono text-[12px] font-medium leading-4 text-foreground">{raw}</Text>
+                <Text class="font-mono text-small font-medium leading-4 text-foreground">{raw}</Text>
               </View>
             );
           }
@@ -327,7 +327,7 @@ export function MarkdownBody(props: {
               }
             : undefined
         }
-        class={props.class ?? "w-full text-[13.5px] leading-[1.75] text-[#2e3b36]"}
+        class={props.class ?? "w-full text-body leading-[1.75] text-prose-ink"}
         classes={MARKDOWN_CLASSES}
         {...(props.streamingCaret !== undefined ? { streamingCaret: props.streamingCaret } : {})}
       />

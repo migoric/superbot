@@ -42,6 +42,7 @@ import {
 } from "../state/store";
 import { phoneInputFocused } from "./model/phone-state";
 import { glassStyle } from "../../ui/foundation/native";
+import { SHADOW_MENU } from "../../ui/foundation/atmosphere";
 
 /**
  * 手机底部唯一派活 Input 实例：
@@ -134,13 +135,13 @@ export function PhoneDispatchInputBar(props: { onSent?: () => void }) {
 
       {/* @ 候选弹层：点选后把 @token 替换为 @名字 并写入 mention botIds */}
       <If when={mentionMenuOpen()}>
-        <View testID="phone-mention-menu" class="gap-0.5 rounded-2xl border border-border/60 bg-card p-1.5" style={{ boxShadow: "0 10px 28px -10px rgba(20,30,26,0.25)" }}>
+        <View testID="phone-mention-menu" class="gap-0.5 rounded-lg border border-border/60 bg-card p-1.5" style={{ boxShadow: SHADOW_MENU }}>
           <Each of={mentionCandidates()} key={(b) => b.id}>
             {(b) => (
               <BaseButton
                 testID={`phone-mention-item-${b().id}`}
                 onPress={() => pickMention(b())}
-                class="min-h-[44px] w-full flex-row items-center gap-2.5 rounded-xl px-2.5 active:bg-secondary"
+                class="min-h-[44px] w-full flex-row items-center gap-2.5 rounded-md px-2.5 active:bg-secondary"
               >
                 <BotAvatar botId={b().id} name={b().name} hue={b().hue ?? 1} mood="idle" size="sm" />
                 <Text class="text-small font-semibold text-foreground">{b().name}</Text>
@@ -152,7 +153,7 @@ export function PhoneDispatchInputBar(props: { onSent?: () => void }) {
       </If>
 
       <View
-        class="w-full gap-2 rounded-[24px] p-2"
+        class="w-full gap-2 rounded-sheet p-2"
         style={glassStyle({ role: "bar", typing: phoneInputFocused() })}
       >
         {/* 已附带文件 chips */}
@@ -198,9 +199,9 @@ export function PhoneDispatchInputBar(props: { onSent?: () => void }) {
             submitBehavior="submit"
             returnKeyType="send"
             placeholder={deliberateMode() ? "抛出想争论清楚的议题…" : castIds().length > 0 ? "给点中的专员交代任务…" : "输入指令，或 @ 点名专员…"}
-            class="h-10 min-w-0 flex-1 rounded-xl bg-secondary/70 px-3 text-small text-foreground placeholder:text-faint"
+            class="h-10 min-w-0 flex-1 rounded-md bg-secondary/70 px-3 text-small text-foreground placeholder:text-faint"
           />
-          <Button
+          <Button variant="primary"
             testID="phone-dock-send"
             label={sending() ? "派活中" : "派活"}
             size="sm"
@@ -246,12 +247,12 @@ export function PhoneDispatchInputBar(props: { onSent?: () => void }) {
               <Text class="text-caption text-muted-foreground">{`已点名 ${castIds().length} 位专员`}</Text>
             </If>
           </View>
-          <Text class="text-[11px] text-faint">{draft().trim().length > 0 ? `${draft().trim().length} 字` : ""}</Text>
+          <Text class="text-caption text-faint">{draft().trim().length > 0 ? `${draft().trim().length} 字` : ""}</Text>
         </View>
 
         {/* 圆桌席位自选（2–5 位） */}
         <If when={deliberateMode()}>
-          <View testID="phone-deliberate-seats" class="gap-2 rounded-xl border border-border/50 bg-card/80 p-2.5">
+          <View testID="phone-deliberate-seats" class="gap-2 rounded-md border border-border/50 bg-card/80 p-2.5">
             <View class="flex-row items-center justify-between">
               <Text class="text-caption font-medium text-muted-foreground">{`上桌席位 · 已选 ${currentDeliberateSeatIds().length} 位（2–5 位）`}</Text>
               <BaseButton testID="phone-seats-reset" onPress={() => resetDeliberateSeats()} class="h-7 flex-row items-center justify-center px-2">
@@ -283,13 +284,13 @@ export function PhoneDispatchInputBar(props: { onSent?: () => void }) {
 
       {/* 编程默认参数提示（引擎 / 模式 / 目录）与项目目录快切 */}
       <If when={codeSummaryLabel() !== null}>
-        <View class="flex-row items-center gap-1.5 rounded-xl bg-secondary/60 px-2.5 py-1">
+        <View class="flex-row items-center gap-1.5 rounded-md bg-secondary/60 px-2.5 py-1">
           {codeEngine() !== "auto" ? <BrandIcon engine={codeEngine()} size={18} /> : <Icon name="terminal" class="size-3.5 shrink-0 tint-muted-foreground" />}
           <Menu
             presentation="auto"
             placement="top"
             align="start"
-            popupClass="min-w-[240px] rounded-2xl border border-border/60 bg-popover p-1.5 shadow-xl"
+            popupClass="min-w-[240px] rounded-lg border border-border/60 bg-popover p-1.5 shadow-xl"
             trigger={
               <BaseButton
                 testID="phone-code-summary"

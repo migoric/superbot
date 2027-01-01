@@ -105,7 +105,7 @@ export function QuickTrustRow(props: { task: () => Task; testID?: string; touchF
             </View>
           }
         >
-          <View testID={`${baseTestID}-panel`} class="gap-2.5 rounded-xl border border-signal/25 bg-card/95 p-3">
+          <View testID={`${baseTestID}-panel`} class="gap-2.5 rounded-md border border-signal/25 bg-card/95 p-3">
             <Text class="text-small font-semibold text-foreground">确认顺手放权（免审批）</Text>
             <Text class="text-caption leading-relaxed text-muted-foreground">{target()?.scopeText ?? ""}</Text>
             <Text class="text-caption leading-snug text-approval">
@@ -134,7 +134,7 @@ export function QuickTrustRow(props: { task: () => Task; testID?: string; touchF
                 disabled={isBusy()}
                 onPress={() => grant(30)}
               />
-              <Button
+              <Button variant="primary"
                 testID={`${baseTestID}-confirm`}
                 label={isBusy() ? "放权中…" : "确认放权并继续"}
                 size="sm"

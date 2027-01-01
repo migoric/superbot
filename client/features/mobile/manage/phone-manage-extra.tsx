@@ -59,7 +59,7 @@ export function PhoneSpaceSection() {
 
   return (
     <View class="gap-3 px-4 pb-8 pt-3" testID="phone-space-panel">
-      <View class="gap-1.5 rounded-[20px] border border-border/50 bg-card p-3.5">
+      <View class="gap-1.5 rounded-lg border border-border/50 bg-card p-3.5">
         <Text class="text-small font-semibold text-foreground">{collabState()?.workspace.name ?? "默认工作空间"}</Text>
         <Text class="text-caption text-muted-foreground">
           {`当前空间：${spaces().find((s) => s.id === currentSpace())?.name ?? currentSpace()} · 审批策略：${collabState()?.workspace.approvalPolicy === "owner_only" ? "仅负责人拍板" : "成员也可拍板"}`}
@@ -67,7 +67,7 @@ export function PhoneSpaceSection() {
       </View>
 
       <Text class="px-2 text-xs font-semibold text-muted-foreground">切换空间</Text>
-      <View class="gap-0 overflow-hidden rounded-[20px] border border-border/50 bg-card">
+      <View class="gap-0 overflow-hidden rounded-lg border border-border/50 bg-card">
         <Each of={spaces()} key={(s) => s.id}>
           {(s) => {
             const on = () => currentSpace() === s().id;
@@ -94,7 +94,7 @@ export function PhoneSpaceSection() {
       </View>
 
       <Text class="px-2 text-xs font-semibold text-muted-foreground">成员与角色</Text>
-      <View class="gap-0 overflow-hidden rounded-[20px] border border-border/50 bg-card">
+      <View class="gap-0 overflow-hidden rounded-lg border border-border/50 bg-card">
         <Each of={members()} key={(m) => m.id}>
           {(m) => (
             <View class="min-h-[52px] flex-row items-center justify-between border-b border-border/40 px-3.5 py-2">
@@ -111,7 +111,7 @@ export function PhoneSpaceSection() {
       </View>
 
       <If when={isCollabOwner()}>
-        <View class="gap-2.5 rounded-[20px] border border-border/50 bg-card p-3.5">
+        <View class="gap-2.5 rounded-lg border border-border/50 bg-card p-3.5">
           <Text class="text-small font-semibold text-foreground">新建协作空间</Text>
           <View class="flex-row items-center gap-2">
             <Input
@@ -119,7 +119,7 @@ export function PhoneSpaceSection() {
               value={spaceName()}
               onChange={({ value }) => spaceName.set(value)}
               placeholder="空间名称，例如：产品组"
-              class="h-11 min-w-0 flex-1 rounded-xl bg-secondary/50 px-3 text-small text-foreground"
+              class="h-11 min-w-0 flex-1 rounded-md bg-secondary/50 px-3 text-small text-foreground"
             />
             <BaseButton
               testID="phone-space-create"
@@ -129,21 +129,21 @@ export function PhoneSpaceSection() {
                   if (ok) spaceName.set("");
                 });
               }}
-              class="h-11 items-center justify-center rounded-xl bg-primary px-4"
+              class="h-11 items-center justify-center rounded-md bg-primary px-4"
             >
               <Text class="text-caption font-semibold text-primary-foreground">创建</Text>
             </BaseButton>
           </View>
         </View>
 
-        <View class="gap-2.5 rounded-[20px] border border-border/50 bg-card p-3.5">
+        <View class="gap-2.5 rounded-lg border border-border/50 bg-card p-3.5">
           <Text class="text-small font-semibold text-foreground">邀请成员（加入当前空间）</Text>
           <Input
             testID="phone-member-name-input"
             value={memberName()}
             onChange={({ value }) => memberName.set(value)}
             placeholder="成员名字"
-            class="h-11 rounded-xl bg-secondary/50 px-3 text-small text-foreground"
+            class="h-11 rounded-md bg-secondary/50 px-3 text-small text-foreground"
           />
           <View class="flex-row gap-2">
             <Each of={["member", "viewer"] as MemberRole[]} key={(r) => r}>
@@ -162,12 +162,12 @@ export function PhoneSpaceSection() {
             testID="phone-member-invite"
             disabled={memberName().trim().length === 0 || collabBusy()}
             onPress={() => void addMember()}
-            class="h-11 w-full items-center justify-center rounded-xl bg-primary"
+            class="h-11 w-full items-center justify-center rounded-md bg-primary"
           >
             <Text class="text-small font-semibold text-primary-foreground">生成成员令牌</Text>
           </BaseButton>
           <If when={issuedToken() !== null}>
-            <View testID="phone-member-token-box" class="gap-2 rounded-xl bg-primary/[0.06] p-2.5">
+            <View testID="phone-member-token-box" class="gap-2 rounded-md bg-primary/[0.06] p-2.5">
               <Text class="text-caption text-muted-foreground">{`「${issuedToken()?.name ?? ""}」的邀请（只显示一次令牌）：`}</Text>
               <Text class="font-mono text-xs text-foreground">{issuedToken()?.token ?? ""}</Text>
               <BaseButton
@@ -296,29 +296,29 @@ export function PhoneMemorySection() {
   return (
     <View class="gap-3 px-4 pb-8 pt-3" testID="phone-memory-panel">
       <If when={!isCollabOwner()}>
-        <Text class="rounded-2xl bg-card p-4 text-small text-muted-foreground">长期记忆仅限负责人查看与管理。</Text>
+        <Text class="rounded-lg bg-card p-4 text-small text-muted-foreground">长期记忆仅限负责人查看与管理。</Text>
       </If>
       <If when={isCollabOwner()}>
         <View class="flex-row gap-2.5">
-          <View class="flex-1 rounded-2xl border border-border/50 bg-card px-3.5 py-2.5">
+          <View class="flex-1 rounded-lg border border-border/50 bg-card px-3.5 py-2.5">
             <Text testID="phone-memory-active-count" class="text-body font-bold text-foreground">{activeMemoryCount(memoryData())}</Text>
             <Text class="text-caption text-muted-foreground">已生效记忆</Text>
           </View>
-          <View class="flex-1 rounded-2xl border border-border/50 bg-card px-3.5 py-2.5">
+          <View class="flex-1 rounded-lg border border-border/50 bg-card px-3.5 py-2.5">
             <Text testID="phone-memory-pending-count" class={`text-body font-bold ${pendingCount() > 0 ? "text-approval" : "text-foreground"}`}>{pendingCount()}</Text>
             <Text class="text-caption text-muted-foreground">待你确认</Text>
           </View>
         </View>
         <Text class="px-1 text-caption leading-relaxed text-faint">专员完成任务和你的赞踩反馈会自动沉淀偏好与避坑经验；系统会自动去重、强化置信度并定期整理。敏感或不确定的内容先放进「待确认」，确认后才会影响后续任务。</Text>
 
-        <View class="gap-2 rounded-[20px] border border-border/50 bg-card p-3.5">
+        <View class="gap-2 rounded-lg border border-border/50 bg-card p-3.5">
           <Text class="text-body font-semibold text-foreground">记一条新记忆</Text>
           <Input
             testID="phone-memory-add-input"
             value={text()}
             onChange={({ value }) => text.set(value)}
             placeholder="直接写要记住的偏好，或粘贴一段对话让 AI 提炼…"
-            class="h-11 rounded-xl bg-secondary/50 px-3 text-small text-foreground"
+            class="h-11 rounded-md bg-secondary/50 px-3 text-small text-foreground"
           />
           <View class="flex-row items-center gap-1.5">
             <Text class="mr-1 text-caption text-faint">分类</Text>
@@ -337,7 +337,7 @@ export function PhoneMemorySection() {
               testID="phone-memory-add"
               disabled={memoryAdding() || text().trim().length < 2}
               onPress={() => void add()}
-              class="h-10 flex-1 items-center justify-center rounded-xl bg-primary px-4"
+              class="h-10 flex-1 items-center justify-center rounded-md bg-primary px-4"
             >
               <Text class="text-caption font-semibold text-primary-foreground">{memoryAdding() ? "处理中…" : "直接记住"}</Text>
             </BaseButton>
@@ -345,7 +345,7 @@ export function PhoneMemorySection() {
               testID="phone-memory-learn"
               disabled={rsiBusy() !== null || text().trim().length < 4}
               onPress={() => void learn()}
-              class="h-10 flex-1 items-center justify-center rounded-xl bg-secondary px-4"
+              class="h-10 flex-1 items-center justify-center rounded-md bg-secondary px-4"
             >
               <Text class="text-caption font-semibold text-foreground">{rsiBusy() === "learn-memory" ? "提炼中…" : "AI 提炼为候选"}</Text>
             </BaseButton>
@@ -360,7 +360,7 @@ export function PhoneMemorySection() {
           value={query()}
           onChange={({ value }) => query.set(value)}
           placeholder="搜索记忆内容…"
-          class="h-11 rounded-xl border border-border/50 bg-card px-3 text-small text-foreground"
+          class="h-11 rounded-md border border-border/50 bg-card px-3 text-small text-foreground"
         />
 
         <View class="flex-row flex-wrap gap-1.5">
@@ -382,14 +382,14 @@ export function PhoneMemorySection() {
             {(e) => (
               <View
                 testID={`phone-memory-item-${encodeURIComponent(e().key)}`}
-                class={`gap-2 rounded-2xl border p-3 ${e().needConfirm ? "border-approval/40 bg-approval/5" : "border-border/50 bg-card"}`}
+                class={`gap-2 rounded-lg border p-3 ${e().needConfirm ? "border-approval/40 bg-approval/5" : "border-border/50 bg-card"}`}
               >
                 <View class="gap-1">
                   <View class="flex-row items-center gap-1.5">
-                    <Text class={`rounded-md px-1.5 py-0.5 text-[11px] font-medium ${e().needConfirm ? "bg-approval/15 text-approval" : MEMORY_KIND_BADGE_CLS[memoryKindOf(e())]}`}>
+                    <Text class={`rounded-md px-1.5 py-0.5 text-caption font-medium ${e().needConfirm ? "bg-approval/15 text-approval" : MEMORY_KIND_BADGE_CLS[memoryKindOf(e())]}`}>
                       {e().needConfirm ? "待确认" : e().key.startsWith("rule:") ? "专员规矩" : MEMORY_KIND_LABEL[memoryKindOf(e())]}
                     </Text>
-                    <Text class="text-[11px] text-faint">
+                    <Text class="text-caption text-faint">
                       {e().key.startsWith("rule:")
                         ? "专员规矩同步"
                         : `${memorySourceSummary(e()).split(" · ")[0]} · ${memoryScopeLabel(e().scope, (id) => bots().find((b) => b.id === id)?.name)}`}
@@ -450,22 +450,22 @@ export function PhoneRsiSection() {
 
   return (
     <View class="gap-3 px-4 pb-8 pt-3" testID="phone-rsi-panel">
-      <View class="gap-2 rounded-[20px] border border-border/50 bg-card p-3.5">
+      <View class="gap-2 rounded-lg border border-border/50 bg-card p-3.5">
         <Text class="text-body font-semibold text-foreground">经验沉淀概览</Text>
         <View class="flex-row gap-2 pt-1">
-          <View class="flex-1 items-center rounded-xl bg-secondary/50 py-2.5">
+          <View class="flex-1 items-center rounded-md bg-secondary/50 py-2.5">
             <Text class="text-body font-bold text-foreground">{activeSkills()}</Text>
             <Text class="text-caption text-muted-foreground">生效技能</Text>
           </View>
-          <View class="flex-1 items-center rounded-xl bg-secondary/50 py-2.5">
+          <View class="flex-1 items-center rounded-md bg-secondary/50 py-2.5">
             <Text class="text-body font-bold text-foreground">{skills().filter((s) => s.status === "draft").length}</Text>
             <Text class="text-caption text-muted-foreground">待审草稿</Text>
           </View>
-          <View class="flex-1 items-center rounded-xl bg-secondary/50 py-2.5">
+          <View class="flex-1 items-center rounded-md bg-secondary/50 py-2.5">
             <Text class="text-body font-bold text-foreground">{totals().up ?? totals().praise ?? 0}</Text>
             <Text class="text-caption text-muted-foreground">7 天好评</Text>
           </View>
-          <View class="flex-1 items-center rounded-xl bg-secondary/50 py-2.5">
+          <View class="flex-1 items-center rounded-md bg-secondary/50 py-2.5">
             <Text class="text-body font-bold text-foreground">{totals().down ?? totals().criticism ?? 0}</Text>
             <Text class="text-caption text-muted-foreground">7 天改进</Text>
           </View>
@@ -475,7 +475,7 @@ export function PhoneRsiSection() {
 
       <Each of={skills().slice(0, 20)} key={(s) => s.id}>
         {(s) => (
-          <View class="gap-1.5 rounded-[20px] border border-border/50 bg-card p-3.5">
+          <View class="gap-1.5 rounded-lg border border-border/50 bg-card p-3.5">
             <View class="flex-row items-center justify-between">
               <Text class="min-w-0 flex-1 text-small font-semibold text-foreground">{s().name}</Text>
               <Text class="text-caption text-muted-foreground">
@@ -493,7 +493,7 @@ export function PhoneRsiSection() {
         <Text class="py-4 text-center text-caption text-muted-foreground">还没有沉淀出可复用技能；完成任务并给好评后，系统会从高分任务里提炼草稿。</Text>
       </If>
       <If when={(skillsData()?.catalog.length ?? 0) > 0}>
-        <View class="gap-2 rounded-[20px] border border-border/50 bg-card p-3.5">
+        <View class="gap-2 rounded-lg border border-border/50 bg-card p-3.5">
           <Text class="text-small font-semibold text-foreground">{`内置与外部技能目录 · ${skillsData()?.catalog.length ?? 0} 项`}</Text>
           <Text class="text-caption text-muted-foreground">这是系统预置与外部同步的方法库，与上方「从任务中自动沉淀的技能」分开统计。</Text>
           <Each of={(skillsData()?.catalog ?? []).slice(0, 10)} key={(c) => c.id}>

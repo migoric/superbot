@@ -29,6 +29,7 @@ import {
 import { detailOpen } from "../state/store";
 import { PhoneDispatchInputBar } from "./phone-composer";
 import type { PhoneSection } from "./model/phone-state";
+import { SHADOW_DOCK_BAR, SHADOW_DOCK_ITEM, SHADOW_DOCK_RAISED, SHADOW_PRIMARY_GLOW } from "../../ui/foundation/atmosphere";
 
 /** 扇形两主钮 + 免打字速派气泡（键盘未弹时的默认非模态速派层） */
 function PhoneFanArea() {
@@ -55,7 +56,7 @@ function PhoneFanArea() {
               testID="phone-quick-intent-0"
               onPress={() => quickDispatch("汇报一下正在跑的任务进度，每项一句话")}
               class="h-8 flex-row items-center gap-1.5 rounded-full border border-primary/15 bg-card/95 px-3 active:scale-95"
-              style={{ boxShadow: "0 2px 8px rgba(20,30,26,0.06)" }}
+              style={{ boxShadow: SHADOW_DOCK_ITEM }}
             >
               <Icon name="check" class="size-3.5 tint-primary" />
               <Text class="text-xs font-medium text-foreground">{`汇报在跑的 ${runCount()} 单进度`}</Text>
@@ -66,7 +67,7 @@ function PhoneFanArea() {
               testID="phone-quick-intent-1"
               onPress={() => quickDispatch("把待批准的几条命令逐条用一句话说明在做什么、有没有风险")}
               class="h-8 flex-row items-center gap-1.5 rounded-full border border-approval/20 bg-card/95 px-3 active:scale-95"
-              style={{ boxShadow: "0 2px 8px rgba(20,30,26,0.06)" }}
+              style={{ boxShadow: SHADOW_DOCK_ITEM }}
             >
               <View class="size-1.5 rounded-full bg-approval" />
               <Text class="text-xs font-medium text-foreground">{`汇总待批的 ${waitCount()} 条风险`}</Text>
@@ -86,7 +87,7 @@ function PhoneFanArea() {
               composerRef()?.focus();
             }}
             class="w-full flex-row h-12 items-center justify-center gap-1.5 rounded-full border border-primary/20 bg-card/95 px-4 active:scale-95"
-            style={{ boxShadow: "0 4px 14px -6px rgba(20,30,26,0.18)" }}
+            style={{ boxShadow: SHADOW_DOCK_RAISED }}
           >
             <Icon name="terminal" class="size-4 tint-primary" />
             <Text class="text-small font-semibold text-primary">打字派活</Text>
@@ -103,7 +104,7 @@ function PhoneFanArea() {
               phoneDockMode.set("team");
             }}
             class="w-full flex-row h-12 items-center justify-center gap-1.5 rounded-full border border-primary/20 bg-card/95 px-4 active:scale-95"
-            style={{ boxShadow: "0 4px 14px -6px rgba(20,30,26,0.18)" }}
+            style={{ boxShadow: SHADOW_DOCK_RAISED }}
           >
             <Icon name="users" class="size-4 tint-primary" />
             <Text class="text-small font-semibold text-primary">点将</Text>
@@ -129,8 +130,8 @@ function PhoneCastingCard() {
   return (
     <View
       testID="phone-casting-card"
-      class="mx-3 mb-1 gap-2 rounded-[22px] border border-border/60 bg-card/95 p-3"
-      style={{ alignSelf: "stretch", boxShadow: "0 8px 22px -12px rgba(20,30,26,0.16)" }}
+      class="mx-3 mb-1 gap-2 rounded-lg border border-border/60 bg-card/95 p-3"
+      style={{ alignSelf: "stretch", boxShadow: SHADOW_DOCK_BAR }}
     >
       <View class="min-h-[32px] flex-row items-center justify-between px-1">
         <Text class="text-small font-semibold text-foreground">
@@ -151,17 +152,17 @@ function PhoneCastingCard() {
               <BaseButton
                 testID={`phone-cast-${b().id}`}
                 onPress={() => toggle(b().id)}
-                class={`flex-1 flex-col items-center justify-center gap-1 rounded-xl py-1.5 ${on() ? "bg-primary/10" : "bg-transparent"}`}
+                class={`flex-1 flex-col items-center justify-center gap-1 rounded-md py-1.5 ${on() ? "bg-primary/10" : "bg-transparent"}`}
               >
                 <View class="relative items-center justify-center">
                   <BotAvatar botId={b().id} name={b().name} hue={b().hue} mood={on() ? "working" : "idle"} size="sm" />
                   <If when={on()}>
                     <View class="absolute -bottom-0.5 -right-0.5 size-3.5 items-center justify-center rounded-full bg-primary">
-                      <Text class="text-[9px] font-bold text-primary-foreground">✓</Text>
+                      <Text class="text-caption font-bold text-primary-foreground">✓</Text>
                     </View>
                   </If>
                 </View>
-                <Text class={`text-[11px] ${on() ? "font-semibold text-primary" : "text-foreground"}`}>{b().name}</Text>
+                <Text class={`text-caption ${on() ? "font-semibold text-primary" : "text-foreground"}`}>{b().name}</Text>
               </BaseButton>
             );
           }}
@@ -186,7 +187,7 @@ function PhonePickedChips() {
   const picked = () => dispatchCastBotIds();
   return (
     <If when={picked().length > 0}>
-      <View class="mx-3 flex-row flex-wrap items-center gap-1.5 rounded-2xl border border-border/50 bg-card/95 px-2.5 py-1.5">
+      <View class="mx-3 flex-row flex-wrap items-center gap-1.5 rounded-lg border border-border/50 bg-card/95 px-2.5 py-1.5">
         <Text class="text-caption text-muted-foreground">组队</Text>
         <Each of={picked()} key={(id) => id}>
           {(id) => {
@@ -233,10 +234,10 @@ function PhoneDockBar() {
           phoneSection.set(id);
           if (id !== "tasks") closePhoneDispatch();
         }}
-        class="h-12 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl"
+        class="h-12 flex-1 flex-col items-center justify-center gap-0.5 rounded-md"
       >
         <ToggleIcon name={icon} on={on} pop />
-        <Text class={`text-[10px] ${on() ? "font-bold text-primary" : "font-medium text-muted-foreground"}`}>{label}</Text>
+        <Text class={`text-caption ${on() ? "font-bold text-primary" : "font-medium text-muted-foreground"}`}>{label}</Text>
       </BaseButton>
     );
   };
@@ -244,7 +245,7 @@ function PhoneDockBar() {
   return (
     <View class="px-3 pb-1 pt-1">
       <View
-        class="h-[62px] flex-row items-center rounded-[31px] px-2"
+        class="h-[62px] flex-row items-center rounded-sheet px-2"
         style={glassStyle({ role: "bar" })}
       >
         {tabItem("tasks", "breeze-grid", "工作台", "phone-nav-tasks")}
@@ -259,7 +260,7 @@ function PhoneDockBar() {
               else openPhoneDispatch(phoneDockMode());
             }}
             class="flex-row size-[52px] items-center justify-center rounded-full bg-primary"
-            style={{ boxShadow: "0 6px 16px -4px rgba(11,127,107,0.45)" }}
+            style={{ boxShadow: SHADOW_PRIMARY_GLOW }}
           >
             <View style={{ transform: rot.transform }}>
               <Icon name="plus" class="size-6 tint-primary-foreground" />
@@ -328,10 +329,10 @@ export function PhoneSideRail() {
           phoneSection.set(id);
           if (id !== "tasks") closePhoneDispatch();
         }}
-        class={`h-[52px] w-full flex-col items-center justify-center gap-0.5 rounded-2xl ${on() ? "bg-primary/12" : "bg-transparent"}`}
+        class={`h-[52px] w-full flex-col items-center justify-center gap-0.5 rounded-lg ${on() ? "bg-primary/12" : "bg-transparent"}`}
       >
         <ToggleIcon name={icon} on={on} pop />
-        <Text class={`text-[10px] ${on() ? "font-bold text-primary" : "font-medium text-muted-foreground"}`}>{label}</Text>
+        <Text class={`text-caption ${on() ? "font-bold text-primary" : "font-medium text-muted-foreground"}`}>{label}</Text>
       </BaseButton>
     );
   };
@@ -340,7 +341,7 @@ export function PhoneSideRail() {
     <View class="h-full w-full flex-col items-center justify-end pb-1">
       <View
         testID="phone-side-rail-capsule"
-        class="w-[68px] flex-col items-center gap-1 rounded-[34px] px-2 py-3"
+        class="w-[68px] flex-col items-center gap-1 rounded-sheet px-2 py-3"
         style={glassStyle({ role: "bar" })}
       >
         <BaseButton
@@ -356,7 +357,7 @@ export function PhoneSideRail() {
             }
           }}
           class="flex-row size-[46px] items-center justify-center rounded-full bg-primary"
-          style={{ boxShadow: "0 6px 16px -4px rgba(11,127,107,0.45)" }}
+          style={{ boxShadow: SHADOW_PRIMARY_GLOW }}
         >
           <View style={{ transform: rot.transform }}>
             <Icon name="plus" class="size-5 tint-primary-foreground" />

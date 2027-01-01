@@ -3,20 +3,24 @@ import { Button as BaseButton, Menu, MenuItem, Switch } from "nsh/base";
 import { Icon, type IconName } from "../../ui/icon";
 import { HintTooltip } from "../../ui/overlays/tooltip";
 import { settingsTab, isCollabOwner } from "../state/store";
+import { SHADOW_SEGMENT, SHADOW_SEGMENT_SOFT, SHADOW_THUMB, SHADOW_HAIRLINE } from "../../ui/foundation/atmosphere";
+import { InfoHint } from "../../ui/controls/info-hint";
+
+export { InfoHint };
 
 /** 下钻表单等独立卡（自带内边距与块间距） */
-export const CARD = "gap-3 rounded-[10px] border border-border/70 bg-card p-4";
+export const CARD = "gap-3 rounded-sm border border-border/70 bg-card p-4";
 
 /** 行分组卡（无外内边距，行与行之间用 0.5px 分隔线） */
-export const ROW_CARD = "overflow-hidden rounded-[10px] border border-border/70 bg-card";
+export const ROW_CARD = "overflow-hidden rounded-sm border border-border/70 bg-card";
 
 /** 堆叠表单输入框（下钻编辑页使用） */
 export const FIELD =
-  "h-8 w-full rounded-[7px] border border-input/70 bg-card px-2.5 text-small text-foreground transition-colors duration-150 placeholder:text-faint focus:border-primary/50";
+  "h-8 w-full rounded-sm border border-input/70 bg-card px-2.5 text-small text-foreground transition-colors duration-150 placeholder:text-faint focus:border-primary/50";
 
 /** 设置行右侧单行输入框（高度 28px，与右侧小按钮等高对齐，宽度由外部指定） */
 export const ROW_INPUT =
-  "h-7 rounded-[6px] border border-input/80 bg-card px-2.5 text-small text-foreground transition-colors duration-150 placeholder:text-faint focus:border-primary/60";
+  "h-7 rounded-sm border border-input/80 bg-card px-2.5 text-small text-foreground transition-colors duration-150 placeholder:text-faint focus:border-primary/60";
 
 export const ENGINES: { id: string; label: string }[] = [
   { id: "auto", label: "自动" },
@@ -24,7 +28,7 @@ export const ENGINES: { id: string; label: string }[] = [
   { id: "codex", label: "Codex" },
   { id: "kimi", label: "Kimi" },
   { id: "deepseek", label: "DeepSeek" },
-  { id: "dsh", label: "DSH" },
+  { id: "dsh", label: "DeepSeek Harness" },
 ];
 
 export const ENGINE_FALLBACK: Array<{ id: string; label: string; kind: "cli" | "api" }> = [
@@ -51,20 +55,6 @@ export function GroupSection(props: {
         {props.action}
       </View>
       <View class={ROW_CARD} testID={props.cardTestID}>{props.children}</View>
-    </View>
-  );
-}
-
-/** 标签旁的 ⓘ 图标：平时浅灰细线，悬停/聚焦弹出原生 Tooltip（Overlay 置顶，不被分组卡裁剪） */
-export function InfoHint(props: { text: string; testID?: string }) {
-  return (
-    <View
-      testID={props.testID}
-      accessibilityLabel={`说明：${props.text}`}
-      tooltip={<HintTooltip text={props.text} placement="bottom" />}
-      class="size-4 shrink-0 items-center justify-center rounded-full hover:bg-secondary"
-    >
-      <Icon name="info" class="size-3.5 tint-faint" />
     </View>
   );
 }
@@ -107,7 +97,7 @@ export function Segmented(props: {
   disabled?: boolean;
 }) {
   return (
-    <View class="flex-row items-center rounded-[7px] bg-[#e8e9e4] p-0.5">
+    <View class="flex-row items-center rounded-sm bg-secondary p-0.5">
       <Each of={props.items} key={(it) => it.id}>
         {(it) => {
           const itemDisabled = () => props.disabled === true || it().disabled === true;
@@ -117,9 +107,10 @@ export function Segmented(props: {
               testID={it().testID ?? `seg-${it().id}`}
               disabled={itemDisabled()}
               onPress={() => { if (!itemDisabled()) props.onSelect(it().id); }}
-              class={`h-6 shrink-0 flex-row items-center justify-center gap-1 rounded-[5px] px-2.5 transition-colors duration-100 ${
-                on() ? "bg-card shadow-[0_1px_2px_rgba(0,0,0,0.11)]" : "hover:bg-white/50"
+              class={`h-6 shrink-0 flex-row items-center justify-center gap-1 rounded-sm px-2.5 transition-colors duration-100 ${
+                on() ? "bg-card" : "hover:bg-white/50"
               }`}
+              style={on() ? { boxShadow: SHADOW_SEGMENT } : undefined}
             >
               {it().icon ?? null}
               <Text class={`text-small ${on() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"} ${itemDisabled() ? "opacity-40" : ""}`}>
@@ -150,13 +141,14 @@ export function PopSelect(props: {
       placement="bottom"
       align="end"
       offset={4}
-      popupClass="min-w-[180px] rounded-[10px] border border-border/70 bg-popover p-1 shadow-xl"
+      popupClass="min-w-[180px] rounded-sm border border-border/70 bg-popover p-1 shadow-xl"
       trigger={
         <BaseButton
           testID={props.testID}
           disabled={props.disabled}
           tooltip={props.tooltip ? <HintTooltip text={props.tooltip} placement="top" /> : undefined}
-          class="h-[26px] min-w-[130px] max-w-[270px] shrink-0 flex-row items-center justify-between gap-3 rounded-[6px] border border-input/85 bg-card px-2.5 shadow-[0_0.5px_1px_rgba(0,0,0,0.04)] hover:bg-secondary/40"
+          class="h-[26px] min-w-[130px] max-w-[270px] shrink-0 flex-row items-center justify-between gap-3 rounded-sm border border-input/85 bg-card px-2.5 hover:bg-secondary/40"
+          style={{ boxShadow: SHADOW_HAIRLINE }}
         >
           <Text class="truncate text-small text-foreground">{props.label}</Text>
           <Icon name="chevrons-up-down" class="size-3 shrink-0 tint-muted-foreground" />
@@ -202,7 +194,7 @@ export function SettingsSwitch(props: {
       class="shrink-0"
       trackClass="h-[22px] w-[38px] flex-row items-center rounded-full bg-border px-[2px] transition-colors duration-150 checked:bg-primary"
       thumbClass="size-[18px] rounded-full bg-white transition-transform duration-150 checked:translate-x-[16px]"
-      thumbStyle={{ boxShadow: "0 1px 3px rgba(0,0,0,0.22)" }}
+      thumbStyle={{ boxShadow: SHADOW_THUMB }}
     />
   );
 }
@@ -213,9 +205,10 @@ export function NavItem(props: { id: "model" | "code" | "general" | "collab"; la
     <BaseButton
       testID={`settings-tab-${props.id}`}
       onPress={() => settingsTab.set(props.id === "code" && !isCollabOwner() ? "collab" : props.id)}
-      class={`h-8 w-full flex-row items-center gap-2.5 rounded-[7px] px-2.5 transition-colors duration-150 ${
-        on() ? "bg-sidebar-active shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "hover:bg-foreground/[0.04]"
+      class={`h-8 w-full flex-row items-center gap-2.5 rounded-sm px-2.5 transition-colors duration-150 ${
+        on() ? "bg-sidebar-active" : "hover:bg-foreground/[0.04]"
       }`}
+      style={on() ? { boxShadow: SHADOW_SEGMENT_SOFT } : undefined}
     >
       <View
         testID={`settings-tab-tile-${props.id}`}

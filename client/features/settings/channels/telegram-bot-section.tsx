@@ -59,7 +59,7 @@ export function TelegramBotSection() {
       />
 
       <View class="gap-2 border-t border-border/40 bg-secondary/20 px-3.5 py-2.5">
-        <Text class="text-caption text-muted-foreground">Bot Token（掩码保存，留空表示不修改已保存的 Token）</Text>
+        <Text class="text-caption text-muted-foreground">Bot Token（留空不修改）</Text>
         <Input
           testID="telegram-bot-token"
           masked
@@ -154,7 +154,7 @@ export function TelegramBotSection() {
       <View class="flex-row items-center justify-end gap-2 border-t border-border/40 px-3.5 py-2">
         {telegramBotDirty() ? <Text class="text-caption text-muted-foreground">未保存</Text> : null}
         <Button testID="telegram-bot-test" label={telegramBotTesting() ? "测试中…" : "测试连接"} variant="secondary" size="sm" disabled={telegramBotTesting()} onPress={() => void testTelegramBotToken()} />
-        <Button testID="telegram-bot-save" label={telegramBotSaving() ? "保存中…" : "保存并连接"} size="sm" disabled={telegramBotSaving()} onPress={() => void saveTelegramBotSettings({ enabled: true })} />
+        <Button variant="primary" testID="telegram-bot-save" label={telegramBotSaving() ? "保存中…" : "保存并连接"} size="sm" disabled={telegramBotSaving()} onPress={() => void saveTelegramBotSettings({ enabled: true })} />
       </View>
 
       <If when={telegramBotMsg() !== null}>

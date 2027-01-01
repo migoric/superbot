@@ -31,12 +31,12 @@ import {
   taskRenameSaving,
   toggleArchiveTask,
   togglePinTask,
-  taskMood,
   type Task,
 } from "../../state/store";
 import { PhoneSteps, durationLabel } from "../phone-list";
 import { DetailApprovalCard, PhoneChangesPanel, PhoneCollabSection, PhoneFollowUp, PhoneVerificationCard } from "./phone-detail-cards";
 import { openPhoneDispatch, phoneDetailTab } from "../model/phone-state";
+import { SHADOW_ROW } from "../../../ui/foundation/atmosphere";
 
 const detailNotice = signal("");
 const detailNoticeError = signal(false);
@@ -46,7 +46,7 @@ function showDetailNotice(msg: string, isError = false): void {
   detailNotice.set(msg);
 }
 
-const MENU_ITEM_CLASS = "min-h-[44px] flex-row items-center gap-2.5 rounded-xl px-3 text-small text-foreground active:bg-secondary";
+const MENU_ITEM_CLASS = "min-h-[44px] flex-row items-center gap-2.5 rounded-md px-3 text-small text-foreground active:bg-secondary";
 
 function DetailSegment(props: { id: "doc" | "changes" | "session"; label: string; testID: string }) {
   const on = () => phoneDetailTab() === props.id;
@@ -54,8 +54,8 @@ function DetailSegment(props: { id: "doc" | "changes" | "session"; label: string
     <BaseButton
       testID={props.testID}
       onPress={() => phoneDetailTab.set(props.id)}
-      class={`h-8 min-w-[60px] flex-row items-center justify-center rounded-[8px] px-2.5 ${on() ? "bg-card" : "bg-transparent"}`}
-      style={on() ? { boxShadow: "0 1px 3px rgba(0,0,0,0.1)" } : undefined}
+      class={`h-8 min-w-[60px] flex-row items-center justify-center rounded-sm px-2.5 ${on() ? "bg-card" : "bg-transparent"}`}
+      style={on() ? { boxShadow: SHADOW_ROW } : undefined}
     >
       <Text class={`text-xs ${on() ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>{props.label}</Text>
     </BaseButton>
@@ -146,13 +146,13 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean; topBa
           <View
             testID="phone-back"
             onPress={() => detailOpen.set(false)}
-            class="min-h-[44px] flex-row items-center gap-0.5 rounded-xl pe-2 active:bg-secondary/60"
+            class="min-h-[44px] flex-row items-center gap-0.5 rounded-md pe-2 active:bg-secondary/60"
           >
             <Icon name="chevron-left" class="size-5 tint-primary" />
             <Text class="text-small font-medium text-primary">返回</Text>
           </View>
         </If>
-        <View class="flex-row rounded-[10px] bg-secondary/90 p-0.5">
+        <View class="flex-row rounded-sm bg-secondary/90 p-0.5">
           <DetailSegment id="doc" label="详情" testID="detail-mode-doc" />
           <If when={hasChanges()}>
             <DetailSegment id="changes" label="改动" testID="detail-mode-changes" />
@@ -164,7 +164,7 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean; topBa
           placement="bottom"
           align="end"
           offset={4}
-          popupClass="min-w-[228px] rounded-2xl border border-border/60 bg-popover p-1.5 shadow-xl"
+          popupClass="min-w-[228px] rounded-lg border border-border/60 bg-popover p-1.5 shadow-xl"
           trigger={
             <BaseButton testID="phone-task-more" accessibilityLabel="更多任务操作" class="size-11 flex-row items-center justify-center rounded-full">
               <Icon name="breeze-more" class="size-5 tint-foreground" />
@@ -251,7 +251,7 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean; topBa
                 testID="phone-more-cancel"
                 destructive
                 onSelect={() => void confirmCancelTask(task())}
-                class="min-h-[44px] flex-row items-center gap-2.5 rounded-xl px-3 text-small text-destructive active:bg-secondary"
+                class="min-h-[44px] flex-row items-center gap-2.5 rounded-md px-3 text-small text-destructive active:bg-secondary"
               >
                 <Icon name="circle-x" class="size-4 tint-destructive" />
                 <Text class="text-small font-medium text-destructive">{taskCancelling() === task().id ? "正在取消…" : "取消这条任务"}</Text>
@@ -274,7 +274,7 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean; topBa
               <If when={props.embedded} else={
                 <View class="gap-2.5">
                   <View class="flex-row items-center gap-3">
-                    <BotAvatar hue={bot()?.hue ?? 1} mood={taskMood(task())} name={bot()?.name} botId={bot()?.id} size="md" />
+                    <BotAvatar hue={bot()?.hue ?? 1} name={bot()?.name} botId={bot()?.id} mood="idle" pixelSize={32} />
                     <View class="min-w-0 flex-1">
                       <Text class="text-body font-semibold text-foreground">
                         {bot()?.name ?? "专员"} <Text class="text-caption font-normal text-muted-foreground">{bot()?.role ?? ""}</Text>
@@ -282,7 +282,7 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean; topBa
                       <Text class="mt-0.5 text-caption text-muted-foreground">{metaStatus(task())}</Text>
                     </View>
                   </View>
-                  <Text class="text-[20px] font-bold leading-snug tracking-tight text-foreground">{task().title}</Text>
+                  <Text class="text-title font-bold leading-snug tracking-tight text-foreground">{task().title}</Text>
                   <OriginalPromptDisclosure text={task().taskText} title={task().title} compact />
                   <Text class="text-caption text-faint">
                     {task().state === "running" || task().state === "queued" ? `已执行 ${durationLabel(task())} · 进度 ${percent()}%` : `用时 ${durationLabel(task())}`}
@@ -291,7 +291,7 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean; topBa
               }>
                 <View class="gap-1.5">
                   <View class="flex-row items-center gap-2">
-                    <BotAvatar hue={bot()?.hue ?? 1} mood={taskMood(task())} name={bot()?.name} botId={bot()?.id} size="sm" />
+                    <BotAvatar hue={bot()?.hue ?? 1} name={bot()?.name} botId={bot()?.id} mood="idle" pixelSize={26} />
                     <Text class="min-w-0 flex-1 truncate text-caption font-semibold text-foreground">
                       {bot()?.name ?? "专员"} <Text class="font-normal text-muted-foreground">{metaStatus(task())}</Text>
                     </Text>
@@ -314,7 +314,7 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean; topBa
               </If>
 
               <If when={task().resultText !== null && task().resultText !== "" && task().deliberation === undefined}>
-                <View class="gap-2.5 rounded-[20px] border border-border/50 bg-card p-3.5">
+                <View class="gap-2.5 rounded-lg border border-border/50 bg-card p-3.5">
                   <View class="flex-row items-center justify-between">
                     <Text class="text-body font-semibold text-foreground">结果交付</Text>
                     <BaseButton
@@ -334,13 +334,13 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean; topBa
               <PhoneVerificationCard task={task} />
 
               <If when={task().deliberation === undefined && task().steps.length > 0}>
-                <View class="rounded-[20px] border border-border/50 bg-card px-3.5 py-2">
+                <View class="rounded-lg border border-border/50 bg-card px-3.5 py-2">
                   <PhoneSteps task={task} />
                 </View>
               </If>
 
               <If when={task().state === "failed"}>
-                <View class="gap-2 rounded-[20px] border border-destructive/20 bg-destructive/5 p-3.5">
+                <View class="gap-2 rounded-lg border border-destructive/20 bg-destructive/5 p-3.5">
                   <Text class="text-small font-semibold text-destructive">失败原因</Text>
                   <Text class="text-small leading-relaxed text-muted-foreground">{cleanErrorText(task().error) || "执行失败"}</Text>
                 </View>
@@ -371,10 +371,10 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean; topBa
             value={taskRenameDraft()}
             onChange={({ value }) => taskRenameDraft.set(value)}
             placeholder="输入任务名称"
-            class="h-10 rounded-xl bg-secondary/60 px-3 text-small text-foreground"
+            class="h-10 rounded-md bg-secondary/60 px-3 text-small text-foreground"
           />
           <View class="flex-row items-center justify-end gap-2">
-            <BaseButton testID="phone-rename-cancel" onPress={() => closeRenameTask()} class="h-10 items-center justify-center rounded-xl px-3">
+            <BaseButton testID="phone-rename-cancel" onPress={() => closeRenameTask()} class="h-10 items-center justify-center rounded-md px-3">
               <Text class="text-small text-muted-foreground">取消</Text>
             </BaseButton>
             <BaseButton
@@ -383,7 +383,7 @@ export function PhoneDetail(props: { task: () => Task; embedded?: boolean; topBa
               onPress={() => {
                 void submitRenameTask().then(() => showDetailNotice("已重命名"));
               }}
-              class="h-10 items-center justify-center rounded-xl bg-primary px-4"
+              class="h-10 items-center justify-center rounded-md bg-primary px-4"
             >
               <Text class="text-small font-semibold text-primary-foreground">保存</Text>
             </BaseButton>

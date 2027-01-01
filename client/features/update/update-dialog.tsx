@@ -59,7 +59,7 @@ export function UpdateDialog() {
     >
       <View
         testID="update-dialog"
-        class="w-full flex-col overflow-hidden rounded-[24px] border border-border/60 bg-popover"
+        class="w-full flex-col overflow-hidden rounded-sheet border border-border/60 bg-popover"
         style={{ ...pop.style, boxShadow: SHADOW_FLOAT }}
       >
         {/* 头部 */}
@@ -93,7 +93,7 @@ export function UpdateDialog() {
               <If when={s().shellOnly}>
                 <Text class="text-caption text-muted-foreground">本次主要是应用壳与运行时更新，界面业务代码已是最新。</Text>
               </If>
-              <View class="max-h-[220px] overflow-hidden rounded-xl border border-border/50 bg-background/50 px-3 py-2.5">
+              <View class="max-h-[220px] overflow-hidden rounded-md border border-border/50 bg-background/50 px-3 py-2.5">
                 <Scroll class="max-h-[208px]">
                   <View testID="update-notes">
                     <MarkdownBody text={s().notes || "本次更新包含体验优化、稳定性提升与问题修复。"} />

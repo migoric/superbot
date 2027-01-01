@@ -1,6 +1,7 @@
 import { cleanup, effect, Overlay, signal, Text, View } from "nsh";
 import { Button as BaseButton, Toast, ToastManager, ToastStack, type ToastEntry } from "nsh/base";
 import { Icon, type IconName } from "../icon";
+import { SHADOW_TOAST } from "../../ui/foundation/atmosphere";
 
 /**
  * 全应用统一通知（基于 `nsh/base` 的 ToastManager + ToastStack + Toast，官方 Gallery `toast.tsx` 模式）：
@@ -115,9 +116,9 @@ function ToastItem(props: { entry: ToastEntry }) {
       startingClass="opacity-0 translate-x-4"
       endingClass="opacity-0 scale-95"
       swipingClass="transition-none"
-      style={{ boxShadow: "0 12px 32px rgba(30, 34, 32, 0.14)" }}
+      style={{ boxShadow: SHADOW_TOAST }}
     >
-      <View class="w-full flex-row items-start gap-3 rounded-2xl border border-border bg-popover px-3.5 py-3">
+      <View class="w-full flex-row items-start gap-3 rounded-lg border border-border bg-popover px-3.5 py-3">
         <View class="pt-0.5">
           <Icon name={KIND_MARK[kind()].icon} class={`size-4 ${KIND_MARK[kind()].tint}`} />
         </View>

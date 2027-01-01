@@ -121,7 +121,7 @@ export function RouterModelCard() {
                   <BaseButton
                     testID={`router-model-chip-${i()}`}
                     onPress={() => routerModelInput.set(m())}
-                    class={`h-6 flex-row items-center gap-1 rounded-[5px] border px-2 ${
+                    class={`h-6 flex-row items-center gap-1 rounded-sm border px-2 ${
                       routerModelInput() === m() ? "border-primary/40 bg-primary/10" : "border-border/70 bg-card hover:bg-secondary"
                     }`}
                   >

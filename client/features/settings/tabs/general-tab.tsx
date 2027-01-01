@@ -510,7 +510,7 @@ export function GeneralTab() {
             />
             <View class="flex-row items-center justify-end gap-2 border-t border-border/40 px-3.5 py-2">
               <Button testID="remote-notify-test" label={remotePushTesting() ? "发送中…" : "发送测试推送"} variant="secondary" size="sm" disabled={remotePushTesting()} onPress={() => void testRemotePush(remoteNotify())} />
-              <Button testID="remote-notify-save" label={remoteNotifySaving() ? "保存中…" : "保存推送配置"} size="sm" disabled={remoteNotifySaving()} onPress={() => void saveRemoteNotify(remoteNotify())} />
+              <Button variant="primary" testID="remote-notify-save" label={remoteNotifySaving() ? "保存中…" : "保存推送配置"} size="sm" disabled={remoteNotifySaving()} onPress={() => void saveRemoteNotify(remoteNotify())} />
             </View>
           </If>
           <If when={remotePushTestResult() !== null}>

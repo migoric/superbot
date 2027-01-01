@@ -166,8 +166,8 @@ test("桌面：任务结果可导出 Markdown 与一键复制正文（已去掉�
   const app = await desktop(routes);
   await app.waitFor("id:task-task_done");
   await app.press("id:task-task_done");
-  await app.waitFor("id:export-task-markdown");
-  await app.press("id:export-task-markdown");
+  await app.press("id:task-more");
+  await app.press("id:more-export-md");
   await app.waitFor("text:已导出 task_done-mock.md");
   expect(app.requests().some((r) => r.method === "POST" && r.url.endsWith("/tasks/task_done/export"))).toBe(true);
 

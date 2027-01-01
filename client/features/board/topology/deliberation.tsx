@@ -5,7 +5,7 @@ import { Button } from "../../../ui/controls/button";
 import { MarkdownBody } from "../content/markdown-body";
 import { springRise } from "../../../ui/foundation/motion";
 import { copyText, copied } from "../views/session";
-import { continueTask, followUpError, followUpSending, type BotMood, type Task } from "../../state/store";
+import { continueTask, followUpError, followUpSending, type Task } from "../../state/store";
 
 /**
  * 圆桌探讨视图：把一场多 Bot 交锋摊成「分轮发言流 + 中枢定稿」。
@@ -14,12 +14,6 @@ import { continueTask, followUpError, followUpSending, type BotMood, type Task }
  * - 最后一轮中枢定稿：收敛共识、摆清分歧与取舍、给出下一步行动（产出后单独高亮成定稿卡，不重复渲染）。
  * 运行中轮询只更新数据，已挂载的发言卡不闪动；running / queued 的发言显示轻骨架与呼吸圆点。
  */
-
-function moodOf(state: string): BotMood {
-  if (state === "running") return "working";
-  if (state === "failed") return "failed";
-  return "idle";
-}
 
 function SpeechCard(props: { speech: () => DeliberationSpeechDto }) {
   const s = () => props.speech();
@@ -33,13 +27,13 @@ function SpeechCard(props: { speech: () => DeliberationSpeechDto }) {
   return (
     <View
       testID={`delib-speech-${s().id}`}
-      class={`gap-2.5 rounded-2xl border p-4 ${
+      class={`gap-2.5 rounded-lg border p-4 ${
         s().state === "failed" ? "border-failed/25 bg-failed/[0.03]" : "border-border/70 bg-card"
       }`}
       style={enter.style}
     >
       <View class="flex-row items-center gap-2.5">
-        <BotAvatar hue={s().hue} mood={moodOf(s().state)} name={s().name} botId={s().botId} size="sm" pixelSize={36} />
+        <BotAvatar hue={s().hue} name={s().name} botId={s().botId} mood={s().state === "running" ? "working" : s().state === "failed" ? "failed" : "idle"} pixelSize={28} />
         <View class="min-w-0 gap-0.5">
           <Text class="text-small font-semibold text-foreground">{s().name}</Text>
           <Text class="text-caption text-muted-foreground">{s().role}</Text>
@@ -64,7 +58,7 @@ function SpeechCard(props: { speech: () => DeliberationSpeechDto }) {
       </View>
 
       <If when={s().factUnverified === true}>
-        <View class="rounded-xl border border-approval/25 bg-approval/[0.06] px-3 py-2">
+        <View class="rounded-md border border-approval/25 bg-approval/[0.06] px-3 py-2">
           <Text class="text-caption text-approval">只读查证未成功，本段已回退为模型观点推演 · 结论未经文件或网页核实</Text>
         </View>
       </If>
@@ -128,11 +122,11 @@ function FinalCard(props: { text: () => string; task: () => Task }) {
   return (
     <View
       testID="delib-final"
-      class="gap-4 rounded-2xl border border-signal/30 bg-signal/[0.06] p-5"
+      class="gap-4 rounded-lg border border-signal/30 bg-signal/[0.06] p-5"
       style={enter.style}
     >
       <View class="flex-row items-center gap-2.5">
-        <BotAvatar hue={5} mood="idle" name="中枢" size="sm" pixelSize={36} />
+        <BotAvatar hue={5} name="中枢" botId="assistant" mood="idle" pixelSize={28} />
         <View class="gap-0.5">
           <Text class="text-body font-semibold text-foreground">中枢定稿</Text>
           <Text class="text-caption text-muted-foreground">收敛共识 · 摆清分歧 · 下一步行动</Text>
@@ -160,7 +154,7 @@ function FinalCard(props: { text: () => string; task: () => Task }) {
 
       <View class="gap-2 border-t border-signal/15 pt-3.5">
         <View class="flex-row flex-wrap items-center gap-2">
-          <Button
+          <Button variant="primary"
             testID="delib-dispatch-actions"
             label={followUpSending() ? "派出中…" : "按建议行动派活"}
             size="sm"
@@ -246,9 +240,9 @@ export function RoundtablePanel(props: { task: () => Task }) {
         </View>
         <View class="shrink-0 flex-row items-center gap-1.5">
           <Each of={seats()} key={(p) => p.botId}>
-            {(p) => <BotAvatar hue={p().hue} mood="idle" name={p().name} botId={p().botId} size="sm" pixelSize={28} />}
+            {(p) => <BotAvatar hue={p().hue} name={p().name} botId={p().botId} mood="idle" pixelSize={24} />}
           </Each>
-          <BotAvatar hue={5} mood="idle" name="中枢" size="sm" pixelSize={28} />
+          <BotAvatar hue={5} name="中枢" botId="assistant" mood="idle" pixelSize={24} />
         </View>
       </View>
 

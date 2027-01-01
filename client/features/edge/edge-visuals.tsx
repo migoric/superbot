@@ -1,6 +1,5 @@
 /** 右缘胶囊与工作台共用的视觉小组件（门面三态头像、拍一拍动画、进度环与提示工具） */
 
-import brandIcon from "../../assets/brand/app-icon.png";
 import { BotAvatar } from "../../ui/brand/avatar";
 import { type Task } from "../core/protocol/task-model";
 import { botById, counts, tasks } from "../state/store";
@@ -8,6 +7,7 @@ import { edgeNotice, pickEdgeApprovalTasks, pickEdgeRunningTasks } from "./edge-
 import { cleanup, createMotion, effect, Image, motions, platform, reduceMotion, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Window } from "nsh/desktop";
+import { edgeHex } from "../../ui/foundation/atmosphere";
 
 export type SvgAsset = Parameters<typeof Image>[0]["src"];
 
@@ -45,14 +45,14 @@ function SleepZzz(props: { size: number }) {
   return (
     <View style={{ position: "absolute", width: 0, height: 0, right: 1, top: 0, pointerEvents: "none" }}>
       <Text
-        class="absolute font-bold text-[#8fbfa6]"
-        style={{ fontSize: Math.max(9, Math.round(props.size * 0.28)), right: 4, top: 8, opacity: z1.opacity, transform: z1.transform }}
+        class="absolute font-bold text-edge-ink"
+        style={{ fontSize: Math.max(8, Math.round(props.size * 0.24)), right: 5, top: Math.round(props.size * 0.28), opacity: z1.opacity, transform: z1.transform }}
       >
         z
       </Text>
       <Text
-        class="absolute font-bold text-[#b8e0cd]"
-        style={{ fontSize: Math.max(11, Math.round(props.size * 0.34)), right: -3, top: -2, opacity: z2.opacity, transform: z2.transform }}
+        class="absolute font-bold text-edge-ink-bright"
+        style={{ fontSize: Math.max(9, Math.round(props.size * 0.3)), right: -1, top: 2, opacity: z2.opacity, transform: z2.transform }}
       >
         Z
       </Text>
@@ -64,27 +64,20 @@ function SleepZzz(props: { size: number }) {
  * 右缘门面头像三态：
  * - 待拍板：当前待批任务的专员玩偶瞪眼（waiting）；
  * - 干活中：当前在跑任务的专员玩偶冒思考点（working）——按正在干活的角色变化；
- * - 收工空闲：回到 App 品牌图标 + 睡觉 zzz 动画（SleepZzz）。
- */
-
-/**
- * 右缘门面头像三态：
- * - 待拍板：当前待批任务的专员玩偶瞪眼（waiting）；
- * - 干活中：当前在跑任务的专员玩偶冒思考点（working）——按正在干活的角色变化；
- * - 收工空闲：回到 App 品牌图标 + 睡觉 zzz 动画（SleepZzz）。
+ * - 收工空闲：回到中枢玩偶（idle 表情）+ 睡觉 zzz 动画（SleepZzz）。
  */
 export const edgePatQuip = signal<string | null>(null);
 
 const PAT_QUIPS = [
-  "戳我干嘛，活干完啦？👀",
-  "拍一拍，元气充满 ⚡",
-  "收到鼓励！这单一定漂亮 ✨",
-  "轻点轻点，发型乱了～",
-  "这就去帮专员把把关！",
+  "收到，我在这儿盯着进度。",
+  "没问题，这单我会跟进到底。",
+  "先去忙你的，有结果我提醒你。",
+  "别催啦，专员正在跑。",
+  "这就去帮专员把把关。",
 ];
 
 export function patQuipFor(clickCount: number): string {
-  if (clickCount > 0 && clickCount % 5 === 0) return "好啦好啦，我去催专员干活啦～（光圈祝福已送达 ✨）";
+  if (clickCount > 0 && clickCount % 5 === 0) return "好，这就去催专员干活。";
   return PAT_QUIPS[Math.abs(clickCount - 1) % PAT_QUIPS.length]!;
 }
 
@@ -125,17 +118,17 @@ export function PattableStageAvatar(props: { pixelSize: number }) {
   };
 
   return (
-    <View class="relative shrink-0 items-center justify-center" style={{ width: 44, height: 44 }}>
+    <View class="relative shrink-0 items-center justify-center" style={{ width: props.pixelSize + 12, height: props.pixelSize + 12 }}>
       <View
         testID="edge-pat-halo"
-        class="absolute size-11 rounded-full border-2 border-[#8df0c4]"
+        class="absolute size-11 rounded-full border-2 border-edge-accent"
         style={{ opacity: haloMotion.opacity, transform: haloMotion.transform }}
       />
       <BaseButton
         testID="edge-doll-pat"
         accessibilityLabel="拍一拍专员玩偶"
         onPress={onPat}
-        class="flex-row items-center justify-center rounded-xl"
+        class="flex-row items-center justify-center rounded-md"
       >
         <View style={{ transform: patMotion.transform }}>
           <StageAvatar pixelSize={props.pixelSize} />
@@ -162,14 +155,7 @@ export function StageAvatar(props: { pixelSize: number }) {
           class="relative shrink-0 items-center justify-center"
           style={{ width: props.pixelSize, height: props.pixelSize }}
         >
-          <Image
-            src={brandIcon}
-            style={{
-              width: Math.round(props.pixelSize * 0.76),
-              height: Math.round(props.pixelSize * 0.76),
-              borderRadius: 7,
-            }}
-          />
+          <BotAvatar botId="assistant" name="中枢" hue={1} mood="idle" pixelSize={props.pixelSize} />
           <SleepZzz size={props.pixelSize} />
         </View>
       }
@@ -195,8 +181,8 @@ export function MiniRing() {
       style={{
         width: 10,
         height: 10,
-        borderColor: "rgba(159, 212, 187, 0.2)",
-        borderTopColor: "#9fd4bb",
+        borderColor: edgeHex().borderSoft,
+        borderTopColor: edgeHex().ink,
         transform: spin.transform,
       }}
     />

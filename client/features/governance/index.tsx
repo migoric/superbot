@@ -2,7 +2,7 @@ import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
 import { revealPath } from "nsh/desktop";
 import { Button as BaseButton, Input, Switch } from "nsh/base";
 import { MONO } from "../../ui/foundation/type";
-import { SHADOW_CARD } from "../../ui/foundation/atmosphere";
+import { SHADOW_SEGMENT } from "../../ui/foundation/atmosphere";
 import { Button } from "../../ui/controls/button";
 import { Icon } from "../../ui/icon";
 import {
@@ -46,14 +46,11 @@ const DECISION_LABEL: Record<string, string> = {
   record: "记录",
 };
 
-function SectionCard(props: { label: string; note?: string; testID?: string; children?: ReturnType<typeof View> }) {
+function SectionCard(props: { label: string; testID?: string; children?: ReturnType<typeof View> }) {
   return (
-    <View testID={props.testID} class="overflow-hidden rounded-[10px] border border-border/60 bg-card">
+    <View testID={props.testID} class="overflow-hidden rounded-sm border border-border/60 bg-card">
       <View class="flex-row items-center justify-between gap-3 border-b border-border/45 px-4 py-2.5">
-        <Text class="text-[12.5px] font-semibold text-foreground">{props.label}</Text>
-        <If when={props.note !== undefined}>
-          <Text class="text-caption text-faint">{props.note ?? ""}</Text>
-        </If>
+        <Text class="text-body font-semibold text-foreground">{props.label}</Text>
       </View>
       <View class="p-4">{props.children}</View>
     </View>
@@ -96,8 +93,8 @@ function ToolTrustRow(props: { item: () => TrustCandidateDto; first?: boolean })
     <View testID={`trust-row-${t().name}`} class={`px-4 py-3 ${props.first ? "" : "border-t border-border/40"}`}>
       <View class="flex-row items-center gap-3">
         <View class="min-w-0 flex-1 flex-row items-baseline gap-2">
-          <Text class="text-[13px] text-foreground">{cn()}</Text>
-          <Text class="text-[11px] text-faint" style={{ fontFamily: MONO }}>{t().name}</Text>
+          <Text class="text-body text-foreground">{cn()}</Text>
+          <Text class="text-caption text-faint" style={{ fontFamily: MONO }}>{t().name}</Text>
         </View>
         <View class="shrink-0 flex-row items-center gap-3">
           <Text class={`text-caption ${tempMin() > 0 ? "text-approval font-medium" : "text-muted-foreground"}`}>
@@ -112,13 +109,13 @@ function ToolTrustRow(props: { item: () => TrustCandidateDto; first?: boolean })
             class="shrink-0"
             trackClass="h-[24px] w-[42px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
             thumbClass="size-[18px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[18px]"
-            thumbStyle={{ boxShadow: "0 1px 2px rgba(0,0,0,0.18)" }}
+            thumbStyle={{ boxShadow: SHADOW_SEGMENT }}
           />
         </View>
       </View>
 
       <If when={open()}>
-        <View class="mt-2.5 gap-2 rounded-[10px] border border-approval/35 bg-[#fdf8ee] px-3 py-2.5" testID={`trust-confirm-card-${t().name}`}>
+        <View class="mt-2.5 gap-2 rounded-sm border border-approval/35 bg-notice-bg px-3 py-2.5" testID={`trust-confirm-card-${t().name}`}>
           <Text class="text-small font-semibold text-foreground">确认开启「{t().label}」免审批？</Text>
           <Text class="text-caption leading-relaxed text-muted-foreground">{t().warning}</Text>
           <View class="flex-row items-center justify-end gap-2 pt-0.5">
@@ -151,8 +148,8 @@ function CodeDirTrustCard(props: { item: () => TrustCandidateDto; projects: () =
     <View testID={`trust-row-${t().name}`} class={`px-4 py-3 ${props.first ? "" : "border-t border-border/40"}`}>
       <View class="flex-row items-center justify-between gap-3">
         <View class="min-w-0 flex-1 flex-row items-baseline gap-2">
-          <Text class="text-[13px] text-foreground">编程引擎改文件</Text>
-          <Text class="text-[11px] text-faint" style={{ fontFamily: MONO }}>{t().name}</Text>
+          <Text class="text-body text-foreground">编程引擎改文件</Text>
+          <Text class="text-caption text-faint" style={{ fontFamily: MONO }}>{t().name}</Text>
         </View>
         <View class="shrink-0 flex-row items-center gap-3">
           <If when={cwds().length > 0} else={
@@ -171,7 +168,7 @@ function CodeDirTrustCard(props: { item: () => TrustCandidateDto; projects: () =
       </View>
 
       <If when={expanded()}>
-        <View class="mt-2.5 gap-1 rounded-[10px] bg-secondary/35 p-2" testID="trust-code-dirs">
+        <View class="mt-2.5 gap-1 rounded-sm bg-secondary/35 p-2" testID="trust-code-dirs">
           <Each of={dirList()} key={(d) => d.path}>
             {(d) => {
               const on = () => cwds().includes(d().path);
@@ -179,7 +176,7 @@ function CodeDirTrustCard(props: { item: () => TrustCandidateDto; projects: () =
               const confirmOpen = () => trustConfirmCwd() === d().path;
               const busy = () => trustSaving() === `code_agent:${d().path}`;
               return (
-                <View class="rounded-[8px] bg-card px-3 py-2">
+                <View class="rounded-sm bg-card px-3 py-2">
                   <View class="flex-row items-center gap-3">
                     <View class="min-w-0 flex-1 gap-0.5">
                       <Text class="text-small font-medium text-foreground">{d().name}</Text>
@@ -194,7 +191,7 @@ function CodeDirTrustCard(props: { item: () => TrustCandidateDto; projects: () =
                       class="shrink-0"
                       trackClass="h-[24px] w-[42px] flex-row items-center rounded-full bg-border px-[3px] transition-colors duration-200 checked:bg-primary"
                       thumbClass="size-[18px] rounded-full bg-white transition-transform duration-200 checked:translate-x-[18px]"
-                      thumbStyle={{ boxShadow: "0 1px 2px rgba(0,0,0,0.18)" }}
+                      thumbStyle={{ boxShadow: SHADOW_SEGMENT }}
                     />
                   </View>
                   <If when={confirmOpen()}>
@@ -239,7 +236,7 @@ function GatewaySection(props: { policy: () => GatewayPolicyDto | null }) {
       <View testID="gov-gateway" class="gap-3">
         <View class="flex-row items-center justify-between px-1">
           <View class="flex-row items-center gap-1.5">
-            <Text class="text-[12.5px] font-semibold text-foreground">工具权限分级</Text>
+            <Text class="text-body font-semibold text-foreground">工具权限分级</Text>
             <Icon name="info" class="size-3.5 tint-faint" />
           </View>
           <Text class={`text-caption ${nonCodeTools() > 0 ? "text-muted-foreground" : "text-faint"}`}>
@@ -248,15 +245,15 @@ function GatewaySection(props: { policy: () => GatewayPolicyDto | null }) {
         </View>
 
         <If when={p() !== null}>
-          <View class="overflow-hidden rounded-[10px] border border-border/60 bg-card">
+          <View class="overflow-hidden rounded-sm border border-border/60 bg-card">
             <Each of={candidates().slice()} key={(c) => c.name}>
               {(c, i) => <TrustCandidateRow item={c} projects={() => p()?.trust?.projects ?? []} first={i() === 0} />}
             </Each>
             <View class="flex-row items-center justify-between border-t border-border/40 px-4 py-3">
-              <Text class="text-[13px] text-foreground">只读与检索工具（L0 / L1）</Text>
+              <Text class="text-body text-foreground">只读与检索工具（L0 / L1）</Text>
               <View class="flex-row items-center gap-3">
                 <Text class="text-caption text-faint">默认自动放行</Text>
-                <BaseButton onPress={() => levelsOpen.set(!levelsOpen())} class="h-7 rounded-md px-2 hover:bg-secondary">
+                <BaseButton onPress={() => levelsOpen.set(!levelsOpen())} class="h-7 flex-row items-center justify-center rounded-md px-2 hover:bg-secondary">
                   <Text class="text-caption font-medium text-primary">{levelsOpen() ? "收起清单" : "L0–L3 分级清单 ›"}</Text>
                 </BaseButton>
               </View>
@@ -264,7 +261,7 @@ function GatewaySection(props: { policy: () => GatewayPolicyDto | null }) {
           </View>
 
           <If when={levelsOpen()}>
-            <View class="gap-2.5 rounded-[10px] border border-border/60 bg-card px-4 py-3">
+            <View class="gap-2.5 rounded-sm border border-border/60 bg-card px-4 py-3">
               <Text class="text-small font-semibold text-foreground">工具权限分级</Text>
               <Each of={Object.entries(p()?.levels ?? {})} key={(row) => row[0]}>
                 {(row) => (
@@ -281,7 +278,7 @@ function GatewaySection(props: { policy: () => GatewayPolicyDto | null }) {
               </View>
             </View>
           </If>
-          <Text class="px-1 text-caption leading-relaxed text-faint">终端命令（bash）不在全局免批清单，通过上方目录精确放权或逐次批准管理；开启免批会弹出影响面确认。</Text>
+          <Text class="px-1 text-caption leading-relaxed text-faint">终端命令需逐次批准，或在上方按目录放权。</Text>
         </If>
 
         <If when={p() === null}>
@@ -315,12 +312,12 @@ function safeTestIdKey(key: string): string {
 function AuditSection(props: { data: () => AuditDto | null }) {
   const events = () => (props.data()?.events ?? []).slice().reverse();
   return (
-    <SectionCard testID="gov-audit" label="执行记录" note="只增不改 · 重启后仍保留">
+    <SectionCard testID="gov-audit" label="执行记录">
       <If when={events().length > 0}>
         <View class="gap-1">
           <Each of={events().slice(0, 40)} key={(e) => e.seq}>
             {(e) => (
-              <View class="flex-row items-start gap-3 rounded-xl px-2 py-2 hover:bg-secondary/40">
+              <View class="flex-row items-start gap-3 rounded-md px-2 py-2 hover:bg-secondary/40">
                 <Text class="w-7 shrink-0 text-caption text-faint" style={{ fontFamily: MONO }}>{String(e().seq).padStart(3, "0")}</Text>
                 <Text class={`w-12 shrink-0 text-caption font-semibold ${e().decision === "deny" ? "text-failed" : e().decision === "confirm" ? "text-approval" : "text-done"}`}>
                   {DECISION_LABEL[e().decision] ?? e().decision}
@@ -346,7 +343,7 @@ function AuditSection(props: { data: () => AuditDto | null }) {
 
 function CoderEnginesEntry() {
   return (
-    <View class="flex-row items-center justify-between gap-3 rounded-[10px] border border-border/60 bg-card px-4 py-3">
+    <View class="flex-row items-center justify-between gap-3 rounded-sm border border-border/60 bg-card px-4 py-3">
       <Text class="text-small font-medium text-foreground">编程引擎与 API 密钥</Text>
       <View class="flex-row items-center gap-2.5">
         <Text class="text-caption text-faint">已收进设置统一管理</Text>
@@ -397,24 +394,22 @@ function DataBackupCard() {
     }
   };
   return (
-    <View class="gap-2 rounded-[10px] border border-border/60 bg-card px-4 py-3.5" testID="data-backup-card">
+    <View class="gap-2 rounded-sm border border-border/60 bg-card px-4 py-3.5" testID="data-backup-card">
       <View class="flex-row items-center gap-3.5">
         <View class="min-w-0 flex-1 gap-0.5">
           <Text class="text-small font-semibold text-foreground">任务与偏好数据备份</Text>
-          <Text class="text-caption text-muted-foreground">生成 tar.gz 到下载目录的 SuperBot/backups，包含任务、规矩、记忆、手艺库、插话队列、自动化和设置；推送地址密钥自动脱敏，API Key 不入包。</Text>
+          <Text class="text-caption text-muted-foreground">保存到下载目录 SuperBot/backups，含任务、记忆与设置，不含 API Key 等密钥。</Text>
         </View>
+        <If when={!restoreConfirm()}><Button testID="data-backup-restore-open" label="从最近备份恢复" variant="secondary" size="sm" disabled={busy()} onPress={() => restoreConfirm.set(true)} /></If>
         <Button testID="data-backup-create" label={busy() ? "正在处理…" : "立即备份"} variant="secondary" size="sm" disabled={busy()} onPress={() => void run()} />
       </View>
-      <View class="flex-row items-center gap-2">
-        <If when={!restoreConfirm()}>
-          <Button testID="data-backup-restore-open" label="从最近备份恢复" variant="ghost" size="xs" disabled={busy()} onPress={() => restoreConfirm.set(true)} />
-        </If>
-        <If when={restoreConfirm()}>
-          <Button testID="data-backup-restore-confirm" label="确认覆盖本机并恢复" variant="secondary" size="xs" disabled={busy()} onPress={() => void runRestore()} />
+      <If when={restoreConfirm()}>
+        <View class="-ml-2.5 flex-row flex-wrap items-center gap-2">
+          <Button testID="data-backup-restore-confirm" label="确认覆盖本机并恢复" variant="primary" size="xs" disabled={busy()} onPress={() => void runRestore()} />
           <Button testID="data-backup-restore-cancel" label="取消" variant="ghost" size="xs" disabled={busy()} onPress={() => restoreConfirm.set(false)} />
           <Text class="min-w-0 flex-1 text-caption text-faint">恢复前会自动备份当前数据</Text>
-        </If>
-      </View>
+        </View>
+      </If>
       <If when={message() !== null}>
         <View class="flex-row items-center gap-2">
           <Text testID="data-backup-feedback" class="min-w-0 flex-1 text-caption leading-snug text-muted-foreground">{message() ?? ""}</Text>
@@ -455,7 +450,7 @@ export function GovernancePanel() {
     <Scroll class="min-h-0 flex-1 bg-background" testID="governance-scroll">
       <View class="mx-auto w-full max-w-[920px] gap-4 px-8 pb-14 pt-4">
         <View class="flex-row flex-wrap items-center justify-between gap-3">
-          <View class="flex-row flex-wrap items-center rounded-[8px] bg-secondary p-0.5">
+          <View class="flex-row flex-wrap items-center rounded-sm bg-secondary p-0.5">
             <Each of={GOV_SECTIONS} key={(x) => x.id}>
               {(x) => (
                 <BaseButton
@@ -478,7 +473,7 @@ export function GovernancePanel() {
 
         <If when={isCollabOwner()}>
           <If when={governanceLoadError() !== null}>
-            <View testID="gov-load-error" class="flex-row items-center gap-3 rounded-[10px] border border-approval/30 bg-approval/[0.07] px-3.5 py-2.5">
+            <View testID="gov-load-error" class="flex-row items-center gap-3 rounded-sm border border-approval/30 bg-approval/[0.07] px-3.5 py-2.5">
               <Text class="min-w-0 flex-1 text-caption leading-snug text-foreground">{governanceLoadError() ?? ""}</Text>
               <Button testID="gov-load-retry" label="重试" variant="secondary" size="xs" onPress={() => void refreshGovernanceAll()} />
             </View>
@@ -503,7 +498,7 @@ export function GovernancePanel() {
           </View>
         </If>
         <If when={!isCollabOwner()}>
-          <View testID="governance-owner-only-hint" class="rounded-[10px] border border-border/60 bg-card px-4 py-3">
+          <View testID="governance-owner-only-hint" class="rounded-sm border border-border/60 bg-card px-4 py-3">
             <Text class="text-small leading-relaxed text-muted-foreground">全量审计记录、长期记忆与全局放权仅空间负责人可查看和管理；你仍可浏览任务、认领跟进并添加协作备注。</Text>
           </View>
         </If>
