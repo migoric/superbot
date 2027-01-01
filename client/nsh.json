@@ -1,8 +1,8 @@
 {
   "name": "SuperBot",
   "id": "com.superbot.app",
-  "version": "0.0.14",
-  "build": 14,
+  "version": "0.0.15",
+  "build": 15,
   "updater": {
     "url": "https://migoric.github.io/superbot-releases/latest.json",
     "publicKey": "+r+xg4liblqKRI5d/ppLGHJqpQ2pIQF7d5uTvRbPMik="
@@ -46,7 +46,8 @@
     "radius": {
       "sm": 8,
       "md": 12,
-      "lg": 16
+      "lg": 16,
+      "sheet": 24
     }
   },
   "window": {
